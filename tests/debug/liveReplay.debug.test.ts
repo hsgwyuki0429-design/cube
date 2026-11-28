@@ -96,7 +96,7 @@ it("書き出したライブの読みの追跡", () => {
     // LIVE_FUNNEL=フォルダ: フレームごとに、スロットの確かめで捨てたか・観測器が出した観測の ID・ソルブ中の推定が式にした ID を書き出す
     // （tests/debug/idFunnel.debug.test.ts で、認識の各段の記録と合わせて数える）
     const funnelDir = process.env.LIVE_FUNNEL;
-    const funnel: { t: number; drop: boolean; mode: string; obs?: { slot: number; ids: number[] }[]; used?: [number, number, number][] }[] = [];
+    const funnel: { t: number; drop: boolean; mode: string; obs?: { slot: number; ids: number[] }[]; used?: [number, number, number][]; unused?: [number, number, number, string][] }[] = [];
     const engine = new TrackerEngine(st0, ARUCO_REFS, { ...liveEngineOptions(over), ...(funnelDir ? { keepObservations: true } : {}) });
     // ソルブ中のライブの状態の推定に切り替える（本体はタイマーの開始で: controller.solvingStarted）
     const usePieces = !process.env.LIVE_OLD;
@@ -172,7 +172,17 @@ it("書き出したライブの読みの追跡", () => {
               });
             }
           });
-        Object.assign(fEntry, { used: [...used.values()] });
+        // 使わなかった読みの理由: held（1 列・1 枚の面で、置き方の決まった面がない・同じ面が使われた）・nocenter（センターがなく前のフレームの
+        // 続きも分からない）・invalid（センターと接し方が食い違う）・impossible（どの置き方でもありえない位置・向き）
+        const grouped = new Set(lf.groups.flatMap((g) => g.faces));
+        const unused: [number, number, number, string][] = [];
+        for (const f of sight.faces)
+          f.ids.forEach((id, c) => {
+            if (id < 0 || f.rot[c] < 0 || used.has(`${f.slot}:${c}`)) return;
+            const center = f.ids[4] >= 0 && f.ids[4] % 9 === 4 && f.rot[4] >= 0;
+            unused.push([f.slot, c, id, grouped.has(f) ? (id % 9 === 4 ? "center" : "impossible") : f.held ? "held" : center ? "invalid" : "nocenter"]);
+          });
+        Object.assign(fEntry, { used: [...used.values()], unused });
       }
       const obsBefore = engine.observationLog.length;
       const a = performance.now();

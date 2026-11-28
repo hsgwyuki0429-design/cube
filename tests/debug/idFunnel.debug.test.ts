@@ -25,7 +25,7 @@ interface RecDump {
 }
 interface LiveDump {
   switched: number;
-  frames: { t: number; drop: boolean; mode: string; obs?: { slot: number; ids: number[] }[]; used?: [number, number, number][] }[];
+  frames: { t: number; drop: boolean; mode: string; obs?: { slot: number; ids: number[] }[]; used?: [number, number, number][]; unused?: [number, number, number, string][] }[];
 }
 
 // facelet の中心（キューブの座標。マスの間隔 1）
@@ -65,25 +65,24 @@ type Verdict = "ok" | "bad" | "?";
 function faceVerdict(ids: number[], cands: { at: Int16Array }[]): Verdict[] {
   let best: boolean[] | null = null;
   let bn = -1;
-  for (const s of cands)
-    for (let F = 0; F < 6; F++)
-      for (let r = 0; r < 4; r++) {
-        const ok = ids.map((id, c) => id >= 0 && s.at[F * 9 + CELL_TURN[r * 9 + c]] === id);
-        const n = ok.filter(Boolean).length;
-        if (n > bn) {
-          bn = n;
-          best = ok;
-        }
+  // 回している途中の面は、回している層と残りで前後の状態が混ざるので、マスごとに候補のどれかと合えばよい
+  for (let F = 0; F < 6; F++)
+    for (let r = 0; r < 4; r++) {
+      const ok = ids.map((id, c) => id >= 0 && cands.some((s) => s.at[F * 9 + CELL_TURN[r * 9 + c]] === id));
+      const n = ok.filter(Boolean).length;
+      if (n > bn) {
+        bn = n;
+        best = ok;
       }
+    }
   return ids.map((id, c) => (id < 0 ? "?" : best![c] ? "ok" : "bad"));
 }
 // 近くの読みとの隣り合い
 function nearVerdict(id: number, x: number, y: number, pitch: number, others: { id: number; x: number; y: number }[], cands: { where: Int16Array }[]): Verdict {
   const nb = others.filter((o) => o.id !== id && Math.hypot(o.x - x, o.y - y) < 1.6 * pitch);
   if (!nb.length) return "?";
-  let best = 0;
-  for (const s of cands) best = Math.max(best, nb.filter((o) => near3(s.where[id], s.where[o.id])).length);
-  return best * 2 >= nb.length ? "ok" : "bad";
+  const good = nb.filter((o) => cands.some((s) => near3(s.where[id], s.where[o.id]))).length;
+  return good * 2 >= nb.length ? "ok" : "bad";
 }
 
 // 段ごとの数: 残った・捨てた（理由ごと）、それぞれ正しい・間違い・分からない
@@ -109,13 +108,15 @@ it("直接読めた ID が各段でどれだけ残ったか", () => {
     add(row[phase], v);
   };
   const frameCount = { solve: 0, other: 0 };
+  const badAt: number[] = [];
   for (const set of sets) {
     const [name, recFile, refFile, liveFile] = set.split(":");
     const rec = JSON.parse(readFileSync(`${dir}/${recFile}`, "utf8")) as RecDump;
     const res = JSON.parse(readFileSync(`${dir}/${refFile}`, "utf8")) as RefineResult;
     const live = liveFile ? (JSON.parse(readFileSync(`${dir}/${liveFile}`, "utf8")) as LiveDump) : null;
     const liveAt = new Map((live?.frames ?? []).map((f) => [f.t, f]));
-    const truth = truthAt(Uint8Array.from(rec.start), res);
+    // 正解（buildTruth の truth/*.ref.json）は始まりの状態を持つ。なければ読みの始まりの状態
+    const truth = truthAt(Uint8Array.from((res as RefineResult & { startState?: number[] }).startState ?? rec.start), res);
     const sf = solveFrom.get(name) ?? -Infinity;
     const first = res.moves.find((m) => m.start >= sf);
     const s0 = first?.start ?? Infinity;
@@ -171,6 +172,7 @@ it("直接読めた ID が各段でどれだけ残ったか", () => {
           if (d) {
             direct.push({ slot: f.slot, c, id, v });
             bump(detV.has(id) ? "5 面に入った（直接）" : "5 面に入った（直接・格子で足した）", phase, v);
+            if (process.env.FUNNEL_BAD && v === "bad") badAt.push(fr.t);
           } else bump(detV.has(id) ? "5 面に入ったが直接でない（向きが食い違う）" : "5 面に入ったが直接でない（引き継いだ ID）", phase, v);
         });
       // 後段
@@ -193,7 +195,8 @@ it("直接読めた ID が各段でどれだけ残ったか", () => {
         for (const d of direct) {
           if (lf.mode === "P") {
             const used = lf.used?.some(([s, c, id]) => s === d.slot && c === d.c && id === d.id);
-            bump(used ? "7 推定の式に入った（ソルブ中）" : "7 推定で使わなかった（置き方が決まらない・ありえない位置）", phase, d.v);
+            const why = lf.unused?.find(([s, c, id]) => s === d.slot && c === d.c && id === d.id)?.[3] ?? "?";
+            bump(used ? "7 推定の式に入った（ソルブ中）" : `7 推定で使わなかった: ${why}`, phase, d.v);
             continue;
           }
           if (lf.drop) {
@@ -205,6 +208,12 @@ it("直接読めた ID が各段でどれだけ残ったか", () => {
         }
       }
     }
+  }
+  if (process.env.FUNNEL_BAD) {
+    // 面に入った直接の読みが正解と食い違ったフレームの時刻（0.5 秒ごと）
+    const h = new Map<number, number>();
+    for (const t of badAt) h.set(Math.floor(t / 500) / 2, (h.get(Math.floor(t / 500) / 2) ?? 0) + 1);
+    console.log([...h].sort((a, b) => a[0] - b[0]).map(([k, v]) => `${k}s:${v}`).join(" "));
   }
   const pct = (a: number, b: number) => (b ? `${((a / b) * 100).toFixed(1)}%` : "-");
   const lines = [`フレーム ソルブ中 ${frameCount.solve}・それ以外 ${frameCount.other}（${tagWant}）`, "段 | ソルブ中: 数（1 フレームあたり）・正しい / 間違い / 分からない | それ以外: 同じ"];
