@@ -4,10 +4,11 @@
 // 普通のステッカーと同じ経路（FrameResult）で動く。
 import { fillByColor, frameRefs, ringGeometry, skinFraction } from "../aruco/colorFill";
 import { IdTracker } from "../aruco/idTrack";
-import { type FacesResult, type VisibleFace, cellH, readConfidence, reconstructFaces, trustedColors, turnMarkers } from "../aruco/cube";
+import { type FaceTrace, type FacesResult, type VisibleFace, cellH, readConfidence, reconstructFaces, setFaceTrace, trustedColors, turnMarkers } from "../aruco/cube";
 import { DEFAULT_GRID, type GridRead, colorFits, colorRefsOf, gridReadCell, gridReadFaces, stickerSide } from "../aruco/gridRead";
 import { DEFAULT_TURN, type TurnResult, type TurnTrack, layerCells, projectedFace, recognizeTurn, unwrapTurn } from "../aruco/turn";
 import type { TurnSnapshot } from "../track/types";
+import { sightFrame } from "../track/sight";
 import type { Pose } from "./pose";
 import { ArucoBench, DEFAULT_CONFIGS, type Marker, type MarkerDetector, type Region, THOROUGH_PARAMS } from "../aruco/detect";
 import { QuadBench, type QuadOptions } from "../aruco/quadDetect";
@@ -455,6 +456,37 @@ function liveMarkers(
   return { markers, faces };
 }
 
+// 調査用（tests/debug/idFunnel.debug.test.ts。本体では使わない）: 1 フレームごとに、直接読めたステッカーの ID が認識の各段でどれだけ残ったか。
+// on のときだけ記録する（tag はライブ・精密解析を分ける名前）。det: 面を組み立てる前に読めたステッカー（ID・画像の中心・マーカーの辺）、
+// drop: 組み立てで捨てた ID と理由（src/aruco/cube.ts の FaceTrace）、frame: このフレームの面を全部捨てた理由（slotJump・正面なし（tilt = 62°）)、
+// dedupe: 同じステッカーを 1 か所にするときに捨てた ID、faces: 出した面（ID・マスの中心）
+export interface FunnelFrame {
+  tag: string;
+  t: number;
+  det: [number, number, number, number][];
+  drop: [number, string][];
+  tilt: boolean;
+  frame: string;
+  dedupe: number[];
+  faces: { slot: number; ids: number[]; held: boolean; at: number[]; rot?: number[] }[];
+}
+export const idFunnel: { on: boolean; tag: string; frames: FunnelFrame[] } = { on: false, tag: "", frames: [] };
+function stickersOf(markers: Marker[], scheme: StickerScheme): [number, number, number, number][] {
+  const by = new Map<number, { x: number; y: number; s: number; n: number }>();
+  for (const m of markers) {
+    const d = decode(scheme, m.id);
+    if (!d || d.sticker < 0) continue;
+    const c = cornerCenter(m.corners);
+    const a = by.get(d.sticker) ?? { x: 0, y: 0, s: 0, n: 0 };
+    a.x += c[0];
+    a.y += c[1];
+    a.s += m.side;
+    a.n++;
+    by.set(d.sticker, a);
+  }
+  return [...by].map(([id, a]) => [id, Math.round(a.x / a.n), Math.round(a.y / a.n), Math.round((a.s / a.n) * 10) / 10]);
+}
+
 // 調査用: ライブのフレームのうち、追えた・格子で読んで済んだ・検出したフレームの数
 export const liveStats = { tracked: 0, gridded: 0, partial: 0, detected: 0, last: "" };
 
@@ -479,7 +511,20 @@ export function processAruco(
   const b = detectorFor(cv, scheme, opts.fineWindows ?? thorough, design.key, opts.quad);
   let markers: Marker[];
   const prev = tilts.get(memory);
-  const build = (ms: Marker[]) => reconstructFaces(ms, img, prev && t - prev.t < TILT_MS ? prev.tilt : null, scheme, undefined, true, design);
+  // idFunnel: 最後に組み立てた入力と、そのときに捨てた ID
+  let trace: { det: Marker[]; ft: FaceTrace | null } | null = idFunnel.on ? { det: [], ft: null } : null;
+  const build0 = (ms: Marker[]) => reconstructFaces(ms, img, prev && t - prev.t < TILT_MS ? prev.tilt : null, scheme, undefined, true, design);
+  const build = !trace
+    ? build0
+    : (ms: Marker[]) => {
+        trace!.det = [...ms];
+        setFaceTrace((ft) => (trace!.ft = ft));
+        try {
+          return build0(ms);
+        } finally {
+          setFaceTrace(null);
+        }
+      };
   let r: FacesResult;
   let liveGrid = false;
   const liveBefore = lives.get(memory);
@@ -497,7 +542,9 @@ export function processAruco(
     r = build(markers);
   }
   // 面の割り当てが、消えた面の代わりに入れ替わった（下の slotJump）フレームは使わない。ライブの格子で追う状態も前のフレームのままにする
+  let frameWhy = "";
   if (r.faces.length && slotJump(memory, r.faces, t)) {
+    frameWhy = "slotjump";
     r = { faces: [], tilt: r.tilt };
     if (liveBefore) lives.set(memory, liveBefore);
     else lives.delete(memory);
@@ -529,7 +576,25 @@ export function processAruco(
     const bySlot = new Map(r.faces.map((f) => [f.slot, f]));
     tracker.update(t, r.faces, null, (slot, cell) => skinFraction(img, cellH(bySlot.get(slot)!, cell), cell) > 0.15);
   }
+  const before = trace ? new Set(r.faces.flatMap((f) => f.ids.filter((x) => x >= 0))) : null;
   if (scheme === "unique54" && r.faces.length > 1) r = { ...r, faces: dedupeStickers(r.faces) };
+  let traced: FunnelFrame | null = null;
+  if (trace) {
+    const after = new Set(r.faces.flatMap((f) => f.ids.filter((x) => x >= 0)));
+    const hasFront = r.faces.some((f) => f.slot === 2);
+    traced = {
+      tag: idFunnel.tag,
+      t,
+      det: stickersOf(trace.det, scheme),
+      drop: [...(trace.ft?.reasons ?? [])],
+      tilt: !!trace.ft?.tilt,
+      frame: frameWhy || (r.faces.length && !hasFront ? (trace.ft?.tilt ? "tilt" : "nofront") : ""),
+      dedupe: [...before!].filter((x) => !after.has(x)),
+      faces: hasFront ? r.faces.map((f) => ({ slot: f.slot, ids: [...f.ids], held: !!f.partial, at: Array.from({ length: 9 }, (_, c) => applyH(cellH(f, c), (c % 3) + 0.5, Math.floor(c / 3) + 0.5).map((v) => Math.round(v))).flat() })) : [],
+    };
+    idFunnel.frames.push(traced);
+    trace = null;
+  }
   const turn = tr ? turnSnapshot(tr, t, memory) : undefined;
   const shifts = scheme === "unique54" ? r.faces.map((f) => cellShifts(f, markers, design)) : null;
   const quads: Pt[][] = markers.map((m) => cornerPoints(m.corners));
@@ -560,6 +625,11 @@ export function processAruco(
   });
   // 普通のステッカーと同じく正面（スロット 2）を先頭に。面があれば必ず正面がある（reconstructFaces の frontAlways）
   const front = faces.find((f) => f.slot === 2);
+  if (traced && front) {
+    // マーカーを直接読んだマス（sight.ts の rot。向きの食い違うマーカーが同じマスにあれば -1）
+    const sf = sightFrame(t, { faces, quads });
+    for (const f of traced.faces) f.rot = sf.faces.find((x) => x.slot === f.slot)?.rot;
+  }
   if (!front) return { faces: [], quads, turn };
   return { faces: [front, ...faces.filter((f) => f !== front)], quads, turn };
 }

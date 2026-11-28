@@ -161,7 +161,7 @@ export interface LiveFrame {
 }
 
 // 置き方（面 F・向き r）で、面 f の読みを式にする。センターは φ = (cr − r) mod 4
-function eqsOfFace(f: SightFace, face: number, r: number, cb: (s: number, c: number, x: number) => void): void {
+export function eqsOfFace(f: SightFace, face: number, r: number, cb: (s: number, c: number, x: number) => void): void {
   for (let c = 0; c < 9; c++) {
     const s = f.ids[c];
     if (s < 0 || f.rot[c] < 0) continue;
