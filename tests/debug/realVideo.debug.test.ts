@@ -163,7 +163,7 @@ it("実際のプレイ動画", async () => {
     }
   };
   // 本体のライブの認識（controller.liveConfig）。REAL_LIVE='{"arucoGrid":false}' などで上書き
-  const liveCfg = { ...STICKERS, arucoRegion: true, arucoTrack: true, arucoTurn: false, arucoGrid: true, arucoColorFill: false, ...JSON.parse(process.env.REAL_LIVE ?? "{}") };
+  const liveCfg = { ...STICKERS, arucoRegion: true, arucoTrack: true, arucoTurn: false, arucoGrid: true, arucoColorFill: false, arucoUnslotted: true, ...JSON.parse(process.env.REAL_LIVE ?? "{}") };
   const out: string[] = [];
 
   let start = solvedState();
@@ -354,7 +354,7 @@ it("実際のプレイ動画", async () => {
     const a2 = performance.now();
     const reading = frameReading(t, r);
     // sight: 面の外枠・マーカーの向き（src/track/pieces/frame.ts。スロットに頼らない位置の決め方を試すため）
-    if (process.env.REAL_READINGS) readings.push({ ...reading, sight: sightFrame(t, r) } as FrameReading);
+    if (process.env.REAL_READINGS) readings.push({ ...reading, sight: sightFrame(t, r), ...(r.unslotted ? { unslotted: { t, faces: r.unslotted } } : {}) } as FrameReading);
     const u = live.push(reading);
     trackMs += performance.now() - a2;
     if (u) {

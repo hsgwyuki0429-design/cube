@@ -280,7 +280,7 @@ it("実機のライブの記録", () => {
             relog.event("options", e.data);
           }
         }
-        const u = eng.push(r.dropped ? { ...r, faces: [] } : r, r.sight);
+        const u = eng.push(r.dropped ? { ...r, faces: [] } : r, r.sight, r.unslotted);
         const { out: _o, ...rest } = r;
         relog.add({ ...rest, ...(u ? { out: { status: u.status, obsCost: u.obsCost, moves: u.moves.length, last: u.moves.slice(-4).map((m) => m.move), base: u.base?.n ?? 0, view: u.view?.n ?? 0 } } : {}) }, () => eng.checkpoint());
       }
@@ -341,7 +341,7 @@ it("実機のライブの記録", () => {
       if (piecesOpt && switched < 0 && target && inspecting) starter.frame(r.t, r.sight, target);
       const wasLive = !!engine.live;
       const pa = performance.now();
-      const u = engine.push(r.dropped ? { ...r, faces: [] } : r, r.sight);
+      const u = engine.push(r.dropped ? { ...r, faces: [] } : r, r.sight, r.unslotted);
       if (truth && r.t >= (truth.moves[0]?.start ?? truth.from) - 300 && r.t <= truth.to) {
         pushMs.push(performance.now() - pa);
         if (wasLive) liveMs.push(performance.now() - pa);

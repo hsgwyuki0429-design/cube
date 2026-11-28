@@ -316,7 +316,7 @@ export function liveFrame(sight: SightFrame, mem: FaceMemory | null = null, opts
   }
   let orient = -1;
   let bestOk = 0;
-  if (surePlaced.length)
+  if (surePlaced.length && !sight.unslotted)
     for (let o = 0; o < NUM_ORIENTATIONS; o++) {
       let ok = 0;
       for (const p of surePlaced) if (VIEW[o * 54 + p.slot * 9 + 4] === p.face * 9 + 4 && VIEW[o * 54 + p.slot * 9 + 1] === p.face * 9 + CELL_TURN[p.r * 9 + 1]) ok++;

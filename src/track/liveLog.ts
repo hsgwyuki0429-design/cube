@@ -27,6 +27,7 @@ export interface LoggedReading extends FrameReading {
   procMs: number; // 認識にかかった時間
   helper?: boolean; // 補助の Worker で認識した
   dropped?: boolean; // スロットがありえないので追跡には何も見えなかったとして渡した
+  unslotted?: SightFrame; // 認識が面の割り当てで捨てたフレームの面（FrameResult.unslotted。ソルブ中の推定だけが使う）
   out?: LoggedOut; // 観測が出たときの追跡の結果
 }
 

@@ -504,7 +504,7 @@ export function processAruco(
   memory: object,
   scheme: StickerScheme = "aruco54",
   thorough = false,
-  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; shrink?: boolean; track?: boolean; grid?: boolean; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean } = {},
+  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; shrink?: boolean; track?: boolean; grid?: boolean; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean } = {},
   detected?: Marker[], // 別の Worker で検出したマーカー（精密解析の並列化。detectWithHint）
 ): FrameResult {
   const design = designOf(opts.design ?? STANDARD_DESIGN.key);
@@ -543,8 +543,10 @@ export function processAruco(
   }
   // 面の割り当てが、消えた面の代わりに入れ替わった（下の slotJump）フレームは使わない。ライブの格子で追う状態も前のフレームのままにする
   let frameWhy = "";
+  let jumped: VisibleFace[] | null = null; // opts.unslotted: 面の割り当ての入れ替わりで捨てた面（ほかの段は通さない）
   if (r.faces.length && slotJump(memory, r.faces, t)) {
     frameWhy = "slotjump";
+    if (opts.unslotted) jumped = r.faces;
     r = { faces: [], tilt: r.tilt };
     if (liveBefore) lives.set(memory, liveBefore);
     else lives.delete(memory);
@@ -630,8 +632,23 @@ export function processAruco(
     const sf = sightFrame(t, { faces, quads });
     for (const f of traced.faces) f.rot = sf.faces.find((x) => x.slot === f.slot)?.rot;
   }
-  if (!front) return { faces: [], quads, turn };
+  if (!front) {
+    // 正面のない面・面の割り当ての入れ替わりで捨てた面: スロットなしの見え方として残す（opts.unslotted。ソルブ中のライブの状態の推定だけが使う）
+    if (opts.unslotted && (faces.length || jumped?.length)) {
+      const list = faces.length ? faces : unslottedFaces(jumped!, scheme);
+      const sf = sightFrame(t, { faces: list, quads }).faces.filter((f) => !f.held && f.rot.some((x) => x >= 0));
+      if (sf.length) return { faces: [], quads, turn, unslotted: sf };
+    }
+    return { faces: [], quads, turn };
+  }
   return { faces: [front, ...faces.filter((f) => f !== front)], quads, turn };
+}
+
+// 面の割り当ての入れ替わりで捨てた面（組み立てたまま）の、同じステッカーを 1 か所にした写し（dedupeStickers は面を書き換えるので写しで）
+function unslottedFaces(fs: VisibleFace[], scheme: StickerScheme): { slot: number; H: Mat3; ids: number[]; held: boolean; layer?: VisibleFace["layer"] }[] {
+  const copy = fs.map((f) => ({ ...f, ids: [...f.ids], colors: [...f.colors] }));
+  const kept = scheme === "unique54" && copy.length > 1 ? dedupeStickers(copy) : copy;
+  return kept.map((f) => ({ slot: f.slot, H: f.H, ids: f.ids, held: !!f.partial, ...(f.layer ? { layer: f.layer } : {}) }));
 }
 
 // マスごとの、読んだマーカーの本体の格子（f.H）からのずれ（面の座標 = マスの間隔 1。読めなければ null）。層が回り始めると、

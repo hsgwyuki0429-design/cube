@@ -18,6 +18,9 @@ export interface SightFace {
 export interface SightFrame {
   t: number;
   faces: SightFace[];
+  // スロットが当てにならない見え方（認識が面の割り当てで捨てたフレームの面: FrameResult.unslotted）。置き方はセンターの ID と接し方だけで
+  // 決め、スロットからカメラの姿勢を決めない（src/track/liveState.ts）
+  unslotted?: boolean;
 }
 
 interface FaceLike {

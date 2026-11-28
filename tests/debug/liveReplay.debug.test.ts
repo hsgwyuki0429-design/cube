@@ -186,7 +186,9 @@ it("書き出したライブの読みの追跡", () => {
       }
       const obsBefore = engine.observationLog.length;
       const a = performance.now();
-      const u = engine.push(r, sight);
+      // 面の割り当てで捨てたフレームの面（本体と同じ: ソルブ中の推定だけが使う。LIVE_UNSLOTTED=0 で渡さない）
+      const unslotted = process.env.LIVE_UNSLOTTED === "0" ? undefined : (readings[i] as FrameReading & { unslotted?: SightFrame }).unslotted;
+      const u = engine.push(r, sight, unslotted);
       if (fEntry) {
         if (engine.observationLog.length > obsBefore) Object.assign(fEntry, { obs: engine.observationLog[engine.observationLog.length - 1].faces.map((f) => ({ slot: f.slot, ids: Array.from(f.ids ?? []) })) });
         funnel.push(fEntry);
