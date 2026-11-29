@@ -246,21 +246,15 @@ const sameFace = (a: FaceSpot, b: FaceSpot) => Math.hypot(a.c[0] - b.c[0], a.c[1
 const slotMemory = new WeakMap<object, { t: number; faces: { slot: number; spot: FaceSpot }[] }>();
 const SLOT_JUMP_MS = 300; // これより前のフレームとは比べない（回し終わって面が戻ってくるまで）
 function slotJump(memory: object, faces: VisibleFace[], t: number): boolean {
-  return jumpedSlots(memory, faces, t).length > 0;
-}
-// 入れ替わった面のスロット
-function jumpedSlots(memory: object, faces: VisibleFace[], t: number): number[] {
   const prev = slotMemory.get(memory);
-  if (!prev || t <= prev.t || t - prev.t > SLOT_JUMP_MS) return [];
+  if (!prev || t <= prev.t || t - prev.t > SLOT_JUMP_MS) return false;
   const now = faces.filter((f) => !f.partial).map((f) => ({ slot: f.slot, spot: spotOf(f) }));
-  return now
-    .filter((f) => {
-      const was = prev.faces.find((p) => p.slot !== f.slot && sameFace(p.spot, f.spot));
-      if (!was || now.some((g) => g.slot === was.slot)) return false;
-      const occupant = prev.faces.find((p) => p.slot === f.slot);
-      return !!occupant && !now.some((g) => g !== f && sameFace(g.spot, occupant.spot));
-    })
-    .map((f) => f.slot);
+  return now.some((f) => {
+    const was = prev.faces.find((p) => p.slot !== f.slot && sameFace(p.spot, f.spot));
+    if (!was || now.some((g) => g.slot === was.slot)) return false;
+    const occupant = prev.faces.find((p) => p.slot === f.slot);
+    return !!occupant && !now.some((g) => g !== f && sameFace(g.spot, occupant.spot));
+  });
 }
 
 // 同じステッカー（54 種類はマスごとに違う）が 1 フレームの 2 か所に読めることはない。2 つの面が同じステッカーを持っていたら、同じ面を
@@ -510,7 +504,7 @@ export function processAruco(
   memory: object,
   scheme: StickerScheme = "aruco54",
   thorough = false,
-  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; shrink?: boolean; track?: boolean; grid?: boolean; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean; jumpFace?: boolean } = {},
+  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; shrink?: boolean; track?: boolean; grid?: boolean; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean } = {},
   detected?: Marker[], // 別の Worker で検出したマーカー（精密解析の並列化。detectWithHint）
 ): FrameResult {
   const design = designOf(opts.design ?? STANDARD_DESIGN.key);
@@ -550,13 +544,7 @@ export function processAruco(
   // 面の割り当てが、消えた面の代わりに入れ替わった（下の slotJump）フレームは使わない。ライブの格子で追う状態も前のフレームのままにする
   let frameWhy = "";
   let jumped: VisibleFace[] | null = null; // opts.unslotted: 面の割り当ての入れ替わりで捨てた面（ほかの段は通さない）
-  const jumpSlots = opts.jumpFace && r.faces.length ? jumpedSlots(memory, r.faces, t) : [];
-  if (jumpSlots.length && !jumpSlots.includes(2)) {
-    // opts.jumpFace: 正面でない面だけが入れ替わった。その面だけ捨てる（残りの面のスロットは正面から決まっている）
-    // 覚えているスロットは前のフレームのまま（次のフレームも同じ面が入れ替わったままなら、また捨てる）
-    if (trace?.ft) for (const f of r.faces) if (jumpSlots.includes(f.slot)) for (const id of f.ids) if (id >= 0) trace.ft.reasons.set(id, "jumpface");
-    r = { ...r, faces: r.faces.filter((f) => !jumpSlots.includes(f.slot)) };
-  } else if (r.faces.length && (jumpSlots.length || (!opts.jumpFace && slotJump(memory, r.faces, t)))) {
+  if (r.faces.length && slotJump(memory, r.faces, t)) {
     frameWhy = "slotjump";
     if (opts.unslotted) jumped = r.faces;
     r = { faces: [], tilt: r.tilt };
