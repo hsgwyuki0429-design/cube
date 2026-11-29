@@ -10,6 +10,8 @@
 //   E2E_MODE=timer E2E_FAKECAM=動画.y4m E2E_SCRAMBLE='R2 B2 …'（デモの合成カメラの代わりに、偽のカメラ（Chromium の
 //   --use-file-for-fake-video-capture）で 60fps の合成動画を流す: tests/debug/fakeCamVideo.debug.test.ts。E2E_CORES=4 で Chromium を CPU 4 つに絞る。
 //   E2E_PERF=rows.jsonl で 1 秒ごとの処理の様子を足す。ソルブ中の重さの配り方は E2E_QUERY='&solveload=pause' など）
+//   E2E_MODE=timer E2E_STOP_SHOTS=フォルダ（止めた後の画面を段ごとに撮り、リザルト画面の再生中のメインスレッドの時間を出す）・E2E_PENALTY=1（リザルト画面の
+//   +2・DNF・削除が今と同じに動くか）
 //   E2E_MODE=timer E2E_NEXT=1（止めた後、精密解析の間にライブが休み始めたら「次のソルブ」を押し、合成キューブで案内どおりに崩す。
 //   休みが「次のソルブ」で解け、案内が最後まで進んでインスペクションになれば OK: src/app/liveRest.ts。デモの合成カメラのときだけ）
 //   E2E_MODE=timer E2E_LIVELOG=フォルダ（「ライブの記録を書き出す」を押して保存する。手元の tests/debug/liveLog.debug.test.ts で通し直す）
@@ -166,6 +168,11 @@ try {
         } catch {}
         localStorage.setItem(k, JSON.stringify({ ...cur, ...on }));
       }, { ...(process.env.E2E_READINGS ? { showReadings: true } : {}), ...(process.env.E2E_BUNDLE ? { devExport: true } : {}) });
+    // E2E_PB=1: 遅い記録を 1 つ入れて始める（今回のソルブが自己ベストになる: リザルト画面の札と演出を撮るため）
+    if (process.env.E2E_PB)
+      await page.addInitScript(() => {
+        localStorage.setItem("cubevision.solves.v1", JSON.stringify([{ id: "1", date: Date.now() - 86400000, scramble: "R U", timeMs: 59990, penalty: "", moves: [], tps: 0, tracked: true }]));
+      });
     if (FAKECAM) {
       // 偽のカメラ: カメラを開始し（動画は開いたときから流れる。最初の 6 秒は揃った状態）、揃った状態から始めて、動画と同じスクランブルを出す
       await page.context().grantPermissions(["camera"]);
@@ -224,35 +231,126 @@ try {
       }
       await page.screenshot({ path: `${OUT}/seed${seed}-timer-done.png` });
       const live = await page.evaluate(() => window.__cubevisionTimer.get().result);
-      // E2E_STOP_SHOTS=フォルダ: 止めた後の画面（src/ui/StoppedScreen.tsx）を段ごとに撮る（止めた直後・録画を読む段の途中・枝・再現の途中・結果カード）。
-      // 描画の時間（1 回の最大・平均）と、知らせの数も出す
+      // E2E_STOP_SHOTS=フォルダ: 止めた後の画面（src/ui/StoppedScreen.tsx・ResultScreen.tsx）を段ごとに撮る（止めた直後・録画を読む段の途中・枝・
+      // リザルト画面の自動再生の途中・フェーズの帯を押した後）。描画の時間（1 回の最大・平均）・知らせの数と、リザルト画面の再生中と止まっている間の
+      // メインスレッドの時間（CDP の Performance.getMetrics の TaskDuration。1 秒あたり）・再生中にライブが休んでいたかも出す
       if (process.env.E2E_STOP_SHOTS) {
         const dir = process.env.E2E_STOP_SHOTS;
         mkdirSync(dir, { recursive: true });
         await page.screenshot({ path: `${dir}/seed${seed}-0-stopped.png` });
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send("Performance.enable");
+        const metric = async () => {
+          const { metrics } = await cdp.send("Performance.getMetrics");
+          const g = (n) => metrics.find((m) => m.name === n)?.value ?? 0;
+          return { task: g("TaskDuration") * 1000, script: g("ScriptDuration") * 1000, t: Date.now() };
+        };
+        const perSec = (a, b) => `メイン ${((b.task - a.task) / ((b.t - a.t) / 1000)).toFixed(0)}ms/秒（うちスクリプト ${((b.script - a.script) / ((b.t - a.t) / 1000)).toFixed(0)}）・${((b.t - a.t) / 1000).toFixed(1)} 秒`;
         const seen = {};
         const t0s = Date.now();
         let readShots = 0;
+        let playA = null;
+        let restDuring = { yes: 0, no: 0 };
+        let mainLine = "";
         while (Date.now() - t0s < 240000) {
-          const st = await page.evaluate(() => ({ stage: window.__cubevisionStopStage, cells: window.__cubevisionShow?.get().read?.cells ?? -1 }));
+          const st = await page.evaluate(() => ({ stage: window.__cubevisionStopStage, cells: window.__cubevisionShow?.get().read?.cells ?? -1, playing: !!window.__cubevisionResultPlaying, resting: window.__cubevision.liveRest.resting }));
           if (!st.stage) break;
           const first = seen[st.stage] === undefined;
           seen[st.stage] ??= Date.now();
           const since = Date.now() - seen[st.stage];
-          const want = st.stage === "read" ? readShots === 0 && since >= 5000 && st.cells > 0 : st.stage === "search" ? first || (!seen.searchLate && since >= 300) : st.stage === "replay" ? !seen.replayShot && since >= 2500 : st.stage === "card" ? since >= 900 : false;
-          if (want) {
-            const name = st.stage === "replay" ? "3-replay" : st.stage === "card" ? "4-card" : st.stage === "search" ? "2-search" : "1-read";
-            await page.screenshot({ path: `${dir}/seed${seed}-${name}.png` });
-            console.log(`  止めた後の画面: ${dir}/seed${seed}-${name}.png`);
-            if (st.stage === "read") readShots++;
-            if (st.stage === "search" && since >= 300) seen.searchLate = true;
-            if (st.stage === "replay") seen.replayShot = true;
-            if (st.stage === "card") break;
+          if (st.stage === "result") {
+            if (first) playA = await metric();
+            if (st.playing) restDuring[st.resting ? "yes" : "no"]++;
+            if (!seen.crossShot && since >= 500) {
+              seen.crossShot = true;
+              await page.screenshot({ path: `${dir}/seed${seed}-3a-start.png` });
+              console.log(`  止めた後の画面: ${dir}/seed${seed}-3a-start.png`);
+            }
+            if (!seen.resultShot && since >= 2500) {
+              seen.resultShot = true;
+              await page.screenshot({ path: `${dir}/seed${seed}-3-result.png` });
+              console.log(`  止めた後の画面: ${dir}/seed${seed}-3-result.png`);
+            }
+            // 自動の再生が終わった: 再生中のメインスレッド、続けて 3 秒止まっている間
+            if (seen.resultShot && !st.playing && !mainLine) {
+              const playB = await metric();
+              await page.waitForTimeout(3000);
+              const idleB = await metric();
+              mainLine = `再生中 ${perSec(playA, playB)}・止まっている間 ${perSec(playB, idleB)}・再生中にライブが休んでいた ${restDuring.yes}/${restDuring.yes + restDuring.no} 回・止めた後に休んでいる ${await page.evaluate(() => window.__cubevision.liveRest.resting)}`;
+              // フェーズの帯を押す（OLL があればそこへ）
+              const seg = page.locator(".rs-seg").nth(5);
+              if (await seg.count()) await seg.click();
+              else await page.locator(".rs-seg").first().click();
+              await page.waitForTimeout(1500);
+              await page.screenshot({ path: `${dir}/seed${seed}-4-phase.png` });
+              console.log(`  止めた後の画面: ${dir}/seed${seed}-4-phase.png`);
+              break;
+            }
+          } else {
+            const want = st.stage === "read" ? readShots === 0 && since >= 5000 && st.cells > 0 : st.stage === "search" ? first || (!seen.searchLate && since >= 300) : false;
+            if (want) {
+              const name = st.stage === "search" ? "2-search" : "1-read";
+              await page.screenshot({ path: `${dir}/seed${seed}-${name}.png` });
+              console.log(`  止めた後の画面: ${dir}/seed${seed}-${name}.png`);
+              if (st.stage === "read") readShots++;
+              if (st.stage === "search" && since >= 300) seen.searchLate = true;
+            }
           }
           await page.waitForTimeout(40);
         }
         const ds = await page.evaluate(() => ({ draw: { ...window.__cubevisionShowDraw }, received: window.__cubevisionShow?.get().received }));
-        console.log(`  止めた後の画面: 段 ${Object.keys(seen).filter((k) => k !== "replayShot" && k !== "searchLate").join("→")}・知らせ ${ds.received}・描画 ${ds.draw.n} 回 平均 ${(ds.draw.total / Math.max(1, ds.draw.n)).toFixed(2)}ms 最大 ${ds.draw.max.toFixed(2)}ms・2ms を超えた ${ds.draw.over2} 回（canvas の大きさを決めた描画 ${ds.draw.sized} 回・最大 ${ds.draw.sizedMax.toFixed(2)}ms、それ以外の最大 ${ds.draw.steadyMax.toFixed(2)}ms）・${JSON.stringify(ds.draw.list.slice(0, 60))}`);
+        console.log(`  止めた後の画面: 段 ${Object.keys(seen).filter((k) => !["resultShot", "searchLate", "crossShot"].includes(k)).join("→")}・知らせ ${ds.received}・描画 ${ds.draw.n} 回 平均 ${(ds.draw.total / Math.max(1, ds.draw.n)).toFixed(2)}ms 最大 ${ds.draw.max.toFixed(2)}ms・2ms を超えた ${ds.draw.over2} 回（canvas の大きさを決めた描画 ${ds.draw.sized} 回・最大 ${ds.draw.sizedMax.toFixed(2)}ms、それ以外の最大 ${ds.draw.steadyMax.toFixed(2)}ms）`);
+        if (mainLine) console.log(`  リザルト画面: ${mainLine}`);
+      }
+      // E2E_PENALTY=1: リザルト画面で +2・DNF を付けて外す・インスペクションで自動で付いた +2 が出て外せる・削除（確かめてから）。今の動きと同じか
+      if (process.env.E2E_PENALTY) {
+        await page.waitForFunction(() => window.__cubevisionStopStage === "result", null, { timeout: 240000, polling: 200 });
+        const pen = () => page.evaluate(() => ({ p: window.__cubevisionTimer.get().result?.penalty, saved: window.__cubevisionTimer.get().solves[0]?.penalty, time: document.querySelector(".rs-time")?.textContent }));
+        const btn = (name) => page.locator(".rs-links .penalty-row button", { hasText: name });
+        const checks = [];
+        const step = async (label, f, want) => {
+          await f();
+          await page.waitForTimeout(150);
+          const v = await pen();
+          const ok = v.p === want.p && v.saved === want.p && (!want.time || want.time(v.time));
+          checks.push(`${label} ${ok ? "OK" : `NG(${JSON.stringify(v)})`}`);
+          if (!ok) failures++;
+        };
+        const size = await btn("+2").boundingBox();
+        checks.push(`大きさ ${size ? `${Math.round(size.width)}×${Math.round(size.height)}` : "-"}${size && size.height >= 44 ? "" : " NG"}`);
+        if (!size || size.height < 44) failures++;
+        await step("+2 を付ける", () => btn("+2").click(), { p: "+2", time: (t) => t.includes("+2") });
+        await page.screenshot({ path: `${OUT}/seed${seed}-penalty-plus2.png` });
+        console.log(`  画面: ${OUT}/seed${seed}-penalty-plus2.png`);
+        await step("+2 を外す", () => btn("+2").click(), { p: "" });
+        await step("DNF を付ける", () => btn("DNF").click(), { p: "DNF", time: (t) => t.startsWith("DNF") });
+        await step("DNF を外す", () => btn("DNF").click(), { p: "" });
+        // インスペクションで自動で付いた +2（記録に +2 が入った状態）: 札が押された見た目で出て、押すと外れる
+        await page.evaluate(() => {
+          const t = window.__cubevisionTimer;
+          const r = t.get().result;
+          t.set({ result: { ...r, penalty: "+2" }, solves: t.get().solves.map((x) => (x.id === r.id ? { ...x, penalty: "+2" } : x)) });
+        });
+        const pressed = await btn("+2").getAttribute("aria-pressed");
+        checks.push(`自動の +2 が出る ${pressed === "true" ? "OK" : "NG"}`);
+        if (pressed !== "true") failures++;
+        await step("自動の +2 を外す", () => btn("+2").click(), { p: "" });
+        // 削除: 確かめて（いいえ）残る → 確かめて（はい）消える
+        const id = await page.evaluate(() => window.__cubevisionTimer.get().result?.id);
+        page.once("dialog", (d) => d.dismiss());
+        await btn("削除").click();
+        await page.waitForTimeout(200);
+        const kept = await page.evaluate((x) => window.__cubevisionTimer.get().solves.some((s) => s.id === x), id);
+        page.once("dialog", (d) => d.accept());
+        await btn("削除").click();
+        await page.waitForTimeout(200);
+        const gone = await page.evaluate((x) => !window.__cubevisionTimer.get().solves.some((s) => s.id === x) && window.__cubevisionTimer.get().result === null, id);
+        checks.push(`削除（いいえ で残る ${kept ? "OK" : "NG"}・はい で消える ${gone ? "OK" : "NG"}）`);
+        if (!kept || !gone) failures++;
+        console.log(`  ペナルティ: ${checks.join("・")}`);
+        results.push({ seed, acc: 1, finalOk: true, scanSec: 0 });
+        await page.close();
+        continue;
       }
       // E2E_NEXT=1: 休み中に「次のソルブ」を押して崩す（解析の結果は待たない）
       if (process.env.E2E_NEXT && !FAKECAM) {

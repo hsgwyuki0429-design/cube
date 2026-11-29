@@ -69,6 +69,11 @@ export interface PhaseStat {
   tps: number; // moves / ms（ms が 0 なら 0）
   inferred: number; // この区間の推定の手
   uncertain: boolean; // 推定の手を含む・端の時刻をフレームから決められなかった
+  t0: number; // この区間の始まり（前の区間が終わった手の回し終わり。クロスは最初の手の回し始め。ms、入力の時間軸）
+  t1: number; // この区間の終わり（最後の手の回し終わり。手なしなら t0）
+  idleMs: number; // 止まり: t0〜t1 のうち、どの手も回していなかった時間の合計（しきい値なし）
+  idleUncertain: boolean; // 止まりに、推定の手・時刻を決められなかった手の前後の間を含む
+  slot?: [number, number]; // F2L 1〜4: この区間で入ったスロット（f2l.ts の Slot。クロスの面に接する 2 つの側面）
 }
 
 export interface Pause {
@@ -243,6 +248,7 @@ export function solveStats(input: StatsInput, opts: StatsOptions = {}): SolveSta
 
   let phases: PhaseStat[] | null = null;
   if (bounds) {
+    const slots = slotsFor(crossFace);
     phases = PHASE_NAMES.map((name, j) => {
       const from = j ? bounds![j - 1] : 0;
       const to = bounds![j];
@@ -251,7 +257,13 @@ export function solveStats(input: StatsInput, opts: StatsOptions = {}): SolveSta
       const exec = to > from ? Math.max(0, moves[to - 1].end - moves[from].start) : 0;
       const inf = span.filter((m) => m.inferred).length;
       const edgeUnsure = to > from && (!sureTime(moves[to - 1]) || !sureTime(moves[from]) || (from > 0 && !sureTime(moves[from - 1])));
-      return { name, from, to, moves: to - from, ms: pms, execMs: exec, tps: pms > 0 ? (to - from) / (pms / 1000) : 0, inferred: inf, uncertain: inf > 0 || edgeUnsure };
+      const t0 = endAt(from);
+      const t1 = to > from ? endAt(to) : t0;
+      const idle = idleWithin(moves, t0, t1, from, to, sureTime);
+      // F2L 1〜4: この区間の最後の手で新しく入ったスロット（区間の始めには入っていなかったもの）
+      let slot: [number, number] | undefined;
+      if (name.startsWith("F2L") && to > from) slot = slots.find((sl) => slotDone(states[to], crossFace, sl) && !slotDone(states[from], crossFace, sl));
+      return { name, from, to, moves: to - from, ms: pms, execMs: exec, tps: pms > 0 ? (to - from) / (pms / 1000) : 0, inferred: inf, uncertain: inf > 0 || edgeUnsure, t0, t1, idleMs: idle.ms, idleUncertain: idle.uncertain, ...(slot ? { slot } : {}) };
     });
   }
   const firstPairMs = bounds && bounds[1] > 0 && start !== null ? Math.max(0, moves[bounds[1] - 1].end - start) : null;
@@ -388,3 +400,121 @@ export function solveStats(input: StatsInput, opts: StatsOptions = {}): SolveSta
     notes,
   };
 }
+
+// t0〜t1 のうち、どの手も回していなかった時間（手 from..to−1 と、その前の手の回し終わりからの間）。推定の手・時刻を決められなかった手の
+// 前後の間を含めば uncertain
+function idleWithin(moves: StatsMove[], t0: number, t1: number, from: number, to: number, sure: (m: StatsMove) => boolean): { ms: number; uncertain: boolean } {
+  let ms = 0;
+  let uncertain = false;
+  let cur = t0; // ここまでは回していた・数えた
+  for (let i = from; i < to; i++) {
+    const m = moves[i];
+    const a = Math.max(cur, t0);
+    if (m.start > a) {
+      ms += Math.min(m.start, t1) - a;
+      if (!sure(m) || (i > 0 && !sure(moves[i - 1]))) uncertain = true;
+    }
+    cur = Math.max(cur, m.end);
+  }
+  if (t1 > cur) ms += t1 - cur;
+  return { ms: Math.max(0, ms), uncertain };
+}
+
+// ---- タイムラインの細かい列（止まった後の画面のリザルト: src/ui/ResultScreen.tsx） ----
+
+export interface Series {
+  from: number; // 最初の区間の始まり（ms、入力の時間軸）
+  stepMs: number;
+  values: number[]; // 区間ごとの値
+  unknown: boolean[]; // 区間が推定の手・時刻を決められなかった手（とその前後の間）にかかる
+}
+
+// 区間の始まりと、推定の手（とその前後の間）の範囲
+function unknownSpans(moves: StatsMove[]): [number, number][] {
+  const sure = (m: StatsMove) => !m.inferred && m.exact !== false;
+  const out: [number, number][] = [];
+  for (let i = 0; i < moves.length; i++) {
+    if (sure(moves[i])) continue;
+    const a = i > 0 ? moves[i - 1].end : moves[i].start;
+    const b = i + 1 < moves.length ? moves[i + 1].start : moves[i].end;
+    out.push([Math.min(a, moves[i].start), Math.max(b, moves[i].end)]);
+  }
+  return out;
+}
+
+// 止まり具合: start〜end を stepMs ごとに分け、区間の中でどの手も回していなかった時間の割合（0..1。しきい値で区切らない）。
+// 手の回し始め・回し終わりだけから出す。smooth: 前後の区間と 1:2:1 でならす回数（一定の速さで回しているときに、区間の切り方で縞に見えない
+// ように。既定 2）
+export function idleSeries(moves: StatsMove[], start: number, end: number, stepMs = 100, smooth = 2): Series {
+  const n = Math.max(1, Math.ceil((end - start) / stepMs));
+  const busy = new Float64Array(n);
+  for (const m of moves) {
+    const a = Math.max(start, m.start);
+    const b = Math.min(end, Math.max(m.start, m.end));
+    if (b <= a) continue;
+    for (let k = Math.floor((a - start) / stepMs); k < n && start + k * stepMs < b; k++) {
+      const lo = Math.max(a, start + k * stepMs);
+      const hi = Math.min(b, start + (k + 1) * stepMs);
+      if (hi > lo) busy[k] += hi - lo;
+    }
+  }
+  let values = Array.from(busy, (v, k) => {
+    const len = Math.min(stepMs, end - (start + k * stepMs));
+    return len > 0 ? Math.max(0, 1 - Math.min(1, v / len)) : 0;
+  });
+  for (let r = 0; r < smooth; r++) values = values.map((v, k) => (values[Math.max(0, k - 1)] + 2 * v + values[Math.min(n - 1, k + 1)]) / 4);
+  const spans = unknownSpans(moves);
+  const unknown = values.map((_, k) => {
+    const lo = start + k * stepMs;
+    const hi = lo + stepMs;
+    return spans.some(([a, b]) => a < hi && b > lo);
+  });
+  return { from: start, stepMs, values, unknown };
+}
+
+// TPS の曲線: 手の回し始めと回し終わりの真ん中にガウスの山（σ = sigmaMs）を置いて足した、1 秒あたりの手の数を stepMs ごとに。
+// 端の外は折り返して足す（始まり・終わりで下がりすぎないように）
+export function tpsCurve(moves: StatsMove[], start: number, end: number, stepMs = 100, sigmaMs = 350): Series {
+  const n = Math.max(1, Math.ceil((end - start) / stepMs));
+  const centers = moves.map((m) => (m.start + Math.max(m.start, m.end)) / 2);
+  const k0 = 1000 / (sigmaMs * Math.sqrt(2 * Math.PI));
+  const g = (d: number) => Math.exp(-(d * d) / (2 * sigmaMs * sigmaMs));
+  const values = Array.from({ length: n }, (_, k) => {
+    const t = start + (k + 0.5) * stepMs;
+    let v = 0;
+    for (const c of centers) {
+      v += g(t - c);
+      v += g(t - (2 * start - c)) + g(t - (2 * end - c)); // 端で折り返す
+    }
+    return v * k0;
+  });
+  const spans = unknownSpans(moves);
+  const unknown = values.map((_, k) => {
+    const lo = start + k * stepMs;
+    const hi = lo + stepMs;
+    return spans.some(([a, b]) => a < hi && b > lo);
+  });
+  return { from: start, stepMs, values, unknown };
+}
+
+// F2L のスロットが、その手を回したときにカメラから見てどちら側にあったか（「前右」など）。orient: キューブ固定 → カメラ（ORIENTATIONS）。
+// selfView: 解いた人はカメラの反対側から見ていた（インカメラ）: 前後と左右を逆に
+export function slotSide(slot: [number, number], orient: number, selfView = false): string {
+  const v = slot.reduce((acc, f) => acc.map((x, k) => x + NORMALS[f][k]), [0, 0, 0]);
+  const m = ORIENTATIONS[orient];
+  let x = m[0] * v[0] + m[1] * v[1] + m[2] * v[2];
+  let z = m[6] * v[0] + m[7] * v[1] + m[8] * v[2];
+  if (selfView) {
+    x = -x;
+    z = -z;
+  }
+  return `${z >= 0 ? "前" : "後ろ"}${x >= 0 ? "右" : "左"}`;
+}
+const NORMALS = [
+  [0, 1, 0],
+  [1, 0, 0],
+  [0, 0, 1],
+  [0, -1, 0],
+  [-1, 0, 0],
+  [0, 0, -1],
+];

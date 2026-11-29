@@ -47,3 +47,29 @@ describe("止めた後のライブの休み", () => {
     expect(r.spans[1].why).toBe("guard");
   });
 });
+
+describe("リザルト画面の再生の間の休み", () => {
+  it("done の間だけ・止めたら解く・解析の休みには触らない・次のソルブで解ける", () => {
+    const r = new LiveRest();
+    r.replay(true, 0);
+    expect(r.resting).toBe(false); // done でなければ休まない
+    r.setPhase("done", 1);
+    const a = r.start(2); // 解析の休み
+    r.replay(true, 3);
+    r.replay(false, 4);
+    expect(r.resting).toBe(true); // 解析の休みはそのまま
+    r.end(5, "result", a);
+    r.replay(true, 6);
+    expect(r.resting).toBe(true);
+    expect(r.spans[r.spans.length - 1].replay).toBe(true);
+    r.replay(false, 7);
+    expect(r.resting).toBe(false);
+    expect(r.spans[r.spans.length - 1].why).toBe("replay");
+    r.replay(true, 8);
+    r.setPhase("scrambling", 9);
+    expect(r.resting).toBe(false);
+    expect(r.spans[r.spans.length - 1].why).toBe("next");
+    r.replay(false, 10); // もう解けている
+    expect(r.spans[r.spans.length - 1].why).toBe("next");
+  });
+});

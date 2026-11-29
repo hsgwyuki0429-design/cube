@@ -130,6 +130,15 @@ export interface ReplayCubeProps {
   onAt?: (at: number) => void; // 回した手の数（手を回し始めたとき）
   onClock?: (real: number) => void; // 再生中の実際の時刻（ms、計測開始から。描画のたびに）
   onEnd?: () => void; // 最後まで再生した
+  // リザルト画面（src/ui/ResultScreen.tsx）のタイムラインから動かす: 時刻 t（ms、計測開始から）から再生・その時刻の状態にする・止める
+  api?: (a: ReplayApi) => void;
+  onPlaying?: (playing: boolean) => void; // 再生している・止まった
+}
+
+export interface ReplayApi {
+  playFrom: (t: number) => void; // t から再生（t より前に回し始めた手は回した後の状態から）
+  seek: (t: number) => void; // 止めて、t の状態にする
+  pause: () => void;
 }
 
 interface Playback {
@@ -271,13 +280,14 @@ export function ReplayCube(props: ReplayCubeProps) {
 
   // k 手目から、実際と同じ時刻で再生する（速さを変えたら全部を同じ割合で遅く）。1 手の描画は MIN_TURN_MS より短くせず、
   // 次の手はその後に（向きの記録は再生の時刻 → 実際の時刻に直して合わせる）
-  const play = (k0: number) => {
+  // realStart: 再生を始める実際の時刻（省略時はその手の回し始めの少し前）
+  const play = (k0: number, realStart?: number) => {
     const ms = propsRef.current.moves;
     const from = k0 >= ms.length ? 0 : k0;
     jump(from);
     if (!ms.length) return;
     setPlaying(true);
-    const real0 = startOf(from) - 350; // 最初の手は少し待ってから
+    const real0 = realStart !== undefined && from === k0 ? Math.min(realStart, startOf(from)) : startOf(from) - 350; // 最初の手は少し待ってから
     const sched: Playback["sched"] = [];
     let prevEnd = -Infinity;
     for (let i = from; i < ms.length; i++) {
@@ -368,6 +378,28 @@ export function ReplayCube(props: ReplayCubeProps) {
   useEffect(() => {
     if (ready) play(props.from);
   }, [ready, props.from, props.setupAlg, props.moves.length, speed, props.playKey]);
+
+  // 時刻 t までに回し始めた手の数
+  const movesBefore = (t: number) => {
+    const ms = propsRef.current.moves;
+    let k = 0;
+    while (k < ms.length && ms[k].s < t) k++;
+    return k;
+  };
+  useEffect(() => {
+    if (!ready || !props.api) return;
+    props.api({
+      playFrom: (t) => play(movesBefore(t), t),
+      seek: (t) => {
+        jump(movesBefore(t));
+        propsRef.current.onClock?.(t);
+      },
+      pause: () => stop(),
+    });
+  }, [ready]);
+  useEffect(() => {
+    propsRef.current.onPlaying?.(playing);
+  }, [playing]);
 
   // 外から速さを変えた（止めた後の画面の「スロー」）: 今の手から続ける
   const slowSeen = useRef(props.slow);

@@ -6,7 +6,7 @@ import { COLDIR, NORMAL, ROWDIR } from "../cube/model";
 // 回数とその中の最大（画素の入れ物を作り直すので重い）。steadyMax: それ以外の描画の最大
 export const drawStats = { n: 0, total: 0, max: 0, over2: 0, sized: 0, sizedMax: 0, steadyMax: 0, list: [] as number[] };
 let sizedNow = false;
-function timed(f: () => void): void {
+export function drawTimed(f: () => void): void {
   sizedNow = false;
   const t0 = performance.now();
   f();
@@ -40,7 +40,7 @@ export function watchSize(canvas: HTMLCanvasElement, size: Size, draw: () => voi
 }
 
 // canvas の大きさを表示の大きさ × 画素の比に合わせ、表示の座標で描けるようにする
-function fit(canvas: HTMLCanvasElement, size: Size): { ctx: CanvasRenderingContext2D; w: number; h: number } | null {
+export function fitCanvas(canvas: HTMLCanvasElement, size: Size): { ctx: CanvasRenderingContext2D; w: number; h: number } | null {
   if (!size.w || !size.h) return null;
   const dpr = Math.min(3, window.devicePixelRatio || 1);
   const w = size.w;
@@ -121,8 +121,8 @@ export type LabelAt = { x: number; y: number } | null;
 export function drawIsoCube(canvas: HTMLCanvasElement, size: Size, o: IsoOptions): { left: LabelAt; down: LabelAt } {
   const out: { left: LabelAt; down: LabelAt } = { left: null, down: null };
   if (!size.w) return out;
-  timed(() => {
-    const f = fit(canvas, size);
+  drawTimed(() => {
+    const f = fitCanvas(canvas, size);
     if (!f) return;
     const { ctx, w, h } = f;
     const box = o.mirrors ? BOX : BOX_CUBE;
@@ -221,8 +221,8 @@ function rand(seed: number): number {
 export function drawBranches(canvas: HTMLCanvasElement, size: Size, o: BranchOptions): LabelAt {
   let label: LabelAt = null;
   if (!size.w) return label;
-  timed(() => {
-    const f = fit(canvas, size);
+  drawTimed(() => {
+    const f = fitCanvas(canvas, size);
     if (!f) return;
     const { ctx, w, h } = f;
     const pad = 10;
