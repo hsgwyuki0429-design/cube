@@ -422,11 +422,14 @@ function trackInner(r: Recognized): void {
   const sight = read0.faces.length ? sightFrame(r.t, result) : undefined;
   const dropped = !!sight && !slotsPlausible(sight);
   const reading = dropped ? { ...read0, faces: [] } : read0;
-  const track = engine?.push(reading, sight) ?? undefined;
+  // 面の割り当てで捨てたフレームの面（スロットなし）: ソルブ中のライブの状態の推定だけが使う（追跡・開始と停止の見え方には入れない）
+  const unslotted = result.unslotted?.length ? { t: r.t, faces: result.unslotted } : undefined;
+  const track = engine?.push(reading, sight, unslotted) ?? undefined;
   if (engine)
     liveLog.add({
       ...read0,
       sight,
+      ...(unslotted ? { unslotted } : {}),
       procMs: Math.round(r.procMs * 10) / 10,
       ...(r.foreign ? { helper: true } : {}),
       ...(dropped ? { dropped: true } : {}),

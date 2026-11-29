@@ -211,7 +211,12 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 - **色で補う**（`src/aruco/colorFill.ts`）: マーカーの黒い枠のすぐ外側だけで色を測る。**ライブでは使わない**
 - **ID なし追跡**（`src/aruco/idTrack.ts`）・**回転途中の形**（`src/aruco/turn.ts`。**精密解析だけ**: `arucoTurn`）
 - **面の割り当ての入れ替わり**（`slotJump`）・**スロットがありえないフレーム**（`src/track/slotCheck.ts`。センターの ID と面どうしの接し方から
-  決まる置き方に合わないフレームは、ライブの追跡に「何も見えなかった」として渡す。見え方は `src/track/sight.ts`）
+  決まる置き方に合わないフレームは、ライブの追跡に「何も見えなかった」として渡す。見え方は `src/track/sight.ts`）。`slotJump`・正面なしの
+  フレームの面を、スロットなしの見え方（`FrameResult.unslotted`・`arucoUnslotted`）としてソルブ中の推定だけに渡す道は **`?unslotted=1` のときだけ**
+  （3D の一致は少し上がるが停止の判定が動いた: `docs/history.md` の「読めた ID はどこで捨てられているか」）
+- **読めた ID が各段でどれだけ残ったか**は `tests/debug/idFunnel.debug.test.ts`（`realVideo` の `REAL_FUNNEL`・`liveReplay` の `LIVE_FUNNEL`。正解は
+  `buildTruth`。精密解析の結果を正解にすると、まとめた手の途中の状態がなく読みの 4〜7% が間違いに見える）。認識の記録（`idFunnel`・`setFaceTrace`）は
+  調査用で、本体では使わない
 - 読み直し（`src/aruco/reread.ts`、`arucoReread`）はライブ・精密解析とも使わない
 
 **配置の切り替え**（設定の「ステッカー」= `Settings.stickerLayout`、または `?stickers=standard`。既定は `quad-half`）: `STICKERS` は起動したときに
@@ -509,7 +514,8 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 - 主な計測の道具: `seqBench`（合成の手順とタイムの誤差）・`refineProfile`（1 フレームの時間、`PROFILE=1` で関数ごと）・`decodeBench`
   （書き出した観測で解き直しを比べる。正解づくりの `buildTruth` と確認役 `tests/debug/lib/exact.ts`）・`betweenMoves`（手と手の間の状態が
   読めたか）・`liveLog`（実機のライブの記録）・`piecesBench`（ステッカーの動きの方程式と今の解き直しを、書き出した読みと観測で比べる。`PB_TIMELINE` で見え方ごとの経過時間）・
-  `refinerCompare`（本体の流れ `Refiner.result` を方法ごとに: `realVideo` の `REAL_METHODS`・`REAL_METHODS_STOP` の行から、記録の状態・端の時刻まで）・`islandBound`（島に分けて解く案の上限。`docs/history.md`）
+  `refinerCompare`（本体の流れ `Refiner.result` を方法ごとに: `realVideo` の `REAL_METHODS`・`REAL_METHODS_STOP` の行から、記録の状態・端の時刻まで）・`islandBound`（島に分けて解く案の上限。`docs/history.md`）・`idFunnel`（直接読めた ID が認識・観測器・ライブの推定の各段でいくつ残り、捨てた中の
+  何割が正しかったか）
 
 ---
 

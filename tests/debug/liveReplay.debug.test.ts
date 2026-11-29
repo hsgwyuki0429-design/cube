@@ -25,6 +25,8 @@ import type { RefineResult } from "../../src/vision/refine";
 import type { SightFrame } from "../../src/track/sight";
 import { slotsPlausible } from "../../src/track/slotCheck";
 import { LIVE_TRACKED_ORIENT, OrientTracker } from "../../src/track/orient";
+import { eqsOfFace, liveFrame } from "../../src/track/liveState";
+import { writeFileSync } from "node:fs";
 import { LiveShow, seenMoves } from "../../src/ui/liveShow";
 import { StartDetector } from "../../src/app/startDetect";
 import { SimScene, type SimTurn } from "../liveShowSim";
@@ -91,7 +93,11 @@ it("書き出したライブの読みの追跡", () => {
     const { start, readings } = JSON.parse(readFileSync(`${dir}/${rd}`, "utf8")) as { start: number[]; readings: FrameReading[] };
     const res = JSON.parse(readFileSync(`${dir}/${rf}`, "utf8")) as RefineResult;
     const st0 = Uint8Array.from(start);
-    const engine = new TrackerEngine(st0, ARUCO_REFS, liveEngineOptions(over));
+    // LIVE_FUNNEL=フォルダ: フレームごとに、スロットの確かめで捨てたか・観測器が出した観測の ID・ソルブ中の推定が式にした ID を書き出す
+    // （tests/debug/idFunnel.debug.test.ts で、認識の各段の記録と合わせて数える）
+    const funnelDir = process.env.LIVE_FUNNEL;
+    const funnel: { t: number; drop: boolean; mode: string; obs?: { slot: number; ids: number[] }[]; used?: [number, number, number][]; unused?: [number, number, number, string][] }[] = [];
+    const engine = new TrackerEngine(st0, ARUCO_REFS, { ...liveEngineOptions(over), ...(funnelDir ? { keepObservations: true } : {}) });
     // ソルブ中のライブの状態の推定に切り替える（本体はタイマーの開始で: controller.solvingStarted）
     const usePieces = !process.env.LIVE_OLD;
     const piecesOpts = JSON.parse(process.env.LIVE_PIECES ?? "{}");
@@ -151,8 +157,44 @@ it("書き出したライブの読みの追跡", () => {
         orientMs.push(performance.now() - b);
       }
       if (usePieces && switched < 0) starter.frame(r.t, sight, st0);
+      const fEntry = funnelDir ? { t: r.t, drop: r !== readings[i] && !r.faces.length, mode: engine.live ? "P" : "O" } : null;
+      const unslotted0 = process.env.LIVE_UNSLOTTED === "0" ? undefined : (readings[i] as FrameReading & { unslotted?: SightFrame }).unslotted;
+      const effSight = sight?.faces.length ? sight : unslotted0?.faces.length ? { ...unslotted0, unslotted: true } : undefined;
+      if (fEntry && engine.live && effSight) {
+        // 推定が式にした読み（面のスロット・マス・ID）: 置き方のどれかでありえる位置になった読み
+        const lf = liveFrame(effSight, engine.live.memory, engine.live.options);
+        const used = new Map<string, [number, number, number]>();
+        for (const g of lf.groups)
+          g.faces.forEach((f, k) => {
+            for (let rr = 0; rr < 4; rr++) {
+              const pl = g.placed[rr]?.[k];
+              if (!pl) continue;
+              eqsOfFace(f, pl.face, pl.r, (s, c, x) => {
+                if (x >= 0 && (!(s % 9 === 4) || g.mode === 0)) used.set(`${f.slot}:${c}`, [f.slot, c, s]);
+              });
+            }
+          });
+        // 使わなかった読みの理由: held（1 列・1 枚の面で、置き方の決まった面がない・同じ面が使われた）・nocenter（センターがなく前のフレームの
+        // 続きも分からない）・invalid（センターと接し方が食い違う）・impossible（どの置き方でもありえない位置・向き）
+        const grouped = new Set(lf.groups.flatMap((g) => g.faces));
+        const unused: [number, number, number, string][] = [];
+        for (const f of effSight.faces)
+          f.ids.forEach((id, c) => {
+            if (id < 0 || f.rot[c] < 0 || used.has(`${f.slot}:${c}`)) return;
+            const center = f.ids[4] >= 0 && f.ids[4] % 9 === 4 && f.rot[4] >= 0;
+            unused.push([f.slot, c, id, grouped.has(f) ? (id % 9 === 4 ? "center" : "impossible") : f.held ? (lf.orient < 0 ? "held-noorient" : "held-face") : center ? "invalid" : "nocenter"]);
+          });
+        Object.assign(fEntry, { used: [...used.values()], unused });
+      }
+      const obsBefore = engine.observationLog.length;
       const a = performance.now();
-      const u = engine.push(r, sight);
+      // 面の割り当てで捨てたフレームの面（?unslotted=1 の本体と同じ: ソルブ中の推定だけが使う。読みに unslotted があれば渡す。LIVE_UNSLOTTED=0 で渡さない）
+      const unslotted = process.env.LIVE_UNSLOTTED === "0" ? undefined : (readings[i] as FrameReading & { unslotted?: SightFrame }).unslotted;
+      const u = engine.push(r, sight, unslotted);
+      if (fEntry) {
+        if (engine.observationLog.length > obsBefore) Object.assign(fEntry, { obs: engine.observationLog[engine.observationLog.length - 1].faces.map((f) => ({ slot: f.slot, ids: Array.from(f.ids ?? []) })) });
+        funnel.push(fEntry);
+      }
       const spent = performance.now() - a;
       if (usePieces && switched < 0 && u && starter.push(u, 0, r.t) !== null) {
         engine.setOptions({ pieces: piecesOpts });
@@ -353,6 +395,7 @@ it("書き出したライブの読みの追跡", () => {
     // 手順の頭から何手まで精密解析と同じか
     let same = 0;
     while (same < moves.length && same < res.moves.length && moves[same].move === res.moves[same].move) same++;
+    if (funnelDir) writeFileSync(`${funnelDir}/${rd.replace(/\.json$/, "")}.live.json`, JSON.stringify({ switched, frames: funnel }));
     lines.push(
       `${rd.padEnd(13)} 一致 ${LAGS.map((lag, k) => `${lag}ms ${((acc[k].same / Math.max(1, acc[k].counted)) * 100).toFixed(1).padStart(5)}%`).join("・")} | 手順 ${got === truth ? "同じ" : `頭から ${same}/${res.moves.length} 手`}・見失い 0.5 秒以上 ${long.length} 回 計 ${(long.reduce((a, b) => a + b, 0) / 1000).toFixed(1)} 秒 最長 ${(Math.max(0, ...runs) / 1000).toFixed(1)} 秒・作り変え ${snaps}${engine.recoveries ? `・復帰 ${engine.recoveries}/${engine.recoverTries}（最大 ${engine.recoverMax.toFixed(0)}ms）` : ""}・${engine.decoder.status}${dropped ? `・捨てた ${dropped}` : ""}${engine.live ? `・推定 ${(switched / 1000).toFixed(2)}s から（深く ${engine.live.stats.deep}・復帰 ${engine.live.stats.recovered}/${engine.live.stats.recoverTries}・見失い ${engine.live.stats.lost}・まとめた ${engine.live.stats.merged}・仮説 最大 ${engine.live.stats.maxHyps}・ms ${Object.entries(engine.live.stats.ms).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(" ")}・engine ${JSON.stringify(engine.liveMs, (_k, v) => (typeof v === "number" ? Math.round(v) : v))}・2ms 超 ${Object.entries(engine.live.stats.over).map(([k, v]) => `${k} ${v}`).join(" ")}）` : ""}${engine.orient ? `・向き 突き合わせ ${engine.orient.matched}/${engine.orient.faces}` : ""} | 追跡 ${(ms / readings.length).toFixed(2)}ms/フレーム・観測 ${obs}・評価 ${(evals / Math.max(1, obs)).toFixed(0)}/観測`,
     );

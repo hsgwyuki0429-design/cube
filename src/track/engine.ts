@@ -347,7 +347,8 @@ export class TrackerEngine {
     if (pieces) this.setPieces(pieces);
   }
 
-  push(frame: FrameReading, sight?: SightFrame): TrackUpdate | null {
+  // unslotted: 認識が面の割り当てで捨てたフレームの面（FrameResult.unslotted）。ソルブ中の状態の推定だけが、見え方に面がないときに使う
+  push(frame: FrameReading, sight?: SightFrame, unslotted?: SightFrame): TrackUpdate | null {
     this.orient?.push(frame, sight);
     this.frames.push({ t: frame.t, faces: frame.faces.map((f) => ({ slot: f.slot, labs: f.labs, valid: f.valid, spread: f.spread, masked: f.masked, shift: f.shift, ids: f.ids })) });
     while (this.frames.length && frame.t - this.frames[0].t > this.logMs) this.frames.shift();
@@ -358,8 +359,9 @@ export class TrackerEngine {
     }
     if (this.live) {
       // ソルブ中のライブの状態の推定: 読み（面の置き方はセンターの ID と面の接し方から。スロットには頼らない）をそのまま渡す
+      if (!sight?.faces.length && unslotted?.faces.length) sight = { ...unslotted, unslotted: true };
       if (!sight?.faces.length) return null;
-      this.lastReading = frame;
+      if (!sight.unslotted) this.lastReading = frame;
       const a = performance.now();
       if (!this.live.pushSight(sight)) return null;
       const b = performance.now();

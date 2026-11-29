@@ -8,6 +8,7 @@ import type { Lab } from "./color";
 import type { Mat3, Pt } from "./homography";
 import type { CV, PixelSource } from "./image";
 import type { FrameReading } from "../track/observer";
+import type { SightFace } from "../track/sight";
 import type { TurnSnapshot } from "../track/types";
 
 export interface PipelineConfig {
@@ -39,6 +40,9 @@ export interface PipelineConfig {
   // 組み立てた面の読めなかったマスを、マーカーのマスの明暗を直接読んで埋める（src/aruco/gridRead.ts。ライブは追えなかったマーカーの
   // 代わりにも使い、検出を省く）
   arucoGrid?: boolean;
+  // ライブ: 面の割り当てで捨てたフレーム（面の割り当ての入れ替わり・正面なし）の面も、スロットなしの見え方として残す
+  // （FrameResult.unslotted。ソルブ中のライブの状態の推定だけが使う: src/track/liveState.ts）
+  arucoUnslotted?: boolean;
   // 専用の検出（src/aruco/quadDetect.ts。OpenCV を使わない）。true か、その設定
   arucoQuad?: boolean | Partial<import("../aruco/quadDetect").QuadOptions>;
 }
@@ -71,6 +75,9 @@ export interface FrameResult {
   faces: DetectedFace[];
   quads: Pt[][]; // 検出したマーカーの四隅（デバッグ表示用）
   turn?: TurnSnapshot; // 回転途中の形で見えた層の回転（前のフレームからのつながり）
+  // 面の割り当てで捨てたフレームの面（arucoUnslotted のときだけ）。スロットは当てにならないので、置き方をセンターの ID と面の接し方で
+  // 決める読み（ソルブ中のライブの状態の推定）だけに使う
+  unslotted?: SightFace[];
 }
 
 // memory: フレームの間で引き継ぐもの（キューブの傾き・ID なし追跡・直前のマーカーの範囲）の入れ物。同じ映像には同じものを渡す
@@ -89,5 +96,6 @@ export function processFrame(cv: CV, img: PixelSource, t: number, config: Pipeli
     grid: config.arucoGrid,
     fineWindows: config.arucoFineWindows,
     quad: config.arucoQuad,
+    unslotted: config.arucoUnslotted,
   }, detected);
 }

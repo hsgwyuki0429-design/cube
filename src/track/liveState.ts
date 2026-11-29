@@ -161,7 +161,7 @@ export interface LiveFrame {
 }
 
 // 置き方（面 F・向き r）で、面 f の読みを式にする。センターは φ = (cr − r) mod 4
-function eqsOfFace(f: SightFace, face: number, r: number, cb: (s: number, c: number, x: number) => void): void {
+export function eqsOfFace(f: SightFace, face: number, r: number, cb: (s: number, c: number, x: number) => void): void {
   for (let c = 0; c < 9; c++) {
     const s = f.ids[c];
     if (s < 0 || f.rot[c] < 0) continue;
@@ -316,7 +316,7 @@ export function liveFrame(sight: SightFrame, mem: FaceMemory | null = null, opts
   }
   let orient = -1;
   let bestOk = 0;
-  if (surePlaced.length)
+  if (surePlaced.length && !sight.unslotted)
     for (let o = 0; o < NUM_ORIENTATIONS; o++) {
       let ok = 0;
       for (const p of surePlaced) if (VIEW[o * 54 + p.slot * 9 + 4] === p.face * 9 + 4 && VIEW[o * 54 + p.slot * 9 + 1] === p.face * 9 + CELL_TURN[p.r * 9 + 1]) ok++;

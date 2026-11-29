@@ -111,7 +111,9 @@ it("タイマーの開始・停止（前の判定と今の判定）", () => {
       // 本体の Worker と同じ: スロットがありえないフレームは追跡に何も見えなかったとして渡す
       const dropped = !!sight && r.faces.length > 0 && !slotsPlausible(sight);
       const reading: FrameReading = dropped ? { ...r, faces: [] } : r;
-      const u = engine.push(reading, sight);
+      // 面の割り当てで捨てたフレームの面（?unslotted=1 の本体と同じ。読みに unslotted があれば渡す。TE_UNSLOTTED=0 で渡さない）
+      const unslotted = process.env.TE_UNSLOTTED === "0" ? undefined : (r as Reading & { unslotted?: SightFrame }).unslotted;
+      const u = engine.push(reading, sight, unslotted);
       if (u) last = u;
       const looks = reading.faces.length ? engine.looksSolved(reading) : undefined;
       const status = last?.status;
