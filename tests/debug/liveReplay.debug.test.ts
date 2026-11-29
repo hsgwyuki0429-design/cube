@@ -158,9 +158,11 @@ it("書き出したライブの読みの追跡", () => {
       }
       if (usePieces && switched < 0) starter.frame(r.t, sight, st0);
       const fEntry = funnelDir ? { t: r.t, drop: r !== readings[i] && !r.faces.length, mode: engine.live ? "P" : "O" } : null;
-      if (fEntry && engine.live && sight?.faces.length) {
+      const unslotted0 = process.env.LIVE_UNSLOTTED === "0" ? undefined : (readings[i] as FrameReading & { unslotted?: SightFrame }).unslotted;
+      const effSight = sight?.faces.length ? sight : unslotted0?.faces.length ? { ...unslotted0, unslotted: true } : undefined;
+      if (fEntry && engine.live && effSight) {
         // 推定が式にした読み（面のスロット・マス・ID）: 置き方のどれかでありえる位置になった読み
-        const lf = liveFrame(sight, engine.live.memory, engine.live.options);
+        const lf = liveFrame(effSight, engine.live.memory, engine.live.options);
         const used = new Map<string, [number, number, number]>();
         for (const g of lf.groups)
           g.faces.forEach((f, k) => {
@@ -176,17 +178,17 @@ it("書き出したライブの読みの追跡", () => {
         // 続きも分からない）・invalid（センターと接し方が食い違う）・impossible（どの置き方でもありえない位置・向き）
         const grouped = new Set(lf.groups.flatMap((g) => g.faces));
         const unused: [number, number, number, string][] = [];
-        for (const f of sight.faces)
+        for (const f of effSight.faces)
           f.ids.forEach((id, c) => {
             if (id < 0 || f.rot[c] < 0 || used.has(`${f.slot}:${c}`)) return;
             const center = f.ids[4] >= 0 && f.ids[4] % 9 === 4 && f.rot[4] >= 0;
-            unused.push([f.slot, c, id, grouped.has(f) ? (id % 9 === 4 ? "center" : "impossible") : f.held ? "held" : center ? "invalid" : "nocenter"]);
+            unused.push([f.slot, c, id, grouped.has(f) ? (id % 9 === 4 ? "center" : "impossible") : f.held ? (lf.orient < 0 ? "held-noorient" : "held-face") : center ? "invalid" : "nocenter"]);
           });
         Object.assign(fEntry, { used: [...used.values()], unused });
       }
       const obsBefore = engine.observationLog.length;
       const a = performance.now();
-      // 面の割り当てで捨てたフレームの面（本体と同じ: ソルブ中の推定だけが使う。LIVE_UNSLOTTED=0 で渡さない）
+      // 面の割り当てで捨てたフレームの面（?unslotted=1 の本体と同じ: ソルブ中の推定だけが使う。読みに unslotted があれば渡す。LIVE_UNSLOTTED=0 で渡さない）
       const unslotted = process.env.LIVE_UNSLOTTED === "0" ? undefined : (readings[i] as FrameReading & { unslotted?: SightFrame }).unslotted;
       const u = engine.push(r, sight, unslotted);
       if (fEntry) {

@@ -158,6 +158,9 @@ it("直接読めた ID が各段でどれだけ残ったか", () => {
       if (fr.frame) {
         // このフレームの面を全部捨てた（面の割り当ての入れ替わり・正面なし）
         for (const [id] of fr.det) if (!dropped.has(id)) bump(`3 フレームごと捨てた: ${fr.frame}`, phase, detV.get(id)!);
+        // ライブのソルブ中: スロットなしの見え方（FrameResult.unslotted）として推定の式に入ったか
+        const lf = live ? liveAt.get(fr.t) : undefined;
+        if (lf?.mode === "P") for (const [id] of fr.det) if (!dropped.has(id)) bump(lf.used?.some((u) => u[2] === id) ? "8 フレームごと捨てたが推定の式に入った" : "8 フレームごと捨てて推定でも使わなかった", phase, detV.get(id)!);
         continue;
       }
       for (const id of fr.dedupe) if (detV.has(id)) bump("4 同じステッカーを 1 か所に（dedupe）", phase, detV.get(id)!);
