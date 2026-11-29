@@ -11,7 +11,8 @@
 //   REAL_DUMP=1（フレームごとの読み・合わない観測・作り変え）・REAL_REFINE=0（精密解析を省く）・REAL_SAVE=フォルダ（REAL_SAVE_AT 秒の
 //   フレームを PNG で）・REAL_REFINE_CFG='{"arucoColorFill":false}' など（精密解析の認識の設定を上書き）・REAL_LIVE='{"arucoColorFill":true}' など（ライブの認識の設定を上書き）・
 //   REAL_REFINE_GATE=0（精密解析の軽い検査で飛ばさない）・REAL_REFINE_ENGINE='{"decoder":{"priorWeight":0}}' など（精密解析の追跡の設定）
-//   REAL_READINGS=ファイル（ライブが処理したフレームの読みを書き出す: liveReplay.debug.test.ts で追跡だけを測る）
+//   REAL_READINGS=ファイル（ライブが処理したフレームの読みを書き出す: liveReplay.debug.test.ts で追跡だけを測る。REAL_LIVE='{"arucoUnslotted":true}' で
+//     面の割り当てで捨てたフレームの面（unslotted）も）
 //   REAL_NOLIVE=1（ライブを省く）・REAL_STILL=1（精密解析で止まっているフレームを飛ばす。本体の録画の解析と同じ）・
 //   REAL_ENDS=1（精密解析の最初・最後の手の時刻の詳しい内容）
 //   REAL_START_FILE=ファイル（始まりの状態: JSON の startState か start）
@@ -48,7 +49,7 @@ import { simplifyMoves } from "../../src/track/merge";
 import { layerAtRest } from "../../src/track/timing";
 import { ARUCO_OBSERVER, type FrameReading, LIVE_OBSERVER } from "../../src/track/observer";
 import { DEFAULT_OFFLINE, reversedObservations } from "../../src/track/offline";
-import { liveStats } from "../../src/vision/arucoFrame";
+import { idFunnel, liveStats } from "../../src/vision/arucoFrame";
 import { type FrameResult, frameReading, processFrame } from "../../src/vision/pipeline";
 import { StillSkipper } from "../../src/vision/motion";
 import { sightFrame } from "../../src/track/sight";
@@ -281,8 +282,23 @@ it("実際のプレイ動画", async () => {
   const statOn = !!process.env.REAL_STATS_OUT;
   const statFrames: StatFrame[] = [];
   const statSights: SightFrame[] = [];
+  // REAL_FUNNEL=ファイル: 直接読めた ID が認識の各段でどれだけ残ったか（src/vision/arucoFrame.ts の idFunnel）と、精密解析の観測器が
+  // フレームごとに出した観測（ID）を書き出す（tests/debug/idFunnel.debug.test.ts で正解と照らして数える）
+  const funnelOut = process.env.REAL_FUNNEL;
+  if (funnelOut) Object.assign(idFunnel, { on: true, tag: "", frames: [] });
+  const robs: { t: number; obs: { t: number; faces: { slot: number; ids: number[] }[] }[] }[] = [];
+  let robsLen = 0;
+  let robsT = Number.NaN;
+  const flushObs = () => {
+    if (!refiner || !funnelOut) return;
+    const log = refiner.engine.observationLog;
+    if (log.length > robsLen && Number.isFinite(robsT)) robs.push({ t: robsT, obs: log.slice(robsLen).map((o) => ({ t: o.t, faces: o.faces.map((f) => ({ slot: f.slot, ids: Array.from(f.ids ?? []) })) })) });
+    robsLen = log.length;
+  };
   if (refiner && !process.env.REAL_RFRAMES)
     refiner.onFrame = (_t, r: FrameResult) => {
+      flushObs();
+      robsT = _t;
       if (statOn) {
         statFrames.push(statFrame(_t, r.faces));
         if (r.faces.length) statSights.push(sightFrame(_t, r));
@@ -361,11 +377,12 @@ it("実際のプレイ動画", async () => {
   const liveFrame = (img: Img, t: number) => {
     if (process.env.REAL_PROFILE && picked.length < 120) picked.push({ img, t });
     const a = performance.now();
+    idFunnel.tag = "L";
     const r = processFrame(cv as never, img, t, liveCfg, liveMemories[liveTurn++ % liveMemories.length]);
     const a2 = performance.now();
     const reading = frameReading(t, r);
     // sight: 面の外枠・マーカーの向き（src/track/pieces/frame.ts。スロットに頼らない位置の決め方を試すため）
-    if (process.env.REAL_READINGS) readings.push({ ...reading, sight: sightFrame(t, r) } as FrameReading);
+    if (process.env.REAL_READINGS) readings.push({ ...reading, sight: sightFrame(t, r), ...(r.unslotted ? { unslotted: { t, faces: r.unslotted } } : {}) } as FrameReading);
     const u = live.push(reading);
     trackMs += performance.now() - a2;
     if (u) {
@@ -432,6 +449,7 @@ it("実際のプレイ動画", async () => {
       refineFrames++;
       const b = performance.now();
       // REAL_STILL=1: 本体の録画の解析と同じく、止まっているフレームを飛ばす（vision.worker.ts の streamFrame の StillSkipper）
+      idFunnel.tag = "R";
       if (still) for (const f of still.next(img, t)) refiner.push(f.img, f.t);
       else refiner.push(img, t);
       refineMs += performance.now() - b;
@@ -453,6 +471,11 @@ it("実際のプレイ動画", async () => {
   if (process.env.REAL_READINGS) writeFileSync(process.env.REAL_READINGS, JSON.stringify({ start: Array.from(start), readings }));
   applyEnd(); // 止めた知らせが最後のフレームの後だった
   if (process.env.REAL_RREADINGS) writeFileSync(process.env.REAL_RREADINGS, JSON.stringify({ start: Array.from(start), readings: rreadings }));
+  if (funnelOut) {
+    flushObs();
+    writeFileSync(funnelOut, JSON.stringify({ start: Array.from(start), frames: idFunnel.frames, robs }));
+    idFunnel.on = false;
+  }
   const liveMoves = simplifyMoves(live.decoder.bestMoves()).map((m) => MOVE_NAMES[m.move]).join(" ");
   const shown = live.view?.state ?? live.decoder.best().state;
   out.push(`動画 ${file}: ${sw}×${sh} → ${W}×${H}・${frames} フレーム（ライブが処理したのは ${processed}・1 秒 ${((processed / (frames || 1)) * 60).toFixed(1)} 枚相当）`);

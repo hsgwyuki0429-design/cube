@@ -416,6 +416,19 @@ function virtualMarkers(coded: Coded[], design: StickerDesign, o: FaceOptions): 
 
 // design: ステッカーの中のマーカーの配置（src/aruco/design.ts）。4 個の配置は、1 枚のマーカーがステッカーのどの位置のものかを、
 // 同じ面のほかのマーカーと格子が合うかで決める（決まらない面は作らない）
+// 調査用（tests/debug/idFunnel.debug.test.ts）: 組み立てで捨てたステッカーの ID と理由。null なら何もしない（本体では使わない）
+//   color: 写った色が ID と合わない・quad: 4 個の配置で位置が決まらない（同点）・noface: 面にならない（広がりがない 1 列など）・
+//   cell: 同じマスのほかの ID に負けた・格子の外・partial: 1 列・1 枚の面しかない・noslot: 面の向きでスロットに割り当たらない・
+//   layout: 真ん中が決まらない・vote: 真ん中の票が食い違う。tilt: 正面の候補がカメラの軸から 62° より傾いていて正面を作らなかった
+export interface FaceTrace {
+  reasons: Map<number, string>;
+  tilt: boolean;
+}
+let faceTrace: ((t: FaceTrace) => void) | null = null;
+export function setFaceTrace(fn: ((t: FaceTrace) => void) | null): void {
+  faceTrace = fn;
+}
+
 export function reconstructFaces(
   markers: Marker[],
   size: { width: number; height: number },
@@ -445,6 +458,22 @@ export function reconstructFaces(
     if (!p || m.side > p.side) byId.set(dec.sticker, c);
   }
   coded.push(...byId.values());
+  // 調査用の記録（faceTrace）: 面（toFace の結果）ごとのステッカーの ID、捨てた理由の候補
+  const tr = faceTrace ? { tent: new Map<number, string>(), of: new Map<object, Set<number>>(), tilt: false } : null;
+  if (tr) {
+    const kept = new Set(coded.map((c) => c.dec.sticker));
+    for (const m of markers) {
+      const d = decode(scheme, m.id);
+      if (d && d.sticker >= 0 && !kept.has(d.sticker)) tr.tent.set(d.sticker, "color");
+    }
+  }
+  const traceOut = (out: VisibleFace[]): void => {
+    if (!tr || !faceTrace) return;
+    const seen = new Set(out.flatMap((f) => f.ids.filter((x) => x >= 0)));
+    const reasons = new Map<number, string>();
+    for (const [id, why] of tr.tent) if (!seen.has(id)) reasons.set(id, why);
+    faceTrace({ reasons, tilt: tr.tilt });
+  };
   // 位置の決まったステッカーを基準に選ぶ（同じ大きさなら大きい方）
   let pool: StickerHyp[] = virtualMarkers(coded, design, o).sort((a, b) => Number(b.resolved) - Number(a.resolved) || b.side - a.side);
   const srcOf = (m: Marker) => (m as StickerHyp).src ?? m;
@@ -510,16 +539,31 @@ export function reconstructFaces(
       }
     }
     pool = pool.filter((m) => !used.has(m));
-    if (!g) continue;
+    const usedIds = tr ? new Set([...used].map((h) => (h as Coded).dec.sticker).filter((x) => x >= 0)) : null;
+    if (!g) {
+      if (tr) for (const id of usedIds!) if (!tr.tent.has(id)) tr.tent.set(id, multi ? "quad" : "noface");
+      continue;
+    }
     const face = toFace(g, size);
     if (face) faces.push(face);
+    if (tr) {
+      const inCells = new Set([...g.cells.values()].map((c) => (c.m as Coded).dec.sticker).filter((x) => x >= 0));
+      for (const id of usedIds!) if (!tr.tent.has(id) || tr.tent.get(id) === "quad") tr.tent.set(id, !face ? "noface" : inCells.has(id) ? "?" : "cell");
+      if (face) tr.of.set(face, inCells);
+    }
   }
   // 1 列・1 枚の面（partial）は、3×3 の面（なければそれ同士）で決めたキューブの傾きに合うときだけ使う
   const fullFaces = faces.filter((f) => !f.partial);
   const partials = faces.filter((f) => f.partial);
   if (fullFaces.length) faces.splice(0, faces.length, ...fullFaces);
-  else partials.length = 0;
-  if (!faces.length) return { faces: [], tilt: prevTilt };
+  else {
+    if (tr) for (const p of partials) for (const id of tr.of.get(p) ?? []) tr.tent.set(id, "partial");
+    partials.length = 0;
+  }
+  if (!faces.length) {
+    traceOut([]);
+    return { faces: [], tilt: prevTilt };
+  }
 
   // 面の向き（法線）でカメラフレームの面に割り当てる。上面だけが見えているときに、それを正面と決めつけない。
   // 直前の傾きは使わない（キューブを回して別の面を見せる間に傾きの推定が狂うと、それで正面を取り違え、
@@ -541,6 +585,7 @@ export function reconstructFaces(
   // ただし、いちばんカメラを向いた面でもカメラの軸から FRONT_MAX_DEG より傾いている（正面を回していて正面が読めず、上の面だけが
   // 斜めに見えている）ときは正面にしない（上の面のステッカーを正面として観測し、追跡が R' L D のような手で辻褄を合わせていた）
   const frontCand = faces.reduce((b, f, fi) => (f.normal[2] > faces[b].normal[2] ? fi : b), 0);
+  if (tr && frontAlways && !taken.has(2) && !(faces[frontCand].normal[2] > FRONT_MIN_Z)) tr.tilt = true;
   if (frontAlways && !taken.has(2) && faces[frontCand].normal[2] > FRONT_MIN_Z) {
     const front = frontCand;
     const E0 = cubeTilt([{ a: SLOT_NORMALS[2], n: faces[front].normal }], null);
@@ -588,6 +633,12 @@ export function reconstructFaces(
     const f = faces[fi];
     const v = layout(f.g.pitch ? f : { ...f, g: { ...f.g, pitch } }, slot, E);
     if (v) out.push(f.partial ? { slot, ...v, partial: true } : { slot, ...v });
+    if (tr) for (const id of tr.of.get(f) ?? []) tr.tent.set(id, !v ? "layout" : v.ids.includes(id) ? "?" : "vote");
+  }
+  if (tr) {
+    const placed = new Set([...taken.values()].map((fi) => faces[fi]));
+    for (const f of [...fullFaces, ...partials]) if (!placed.has(f)) for (const id of tr.of.get(f) ?? []) tr.tent.set(id, f.partial ? "partial-slot" : "noslot");
+    traceOut(out);
   }
   return { faces: out, tilt: E };
 }

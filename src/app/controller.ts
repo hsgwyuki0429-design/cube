@@ -118,6 +118,9 @@ export const SOLVE_LOAD = parseSolveLoad(typeof location === "undefined" ? "" : 
 
 // ?livepieces=0: ソルブ中のライブの状態の推定を使わない（今までの追跡のまま。比べるとき）
 const LIVE_PIECES = typeof location === "undefined" || new URLSearchParams(location.search).get("livepieces") !== "0";
+// ?unslotted=1: 面の割り当てで捨てたフレームの面も、スロットなしの見え方としてソルブ中の推定に渡す（試し。既定では渡さない:
+// 35 通りの 3D の一致は 76.7 → 77.2% だが、停止の判定が 35 通り中 2 通りで 50〜100ms 動いた。docs/history.md の「読めた ID はどこで捨てられているか」）
+const UNSLOTTED = typeof location !== "undefined" && new URLSearchParams(location.search).get("unslotted") === "1";
 
 class Controller {
   readonly store = createStore<AppState>({
@@ -294,7 +297,8 @@ class Controller {
   // 色で補う（arucoColorFill）も使わない: 実物の動画（T-perm 2 回）で、色で補ったマスの読み違い（白を赤など）が続いて作り変えが
   // 起き、手順は正しいのに 3D の状態が揃わなかった。合成の 10 手でも手順の正しさは同じで、1 フレーム 17 → 11ms
   liveConfig(): Partial<PipelineConfig> {
-    return { ...this.pipelineConfig(), arucoTurn: false, arucoGrid: true, arucoColorFill: false };
+    // arucoUnslotted（?unslotted=1 のときだけ）: 面の割り当てで捨てたフレームの面も、スロットなしの見え方としてソルブ中の状態の推定に渡す
+    return { ...this.pipelineConfig(), arucoTurn: false, arucoGrid: true, arucoColorFill: false, arucoUnslotted: UNSLOTTED };
   }
 
   // ライブの追跡: 見えているキューブに従う。手順の知識（PLL など・自分のソルブ）は使わない（精密解析では使う）。
