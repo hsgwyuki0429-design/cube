@@ -2952,10 +2952,6 @@ button.mv {
   max-height: 140px;
   max-width: 160px;
 }
-.sp-stage.sp-at-card {
-  flex: 0 1 140px;
-  min-height: 70px;
-}
 .sp-caption {
   margin: 6px 0 0;
   font-size: 13px;
@@ -3055,8 +3051,7 @@ button.mv {
   line-height: 1.5;
   color: rgba(235, 235, 245, 0.58);
 }
-.sp-note.warn,
-.sp-how.warn {
+.sp-note.warn {
   color: #ff9f0a;
 }
 .sp-branches {
@@ -3069,157 +3064,6 @@ button.mv {
   margin-top: 2px !important;
   font-size: 11px;
   color: rgba(235, 235, 245, 0.55);
-}
-/* 3. 再現 */
-.sp-stage.sp-at-replay {
-  justify-content: flex-start;
-}
-.sp-replay {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-  max-width: 420px;
-}
-.sp-replay .replay-cube {
-  position: absolute;
-  inset: 0;
-}
-.sp-replay .replay-stage {
-  position: absolute;
-  inset: 0;
-}
-.sp-replay .cube3d {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  max-height: none;
-  aspect-ratio: auto;
-  background: none;
-  border: 0;
-}
-.sp-phase {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-.sp-phase b {
-  font-size: clamp(26px, 8vw, 36px);
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-.sp-phase span {
-  font-size: 14px;
-  color: rgba(235, 235, 245, 0.62);
-  font-variant-numeric: tabular-nums;
-}
-.sp-replay-panel {
-  flex: none;
-}
-.sp-replay-panel > * + * {
-  margin-top: 10px;
-}
-.sp-moves {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: 46px;
-  padding: 0 14px;
-  border-radius: 18px;
-  background: rgba(28, 28, 32, 0.86);
-  border: 0.5px solid rgba(255, 255, 255, 0.1);
-  overflow: hidden;
-  font-size: 20px;
-  font-weight: 600;
-}
-.sp-moves .mv {
-  flex: none;
-  color: #fff;
-}
-.sp-moves .mv.past {
-  color: rgba(255, 255, 255, 0.38);
-}
-.sp-moves .mv.now {
-  color: #000;
-  background: var(--stage-accent);
-  border-radius: 8px;
-  padding: 2px 7px;
-}
-.sp-moves .mv.inferred {
-  text-decoration: underline dashed rgba(255, 159, 10, 0.9);
-  text-underline-offset: 5px;
-}
-.sp-moves .sp-count {
-  margin-left: auto;
-  flex: none;
-  font-size: 13px;
-  font-weight: 500;
-  color: rgba(235, 235, 245, 0.6);
-  font-variant-numeric: tabular-nums;
-}
-.sp-band {
-  position: relative;
-}
-.sp-band .segs {
-  display: flex;
-  gap: 3px;
-  height: 8px;
-}
-.sp-band .segs i,
-.sp-split-bar i {
-  border-radius: 3px;
-  background: #3b4a6b;
-}
-.sp-band .segs i.cross,
-.sp-split-bar i.cross,
-.sp-splits i.cross {
-  background: #2f5fc4;
-}
-.sp-band .segs i.f2l,
-.sp-split-bar i.f2l,
-.sp-splits i.f2l {
-  background: #4f8cff;
-}
-.sp-band .segs i.oll,
-.sp-split-bar i.oll,
-.sp-splits i.oll {
-  background: #93b4f5;
-}
-.sp-band .segs i.pll,
-.sp-split-bar i.pll,
-.sp-splits i.pll {
-  background: #d7e2fb;
-}
-.sp-band .segs i:not(.on) {
-  opacity: 0.45;
-}
-.sp-band .head {
-  position: absolute;
-  top: -4px;
-  left: 0;
-  width: 2px;
-  height: 16px;
-  margin-left: -1px;
-  border-radius: 1px;
-  background: #fff;
-}
-.sp-band .names {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 6px;
-  font-size: 11px;
-  color: rgba(235, 235, 245, 0.55);
-}
-.sp-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.sp-actions .spacer {
-  flex: 1;
 }
 /* 形のないボタン（形のあるボタンは「次のソルブ」だけ） */
 .sp-text {
@@ -3242,127 +3086,6 @@ button.mv {
 }
 .sp-text.strong {
   color: #fff;
-}
-/* 4. 結果カード */
-.sp-card.result {
-  padding: 14px 16px 12px;
-}
-.sp-nums {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
-.sp-nums > div {
-  background: none;
-  padding: 0;
-}
-.sp-nums b {
-  font-size: 28px;
-  font-weight: 300;
-  font-variant-numeric: tabular-nums;
-}
-.sp-split-bar {
-  display: flex;
-  gap: 3px;
-  height: 10px;
-}
-.sp-splits {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 6px;
-}
-.sp-splits li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 15px;
-}
-.sp-splits li > i {
-  flex: none;
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-}
-.sp-splits li span {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sp-splits em,
-.sp-reads em {
-  font-style: normal;
-  font-size: 12px;
-  color: rgba(235, 235, 245, 0.55);
-  margin-left: 6px;
-}
-.sp-splits b {
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-.sp-foot {
-  border-top: 0.5px solid rgba(255, 255, 255, 0.12);
-  padding-top: 8px;
-}
-.sp-reads {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 13px;
-  color: rgba(235, 235, 245, 0.7);
-}
-.sp-reads b {
-  color: #fff;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.sp-how {
-  margin: 6px 0 0;
-  font-size: 12px;
-  color: rgba(235, 235, 245, 0.55);
-}
-.sp-card-actions {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  animation: rise 0.5s 0.15s var(--ease-out) both;
-}
-.stage .btn.primary.sp-next {
-  height: 50px;
-  border-radius: 16px;
-  font-size: 17px;
-}
-.sp-links {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 0 2px;
-}
-.sp-links .penalty-row {
-  display: contents;
-}
-.stage .sp-links .penalty-row .seg {
-  height: 40px;
-  border: 0;
-  background: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  color: rgba(235, 235, 245, 0.6);
-  font-size: 13px;
-  font-weight: 500;
-  padding: 0 6px;
-}
-.stage .sp-links .penalty-row .seg[aria-pressed="true"] {
-  color: var(--stage-accent);
-}
-.stage .sp-links .penalty-row .seg.danger {
-  color: #ff6961;
 }
 /* 縦に狭い画面: キューブを小さく */
 @media (max-height: 760px) and (orientation: portrait) {
@@ -3398,18 +3121,13 @@ button.mv {
     grid-column: 1;
     grid-row: 2 / span 3;
   }
-  .sp-card,
-  .sp-replay-panel,
-  .sp-card-actions {
+  .sp-card {
     grid-column: 2;
     align-self: end;
-  }
-  .sp-card,
-  .sp-replay-panel {
     grid-row: 2 / span 2;
   }
-  .sp-card-actions {
-    grid-row: 4;
+  .stop-screen.sp-is-result {
+    display: block;
   }
 }
 
@@ -3465,5 +3183,388 @@ button.mv {
   .sp-dev {
     grid-column: 2;
     grid-row: 4;
+  }
+}
+
+/* ===================== リザルト画面（src/ui/ResultScreen.tsx）: 黒地・大きく細いタイム・枠で囲わず線と余白で区切る ===================== */
+.stage.stopped:has(.sp-is-result) {
+  background: #0b0b0d;
+}
+.stop-screen.sp-is-result {
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.stop-screen.sp-is-result::-webkit-scrollbar {
+  display: none;
+}
+.rs {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rs-top {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.rs-time {
+  font-family: -apple-system, "SF Pro Display", "Helvetica Neue", "Hiragino Sans", system-ui, sans-serif;
+  font-size: clamp(56px, min(20vw, 10dvh), 96px);
+  font-weight: 200;
+  letter-spacing: -0.045em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.rs-time small {
+  font-size: 0.32em;
+  font-weight: 500;
+}
+.rs-top.pb .rs-time {
+  animation: thump 0.7s var(--ease-spring) both;
+  text-shadow: 0 0 28px rgba(255, 214, 10, 0.35);
+}
+.rs-sub {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 13px;
+  color: rgba(235, 235, 245, 0.62);
+  font-variant-numeric: tabular-nums;
+}
+.rs-sub .pb-badge {
+  height: 26px;
+  padding: 0 11px;
+}
+.rs-failed .rs-spacer {
+  flex: 1;
+}
+.rs-cube {
+  position: relative;
+  flex: 1 1 120px;
+  min-height: 100px;
+  max-height: 240px;
+}
+.rs-cube .replay-cube,
+.rs-cube .replay-stage {
+  position: absolute;
+  inset: 0;
+}
+.rs-cube .cube3d {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  aspect-ratio: auto;
+  background: none;
+  border: 0;
+}
+.rs-timeline {
+  flex: none;
+  position: relative;
+  padding: 0 4px;
+}
+.rs-ticker {
+  display: block;
+  width: 100%;
+  height: 30px;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+}
+.rs-phases {
+  display: flex;
+  gap: 3px;
+  height: 8px;
+  margin-top: 6px;
+}
+.rs-seg {
+  position: relative;
+  min-width: 3px;
+  border: 0;
+  padding: 0;
+  border-radius: 4px;
+  background: var(--c);
+  opacity: 0.35;
+  cursor: pointer;
+  transition: opacity 0.2s;
+}
+/* 押しやすいように、帯の上下にも当たりを広げる */
+.rs-seg::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -14px;
+  bottom: -8px;
+}
+.rs-seg.on {
+  opacity: 1;
+}
+.rs-track {
+  position: relative;
+  height: 68px;
+  margin-top: 4px;
+  touch-action: none;
+  cursor: pointer;
+}
+.rs-track canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.rs-head {
+  position: absolute;
+  left: 0;
+  top: -16px;
+  bottom: 0;
+  width: 1.5px;
+  margin-left: -0.75px;
+  background: rgba(242, 242, 244, 0.9);
+  pointer-events: none;
+  will-change: transform;
+}
+.rs-head i {
+  position: absolute;
+  left: -4.25px;
+  top: -4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #f2f2f4;
+}
+.rs-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  font-size: 10px;
+  color: rgba(235, 235, 245, 0.5);
+  font-variant-numeric: tabular-nums;
+}
+.rs-play {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.rs-playbtn {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f2f2f4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.rs-clock {
+  font-size: 13px;
+  color: rgba(235, 235, 245, 0.62);
+  font-variant-numeric: tabular-nums;
+}
+.rs-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(235, 235, 245, 0.58);
+}
+.rs-note.warn {
+  color: #ff9f0a;
+}
+@keyframes rs-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.rs-phase {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--c);
+  animation: rs-fade 0.22s ease-out;
+}
+.rs-phase-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.rs-phase-head h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.rs-phase-head span {
+  font-size: 13px;
+  color: rgba(235, 235, 245, 0.62);
+}
+.rs-nums {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.rs-nums > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rs-nums small {
+  font-size: 11px;
+  color: rgba(235, 235, 245, 0.62);
+}
+.rs-nums b {
+  font-size: 22px;
+  font-weight: 300;
+}
+.rs-nums em {
+  font-style: normal;
+  font-size: 13px;
+  color: rgba(235, 235, 245, 0.5);
+  margin-left: 2px;
+}
+.rs-tip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(79, 140, 255, 0.12);
+  color: #c9dcff;
+}
+.rs-tip b {
+  font-family: ui-monospace, Menlo, monospace;
+  font-weight: 600;
+}
+.rs-actions {
+  flex: none;
+  margin-top: auto;
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.stage .btn.primary.rs-next {
+  height: 52px;
+  border-radius: 14px;
+  font-size: 16px;
+}
+.rs-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0 2px;
+}
+.rs-links .sp-text {
+  min-height: 44px;
+}
+.rs-links .penalty-row {
+  display: contents;
+}
+/* ペナルティは文字だけ・押しやすい大きさ（44px） */
+.stage .rs-links .penalty-row .seg {
+  height: 44px;
+  min-width: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: rgba(235, 235, 245, 0.62);
+  font-size: 14px;
+  font-weight: 500;
+  padding: 0 8px;
+}
+.stage .rs-links .penalty-row .seg[aria-pressed="true"] {
+  color: #fff;
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+}
+.stage .rs-links .penalty-row .seg.danger {
+  color: #ff6961;
+}
+.rs-foot {
+  margin: 0;
+  text-align: center;
+  font-size: 11px;
+  color: rgba(235, 235, 245, 0.45);
+}
+@media (max-height: 760px) and (orientation: portrait) {
+  .rs {
+    gap: 7px;
+  }
+  .rs-phase {
+    gap: 8px;
+    padding-top: 10px;
+  }
+  .rs-nums b {
+    font-size: 19px;
+  }
+}
+/* 広い画面・横持ち: 左にタイムとキューブ、右にタイムラインとフェーズとボタン */
+@media (min-width: 900px), (orientation: landscape) and (max-height: 540px) {
+  .rs {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 440px);
+    grid-template-rows: auto minmax(0, 1fr) auto auto auto auto auto;
+    column-gap: 28px;
+    row-gap: 10px;
+    min-height: 100%;
+  }
+  .rs-top {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .rs-cube {
+    grid-column: 1;
+    grid-row: 2 / span 5;
+    max-height: none;
+  }
+  .rs-timeline,
+  .rs-play,
+  .rs-note,
+  .rs-phase,
+  .rs-actions,
+  .rs-spacer {
+    grid-column: 2;
+  }
+  .rs-timeline {
+    grid-row: 2;
+    align-self: end;
+  }
+  .rs-play {
+    grid-row: 3;
+  }
+  .rs-note {
+    grid-row: 4;
+  }
+  .rs-phase {
+    grid-row: 5;
+  }
+  .rs-actions,
+  .rs-spacer {
+    grid-row: 6;
   }
 }

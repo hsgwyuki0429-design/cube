@@ -146,7 +146,7 @@ export function summarizeSolve(x: SummaryInput): SolveSummary {
 const ANALYSIS: Record<string, string> = { done: "確定", partial: "一部推定", failed: "速報値", pending: "解析中", error: "解析の失敗", none: "解析なし" };
 const STAGE: Record<string, string> = { first: "1 回目", "deep-tried": "深い解き直しもした・1 回目", deep: "深い解き直し", pieces: "ピース方式" };
 export const LAYOUT_NAME: Record<string, string> = { "quad-half": "4 個", standard: "1 個" };
-const WHY: Record<string, string> = { result: "解析の結果", error: "解析の失敗", next: "次のソルブ", guard: "保険の 180 秒" };
+const WHY: Record<string, string> = { result: "解析の結果", error: "解析の失敗", next: "次のソルブ", guard: "保険の 180 秒", replay: "リザルトの再生を止めた" };
 const f1 = (x: number | undefined) => (x === undefined || !Number.isFinite(x) ? "-" : x.toFixed(1));
 
 // 画面に出す行（文字だけ。スマホの幅で 1 行に収まるように短く）

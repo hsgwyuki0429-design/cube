@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { D, applyMoves, invertMoves, parseMoves, rotateOrientation, solvedState } from "../src/cube/model";
-import { type StatsMove, regripRotation, solveStats, statsInputFromSolve } from "../src/cube/solveStats";
+import { D, F, L, R, applyMoves, invertMoves, parseMoves, rotateOrientation, solvedState } from "../src/cube/model";
+import { type StatsMove, idleSeries, regripRotation, slotSide, solveStats, statsInputFromSolve, tpsCurve } from "../src/cube/solveStats";
 
 const SUNE = "R U R' U R U2 R'";
 const TPERM = "R U R' U' R' F R2 U' R' U' R U R' F'";
@@ -204,5 +204,71 @@ describe("solveStats", () => {
     expect(r.cutBefore).toBe(1);
     expect(r.pauses).toEqual([expect.objectContaining({ after: 0, ms: 400, uncertain: true })]);
     expect(r.regrips[0]).toMatchObject({ after: 1, rotation: "y", uncertain: true });
+  });
+});
+
+describe("リザルトのタイムラインの列", () => {
+  const rec = record(MAIN, {
+    gap: { 2: 800, 8: 400, 13: 350, 16: 600, 23: 200 },
+    orient: () => 0,
+    inferred: [14],
+  });
+  const st = solveStats(rec);
+
+  it("フェーズの時刻の範囲と止まり（区間の中で回していなかった時間）・入ったスロット", () => {
+    const p = st.phases!;
+    expect(p[0].t0).toBe(1000);
+    expect(p[0].t1).toBe(1400);
+    expect(p[1].t0).toBe(1400);
+    expect(p[1].t1).toBe(1400 + 1350);
+    // クロス: 手の間 50ms × 2
+    expect(p[0].idleMs).toBe(100);
+    // F2L 1: 始めの 800ms + 手の間 50ms × 3
+    expect(p[1].idleMs).toBe(950);
+    expect(p[1].idleUncertain).toBe(false);
+    // F2L 4（推定の手 14 で始まる）の止まりは不確か
+    expect(p[4].idleUncertain).toBe(true);
+    for (const x of p) expect(x.idleMs).toBeLessThanOrEqual(x.ms);
+    // スロット: F2L のペアは 4 組とも違うスロット
+    const slots = p.filter((x) => x.name.startsWith("F2L")).map((x) => x.slot!.join());
+    expect(new Set(slots).size).toBe(4);
+  });
+
+  it("止まり具合の列: 回していない割合・推定の手の前後は分からない", () => {
+    const sr = idleSeries(rec.moves, st.start!, st.end!, 100, 0);
+    expect(sr.values.length).toBe(Math.ceil(st.ms / 100));
+    // 最初の手（1000〜1100）は回している
+    expect(sr.values[0]).toBe(0);
+    // 手の間 50ms（1100〜1150）を含む区間は半分
+    expect(sr.values[1]).toBeCloseTo(0.5, 5);
+    // クロスの後の 800ms の止まり（1400〜2200）は全部止まり
+    expect(sr.values[5]).toBe(1);
+    expect(sr.values[8]).toBe(1);
+    // 推定の手 14 の前後の間にかかる区間だけ分からない
+    const m13 = rec.moves[13];
+    const m15 = rec.moves[15];
+    sr.unknown.forEach((u, k) => {
+      const lo = st.start! + k * 100;
+      expect(u).toBe(lo < m15.start && lo + 100 > m13.end);
+    });
+    // ならすと 0..1 のまま
+    for (const v of idleSeries(rec.moves, st.start!, st.end!).values) expect(v >= 0 && v <= 1).toBe(true);
+  });
+
+  it("TPS の曲線: 一定の速さなら真ん中は手の速さ", () => {
+    // 1 手 100ms・間 100ms = 1 秒 5 手
+    const moves: StatsMove[] = Array.from({ length: 40 }, (_, i) => ({ move: 0, start: i * 200, end: i * 200 + 100 }));
+    const c = tpsCurve(moves, 0, 8000);
+    expect(c.values[40]).toBeCloseTo(5, 1);
+    // 端も折り返して下がりすぎない
+    expect(c.values[0]).toBeGreaterThan(4);
+    expect(c.unknown.every((u) => !u)).toBe(true);
+  });
+
+  it("スロットの側: カメラから見て前右・後ろ左（自分視点は逆）", () => {
+    // 姿勢 0（白上・緑前）で F と R の間 = 前右
+    expect(slotSide([R, F], 0)).toBe("前右");
+    expect(slotSide([L, F], 0)).toBe("前左");
+    expect(slotSide([R, F], 0, true)).toBe("後ろ左");
   });
 });

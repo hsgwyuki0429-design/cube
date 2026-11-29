@@ -3,12 +3,13 @@
 // スクランブル中は作り変えを使わない（controller.setLiveSnap）ので、再開しても追いつけず案内が崩れる。精密解析はそのまま続ける（遅くなってよい）。
 // 休みの始まり・終わり・終わった理由を残す（書き出しの perf.rests）。DOM もカメラも知らない（tests/liveRest.test.ts）
 
-export type RestEnd = "result" | "error" | "next" | "guard";
+export type RestEnd = "result" | "error" | "next" | "guard" | "replay";
 
 export interface RestSpan {
   t0: number; // 休み始め（performance.now() の ms）
   t1?: number; // 休み終わり
-  why?: RestEnd; // result = 解析の結果が出た・error = 解析が失敗した・next = 次のソルブ（done から離れた）・guard = 保険の時間
+  why?: RestEnd; // result = 解析の結果が出た・error = 解析が失敗した・next = 次のソルブ（done から離れた）・guard = 保険の時間・replay = リザルトの再生が止まった
+  replay?: boolean; // リザルト画面で再生している間の休み（解析の休みではない）
 }
 
 export const LIVE_REST_GUARD_MS = 180000; // 解析が返ってこないときの保険
@@ -40,6 +41,23 @@ export class LiveRest {
     this.cur.why = why;
     this.cur = null;
     this.onChange?.(false);
+  }
+
+  // リザルト画面（src/ui/ResultScreen.tsx）で手順を再生している間も休む（再生の描画がライブとメインスレッドを取り合わないように）。
+  // done の間だけ。止めたら解く（解析の休みが続いていれば、それには触らない）
+  private replaySpan: RestSpan | null = null;
+  replay(on: boolean, t: number): void {
+    if (on) {
+      if (this.cur) return;
+      const span = this.start(t);
+      if (span) {
+        span.replay = true;
+        this.replaySpan = span;
+      }
+      return;
+    }
+    if (this.replaySpan) this.end(t, "replay", this.replaySpan);
+    this.replaySpan = null;
   }
 
   // タイマーの場面（done のときだけ休んでよい。離れたら休みを解く）
