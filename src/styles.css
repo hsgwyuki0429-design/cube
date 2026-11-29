@@ -3412,3 +3412,58 @@ button.mv {
     grid-row: 4;
   }
 }
+
+/* 止めた後の画面の開発用の「書き出す」と最後のソルブの様子（src/ui/DevExport.tsx。?debug か設定の「開発用の書き出し」） */
+.dev-export {
+  margin-top: 8px;
+  font-size: 11px;
+  color: rgba(235, 235, 245, 0.62);
+}
+.dev-export-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dev-export-head .pill[disabled] {
+  opacity: 0.5;
+}
+.dev-summary {
+  margin: 4px 0 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-width: 100%;
+}
+/* 止めた後の画面では目立たない文字で（結果カードの下・読む段と枝の段の板の下） */
+.stop-screen .dev-export {
+  margin-top: 2px;
+  font-size: 11px;
+  color: rgba(235, 235, 245, 0.5);
+}
+.stop-screen .dev-export .pill {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 500;
+  background: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.stop-screen .dev-summary {
+  max-height: 22dvh;
+  overflow-y: auto;
+}
+.sp-dev {
+  flex: none;
+}
+.sp-dev:empty {
+  display: none;
+}
+@media (min-width: 900px), (orientation: landscape) and (max-height: 540px) {
+  .sp-dev {
+    grid-column: 2;
+    grid-row: 4;
+  }
+}

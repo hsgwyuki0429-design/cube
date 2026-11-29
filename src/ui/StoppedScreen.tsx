@@ -22,6 +22,7 @@ import { holdWithDown } from "../cube/hold";
 import { type CubeState, applyMoves, moveIndex, parseMoves, solvedState } from "../cube/model";
 import { pllName } from "../cube/pll";
 import type { SearchShow } from "../vision/showProtocol";
+import { DevExport } from "./DevExport";
 import { ReplayCube } from "./ReplayCube";
 import { replayMoves } from "./SolveDetail";
 import { shareSolve } from "./shareCard";
@@ -427,6 +428,8 @@ function ResultCard({ r, data, solves, onAgain }: { r: Solve; data: ReturnType<t
           </button>
           <PenaltyRow solve={r} />
         </div>
+        {/* 開発用の書き出しと最後のソルブの様子（?debug か設定の「開発用の書き出し」のときだけ。解析が終わるまで押せない） */}
+        <DevExport />
       </div>
     </>
   );
@@ -493,7 +496,14 @@ function Stopped({ advice }: { advice?: preact.ComponentChildren }) {
       {advice}
       {stage === "read" && <ReadStage startT={startT} endT={endT} />}
       {stage === "search" && <SearchStage startT={startT} endT={endT} stopColors={stopColors} />}
+
       {stage === "replay" && data && <ReplayStage r={r} data={data} playKey={playKey} onEnd={() => setManual("card")} />}
+      {/* 開発用の書き出し（結果カードではその下に）。解析が終わるまで押せない */}
+      {stage !== "card" && (
+        <div class="sp-dev">
+          <DevExport />
+        </div>
+      )}
       {stage === "card" && (
         <ResultCard
           r={r}
