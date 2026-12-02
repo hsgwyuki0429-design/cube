@@ -1,0 +1,8 @@
+{
+  "sessionId": "401c7633-f714-4e14-a3fd-4a41cf1b9208",
+  "name": "まず `CLAUDE.md` と `docs/roadmap.md` を読み、このリポジトリの規約（特に「ライブと精密解析の分離」「共通部品は設定・フラグで片方だけに効かせ、既定を変えないこと」）を確認してください。 以下の「低コストで効果検証できる",
+  "createdAt": "2026-12-02T03:13:59.511Z",
+  "filename": "401c7633-f714-4e14-a3fd-4a41cf1b9208.json",
+  "geminiStarted": false,
+  "messages": []
+}
