@@ -219,6 +219,15 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
   `buildTruth`。精密解析の結果を正解にすると、まとめた手の途中の状態がなく読みの 4〜7% が間違いに見える）。認識の記録（`idFunnel`・`setFaceTrace`）は
   調査用で、本体では使わない
 - 読み直し（`src/aruco/reread.ts`、`arucoReread`）はライブ・精密解析とも使わない
+- **面 0 のフレームの弱い読み**（マーカーを先に読む M3。`src/aruco/markerFirstTrack.ts`・`PipelineConfig.arucoMarkerFirst`・`RefineInput.markerFirst`。
+  **既定はオフ**。精密解析だけ、URL の `?markerfirst=v0`（前の姿勢は 100ms 以内の面のフレームだけ）・`?markerfirst=c250`（この部品の出した姿勢も
+  最後に面が組めてから 250ms までつなぐ。1 つの外側の層だけで決めた姿勢はつながない）・`REAL_MF=`）: 面ができなかった・組んだ面を
+  `slotJump`・正面なし（62° を含む）で捨てたフレームで、読めたマーカーを前の姿勢で格子のマスに当て（`src/aruco/markerFirst.ts`。外す決まりは M2 のまま、
+  読みに行くのは使わない）、`FrameResult.weak`。スロットは前の姿勢の面のフレームの続き（ラベルでは決めない）。観測器（`ObserverOptions.weak`・
+  `WEAK_OBSERVER`）は、ステッカー 2 枚以上で、前の観測と食い違うか新しいマスが 2 つ以上のとき 1 枚で弱い観測（`Observation.weak`）にする。重みは
+  読み違い 3% を面の読み 0.5% と対数尤度比で比べて 1 枚だけの面の重みに掛けたもの（約 0.47）。**前の姿勢の面のフレームが、前に出した面の観測と
+  食い違わなかった（か、それを観測にした）ときだけ**（傾けて面の割り当てが入れ替わった直後の置き方の続きは 77% しか正しくなかった）。
+  面のあるフレームの扱い・面の観測は変えない。ライブ・開始と停止・スキャンには入れない。経緯と bench-2 の比べは `docs/history.md` の M3
 
 **配置の切り替え**（設定の「ステッカー」= `Settings.stickerLayout`、または `?stickers=standard`。既定は `quad-half`）: `STICKERS` は起動したときに
 決まる（`stickersAtStart`: URL が優先、なければ設定。設定の画面で変えたら保存して `?stickers=` を外して読み込み直す。解析中のソルブがあれば
@@ -250,6 +259,7 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 | デコーダ | 手順の知識なし（`priorWeight: 0`）・`confirmMargin` 1.0・`bridgeDepth` 5・作り変え・`recover` | 手順の知識 + 自分のソルブ・候補 128・1 観測 4 手（深くは上位 16） |
 | 向きを別に追う | 使う（`orient`・`trackedOrient: LIVE_TRACKED_ORIENT`） | 使わない |
 | 状態の推定（表の AND） | タイマーの計測中だけ（`pieces`: `controller.setLivePieces`） | 使わない（解き直しはピース方式か今の方式） |
+| 面 0 のフレームの弱い読み（`markerFirst`） | 使わない | 既定はオフ（`?markerfirst=v0`・`c250` のときだけ。上の「認識」） |
 
 ライブは処理できる枚数がそのまま正確さになる（1 フレームを軽くすることが正確さ）。精密解析は間引かない。
 
