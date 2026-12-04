@@ -32,18 +32,32 @@ const addV = (x: VC, v: Verdict, n = 1) => {
   else x.unk += n;
 };
 
-interface Stats {
-  frames: number; // ソルブ中のフレーム
-  faces: number[]; // 組み立てた面（1 列・1 枚でない）の数 0・1・2・3 以上
-  zeroWhy: Record<string, number>; // 面 0 のフレームの理由（組めなかった・面の割り当ての入れ替わり・正面なし・62°）
-  zeroMarks: number[]; // 面 0 のフレームの、組み立ての前に読めたマーカーの数 0・1・2・3 以上
-  zeroStick: number[]; // 同じ、ステッカー（同じ ID のまとまり）の数
-  zeroGap: number[]; // 面 0 のフレームの、直前に面が組めたフレームからの時間 ≤50・≤100・≤250・それより前（なしも）
+// 面 0 のフレームの数（全部・組み立てで面ができなかったものだけ）
+interface Zero {
+  n: number;
+  marks: number[]; // 組み立ての前に読めたマーカーの数 0・1・2・3 以上
+  stick: number[]; // 同じ、ステッカー（同じ ID のまとまり）の数
+  gap: number[]; // 直前に面が組めたフレームからの時間 ≤50・≤100・≤250・それより前（なしも）
+  gapMarked: number[]; // マーカー 1 個以上のフレームだけの gap
   foot: number; // 足場のあるフレーム: 面 0・マーカー 1 個以上・直前 100ms 以内に面あり
   footMarks: number;
   footStick: number;
   footV: VC; // 足場のあるフレームのステッカーの読みの正しさ
-  zeroGapMarked: number[]; // 面 0・マーカー 1 個以上のフレームの、直前の面からの時間（同じ区切り）
+}
+const newZero = (): Zero => ({ n: 0, marks: [0, 0, 0, 0], stick: [0, 0, 0, 0], gap: [0, 0, 0, 0], gapMarked: [0, 0, 0, 0], foot: 0, footMarks: 0, footStick: 0, footV: vc() });
+function mergeZero(a: Zero, b: Zero, out: Zero): void {
+  for (const s of [a, b]) {
+    for (const k of ["n", "foot", "footMarks", "footStick"] as const) out[k] += s[k];
+    for (const k of ["marks", "stick", "gap", "gapMarked"] as const) s[k].forEach((v, i) => (out[k][i] += v));
+    for (const q of ["ok", "bad", "unk"] as const) out.footV[q] += s.footV[q];
+  }
+}
+interface Stats {
+  frames: number; // ソルブ中のフレーム
+  faces: number[]; // 組み立てた面（1 列・1 枚でない）の数 0・1・2・3 以上
+  zeroWhy: Record<string, number>; // 面 0 のフレームの理由（組めなかった・面の割り当ての入れ替わり・正面なし・62°）
+  zero: Zero; // 面 0 のフレーム全部
+  unbuilt: Zero; // そのうち組み立てで面ができなかったもの（組んだ面を面の割り当ての入れ替わり・正面なし・62° で捨てたものを除く）
   faceFrames: number; // 面 1 つ以上のフレーム
   drop: Record<string, { st: number; mk: number; v: VC }>; // 面 1 つ以上のフレームで捨てたマーカー（理由ごと: ステッカー・マーカー・正しさ）
   pose: number; // 面 1 つ以上で姿勢が出たフレーム
@@ -57,14 +71,8 @@ const newStats = (): Stats => ({
   frames: 0,
   faces: [0, 0, 0, 0],
   zeroWhy: {},
-  zeroMarks: [0, 0, 0, 0],
-  zeroStick: [0, 0, 0, 0],
-  zeroGap: [0, 0, 0, 0],
-  foot: 0,
-  footMarks: 0,
-  footStick: 0,
-  footV: vc(),
-  zeroGapMarked: [0, 0, 0, 0],
+  zero: newZero(),
+  unbuilt: newZero(),
   faceFrames: 0,
   drop: {},
   pose: 0,
@@ -77,10 +85,10 @@ const newStats = (): Stats => ({
 function merge(a: Stats, b: Stats): Stats {
   const out = newStats();
   for (const s of [a, b]) {
-    for (const k of ["frames", "foot", "footMarks", "footStick", "faceFrames", "pose", "unreadIn", "expFaces", "expCells", "expDet"] as const) out[k] += s[k];
-    for (const k of ["faces", "zeroMarks", "zeroStick", "zeroGap", "zeroGapMarked"] as const) s[k].forEach((v, i) => (out[k][i] += v));
+    for (const k of ["frames", "faceFrames", "pose", "unreadIn", "expFaces", "expCells", "expDet"] as const) out[k] += s[k];
+    s.faces.forEach((v, i) => (out.faces[i] += v));
     for (const [k, v] of Object.entries(s.zeroWhy)) out.zeroWhy[k] = (out.zeroWhy[k] ?? 0) + v;
-    for (const k of ["footV", "expDetV"] as const) for (const q of ["ok", "bad", "unk"] as const) out[k][q] += s[k][q];
+    for (const q of ["ok", "bad", "unk"] as const) out.expDetV[q] += s.expDetV[q];
     for (const [k, v] of Object.entries(s.drop)) {
       const d = (out.drop[k] ??= { st: 0, mk: 0, v: vc() });
       d.st += v.st;
@@ -88,6 +96,8 @@ function merge(a: Stats, b: Stats): Stats {
       for (const q of ["ok", "bad", "unk"] as const) d.v[q] += v.v[q];
     }
   }
+  mergeZero(a.zero, b.zero, out.zero);
+  mergeZero(a.unbuilt, b.unbuilt, out.unbuilt);
   return out;
 }
 
@@ -155,15 +165,18 @@ function measure(rec: RecDump, frames: FunnelFrame[], res: RefineResult & { star
     if (!nf) {
       const why = fr.frame === "slotjump" ? "面の割り当ての入れ替わりで捨てた" : fr.frame === "tilt" ? "正面が 62° より傾く" : fr.frame === "nofront" ? "正面なし" : (fr.built ?? 0) > 0 ? "その他で捨てた" : "組めなかった";
       st.zeroWhy[why] = (st.zeroWhy[why] ?? 0) + 1;
-      st.zeroMarks[bucket3(marks)]++;
-      st.zeroStick[bucket3(fr.det.length)]++;
-      st.zeroGap[gapBucket(gap)]++;
-      if (marks >= 1) st.zeroGapMarked[gapBucket(gap)]++;
-      if (marks >= 1 && gap <= 100) {
-        st.foot++;
-        st.footMarks += marks;
-        st.footStick += fr.det.length;
-        for (const [id, x, y] of fr.det) addV(st.footV, verdict(id, x, y));
+      for (const z of why === "組めなかった" ? [st.zero, st.unbuilt] : [st.zero]) {
+        z.n++;
+        z.marks[bucket3(marks)]++;
+        z.stick[bucket3(fr.det.length)]++;
+        z.gap[gapBucket(gap)]++;
+        if (marks >= 1) z.gapMarked[gapBucket(gap)]++;
+        if (marks >= 1 && gap <= 100) {
+          z.foot++;
+          z.footMarks += marks;
+          z.footStick += fr.det.length;
+          for (const [id, x, y] of fr.det) addV(z.footV, verdict(id, x, y));
+        }
       }
       continue;
     }
@@ -243,9 +256,12 @@ function report(name: string, s: Stats): string {
   const L: string[] = [`## ${name}（ソルブ中 ${s.frames} フレーム）`];
   L.push(`1 面の数 0 / 1 / 2 / 3+: ${dist(s.faces)}`);
   L.push(`  面 0 の理由: ${Object.entries(s.zeroWhy).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${pct(v, s.faces[0])}`).join("・")}`);
-  L.push(`2 面 0 のフレームのマーカー 0 / 1 / 2 / 3+: ${dist(s.zeroMarks)}　ステッカー 0 / 1 / 2 / 3+: ${dist(s.zeroStick)}`);
-  L.push(`3 面 0 のフレームの直前の面から ≤50 / ≤100 / ≤250 / それより前: ${dist(s.zeroGap)}（マーカー 1 個以上のフレームだけ: ${dist(s.zeroGapMarked)}）`);
-  L.push(`4 足場のあるフレーム（面 0・マーカー 1+・直前 100ms 以内に面）: ${pct(s.foot, s.frames)}（${s.foot}）・マーカー平均 ${(s.footMarks / Math.max(1, s.foot)).toFixed(2)}・ステッカー平均 ${(s.footStick / Math.max(1, s.foot)).toFixed(2)}・読み ${vstr(s.footV)}`);
+  for (const [label, z] of [["面 0 全部", s.zero], ["組み立てで面ができなかったものだけ", s.unbuilt]] as const) {
+    L.push(`  [${label}: ${z.n}（ソルブ中の ${pct(z.n, s.frames)}）]`);
+    L.push(`  2 マーカー 0 / 1 / 2 / 3+: ${dist(z.marks)}　ステッカー 0 / 1 / 2 / 3+: ${dist(z.stick)}`);
+    L.push(`  3 直前の面から ≤50 / ≤100 / ≤250 / それより前: ${dist(z.gap)}（マーカー 1 個以上のフレームだけ: ${dist(z.gapMarked)}）`);
+    L.push(`  4 足場のあるフレーム（マーカー 1+・直前 100ms 以内に面）: ソルブ中の ${pct(z.foot, s.frames)}（${z.foot}）・マーカー平均 ${(z.footMarks / Math.max(1, z.foot)).toFixed(2)}・ステッカー平均 ${(z.footStick / Math.max(1, z.foot)).toFixed(2)}・読み ${vstr(z.footV)}`);
+  }
   L.push(`5 面 1+ のフレーム（${s.faceFrames}）で組み立てで捨てた（1 フレームあたり ステッカー・マーカー・正しさ）:`);
   for (const [k, v] of Object.entries(s.drop).sort((a, b) => b[1].mk - a[1].mk))
     L.push(`  ${REASON[k] ?? k}: ${(v.st / Math.max(1, s.faceFrames)).toFixed(2)}・${(v.mk / Math.max(1, s.faceFrames)).toFixed(2)}・${vstr(v.v)}`);
