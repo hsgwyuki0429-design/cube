@@ -3,7 +3,8 @@
 // (2) 面の中の ID のないマスを別の読み方（src/aruco/gridReadAlt.ts）で読んだ数・正しさ・化け・時間 を出す。
 //   UNREAD_DIR=フォルダ UNREAD_SETS="名前:記録:正解,…"（UNREAD_DIR からの相対。正解は buildTruth の truth/*.ref.json）
 //   UNREAD_SOLVE="IMG_5046=12.88,…"（回し始めの判定。これより後の最初の手の回し始め〜最後の手の回し終わりをソルブ中）・UNREAD_OUT=ファイル（JSON）・
-//   UNREAD_FIX=fix16（理由の「指（判定の間違い）」に使う直した判定: fix10・fix16）・UNREAD_CROPLIST=ファイル（色ごとの切り抜きの名前）・UNREAD_PER=1（本ごと）
+//   UNREAD_FIX=L30（理由の「指（判定の間違い）」に使う直した判定: fix10・fix16・L30・L40・L30+fix16）・
+//   UNREAD_SKIN="名前:記録,…"（指の判定だけを測り直した記録 REAL_UNREAD_ONLY=base。L30 などの列がない記録に、時刻・スロット・マスで合わせて足す）・UNREAD_CROPLIST=ファイル（色ごとの切り抜きの名前）・UNREAD_PER=1（本ごと）
 //   npx vitest run -c vitest.debug.config.ts tests/debug/unreadCells.debug.test.ts --silent=false
 // 正しさは M2 と同じ: 面のフレームの面の ID と正解の状態がいちばん合う 24 通りの向き（3 つ以上・8 割以上が合い、ほかの向きより多い）で、
 // そのマスに正解の状態（回している手の前後どちらか・100ms のずれまで）でそのステッカーがいるか。決まらなければ「分からない」。
@@ -15,7 +16,7 @@ import { VIEW, applyMove } from "../../src/cube/model";
 import { stickerIds } from "../../src/cube/stickers";
 import type { RefineResult } from "../../src/vision/refine";
 import { truthAt } from "./lib/funnelTruth";
-import { type UnreadFrame, VARIANTS } from "./lib/unreadTap";
+import { SKIN_FIXES, type UnreadFrame, VARIANTS } from "./lib/unreadTap";
 
 type V = "ok" | "bad" | "?";
 type VC = { ok: number; bad: number; unk: number };
@@ -31,7 +32,7 @@ const addVC = (a: VC, b: VC) => {
   a.unk += b.unk;
 };
 const COLORS = ["白", "赤", "緑", "黄", "橙", "青"]; // U R F D L B（色 = センターの面）
-const FIXES = ["fix10", "fix16"] as const;
+const FIXES = ["fix10", "fix16", ...SKIN_FIXES] as string[];
 const COL = { slot: 0, cell: 1, id: 2, out: 3, layer: 4, skin: 5, fix10: 6, fix16: 7, direct: 8, motion: 9, src: 10, dx: 11, dy: 12, aniso: 13, side: 14, module: 15, v0: 16 };
 
 interface ColorStats {
@@ -42,9 +43,9 @@ interface ColorStats {
   skin: number; // 指と判定（今）
   skinRead: number; // そのうち同じマスで ID が正しく読めていた
   skinUnread: number; // そのうち ID が読めていない
-  fix: Record<string, { skin: number; skinRead: number; dropUnread: number }>; // 直した判定: 指と判定・そのうち読めていた・今は指で読めていないマスのうち直した判定で指でなくなった
+  fix: Record<string, { skin: number; skinRead: number; dropUnread: number; n: number }>; // 直した判定: 指と判定・そのうち読めていた・今は指で読めていないマスのうち直した判定で指でなくなった
 }
-const newColor = (): ColorStats => ({ cells: 0, withId: 0, readOk: 0, readAny: 0, skin: 0, skinRead: 0, skinUnread: 0, fix: Object.fromEntries(FIXES.map((f) => [f, { skin: 0, skinRead: 0, dropUnread: 0 }])) });
+const newColor = (): ColorStats => ({ cells: 0, withId: 0, readOk: 0, readAny: 0, skin: 0, skinRead: 0, skinUnread: 0, fix: Object.fromEntries(FIXES.map((f) => [f, { skin: 0, skinRead: 0, dropUnread: 0, n: 0 }])) });
 interface VarStats {
   read: VC; // 対象（面に ID がない）のマスで読めた
   gain: VC; // そのうち今の読み方（base）では読めなかった
@@ -78,7 +79,7 @@ function merge(into: Stats, s: Stats): void {
   s.colors.forEach((c, i) => {
     const t = into.colors[i];
     for (const k of ["cells", "withId", "readOk", "readAny", "skin", "skinRead", "skinUnread"] as const) t[k] += c[k];
-    for (const f of FIXES) for (const k of ["skin", "skinRead", "dropUnread"] as const) t.fix[f][k] += c.fix[f][k];
+    for (const f of FIXES) for (const k of ["skin", "skinRead", "dropUnread", "n"] as const) t.fix[f][k] += c.fix[f][k];
   });
   for (const [name, v] of Object.entries(s.vars)) {
     const t = into.vars[name];
@@ -115,8 +116,17 @@ function movingSets(start: Uint8Array, res: Pick<RefineResult, "moves">): { star
 }
 
 const fixName = process.env.UNREAD_FIX ?? "fix16";
+const EXTRA = COL.v0 + VARIANTS.length; // SKIN_FIXES の列の始まり
+// 直した判定の値（なければ NaN）: fix10・fix16 は記録の列、SKIN_FIXES は記録の後ろの列か、測り直した記録（extra）から
+function fixOf(row: number[], f: string, extra?: number[]): number {
+  if (f === "fix10" || f === "fix16") return row[COL[f]];
+  const k = SKIN_FIXES.indexOf(f as (typeof SKIN_FIXES)[number]);
+  if (row.length > EXTRA + k) return row[EXTRA + k];
+  return extra && extra.length > EXTRA + k ? extra[EXTRA + k] : Number.NaN;
+}
+const joinCheck = { n: 0, same: 0 };
 const cropList: Record<string, string[]> = {};
-function measure(name: string, frames: UnreadFrame[], start: Uint8Array, res: RefineResult, solveFrom: number): Stats {
+function measure(name: string, frames: UnreadFrame[], start: Uint8Array, res: RefineResult, solveFrom: number, skinRows?: Map<string, number[]>): Stats {
   const st = newStats();
   const truth = truthAt(start, res);
   const moving = movingSets(start, res);
@@ -156,6 +166,12 @@ function measure(name: string, frames: UnreadFrame[], start: Uint8Array, res: Re
       const readOk = judge(direct) === "ok" || judge(base) === "ok";
       const readAny = direct >= 0 || base >= 0;
       const skin = row[COL.skin] > 0.15;
+      const extra = skinRows?.get(`${fr.t}:${slot}:${cell}`);
+      if (extra) {
+        // 測り直した記録が同じ認識か（今の読み方の ID・今の指の判定が同じ）
+        joinCheck.n++;
+        if (extra[COL.v0] === base && extra[COL.skin] === row[COL.skin]) joinCheck.same++;
+      }
       if (id >= 0) addV(st.faceV, judge(id));
       // (1) 色ごと（場所が合っているマス: 回している層でない）
       if (!layer && color >= 0) {
@@ -173,7 +189,10 @@ function measure(name: string, frames: UnreadFrame[], start: Uint8Array, res: Re
           (cropList[k] ??= []).push(key);
         }
         for (const f of FIXES) {
-          const fs = row[COL[f]] > 0.15;
+          const fv = fixOf(row, f, extra);
+          if (Number.isNaN(fv)) continue;
+          c.fix[f].n++;
+          const fs = fv > 0.15;
           if (fs) {
             c.fix[f].skin++;
             if (readOk) c.fix[f].skinRead++;
@@ -191,7 +210,7 @@ function measure(name: string, frames: UnreadFrame[], start: Uint8Array, res: Re
         const why = layer
           ? "回している層"
           : skin
-            ? row[COL[fixName as "fix16"]] > 0.15
+            ? !(fixOf(row, fixName, extra) <= 0.15)
               ? "指"
               : "指（判定の間違い）"
             : base >= 0
@@ -241,11 +260,11 @@ const prec = (v: VC) => pct(v.ok, v.ok + v.bad);
 function report(name: string, s: Stats, ms: Record<string, [number, number]>): string {
   const L = [`## ${name}（ソルブ中の面ありのフレーム ${s.frames}・面の中の ID のないマス ${per(s.target, s.frames)}/フレーム・基準: 面の ID の正しさ ${prec(s.faceV)}）`];
   L.push(`### 1 指の判定（色ごと。場所が合っているマス = 面の中・画像の中・回している層でない）`);
-  L.push("| 色 | マス | 面に ID・読めた（正しい） | 指と判定（今） | そのうち ID が正しく読めていた | 指で読めていない | fix10: 指・読めていた | fix16: 指・読めていた | 指で読めていないうち fix10・fix16 で指でなくなった |");
-  L.push("|---|---|---|---|---|---|---|---|---|");
+  L.push(`| 色 | マス | 面に ID・読めた（正しい） | 指と判定（今） | そのうち ID が正しく読めていた | 指で読めていない | ${FIXES.map((f) => `${f}: 指・読めていた`).join(" | ")} | 指で読めていないうち直した判定で指でなくなった（${FIXES.join("・")}） |`);
+  L.push(`|---|---|---|---|---|---|${FIXES.map(() => "---|").join("")}---|`);
   s.colors.forEach((c, i) =>
     L.push(
-      `| ${COLORS[i]} | ${c.cells} | ${pct(c.withId, c.cells)}・${pct(c.readOk, c.cells)} | ${pct(c.skin, c.cells)}（${c.skin}） | ${pct(c.skinRead, c.skin)} | ${c.skinUnread} | ${pct(c.fix.fix10.skin, c.cells)}・${pct(c.fix.fix10.skinRead, c.fix.fix10.skin)} | ${pct(c.fix.fix16.skin, c.cells)}・${pct(c.fix.fix16.skinRead, c.fix.fix16.skin)} | ${pct(c.fix.fix10.dropUnread, c.skinUnread)}・${pct(c.fix.fix16.dropUnread, c.skinUnread)} |`,
+      `| ${COLORS[i]} | ${c.cells} | ${pct(c.withId, c.cells)}・${pct(c.readOk, c.cells)} | ${pct(c.skin, c.cells)}（${c.skin}） | ${pct(c.skinRead, c.skin)} | ${c.skinUnread} | ${FIXES.map((f) => `${pct(c.fix[f].skin, c.fix[f].n)}・${pct(c.fix[f].skinRead, c.fix[f].skin)}`).join(" | ")} | ${FIXES.map((f) => (c.fix[f].n ? pct(c.fix[f].dropUnread, c.skinUnread) : "-")).join("・")} |`,
     ),
   );
   L.push(`### 2 理由（${fixName}）: ${Object.entries(s.why).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${pct(n, s.target)}（${per(n, s.frames)}）`).join("・")}`);
@@ -269,6 +288,7 @@ it("読めないマスを別の読み方で読む", () => {
   const sets = (process.env.UNREAD_SETS ?? "").split(",").filter(Boolean);
   if (!sets.length) return;
   const solveFrom = new Map((process.env.UNREAD_SOLVE ?? "").split(",").filter(Boolean).map((x) => x.split("=") as [string, string]).map(([k, v]) => [k, Number(v) * 1000]));
+  const skinSets = new Map((process.env.UNREAD_SKIN ?? "").split(",").filter(Boolean).map((x) => x.split(":") as [string, string]));
   const perSet: Record<string, Stats> = {};
   const groups = new Map<string, { s: Stats; ms: Record<string, [number, number]> }>();
   for (const set of sets) {
@@ -277,7 +297,12 @@ it("読めないマスを別の読み方で読む", () => {
     const res = JSON.parse(readFileSync(`${dir}/${refFile}`, "utf8")) as RefineResult & { startState?: number[] };
     const video = name.split("_").slice(0, 2).join("_");
     const cond = name.split("_").slice(2).join("_") || "orig";
-    const s = measure(name, rec.frames, Uint8Array.from(res.startState ?? rec.start), res, solveFrom.get(video) ?? Number.NEGATIVE_INFINITY);
+    let skinRows: Map<string, number[]> | undefined;
+    if (skinSets.has(name)) {
+      const sk = JSON.parse(readFileSync(`${dir}/${skinSets.get(name)}`, "utf8")) as { frames: UnreadFrame[] };
+      skinRows = new Map(sk.frames.flatMap((f) => f.rows.map((r) => [`${f.t}:${r[COL.slot]}:${r[COL.cell]}`, r] as const)));
+    }
+    const s = measure(name, rec.frames, Uint8Array.from(res.startState ?? rec.start), res, solveFrom.get(video) ?? Number.NEGATIVE_INFINITY, skinRows);
     perSet[name] = s;
     if (!groups.has(cond)) groups.set(cond, { s: newStats(), ms: {} });
     const g = groups.get(cond)!;
@@ -290,6 +315,7 @@ it("読めないマスを別の読み方で読む", () => {
     if (process.env.UNREAD_PER) console.log(report(name, s, rec.ms));
   }
   for (const [g, { s, ms }] of groups) console.log(report(g, s, ms));
+  if (joinCheck.n) console.log(`指の判定を測り直した記録と合わせたマス ${joinCheck.n}・今の読み方の ID と今の指の判定が同じ ${pct(joinCheck.same, joinCheck.n)}`);
   if (process.env.UNREAD_CROPLIST) writeFileSync(process.env.UNREAD_CROPLIST, JSON.stringify(cropList));
   if (process.env.UNREAD_OUT) writeFileSync(process.env.UNREAD_OUT, JSON.stringify({ groups: Object.fromEntries([...groups].map(([k, g]) => [k, g])), per: perSet }, null, 1));
 }, 1_200_000);

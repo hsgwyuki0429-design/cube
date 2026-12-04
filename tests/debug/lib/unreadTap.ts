@@ -72,6 +72,36 @@ export function skinFractionRefs(img: PixelSource, H: Mat3, cell: number, refs: 
   return n ? skin / n : 0;
 }
 
+// 指の判定の直し方の案 2: 肌らしい点のうち Lab の明るさ L が minL より暗い点は数えない（マーカーの黒とステッカーの色が混ざった暗い点が
+// 赤・橙・黄では肌の色の範囲に入る。IMG_5046 の 1.5Mbps の切り抜きで、ID の読めた橙・黄・赤のマスの肌らしい点は L の中央 18〜28、指の点は 37〜46）。
+// refs・maxDist を渡せば案 1（色の基準に近い点は数えない）も重ねる
+export function skinFractionLight(img: PixelSource, H: Mat3, cell: number, minL: number, refs?: ([number, number, number] | null)[], maxDist = 0): number {
+  const r = Math.floor(cell / 3);
+  const c = cell % 3;
+  let n = 0;
+  let skin = 0;
+  const data = (img as unknown as { data: Uint8ClampedArray }).data;
+  for (let i = 0; i < 7; i++)
+    for (let j = 0; j < 7; j++) {
+      const [x, y] = applyH(H, c + 0.08 + (0.84 * (j + 0.5)) / 7, r + 0.08 + (0.84 * (i + 0.5)) / 7);
+      const xi = Math.round(x);
+      const yi = Math.round(y);
+      if (xi < 0 || yi < 0 || xi >= img.width || yi >= img.height) continue;
+      const k = (yi * img.width + xi) * 4;
+      n++;
+      const lab = rgbToLab(data[k], data[k + 1], data[k + 2]);
+      if (!skinLike(lab) || lab[0] < minL) continue;
+      if (refs) {
+        const x3 = chroma([data[k], data[k + 1], data[k + 2]]);
+        if (refs.some((ref) => ref && Math.hypot(x3[0] - ref[0], x3[1] - ref[1], x3[2] - ref[2]) <= maxDist)) continue;
+      }
+      skin++;
+    }
+  return n ? skin / n : 0;
+}
+// 案 2 の列（行の終わり: VARIANTS の後に足す）
+export const SKIN_FIXES = ["L30", "L40", "L30+fix16"] as const;
+
 // マスの中の明るさ（max(R,G,B)）の構造テンソル: 勾配のいちばん小さい向き（ぶれの向き）と、その強さ（(λ1 − λ2) / (λ1 + λ2)）
 function tensorDir(img: PixelSource, H: Mat3, cell: number): { dir: [number, number]; aniso: number } | null {
   const data = (img as unknown as { data: Uint8ClampedArray }).data;
@@ -116,7 +146,8 @@ function tensorDir(img: PixelSource, H: Mat3, cell: number): { dir: [number, num
 }
 
 // 1 マスの記録: [slot, cell, 面の ID, 画像の外, 回している層, 指（今）, 指（直し 0.10）, 指（直し 0.16）, 直接読めた ID, 動き px/フレーム,
-//   向きの出どころ（0 なし・1 動き・2 勾配）, 向き x, 向き y, 勾配の強さ, マーカーの辺 px, マーカーのマス px, ...VARIANTS の読んだ ID（-1 読めない・-2 向きがない）]
+//   向きの出どころ（0 なし・1 動き・2 勾配）, 向き x, 向き y, 勾配の強さ, マーカーの辺 px, マーカーのマス px, ...VARIANTS の読んだ ID（-1 読めない・-2 向きがない・
+//   -3 読まなかった: only）, ...SKIN_FIXES の指の割合]
 export type UnreadRow = number[];
 export interface UnreadFrame {
   t: number;
@@ -138,6 +169,7 @@ export class UnreadTap {
     private cropDir: string | null = null,
     private name = "",
     private tagOnly = "R",
+    private only: string[] | null = null, // 読む読み方（省略時は全部。指の判定だけを測り直すときは ["base"]）
   ) {
     if (cropDir) mkdirSync(cropDir, { recursive: true });
   }
@@ -236,6 +268,10 @@ export class UnreadTap {
           const blur = src === 1 ? motion : (module * 2) / 3;
           const d: Dir | null = dir ? { dir, step: Math.max(1, Math.min(Math.max(1, module / 2), blur / 2)) } : null;
           for (const v of VARIANTS) {
+            if (this.only && !this.only.includes(v.name)) {
+              row.push(-3);
+              continue;
+            }
             if (v.needDir && !d) {
               row.push(-2);
               continue;
@@ -248,6 +284,7 @@ export class UnreadTap {
             acc[1]++;
             row.push(g ? g.sticker : -1);
           }
+          row.push(r2(skinFractionLight(img, Hc, cell, 30)), r2(skinFractionLight(img, Hc, cell, 40)), r2(skinFractionLight(img, Hc, cell, 30, refs, 0.16)));
           rows.push(row);
           // 指と判定したマスの切り抜き（今の判定か直した判定のどちらか）
           if (this.cropDir && this.crops < 4000 && (row[5] > 0.15 || row[7] > 0.15)) this.saveCrop(img, corners, `${this.name}_${Math.round(t)}_${f.slot}_${cell}`);
