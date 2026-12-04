@@ -66,3 +66,12 @@
   `WT=記録を足した版の worktree`。ライブと精密解析を 1 回で通して `$BENCH/mf/<名前>.funnel.json`。並べてよい: 時間は測らない）
 - 集計: `MF_DIR=$BENCH MF_SETS="IMG_5046_orig:mf/IMG_5046_orig.funnel.json:truth/IMG_5046.ref.json,…" MF_SOLVE="IMG_5046=12.88,IMG_5047=14.62,IMG_5048=21.04,IMG_5049=12.79"
   MF_OUT=$BENCH/mf/mf.json npx vitest run -c vitest.debug.config.ts tests/debug/markerFirst.debug.test.ts --silent=false`（`MF_PER=1` で本ごと、`MF_ANGLE` で見えているはずの面の角度）
+
+## マーカーを先に読む M2（試作の上限）
+
+- M1 と同じ材料のあと、`markerfirst2.sh <動画> <orig|5000k|2500k|1500k>`（16 本。`WT=測る版の worktree`。ライブと精密解析を 1 回で通し、面を使わずに部品
+  `src/aruco/markerFirst.ts` を動かした記録を `$BENCH/mf2/<名前>.mf2.json`。`REAL_MF2_OPTS` で部品の設定。並べてよいが、時間（f）は 1 本だけで測り直す:
+  `OUT=mf2t REAL_NOLIVE=1`）
+- 集計: `MF2_DIR=$BENCH MF2_SETS="IMG_5046_orig:mf2/IMG_5046_orig.mf2.json:truth/IMG_5046.ref.json,…" MF2_SOLVE="IMG_5046=12.88,IMG_5047=14.62,IMG_5048=21.04,IMG_5049=12.79"
+  MF2_OUT=$BENCH/mf2/mf2.json npx vitest run -c vitest.debug.config.ts tests/debug/markerFirst2.debug.test.ts --silent=false`（`MF2_PER=1` で本ごと、`MF2_VARS` で前の姿勢の
+  決め方 v0・c250・c500・c1000、`MF2_MINST`・`MF2_NOSLAB` で姿勢を出す決まりを後から厳しく、`MF2_BAD` で間違えたフレーム）→ `python3 mf2sum.py $BENCH/mf2/mf2.json v0 精密解析`
