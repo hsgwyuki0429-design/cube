@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { F, R, U, applyMove, applyMoves, invertMoves, isSolved, solvedState } from "../src/cube/model";
 import { MoveDecoder } from "../src/track/decoder";
-import { DEFAULT_OFFLINE, decodeOffline } from "../src/track/offline";
+import { DEFAULT_OFFLINE, OfflineForward, THIN_OFFLINE, decodeOffline, thinAt } from "../src/track/offline";
 import type { Observation } from "../src/track/types";
 import { ALL_MOVES, canonical, editDistance, observe, randomMove, rng } from "./sim";
 
@@ -181,5 +181,33 @@ describe("必ず結果を出す", () => {
     expect(off.moves.length).toBeGreaterThan(0);
     expect(off.reachedEnd).toBe(true);
     expect(isSolved(applyMoves(start, off.moves.map((m) => m.move)))).toBe(true);
+  });
+});
+
+describe("読みが薄い区間だけ候補を広げる（OfflineOptions.thin）", () => {
+  const ids = (n: number): Observation["faces"][number] => ({ slot: 0, cost: new Float32Array(54), labels: new Int8Array(9), ids: Int16Array.from({ length: 9 }, (_, i) => (i < n ? i : -1)), idCost: new Float32Array(9) });
+  const ob = (t: number, n: number): Observation => ({ t, tPrevEnd: t - 30, faces: [ids(n)] });
+  const opts = { ...DEFAULT_OFFLINE, thin: { ...THIN_OFFLINE, maxIds: 3, gapMs: 400, holdMs: 500, beamWidth: 512, deepHyps: 64 } };
+  it("薄い観測（ID が少ない・前の観測から間がある）と、その後 holdMs の間だけ広げる", () => {
+    const seq = [ob(0, 9), ob(100, 9), ob(200, 2), ob(500, 9), ob(800, 9), ob(1300, 9), ob(1400, 9)];
+    const w = seq.map((_, j) => thinAt(opts, seq, j).beamWidth);
+    expect(w).toEqual([128, 128, 512, 512, 128, 512, 512]);
+    expect(thinAt(opts, seq, 2).deepHyps).toBe(64);
+    expect(thinAt(opts, seq, 1).deepHyps).toBe(16);
+  });
+  it("広げる観測がなければ今の解き直しと同じ答え", () => {
+    const s = session(5, 30, [12, 16], () => 2);
+    const a = decodeOffline(s.obs, s.start, solvedState(), s.lastT);
+    const never = { ...DEFAULT_OFFLINE, thin: { ...THIN_OFFLINE, maxIds: -1, gapMs: Infinity } };
+    const b = decodeOffline(s.obs, s.start, solvedState(), s.lastT, never);
+    expect(b.moves.map((m) => m.move)).toEqual(a.moves.map((m) => m.move));
+    expect(b.method).toBe(a.method);
+  });
+  it("前向きを先に進めておいても、広げ方が違えば使わずに解き直す", () => {
+    const s = session(6, 20, [8, 12]);
+    const pre = new OfflineForward(s.start, DEFAULT_OFFLINE);
+    for (const o of s.obs) pre.feed(o);
+    expect(pre.covers(s.obs.filter((o) => o.faces.length), s.start, DEFAULT_OFFLINE)).toBe(true);
+    expect(pre.covers(s.obs.filter((o) => o.faces.length), s.start, opts)).toBe(false);
   });
 });
