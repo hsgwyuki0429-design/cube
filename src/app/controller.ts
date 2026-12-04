@@ -29,7 +29,7 @@ import { parseSolveLoad } from "./solveLoad";
 import { LiveRest } from "./liveRest";
 import { beginShow } from "./stopShow";
 
-// 画面: プレイ・データ（グラフと履歴）・1 回の記録の詳しい画面・解析（スロー動画・ArUco の画面）・設定（使い方も）
+// 画面: プレイ・データ（グラフと履歴）・1 回の記録（リザルト画面と同じ）・解析（スロー動画・ArUco の画面）・設定（使い方も）
 export type Screen = "play" | "data" | "solve" | "analyze" | "settings";
 // 解析の画面のタブ
 export type AnalyzeTab = "timer-video" | "free-video" | "aruco";
@@ -63,7 +63,7 @@ export interface ScanUi {
 export interface AppState {
   screen: Screen;
   analyzeTab: AnalyzeTab;
-  solveId: string | null; // 詳しい画面で開いている記録
+  solveId: string | null; // データの画面から開いている記録
   panel: Panel;
   camera: "off" | "starting" | "on" | "error";
   cameraError: string | null;
@@ -758,7 +758,7 @@ class Controller {
     this.store.set({ baseMoves: this.store.get().track?.moves.length ?? 0 });
   }
 
-  // 直近のキューブの連続的な向き（キューブ固定 → カメラの四元数）。記録の詳しい画面の 3D で、カメラから見えた傾きのまま再生する
+  // 直近のキューブの連続的な向き（キューブ固定 → カメラの四元数）。リザルト画面の 3D で、カメラから見えた傾きのまま再生する
   readonly poseLog: { t: number; q: number[] }[] = [];
   private onFrame(m: FrameMessage): void {
     this.latestFrame = m;

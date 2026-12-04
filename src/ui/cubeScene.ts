@@ -43,11 +43,12 @@ const FIT_R = 2.65; // キューブの外接球の半径（キュービー 0.985
 export { HALF_MS, MIN_TURN_MS, TURN_MS } from "./turnTiming";
 
 // 回し方の動き: 最初に素早く動き、最後にすっと止まる（少しだけ行き過ぎて戻る: 本物のキューブのカチッと止まる感じ）
-// なめらかに動き出して止まる（行き過ぎない）
+// 行き過ぎずに回す: 動き出しから回っているのが見えるように、等速と「なめらかに動き出して止まる」の半々
+// （なめらかなだけだと、実際の速さ 0.1 秒の手は真ん中の 2〜3 フレームで回り切り、回っているように見えなかった）
 export function smoothEase(t: number): number {
   if (t <= 0) return 0;
   if (t >= 1) return 1;
-  return t * t * (3 - 2 * t);
+  return 0.5 * t + 0.5 * t * t * (3 - 2 * t);
 }
 
 export function turnEase(t: number): number {
@@ -82,6 +83,7 @@ export class CubeScene {
   private queue: { move: number; dur: number; instant?: boolean; at?: number; smooth?: boolean }[] = [];
   private dimMats: MeshStandardMaterial[];
   private grayMat: MeshStandardMaterial;
+  private glowMats: MeshStandardMaterial[]; // 光らせるピース（マスクの on。少し自分で光る）
   private mask: PieceMask | null = null;
   // 手を回し始めたとき（instant: 回さずに塗り替えた）
   onTurn: ((move: number, instant: boolean) => void) | null = null;
@@ -112,7 +114,8 @@ export class CubeScene {
 
     this.mats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c), roughness: 0.28, metalness: 0, envMapIntensity: 0.55 }));
     this.dimMats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c).multiplyScalar(0.3), roughness: 0.5, metalness: 0, envMapIntensity: 0.2 }));
-    this.grayMat = new MeshStandardMaterial({ color: 0x5a5a60, roughness: 0.6, metalness: 0, envMapIntensity: 0.2 });
+    this.glowMats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c), emissive: new Color(c).multiplyScalar(0.45), roughness: 0.28, metalness: 0, envMapIntensity: 0.55 }));
+    this.grayMat = new MeshStandardMaterial({ color: 0x38383d, roughness: 0.6, metalness: 0, envMapIntensity: 0.2 });
     const body = new MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.42, metalness: 0, envMapIntensity: 0.6 });
     const boxGeo = new RoundedBoxGeometry(0.985, 0.985, 0.985, 4, 0.11);
     const stickerGeo = roundedSquare(0.86, 0.14);
@@ -235,7 +238,7 @@ export class CubeScene {
       for (const ids of PIECES) {
         const colors = ids.map((i) => this.state[i]);
         const look = mask(colors);
-        for (const i of ids) this.stickers[i].material = look === "gray" ? this.grayMat : look === "dim" ? this.dimMats[this.state[i]] : this.mats[this.state[i]];
+        for (const i of ids) this.stickers[i].material = look === "gray" ? this.grayMat : look === "dim" ? this.dimMats[this.state[i]] : this.glowMats[this.state[i]];
       }
     this.dirty = true;
   }

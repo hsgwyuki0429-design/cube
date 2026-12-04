@@ -56,7 +56,7 @@ export function AnalysisBadge({ solve, progress }: { solve: Solve; progress?: nu
   return null;
 }
 
-// ペナルティ（なし / +2 / DNF）と削除。削除だけは確かめてから。full: 「なし」も出す（詳しい画面）
+// ペナルティ（なし / +2 / DNF）と削除。削除だけは確かめてから。full: 「なし」も出す
 export function PenaltyRow({ solve, full = false, onDeleted }: { solve: Solve; full?: boolean; onDeleted?: () => void }) {
   const set = (p: Solve["penalty"]) => setPenalty(solve.id, solve.penalty === p && !full ? "" : p);
   const remove = () => {
@@ -85,7 +85,7 @@ export function PenaltyRow({ solve, full = false, onDeleted }: { solve: Solve; f
   );
 }
 
-// 記録の詳しい画面を開く
+// 記録を開く（リザルト画面と同じ: src/ui/SolveScreen.tsx）
 export const openSolve = (id: string) => controller.store.set({ screen: "solve", solveId: id });
 
 // 自己ベストを更新したら、前のベストとの差（ms）。初めての記録・更新していなければ null
