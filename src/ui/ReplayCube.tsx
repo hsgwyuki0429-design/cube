@@ -10,7 +10,9 @@
 //   あった側（手前の右・手前の左・奥の右・奥の左）に来るように縦の軸で 90° ごとに回す（手前で入れたペアは手前に、奥で入れた
 //   ペア（裏 F2L）は奥に）。クロス・OLL・PLL の間はカメラの方を向いていた面を前に
 // 「次の F2L を光らせる」は、F2L の途中で次に入るペアとクロス・入ったスロットのほかを暗くする（どの見え方でも）。
-// 指でドラッグしている間だけ指のとおりに向きを変え、離すと戻る。simple（X クロスの最短など）は等間隔に回す定点だけ
+// 指でドラッグしている間だけ指のとおりに向きを変え、離すと戻る。simple（X クロスの最短など）は等間隔に回す定点だけ。
+// exact（リザルト画面）: 実際とまったく同じに再生する。1 手は計測した回し始めの時刻から、計測した長さで回し（MIN_TURN_MS の下限なし。
+// 行き過ぎて戻る動きもしない）、向きはカメラから見えていた向き（camera）をならしを短くして遅れなしでそのまま
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Quaternion, Vector3 } from "three";
 import { type F2LStep, f2lLook, slotDir } from "../cube/f2l";
@@ -29,11 +31,13 @@ export type ReplayView = "camera" | "fixed" | "down";
 const MIN_TURN_MS = 200; // 1 手の描画の長さの下限（画面の時間）
 const GAP_MS = 40; // 手と手の間の最小の止まり
 const UNKNOWN_TURN_MS = 150; // 回し終わりが分からない手の長さ（実際の時間）
+const EXACT_MIN_MS = 30; // exact: 1 手の描画の長さの下限（1〜2 フレーム。回したのが見える最小）
 
 // 記録した向き（計測開始からの ms, x, y, z, w）をならす: 1 つだけ大きく跳ねた向き（持ち替えの読み違い）は捨て、前後 ±250ms を平均する
 // （細かく揺れると、層の回転よりキューブ全体の揺れが目に入って回転が見づらかった）
 type Pose = { t: number; q: Quaternion };
-function smoothPoses(raw: number[][]): Pose[] {
+// win: 平均する幅（ms。exact は短く: 実際の傾きのまま）
+function smoothPoses(raw: number[][], win = 250): Pose[] {
   const ps = raw.map((p) => ({ t: p[0], q: new Quaternion(p[1], p[2], p[3], p[4]).normalize() }));
   const kept = ps.filter((p, i) => {
     const a = ps[i - 1];
@@ -44,9 +48,9 @@ function smoothPoses(raw: number[][]): Pose[] {
   return kept.map((p) => {
     let x = 0, y = 0, z = 0, w = 0, n = 0;
     for (const o of kept) {
-      if (Math.abs(o.t - p.t) > 250 || o.q.angleTo(p.q) > 0.6) continue;
+      if (Math.abs(o.t - p.t) > win || o.q.angleTo(p.q) > 0.6) continue;
       const s = o.q.dot(p.q) < 0 ? -1 : 1;
-      const k = 1 - Math.abs(o.t - p.t) / 300;
+      const k = 1 - Math.abs(o.t - p.t) / (win * 1.2);
       x += s * k * o.q.x;
       y += s * k * o.q.y;
       z += s * k * o.q.z;
@@ -133,6 +137,7 @@ export interface ReplayCubeProps {
   // リザルト画面（src/ui/ResultScreen.tsx）のタイムラインから動かす: 時刻 t（ms、計測開始から）から再生・その時刻の状態にする・止める
   api?: (a: ReplayApi) => void;
   onPlaying?: (playing: boolean) => void; // 再生している・止まった
+  exact?: boolean; // 実際とまったく同じ速さ・向きで（リザルト画面。上の説明）
 }
 
 export interface ReplayApi {
@@ -161,7 +166,8 @@ export function ReplayCube(props: ReplayCubeProps) {
   const [follow, setFollow] = usePref<boolean>("f2lFollow", true);
   const [glow, setGlow] = usePref<boolean>("f2lGlow", false);
   const [shown, setShown] = useState<{ i: number; label: string } | null>(null);
-  const view: ReplayView = props.simple || props.bare ? "down" : prefView;
+  const exact = !!props.exact;
+  const view: ReplayView = exact ? "camera" : props.simple || props.bare ? "down" : prefView;
   const mirrored = view === "camera" && !!props.mirror;
   const slow = props.slow ?? SPEEDS[speed].slow;
   // 描画のループからも、いまの見え方・スイッチを読む
@@ -172,6 +178,7 @@ export function ReplayCube(props: ReplayCubeProps) {
   const atRef = useRef(at);
   atRef.current = at;
   const pb = useRef<Playback | null>(null);
+  const restT = useRef<number | null>(null); // 止めた時刻（seek。止まっている間の向きはこの時刻の向き）
   const shownQ = useRef(new Quaternion());
   const snapNext = useRef(true);
   const drag = useRef({ on: false, x: 0, y: 0, q: new Quaternion() });
@@ -194,7 +201,7 @@ export function ReplayCube(props: ReplayCubeProps) {
   statesRef.current = states;
 
   useEffect(() => {
-    poses.current = smoothPoses(props.poses ?? []);
+    poses.current = smoothPoses(props.poses ?? [], props.exact ? 100 : 250);
   }, [props.poses]);
 
   // 実際の時刻 t の、カメラから見えていた向き（記録がなければ手ごとの向き）。カメラに映ったのと同じ向き
@@ -272,6 +279,7 @@ export function ReplayCube(props: ReplayCubeProps) {
   // k 手目の前の状態にする（回さずに）
   const jump = (k: number) => {
     stop();
+    restT.current = null;
     scene.current?.setState(statesRef.current[k]);
     setAt(k);
     setMask(k);
@@ -296,8 +304,9 @@ export function ReplayCube(props: ReplayCubeProps) {
       // なることがあり、そのまま描くと再現が実際より遅れていった）
       const next = ms[i + 1];
       const span = m.t > m.s ? m.t - m.s : UNKNOWN_TURN_MS;
-      const len = Math.max(MIN_TURN_MS, (next && next.s > m.s ? Math.min(span, next.s - m.s) : span) * slow);
-      const at = Math.max((m.s - real0) * slow, prevEnd + GAP_MS);
+      const len = Math.max(exact ? EXACT_MIN_MS : MIN_TURN_MS, (next && next.s > m.s ? Math.min(span, next.s - m.s) : span) * slow);
+      // exact: 計測した回し始めの時刻どおり（前の手との間をあけない）
+      const at = exact ? (m.s - real0) * slow : Math.max((m.s - real0) * slow, prevEnd + GAP_MS);
       sched.push({ at, len, real: m.s });
       prevEnd = at + len;
     }
@@ -330,13 +339,14 @@ export function ReplayCube(props: ReplayCubeProps) {
       // 再生を進める
       const p = pb.current;
       let k = atRef.current;
-      let real = startOf(k);
+      let real = restT.current ?? startOf(k);
       if (p) {
         const tp = now - p.t0;
         while (p.next < p.sched.length && p.sched[p.next].at <= tp) {
           const i = p.from + p.next;
           const m = propsRef.current.moves[i];
-          s.enqueue(m.move, p.sched[p.next].len);
+          if (propsRef.current.exact) s.enqueue(m.move, p.sched[p.next].len, p.t0 + p.sched[p.next].at, true);
+          else s.enqueue(m.move, p.sched[p.next].len);
           propsRef.current.onTurn?.();
           setShown({ i, label: propsRef.current.labels[i] ?? MOVE_NAMES[m.move] });
           p.next++;
@@ -357,7 +367,8 @@ export function ReplayCube(props: ReplayCubeProps) {
       // 向き: 目標をなめらかに追い、ドラッグした分を足す
       const target = targetQuat(k, real);
       const before = shownQ.current.clone();
-      if (snapNext.current) {
+      if (snapNext.current || propsRef.current.exact) {
+        // exact は追いかけず、その時刻の向きそのまま
         shownQ.current.copy(target);
         snapNext.current = false;
       } else approach(shownQ.current, target, dt, opts.current.view === "camera" ? 90 : 170);
@@ -392,6 +403,7 @@ export function ReplayCube(props: ReplayCubeProps) {
       playFrom: (t) => play(movesBefore(t), t),
       seek: (t) => {
         jump(movesBefore(t));
+        restT.current = t;
         propsRef.current.onClock?.(t);
       },
       pause: () => stop(),

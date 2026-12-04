@@ -37,10 +37,19 @@ export const FACE_COLORS = ["#f4f5f0", "#e3263a", "#13b255", "#ffd42a", "#ff7a12
 const EYE_LAT = (26 * Math.PI) / 180;
 const EYE_LON = (32 * Math.PI) / 180;
 const EYE_DIST = 12.5;
+const FOV = 26; // 縦の画角（度）
+const FIT_R = 2.65; // キューブの外接球の半径（キュービー 0.985・角を丸めた 3×3 の対角の半分 ≈ 2.6 と少しの余白）
 
 export { HALF_MS, MIN_TURN_MS, TURN_MS } from "./turnTiming";
 
 // 回し方の動き: 最初に素早く動き、最後にすっと止まる（少しだけ行き過ぎて戻る: 本物のキューブのカチッと止まる感じ）
+// なめらかに動き出して止まる（行き過ぎない）
+export function smoothEase(t: number): number {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  return t * t * (3 - 2 * t);
+}
+
 export function turnEase(t: number): number {
   if (t <= 0) return 0;
   if (t >= 1) return 1;
@@ -55,13 +64,14 @@ interface Turn {
   dur: number;
   axis: Vector3;
   angle: number;
+  smooth?: boolean;
 }
 
 export class CubeScene {
   readonly canvas: HTMLCanvasElement;
   private renderer: WebGLRenderer;
   private scene = new Scene();
-  private camera = new PerspectiveCamera(26, 1, 0.1, 100);
+  private camera = new PerspectiveCamera(FOV, 1, 0.1, 100);
   private root = new Group(); // キューブ全体（傾き）
   private pivot = new Group(); // 回している層
   private cubies: { group: Group; pos: [number, number, number] }[] = [];
@@ -69,7 +79,7 @@ export class CubeScene {
   private mats: MeshStandardMaterial[];
   private state: CubeState = solvedState();
   private turn: Turn | null = null;
-  private queue: { move: number; dur: number; instant?: boolean }[] = [];
+  private queue: { move: number; dur: number; instant?: boolean; at?: number; smooth?: boolean }[] = [];
   private dimMats: MeshStandardMaterial[];
   private grayMat: MeshStandardMaterial;
   private mask: PieceMask | null = null;
@@ -153,6 +163,10 @@ export class CubeScene {
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
+    // 縦長の枠では横の画角が狭くなり、キューブの左右が切れた（リザルト画面の横持ち）。どう傾いてもキューブ（外接球 FIT_R）が横に
+    // 収まるだけ縦の画角を広げる（広げすぎると小さくなるので、縦の画角 FOV の余白は使い切る）
+    const need = (2 * Math.atan(FIT_R / EYE_DIST / (w / h)) * 180) / Math.PI;
+    this.camera.fov = Math.max(FOV, need);
     this.camera.updateProjectionMatrix();
     this.dirty = true;
   }
@@ -168,9 +182,11 @@ export class CubeScene {
     return this.state;
   }
 
-  // 手を回す（前の手を回し終えてから）。dur（ms）を渡せばその長さで、なければ決まった速さ（溜まっていれば速める）
-  enqueue(move: number, dur = 0): void {
-    this.queue.push({ move, dur });
+  // 手を回す（前の手を回し終えてから）。dur（ms）を渡せばその長さで、なければ決まった速さ（溜まっていれば速める）。
+  // at: 回し始める時刻（performance.now() の時間軸。前の手が回し終わっていればその時刻から: 実際の時刻どおりに回す）・
+  // smooth: 行き過ぎて戻る動きをせずに、なめらかに動き出して止まる（実際の手の動きに合わせる）
+  enqueue(move: number, dur = 0, at?: number, smooth?: boolean): void {
+    this.queue.push({ move, dur, at, smooth });
   }
 
   // ピースごとの見せ方（null = 全部ふつう）。ピースはステッカーの色の組で見分ける（センターは 1 色）
@@ -241,13 +257,15 @@ export class CubeScene {
     const angle = amount === 1 ? -Math.PI / 2 : amount === 2 ? -Math.PI : Math.PI / 2;
     const dur = next.dur > 0 ? next.dur : turnMs(amount, this.queue.filter((q) => !q.instant).length);
     for (const c of this.cubies) if (c.pos[0] * n[0] + c.pos[1] * n[1] + c.pos[2] * n[2] === 1) this.pivot.add(c.group);
-    this.turn = { move: next.move, start: now, dur, axis: new Vector3(...n), angle };
+    this.turn = { move: next.move, start: next.at !== undefined ? Math.max(next.at, this.turnEnd) : now, dur, axis: new Vector3(...n), angle, smooth: next.smooth };
     this.onTurn?.(next.move, false);
   }
 
+  private turnEnd = -Infinity; // 前の手を回し終えるはずだった時刻
   private endTurn(done: boolean): void {
     const t = this.turn!;
     this.turn = null;
+    this.turnEnd = done ? t.start + t.dur : -Infinity;
     for (const c of this.cubies) if (c.group.parent === this.pivot) this.root.add(c.group);
     this.pivot.quaternion.identity();
     if (done) this.state = applyMove(this.state, t.move);
@@ -267,7 +285,8 @@ export class CubeScene {
         if (this.queue.length) this.startTurn(now);
       }
       if (this.turn) {
-        const k = turnEase((now - this.turn.start) / this.turn.dur);
+        const u = (now - this.turn.start) / this.turn.dur;
+        const k = this.turn.smooth ? smoothEase(u) : turnEase(u);
         this.pivot.quaternion.setFromAxisAngle(this.turn.axis, this.turn.angle * k);
       }
       this.dirty = true;

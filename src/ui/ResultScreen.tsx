@@ -262,7 +262,7 @@ function ResultBody({
   const track = useRef<HTMLCanvasElement>(null);
   const trackSize = useRef<Size>({ w: 0, h: 0 });
   const dragging = useRef<{ wasPlaying: boolean } | null>(null);
-  // 再生位置は一定の速さで進める（3D の手の描画は 1 手 200ms より短くしないので遅れることがあり、その時刻に合わせると手順の帯が止まって見えた）
+  // 再生位置は一定の速さで進める（3D は exact: 計測した時刻・長さのとおりに回すので、この時計と一致する）
   const steady = useRef<{ wall0: number; t0: number } | null>(null);
   const raf = useRef(0);
   const span = d.to - d.from;
@@ -407,6 +407,7 @@ function ResultBody({
         <div class="rs-cube">
           <ReplayCube
             bare
+            exact
             setupAlg={r.scramble}
             moves={rmoves}
             from={0}
