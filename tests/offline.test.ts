@@ -209,5 +209,10 @@ describe("読みが薄い区間だけ候補を広げる（OfflineOptions.thin）
     for (const o of s.obs) pre.feed(o);
     expect(pre.covers(s.obs.filter((o) => o.faces.length), s.start, DEFAULT_OFFLINE)).toBe(true);
     expect(pre.covers(s.obs.filter((o) => o.faces.length), s.start, opts)).toBe(false);
+    // 前向きだけ広げる（backward: false）と両方広げるのも別
+    const wide = new OfflineForward(s.start, opts);
+    for (const o of s.obs) wide.feed(o);
+    expect(wide.covers(s.obs.filter((o) => o.faces.length), s.start, opts)).toBe(true);
+    expect(wide.covers(s.obs.filter((o) => o.faces.length), s.start, { ...opts, thin: { ...opts.thin, backward: false } })).toBe(false);
   });
 });
