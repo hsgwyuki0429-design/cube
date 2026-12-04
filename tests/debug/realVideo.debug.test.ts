@@ -473,7 +473,7 @@ it("実際のプレイ動画", async () => {
   if (process.env.REAL_RREADINGS) writeFileSync(process.env.REAL_RREADINGS, JSON.stringify({ start: Array.from(start), readings: rreadings }));
   if (funnelOut) {
     flushObs();
-    writeFileSync(funnelOut, JSON.stringify({ start: Array.from(start), frames: idFunnel.frames, robs }));
+    writeFileSync(funnelOut, JSON.stringify({ start: Array.from(start), size: [W, H], frames: idFunnel.frames, robs }));
     idFunnel.on = false;
   }
   const liveMoves = simplifyMoves(live.decoder.bestMoves()).map((m) => MOVE_NAMES[m.move]).join(" ");
