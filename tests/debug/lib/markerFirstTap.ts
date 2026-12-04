@@ -3,7 +3,8 @@
 // 正解との照らし合わせは集計の側（正解の状態は記録に入れない）。
 // 前の姿勢の決め方（つなぎ方）ごとに部品を動かす:
 //   v0: 直前 100ms 以内に面の組めたフレームの姿勢だけ（つながない）
-//   cN: この部品の出した姿勢も次の前の姿勢にする（最後に面が組めてから N ms まで。姿勢はステッカー 2 枚以上で出したものだけ）
+//   cN: この部品の出した姿勢も次の前の姿勢にする（最後に面が組めてから N ms まで。1 つの外側の層だけで決めた姿勢（slab）はつながない:
+//       その層を回していると姿勢が層に付いていく）
 // どの変種も、前の姿勢は 100ms 以内のものだけ。面が組めたフレーム（姿勢の誤差が max(4, 幅/100)px 未満）では面の姿勢が前の姿勢になる。
 import { type VisibleFace, cellH } from "../../../src/aruco/cube";
 import type { StickerScheme } from "../../../src/aruco/codes";
@@ -156,6 +157,7 @@ export interface MF2Var {
   ms: number;
   pose: boolean;
   sh: number; // 合わせた動き（px）
+  slab: boolean; // 使ったステッカーがどれも 1 つの外側の層
   first: number[][]; // [id, slot, cell, sub, dist]
   placed: (number | string)[][]; // [id, slot, cell, sub, why, err]
   reads: (number | string)[][]; // [slot, cell, id, why, 面にそのマスの ID があるか（1 / 0 / -1 = 比べられない）]
@@ -231,6 +233,7 @@ export class MarkerFirstTap {
         ms: Math.round(ms * 100) / 100,
         pose: !!res.pose,
         sh: r1(Math.hypot(res.shift[0], res.shift[1])),
+        slab: res.slab,
         first: done ? [] : res.first.map((p) => [p.id, p.slot, p.cell, p.sub, r1(p.dist)]),
         placed: done ? [] : res.placed.map((p) => [p.id, p.slot, p.cell, p.sub, p.why ?? "", r1(Number.isFinite(p.err) ? p.err : 9999)]),
         reads: [],
@@ -409,7 +412,7 @@ export class MarkerFirstTap {
       for (const v of st.variants) {
         if (!v.chain || !v.prev) continue;
         const res = results.get(v.name);
-        if (!res?.pose || res.stickers < 2 || t - v.lastFace > v.chain) continue;
+        if (!res?.pose || res.slab || t - v.lastFace > v.chain) continue;
         v.prev = { t, pose: res.pose, centers: v.prev.centers, root: v.prev.root, own: true };
       }
     }

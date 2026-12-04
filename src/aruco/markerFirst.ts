@@ -94,7 +94,7 @@ function spotsOf(design: StickerDesign, S: number): Spot[] {
   return out;
 }
 
-export type DropWhy = "gate" | "kind" | "orient" | "center" | "dup" | "outlier";
+export type DropWhy = "gate" | "kind" | "orient" | "center" | "dup" | "outlier" | "few";
 export interface Placed {
   id: number; // ステッカー（揃った状態の facelet 番号）
   marker: number; // 渡したマーカーの番号
@@ -116,6 +116,9 @@ export interface MarkerFirstResult {
   stickers: number; // 姿勢に使ったステッカーの数
   markers: number; // 姿勢に使ったマーカーの数
   rms: number; // 使ったマーカーの 4 隅の再投影の誤差（px、二乗平均）
+  // 使ったステッカーがどれも 1 つの外側の層（キュービーの座標のどれかの軸が全部 +1 か全部 -1）にある: その層を回していると、姿勢が
+  // キューブではなく層に付いていく（1 面だけ見えているときはいつもそう）
+  slab: boolean;
   first: Placed[]; // 前の姿勢でいちばん近い置き場所に当てた（外す確かめの前。動きも合わせない）
   shift: Pt; // 合わせた動き（px）
   placed: Placed[]; // 最後の姿勢で当て直し、確かめたもの（why のあるものは外した）
@@ -133,6 +136,7 @@ export interface MarkerFirstOptions {
   scales: number[];
   read: boolean;
   shift: boolean; // 前の姿勢からの動き（平行移動）を先に合わせてから当てる
+  minStickers: number; // 姿勢に使うステッカーがこれより少なければ姿勢を出さない（1 枚ではずれの候補がどれも合ってしまう）
 }
 export const DEFAULT_MARKER_FIRST: MarkerFirstOptions = {
   gate: 0.35,
@@ -145,6 +149,7 @@ export const DEFAULT_MARKER_FIRST: MarkerFirstOptions = {
   scales: [0.92, 1, 1.08],
   read: true,
   shift: true,
+  minStickers: 2,
 };
 
 // 回した回数 k（マーカーの角 i ↔ 置き場所の角 (i + k) % 4）でのマーカーの右向き（面の座標）
@@ -430,9 +435,17 @@ export function markerFirst(
       used = f2.used;
     }
   }
+  // ステッカーが少なければ姿勢を出さない
+  const fewSt = new Set(used.map((h) => decoded[h.i]!.sticker)).size;
+  let few = false;
+  if (pose && fewSt < o.minStickers) {
+    pose = null;
+    used = [];
+    few = true;
+  }
   const usedSet = new Set(used.map((h) => h.i));
   const placed: Placed[] = hits.map((h) => {
-    const w = why.get(h.i) ?? (pose && !usedSet.has(h.i) ? "outlier" : !pose ? "outlier" : undefined);
+    const w = why.get(h.i) ?? (few ? "few" : !pose || !usedSet.has(h.i) ? "outlier" : undefined);
     return { id: decoded[h.i]!.sticker, marker: h.i, slot: h.spot.slot, cell: h.spot.cell, sub: h.spot.sub, dist: h.dist, err: pose ? errOf(pose, h) : Infinity, ...(w ? { why: w } : {}) };
   });
   let rms = 0;
@@ -466,7 +479,12 @@ export function markerFirst(
       }
     }
   }
-  return { pose, stickers: new Set(used.map((h) => decoded[h.i]!.sticker)).size, markers: used.length, rms, first, shift, placed, reads };
+  let slab = false;
+  for (let a = 0; a < 3 && used.length; a++) {
+    const vals = new Set(used.map((h) => Math.max(-1, Math.min(1, Math.round(latticeImg(h.spot.slot, (h.spot.cell % 3) + 0.5, Math.floor(h.spot.cell / 3) + 0.5)[a])))));
+    if (vals.size === 1 && !vals.has(0)) slab = true;
+  }
+  return { pose, stickers: new Set(used.map((h) => decoded[h.i]!.sticker)).size, markers: used.length, rms, slab, first, shift, placed, reads };
 }
 
 // ステッカーの辺（面の座標）: 面の格子 H と、その面のマスに当たるマーカーの角から（gridRead の stickerSide と同じ考え）

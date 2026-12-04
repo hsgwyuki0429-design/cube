@@ -59,6 +59,8 @@ interface VarStats {
   msZ: number[];
   msF: number[];
   zWhy: Record<string, number>; // 面 0 の確かめの後で外した理由（マーカー）
+  zBad: Record<string, number>; // 面 0 の確かめの後の間違い: その時刻に回している手の層にいたステッカーか
+  zBy: Record<string, VC>; // 面 0 の確かめの後の当てたステッカーの正しさ: 姿勢に使ったステッカーの数・前の姿勢（面 / つないだ）ごと
   whyV: Record<string, VC>; // 外したステッカー（理由ごと、最後の姿勢でいちばん近いマス）の正しさ: 面 0 と、面ありの捨てたマーカー
 }
 const newVar = (): VarStats => ({
@@ -90,6 +92,8 @@ const newVar = (): VarStats => ({
   msZ: [],
   msF: [],
   zWhy: {},
+  zBy: {},
+  zBad: {},
   whyV: {},
 });
 interface Stats {
@@ -103,14 +107,16 @@ interface Stats {
   dOurs: VC; // 部品の格子で読めた（正しさ）
   dWide: VC; // 広く探して読めた（正しさ）
   dNarrow: VC;
+  faceV: VC; // 面の組み立ての ID（今の認識）を同じ判定で照らした正しさ（判定の物差しの基準）
 }
-const newStats = (): Stats => ({ frames: 0, zero: 0, unbuilt: 0, face: 0, vars: {}, d: {}, dCells: 0, dOurs: vc(), dWide: vc(), dNarrow: vc() });
+const newStats = (): Stats => ({ frames: 0, zero: 0, unbuilt: 0, face: 0, vars: {}, d: {}, dCells: 0, dOurs: vc(), dWide: vc(), dNarrow: vc(), faceV: vc() });
 function merge(into: Stats, s: Stats): void {
   for (const k of ["frames", "zero", "unbuilt", "face", "dCells"] as const) into[k] += s[k];
   for (const [k, v] of Object.entries(s.d)) into.d[k] = (into.d[k] ?? 0) + v;
   addVC(into.dOurs, s.dOurs);
   addVC(into.dWide, s.dWide);
   addVC(into.dNarrow, s.dNarrow);
+  addVC(into.faceV, s.faceV);
   for (const [name, v] of Object.entries(s.vars)) {
     const t = (into.vars[name] ??= newVar());
     for (const k of ["zRan", "zPose", "z3", "z3ok", "zUnbuiltRan", "z3Unbuilt", "fRan", "fReadHas", "fReadUnk", "aNo"] as const) t[k] += v[k];
@@ -120,6 +126,8 @@ function merge(into: Stats, s: Stats): void {
     v.b.forEach((x, i) => (t.b[i] += x));
     for (const [k, n] of Object.entries(v.zWhy)) t.zWhy[k] = (t.zWhy[k] ?? 0) + n;
     for (const [k, x] of Object.entries(v.whyV)) addVC((t.whyV[k] ??= vc()), x);
+    for (const [k, x] of Object.entries(v.zBy)) addVC((t.zBy[k] ??= vc()), x);
+    for (const [k, n] of Object.entries(v.zBad)) t.zBad[k] = (t.zBad[k] ?? 0) + n;
   }
 }
 
@@ -151,6 +159,7 @@ const q = (xs: number[], p: number) => {
   return s[Math.min(s.length - 1, Math.floor(s.length * p))];
 };
 
+const minSt = Number(process.env.MF2_MINST ?? 0); // 古い記録（姿勢をステッカー 1 枚でも出した）を、これより少ない姿勢を出さなかったことにして数える
 function measure(frames: MF2Frame[], start: Uint8Array, res: RefineResult, solveFrom: number, vars: string[]): Stats {
   const st = newStats();
   const truth = truthAt(start, res);
@@ -195,9 +204,20 @@ function measure(frames: MF2Frame[], start: Uint8Array, res: RefineResult, solve
     else st.face++;
     if (unbuilt) st.unbuilt++;
     const faceIds = new Set(fr.faces.flatMap((f) => f.ids.filter((x) => x >= 0)));
+    // 基準: 面の組み立ての ID を、そのフレームの向きで同じ判定
+    if (!zero)
+      for (const f of fr.faces)
+        if (!f.held) f.ids.forEach((id, cell) => id >= 0 && addV(st.faceV, verdict(fr.t, id, f.slot, cell, cands)));
     for (const name of vars) {
       const v = varOf(fr, name);
       if (!v) continue;
+      if (minSt && v.st < minSt && v.pose) {
+        // 姿勢に使ったステッカーが少ない: 姿勢を出さなかったことにする（当てたもの・読んだものを数えない）
+        v.pose = false;
+        v.placed = v.placed.map((p) => (p[4] ? p : [p[0], p[1], p[2], p[3], "few", p[5]]));
+        v.reads = [];
+        v.a = undefined;
+      }
       const s = (st.vars[name] ??= newVar());
       const vOf = (id: number, slot: number, cell: number) => verdict(v.root, id, slot, cell, cands);
       // ステッカーごと（同じステッカー・マスのマーカーは 1 つ）
@@ -227,8 +247,19 @@ function measure(frames: MF2Frame[], start: Uint8Array, res: RefineResult, solve
         for (const [id, slot, cell] of after) {
           const x = vOf(id, slot, cell);
           addV(s.zPlacedA, x);
+          addV((s.zBy[`${v.st >= 4 ? "4+" : v.st} 枚・${v.own ? "つないだ" : "面"}${v.slab ? "・1 層" : ""}`] ??= vc()), x);
           if (unbuilt) addV(s.zUnbuiltPlacedA, x);
-          if (x === "bad") allOk = false;
+          if (x === "bad") {
+            allOk = false;
+            const turning = moving.some((m) => m.start <= fr.t + 50 && m.end >= fr.t - 50 && cands.some((c) => m.cells.has(c.where[id])));
+            const k = turning ? "回している層（前後 50ms）" : "止まっている";
+            s.zBad[k] = (s.zBad[k] ?? 0) + 1;
+          }
+        }
+        if (process.env.MF2_BAD && name === process.env.MF2_BAD) {
+          const vs = after.map(([id, slot, cell]) => vOf(id, slot, cell));
+          const nb = vs.filter((x) => x === "bad").length;
+          if (nb) console.log(`BAD ${fr.t} st=${v.st} mk=${v.mk} own=${v.own} age=${v.age} rms=${v.rms} sh=${v.sh} ok=${vs.filter((x) => x === "ok").length} bad=${nb} unk=${vs.filter((x) => x === "?").length} det=${fr.det.length} ${after.map(([id, sl, c], i) => `${id}@${sl}.${c}${vs[i] === "bad" ? "✗" : ""}`).join(" ")}`);
         }
         if (after.length >= 3) {
           s.z3++;
@@ -338,12 +369,15 @@ function report(name: string, s: Stats, vars: string[]): string {
     L.push(`  ID のないマスを読んだ 前 ${vstr(v.zReadB, s.zero)} → 後 ${vstr(v.zReadA, s.zero)}`);
     L.push(`  面ができなかったフレームだけ（${s.unbuilt}）: 当てた 後 ${vstr(v.zUnbuiltPlacedA, s.unbuilt)}・読んだ 後 ${vstr(v.zUnbuiltReadA, s.unbuilt)}`);
     L.push(`  面 0 で外した理由（マーカー/フレーム）: ${Object.entries(v.zWhy).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${per(n, s.zero)}`).join("・")}`);
+    L.push(`  当てたステッカー（後）の間違い: ${Object.entries(v.zBad).map(([k, n]) => `${k} ${per(n, s.zero)}`).join("・")}`);
+    L.push(`  当てたステッカー（後）の正しさ: ${Object.entries(v.zBy).sort().map(([k, x]) => `${k} ${vstr(x, s.zero)}`).join("、")}`);
     L.push(`  外したステッカーの正しさ（最後の姿勢でいちばん近いマス）: ${Object.entries(v.whyV).map(([k, x]) => `${k} ${vstr(x, s.zero)}`).join("、")}`);
     L.push(`c 面ありのフレームあたり: 組み立てで捨てたマーカーのステッカー 前 ${vstr(v.fDropB, s.face)} → 後 ${vstr(v.fDropA, s.face)}`);
     L.push(`  面に ID のないマスを読んだ 前 ${vstr(v.fReadB, s.face)} → 後 ${vstr(v.fReadA, s.face)}（面にもう ID がある ${per(v.fReadHas, s.face)}・対応が分からない ${per(v.fReadUnk, s.face)}）`);
     L.push(`e 面 0 のうち 3 枚以上の置き場所が決まった ${pct(v.z3, s.zero)}（判定できたものが全部正しい ${pct(v.z3ok, s.zero)}）・面ができなかったフレームだけ ${pct(v.z3Unbuilt, s.unbuilt)}`);
     L.push(`f 時間 ms 中央・99%: 全部 ${q(v.ms, 0.5).toFixed(1)}・${q(v.ms, 0.99).toFixed(1)}、面 0 ${q(v.msZ, 0.5).toFixed(1)}・${q(v.msZ, 0.99).toFixed(1)}、面あり ${q(v.msF, 0.5).toFixed(1)}・${q(v.msF, 0.99).toFixed(1)}`);
   }
+  L.push(`基準: 面の組み立ての ID を同じ判定で ${vstr(s.faceV, s.face)}`);
   L.push(
     `d 面の中の ID のないマス ${per(s.dCells, s.face)}/フレーム: ${Object.entries(s.d)
       .sort((a, b) => b[1] - a[1])

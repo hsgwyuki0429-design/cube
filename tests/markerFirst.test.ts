@@ -27,8 +27,8 @@ describe.each(["quad-half", "standard"])("配置 %s", (layout) => {
   let st = solvedStickers();
   for (const m of parseMoves("R U F' L2 D B' R2 U'")) st = applyMoveStickers(st, m);
   // 1 フレーム: 組み立てる前のマーカーと面・面から出した姿勢
-  const frame = (eye: Vec3) => {
-    const img = renderArucoCube(cv, { ...SIZE, stickers: st, orient: 0, eye, noise: 2, seed: 5, scheme: "unique54", design, focal: FOCAL });
+  const frame = (eye: Vec3, turn?: { move: number; fraction: number }) => {
+    const img = renderArucoCube(cv, { ...SIZE, stickers: st, orient: 0, eye, noise: 2, seed: 5, scheme: "unique54", design, focal: FOCAL, ...(turn ? { turn } : {}) });
     let det: Marker[] = [];
     let faces: VisibleFace[] = [];
     Object.assign(idFunnel, { on: true, frames: [], tap: (x: { det: Marker[]; faces: VisibleFace[] }) => ((det = x.det), (faces = x.faces)) });
@@ -83,5 +83,30 @@ describe.each(["quad-half", "standard"])("配置 %s", (layout) => {
     expect(reads.length).toBeGreaterThan(5);
     const ids = b.faces.find((f) => f.slot === 2)!.ids;
     for (const x of reads) expect(x.id).toBe(ids[x.cell]);
+  }, 120000);
+
+  it("回している途中の層のマーカーは外し、姿勢を狂わせない", () => {
+    const a = frame([2.4, 2.4, 5.5]);
+    // R を 20° ほど回している途中（R の層のマーカーは格子からずれる）
+    const b = frame([2.3, 2.45, 5.5], { move: parseMoves("R")[0], fraction: 0.22 });
+    const r = markerFirst(b.img, b.det, a.pose!, "unique54", design, S, new Map());
+    expect(r.pose).toBeTruthy();
+    // 残ったマーカーの位置: R の層（カメラの x > 0.5 の列）にあるものは当てていない（外した）か、当てたなら正しいマス
+    const kept = r.placed.filter((p) => !p.why);
+    const dropped = r.placed.filter((p) => p.why);
+    expect(dropped.length).toBeGreaterThan(0);
+    // 正面の左 2 列（回していない）のマスの中心のずれ
+    const ref = frame([2.3, 2.45, 5.5]);
+    let worst = 0;
+    for (const cell of [0, 1, 3, 4, 6, 7]) {
+      const P = latticeImg(2, (cell % 3) + 0.5, Math.floor(cell / 3) + 0.5);
+      const p1 = project(r.pose as CamPose, P)!;
+      const p2 = project(ref.pose!, P)!;
+      worst = Math.max(worst, Math.hypot(p1[0] - p2[0], p1[1] - p2[1]));
+    }
+    expect(worst).toBeLessThan(4);
+    const idAt = new Map(ref.faces.flatMap((f) => f.ids.map((id, cell) => [f.slot * 9 + cell, id] as const)));
+    const same = kept.filter((p) => idAt.get(p.slot * 9 + p.cell) === p.id).length;
+    expect(same / kept.length).toBeGreaterThan(0.97);
   }, 120000);
 });
