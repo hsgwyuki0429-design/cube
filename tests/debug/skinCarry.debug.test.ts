@@ -1,9 +1,10 @@
 // 指の判定の見間違いを直した案で、ID なし追跡（src/aruco/idTrack.ts）が引き継いだ ID がどう変わるか（docs/history.md の「指の判定の
 // 見間違いを直すと」）: realVideo の REAL_CARRY の記録（tests/debug/lib/skinCarry.ts）を正解の状態と照らして、ソルブ中の 1 フレームあたりの
 // 引き継いだ ID の数・正しさ（道ごと: 色が分からず指と見て引き継いだ allow・色が合って引き継いだ）・正解の色ごと、ライブの masked の割合を出す。
-//   SC_DIR=フォルダ SC_SETS="名前:記録:正解,…"（SC_DIR からの相対。名前は「案/まとめる名前/本の名前」: base/R:5000k/IMG_5046 など。
+//   SC_DIR=フォルダ SC_SETS="名前:記録:正解,…"（SC_DIR からの相対。名前は「案/まとめる名前/本の名前」: base/R-5000k/IMG_5046 など。「:」は使わない。
 //   正解は精密解析の結果の形（moves の start・end）: buildTruth の truth/*.ref.json か liveReplay の ref-*.json）・SC_OUT=ファイル（JSON）
 //   npx vitest run -c vitest.debug.config.ts tests/debug/skinCarry.debug.test.ts --silent=false
+// 記録の tag（L = ライブ・R = 精密解析）は、まとめる名前が R で始まれば R、ほかは L（SC_TAG で決める）。
 // 正しさ: 引き継ぐ前の ID（直接・格子・色で補った）が 3 つ以上ある面で、正解の状態（回している手の前後どちらか・100ms のずれまで: truthAt）の
 // どの面・向き（4 通り）がいちばん合うかを決め（3 つ以上・8 割以上が合い、ほかより多い）、引き継いだマスにそのステッカーがいるか。
 // 決まらなければ「分からない」。ソルブ中 = 正解の最初の手の回し始め〜最後の手の回し終わり
@@ -58,7 +59,7 @@ function placeFace(ids: number[], cands: TruthTab[]): { F: number; r: number } |
   return bn >= 3 && bn >= 0.8 * known && bn > second ? best : null;
 }
 
-function one(carryFile: string, truthFile: string): Stats {
+function one(carryFile: string, truthFile: string, tag: string): Stats {
   const d = JSON.parse(readFileSync(carryFile, "utf8")) as { start: number[]; masked: Stats["masked"]; frames: CarryFrame[] };
   const truth = JSON.parse(readFileSync(truthFile, "utf8")) as Pick<RefineResult, "moves">;
   const start = Uint8Array.from(d.start);
@@ -66,9 +67,9 @@ function one(carryFile: string, truthFile: string): Stats {
   const t0 = truth.moves[0].start;
   const t1 = truth.moves[truth.moves.length - 1].end;
   const s = newStats();
-  s.masked = { ...d.masked };
+  if (tag === "L") s.masked = { ...d.masked };
   for (const fr of d.frames) {
-    if (fr.t < t0 || fr.t > t1 || !fr.faces.length) continue;
+    if (fr.tag !== tag || fr.t < t0 || fr.t > t1 || !fr.faces.length) continue;
     s.frames++;
     const cands = at(fr.t);
     for (const f of fr.faces) {
@@ -107,7 +108,7 @@ it("skinCarry", () => {
   for (const set of sets) {
     const [name, carry, truth] = set.split(":");
     const [variant, group] = name.split("/");
-    const st = one(`${dir}/${carry}`, `${dir}/${truth}`);
+    const st = one(`${dir}/${carry}`, `${dir}/${truth}`, process.env.SC_TAG ?? (group.startsWith("R") ? "R" : "L"));
     books[name] = st;
     const key = `${variant}/${group}`;
     if (!groups.has(key)) groups.set(key, newStats());
