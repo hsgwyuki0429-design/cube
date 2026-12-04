@@ -51,6 +51,11 @@ export interface RefineInput {
   thin?: boolean | Partial<ThinOptions>;
   // false: 1 回目でつながらなくても 2 回目の深い解き直し（DEEP_DECODER）をしない（調査用: 比べるとき。省けば今まで通りする）
   deep?: boolean;
+  // 2 回目の深い解き直しの時間の上限（ms）。2 回目の中の前向き・後ろ向き・橋渡し・前向きを補うの経過時間の合計で数え、超えたら（後ろ向きを
+  // 途中でやめてつないだ答えも）2 回目の答えは使わず 1 回目の答えにする。省けば今まで通り（後ろ向き 60 秒・橋渡し 10 秒まで）
+  deepMs?: number;
+  // 解き直し（1 回目・2 回目・止めた時刻での解き直し）の打ち切り（src/track/offline.ts の OfflineOptions の backLostMs・bridgeMs）
+  cap?: { backLostMs?: number; bridgeMs?: number };
   piecesOptions?: { table?: Partial<PiecesTableOptions>; decode?: Partial<PiecesDecodeOptions>; solve?: Partial<PiecesSolveOptions> };
   // 検出を別の Worker に分ける（src/vision/detectPool.ts）。true はコア数から（poolSize。コアが少ない・Worker を作れないときは分けない）、
   // 数を渡すとその数（URL の ?refinepool=0・1・2）。省略時: 動画ファイルの解析は true、タイマーの解析は分けない（vision.worker.ts の Stream.par）
@@ -337,6 +342,7 @@ export class Refiner {
       backwardMs: BACKWARD_MS,
       startCheck: (s, until) => this.checkBackwardStart(s, until),
       ...(th ? { thin: { ...THIN_OFFLINE, ...(typeof th === "object" ? th : {}) } } : {}),
+      ...this.input.cap,
     };
   }
 
@@ -539,10 +545,13 @@ export class Refiner {
       const base = this.offlineOptions();
       const verdict = this.startVerdict as StartVerdict | null; // 1 回目の解き直しの中で書き換わる
       const rejected = verdict !== null && !verdict.ok;
-      const deep = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...base, decoder: { ...base.decoder, ...DEEP_DECODER }, backwardMs: DEEP_BACKWARD_MS, tick, ...this.searchHook("deep"), ...(rejected ? { deadline: performance.now() + DEEP_AFTER_REJECT_MS } : {}) });
+      const budget = Math.min(this.input.deepMs ?? Infinity, rejected ? DEEP_AFTER_REJECT_MS : Infinity);
+      const deep = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...base, decoder: { ...base.decoder, ...DEEP_DECODER }, backwardMs: DEEP_BACKWARD_MS, tick, ...this.searchHook("deep"), ...(budget < Infinity ? { deadline: performance.now() + budget } : {}) });
       this.deepTimedOut = !!deep.timedOut;
       const guessed = (r: typeof off) => r.moves.filter((m) => m.inferred).length;
-      if (deep.reachedEnd && (!off.reachedEnd || guessed(deep) < guessed(off) || (guessed(deep) === guessed(off) && deep.method === "meet"))) off = deep;
+      // 時間の上限（deepMs）を超えた 2 回目は使わない
+      const cutOff = this.input.deepMs !== undefined && !!deep.timedOut;
+      if (!cutOff && deep.reachedEnd && (!off.reachedEnd || guessed(deep) < guessed(off) || (guessed(deep) === guessed(off) && deep.method === "meet"))) off = deep;
       this.deepUsed = off === deep;
       stage = off === deep ? "deep" : "deep-tried";
     }

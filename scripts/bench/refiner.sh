@@ -29,7 +29,7 @@ for l in open('$BENCH/rv/stops.jsonl'):
   if r['name']=='$n' and str(r['fps'])=='15': print('%.3f,%.3f'%(r['at']/1000,r['until']/1000)); break
 ")
   [ -n "$stop" ] && extra="$extra REAL_METHODS_STOP=$stop"
-  (cd $WT && env $extra REAL_LONG=$long REAL_VIDEO=$v REAL_NAME=$nm REAL_NOLIVE=1 REAL_STILL=1 REAL_END=solved REAL_PIECES=1 REAL_METHODS=${METHODS:-old,and} REAL_THINS="$THINS" REAL_METHODS_OUT=$OUT/rows.jsonl \
+  (cd $WT && env $extra REAL_LONG=$long REAL_VIDEO=$v REAL_NAME=$nm REAL_NOLIVE=1 REAL_STILL=1 REAL_END=solved REAL_PIECES=1 REAL_METHODS=${METHODS:-old,and} REAL_THINS="$THINS" REAL_CAPS="$CAPS" REAL_METHODS_OUT=$OUT/rows.jsonl \
     REAL_RREADINGS=$OUT/rr/$nm.read.json REAL_OBS=$OUT/rr/$nm.obs.json \
     npx vitest run -c vitest.debug.config.ts tests/debug/realVideo.debug.test.ts --silent=false > $OUT/log/$nm.log 2>&1)
   echo "$nm $(date +%T)" >> $OUT/progress

@@ -34,6 +34,12 @@ export interface OfflineOptions {
   stats?: OfflineStats;
   // 読みが薄い観測（とその後しばらく）だけ候補を広げる（ThinOptions。省けば今まで通り）
   thin?: ThinOptions;
+  // つなぐ所がまだ見つからないまま、後ろ向きの一番よい仮説が観測と合わない（矛盾 LOST_COST 以上）状態がこれだけ（ms・4 観測以上）続いたら、
+  // 後ろ向きをそこでやめる（橋渡しへ進む）。省けば今まで通り最初の観測まで（または backwardMs まで）進める。見失った後ろ向きは最初の観測まで
+  // 進んでも、後ろ向きだけの答え（見失いが 4 観測続くと認めない）にもならない
+  backLostMs?: number;
+  // 隠れた区間の橋渡しに使う時間の上限（ms。省けば BRIDGE_MS）
+  bridgeMs?: number;
 }
 
 // 読みが薄い区間だけ、候補の数（beamWidth）と 3 手より深く探す仮説の数（deepHyps）を広げる。前向きは時刻の順、後ろ向きは逆の順に、
@@ -55,6 +61,7 @@ export interface OfflineStats {
   bridgeMs: number;
   finishMs: number;
   backStop: number;
+  backLost?: boolean; // 後ろ向きを見失いでやめた（backLostMs）
 }
 
 // 探索の 1 歩: 前向き（f）・後ろ向き（b）がその観測（時刻 t）まで進んだときの仮説。meetT: つないだ所（見つかっていれば、その観測の時刻）。
@@ -105,7 +112,7 @@ export interface OfflineResult {
   meetAt: number; // つないだ観測の番号（meet のとき）
   cost: number;
   reachedEnd: boolean;
-  timedOut?: boolean; // 時間の上限（deadline）で打ち切った
+  timedOut?: boolean; // 時間の上限（deadline）で打ち切った（後ろ向きを途中でやめてつないだ meet にも付く）
 }
 
 interface Snapshot {
@@ -211,10 +218,16 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   // 合計のコストが最小の所（同じなら早い観測）
   let best: { cost: number; k: number; f: Hypothesis; b: Hypothesis } | null = null;
   const backDeadline = Math.min(performance.now() + (options.backwardMs ?? Infinity), options.deadline ?? Infinity);
+  let cut = false; // deadline で後ろ向きを途中でやめた
+  let lostFrom = Number.NaN; // 後ろ向きが見失い続けている区間の始まり（時刻。逆向きに進むので、そこから時刻が下がっていく）
+  let lostN = 0;
   for (let j = 0; j < rev.length; j++) {
     const k = valid.length - 1 - j;
     options.tick?.();
-    if (performance.now() > backDeadline) break;
+    if (performance.now() > backDeadline) {
+      cut = options.deadline !== undefined && performance.now() > options.deadline;
+      break;
+    }
     if (options.thin && options.thin.backward !== false) bwd.setOptions(thinAt(options, rev, j));
     bwd.observe(rev[j]);
     B[k] = { hyps: [...bwd.hypotheses()], offset: bwd.costOffset };
@@ -236,6 +249,15 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     // 後ずっと見失ったまま残りの 250 観測を探していた（解き直しの時間のほとんど）
     if (st) st.backStop = k;
     if (best && F[k].offset + B[k].offset > best.cost + STOP_MARGIN) break;
+    if (options.backLostMs !== undefined && !best) {
+      if ((B[k].hyps[0]?.obsCost ?? Infinity) >= LOST_COST) {
+        if (!lostN++) lostFrom = valid[k].t;
+        if (lostN >= 4 && lostFrom - valid[k].t >= options.backLostMs) {
+          if (st) st.backLost = true;
+          break;
+        }
+      } else lostN = 0;
+    }
   }
   lap("backMs");
   if (best) {
@@ -244,7 +266,7 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     const tail = listOf(best.b)
       .reverse()
       .map((m) => ({ ...m, move: inverseMove(m.move), t0: -m.t, t: -(m.t0 ?? m.t) }));
-    return { moves: [...head, ...tail], method: "meet", meetAt: best.k, cost: best.cost, reachedEnd: true };
+    return { moves: [...head, ...tail], method: "meet", meetAt: best.k, cost: best.cost, reachedEnd: true, ...(cut ? { timedOut: true } : {}) };
   }
   // つながらない（前後どちらも、隠れていた同じ区間で見失った）: 隠れる前の前向きの仮説と、隠れた後の後ろ向きの仮説を、
   // 短い手順（最大 6 手）でつなぐ。途中の手は直接見えていないので inferred
@@ -270,7 +292,7 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   // 前後どちらも、隠れていた同じ区間で見失った: 隠れる前の前向きの仮説と、隠れた後の後ろ向きの仮説を短い手順でつなぐ
   const late = () => options.deadline !== undefined && performance.now() > options.deadline;
   options.onSearch?.({ dir: "bridge" });
-  const bridged = options.bridge === false || late() ? null : bridge(F, B, valid, options.tick, options.deadline);
+  const bridged = options.bridge === false || late() ? null : bridge(F, B, valid, options.tick, options.deadline, options.bridgeMs);
   lap("bridgeMs");
   if (bridged) return bridged;
   // それでもつながらない: 前向きの結果を、終わりの状態にたどり着くよう補う
@@ -395,12 +417,12 @@ function tableOf(snap: Snapshot, top: number, reachOf: (s: Uint8Array) => Reach)
 const BRIDGE_MS = 10000; // 結果を出すことを優先して長めに（表は直近の分だけなのでメモリは増えない）。この間も tick で「動いている」と知らせる
 const LOST_COST = 3; // 観測の矛盾がこれ以上の観測が 3 つ続いたら見失っている
 
-function bridge(F: Snapshot[], B: Snapshot[], obs: Observation[], tick?: () => void, until = Number.POSITIVE_INFINITY): OfflineResult | null {
+function bridge(F: Snapshot[], B: Snapshot[], obs: Observation[], tick?: () => void, until = Number.POSITIVE_INFINITY, ms = BRIDGE_MS): OfflineResult | null {
   const N = obs.length;
   const TOP = 16;
   const DEPTH = 3;
   const GAP = 10;
-  const deadline = Math.min(performance.now() + BRIDGE_MS, until);
+  const deadline = Math.min(performance.now() + ms, until);
   const cache = new Map<number, Reach>();
   const reachOf = (s: Uint8Array): Reach => {
     const h = hash53(s);
@@ -419,18 +441,23 @@ function bridge(F: Snapshot[], B: Snapshot[], obs: Observation[], tick?: () => v
   let best = null as Best | null;
   // k2 が lo..hi の範囲を探す
   const scan = (lo: number, hi: number) => {
+    // 前向きの表は使うときに作り、直近 GAP 観測分だけ持つ（後ろ向きの仮説がない観測では作らない: 結果は同じ）
     const window = new Map<number, Table>();
-    for (let k = Math.max(0, lo - GAP); k < lo - 1; k++) window.set(k, tableOf(F[k], TOP, reachOf));
+    const fTable = (k: number) => {
+      let t = window.get(k);
+      if (!t) window.set(k, (t = tableOf(F[k], TOP, reachOf)));
+      return t;
+    };
     for (let k2 = Math.max(1, lo); k2 <= Math.min(hi, N - 1); k2++) {
       tick?.();
       if (performance.now() > deadline) return;
-      window.set(k2 - 1, tableOf(F[k2 - 1], TOP, reachOf));
-      window.delete(k2 - 1 - GAP);
+      for (const k of window.keys()) if (k < k2 - GAP) window.delete(k);
+      if (!B[k2].hyps.length) continue;
       const bt = tableOf(B[k2], TOP, reachOf);
       for (let k1 = k2 - 1; k1 >= Math.max(0, k2 - GAP); k1--) {
         const gap = k2 - k1;
         if (best && gap > best.gap) break;
-        const ft = window.get(k1)!;
+        const ft = fTable(k1);
         // 2 つの昇順の並びの突き合わせ
         let i = 0;
         let j = 0;
