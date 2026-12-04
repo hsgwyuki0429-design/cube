@@ -1,4 +1,4 @@
-// 記録の詳しい画面の 3D: 自分の解き方を、実際と同じ速さで再生する（描画はライブと同じ src/ui/cubeScene.ts）。手を回し始める時刻・
+// 記録のリプレイの 3D（リザルト画面 src/ui/ResultScreen.tsx は exact で）: 自分の解き方を、実際と同じ速さで再生する（描画はライブと同じ src/ui/cubeScene.ts）。手を回し始める時刻・
 // 1 手を回す長さとも計測した時刻のとおり（速さを 1/2・1/4 にしても、全部を同じ割合で遅くする）。ただし 1 手の描画は MIN_TURN_MS より
 // 短くしない（実際の速さ 1 手 0.1 秒では回転が目で追えない。遅れは手の間の止まりで取り戻す）。回した手の表記を 3D の上に大きく出す。
 // 見え方は 3 通り（`ReplayView`）:
@@ -11,8 +11,10 @@
 //   ペア（裏 F2L）は奥に）。クロス・OLL・PLL の間はカメラの方を向いていた面を前に
 // 「次の F2L を光らせる」は、F2L の途中で次に入るペアとクロス・入ったスロットのほかを暗くする（どの見え方でも）。
 // 指でドラッグしている間だけ指のとおりに向きを変え、離すと戻る。simple（X クロスの最短など）は等間隔に回す定点だけ。
-// exact（リザルト画面）: 実際とまったく同じに再生する。1 手は計測した回し始めの時刻から、計測した長さで回し（MIN_TURN_MS の下限なし。
-// 行き過ぎて戻る動きもしない）、向きはカメラから見えていた向き（camera）をならしを短くして遅れなしでそのまま
+// exact（リザルト画面）: 実際と同じ時刻で再生する。1 手は計測した回し始めの時刻から、計測した長さで回す（行き過ぎて戻る動きはしない）。
+// ただし回っているのが見えるように 1 手は EXACT_MIN_MS より短くしない（遅れは手の間で取り戻す）。見え方は外から（view）: camera は
+// カメラから見えていた向き（読み違いの飛びを捨て、±200ms でならし、速すぎる向きの変化は ROT_MAX までに抑える）、down は解き方が分かる向き
+// （slotFront: 次に入るスロットをいつも手前の右に）
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Quaternion, Vector3 } from "three";
 import { type F2LStep, f2lLook, slotDir } from "../cube/f2l";
@@ -31,7 +33,8 @@ export type ReplayView = "camera" | "fixed" | "down";
 const MIN_TURN_MS = 200; // 1 手の描画の長さの下限（画面の時間）
 const GAP_MS = 40; // 手と手の間の最小の止まり
 const UNKNOWN_TURN_MS = 150; // 回し終わりが分からない手の長さ（実際の時間）
-const EXACT_MIN_MS = 30; // exact: 1 手の描画の長さの下限（1〜2 フレーム。回したのが見える最小）
+const EXACT_MIN_MS = 130; // exact: 1 手の描画の長さの下限（画面の時間。60fps で 8 フレーム: 回っているのが見える）
+const ROT_MAX = 12; // exact の camera: キューブ全体の向きを変える速さの上限（rad/秒。持ち替えの 90° は 0.13 秒）
 
 // 記録した向き（計測開始からの ms, x, y, z, w）をならす: 1 つだけ大きく跳ねた向き（持ち替えの読み違い）は捨て、前後 ±250ms を平均する
 // （細かく揺れると、層の回転よりキューブ全体の揺れが目に入って回転が見づらかった）
@@ -39,11 +42,13 @@ type Pose = { t: number; q: Quaternion };
 // win: 平均する幅（ms。exact は短く: 実際の傾きのまま）
 function smoothPoses(raw: number[][], win = 250): Pose[] {
   const ps = raw.map((p) => ({ t: p[0], q: new Quaternion(p[1], p[2], p[3], p[4]).normalize() }));
+  // 読み違いの飛び: 前後 ±300ms の向きの大半と大きく違う向き（2〜3 つ続いても）は捨てる
   const kept = ps.filter((p, i) => {
-    const a = ps[i - 1];
-    const b = ps[i + 1];
-    if (!a || !b) return true;
-    return !(p.q.angleTo(a.q) > 1 && p.q.angleTo(b.q) > 1 && a.q.angleTo(b.q) < 0.6);
+    let near = 0;
+    let far = 0;
+    for (let j = i - 1; j >= 0 && p.t - ps[j].t <= 300; j--) (ps[j].q.angleTo(p.q) > 0.7 ? far++ : near++);
+    for (let j = i + 1; j < ps.length && ps[j].t - p.t <= 300; j++) (ps[j].q.angleTo(p.q) > 0.7 ? far++ : near++);
+    return far <= near + 1 || far < 3;
   });
   return kept.map((p) => {
     let x = 0, y = 0, z = 0, w = 0, n = 0;
@@ -137,7 +142,10 @@ export interface ReplayCubeProps {
   // リザルト画面（src/ui/ResultScreen.tsx）のタイムラインから動かす: 時刻 t（ms、計測開始から）から再生・その時刻の状態にする・止める
   api?: (a: ReplayApi) => void;
   onPlaying?: (playing: boolean) => void; // 再生している・止まった
-  exact?: boolean; // 実際とまったく同じ速さ・向きで（リザルト画面。上の説明）
+  exact?: boolean; // 実際と同じ時刻で（リザルト画面。上の説明）
+  view?: ReplayView; // 見え方を外から決める（リザルト画面の「実際の向き」「解き方が見える向き」）
+  glow?: boolean; // 次に入る F2L のペアを光らせる（外から決める）
+  slotFront?: boolean; // down の「F2L に合わせる」で、次に入るスロットをいつも手前の右に
 }
 
 export interface ReplayApi {
@@ -167,17 +175,21 @@ export function ReplayCube(props: ReplayCubeProps) {
   const [glow, setGlow] = usePref<boolean>("f2lGlow", false);
   const [shown, setShown] = useState<{ i: number; label: string } | null>(null);
   const exact = !!props.exact;
-  const view: ReplayView = exact ? "camera" : props.simple || props.bare ? "down" : prefView;
+  const view: ReplayView = props.view ?? (exact ? "camera" : props.simple || props.bare ? "down" : prefView);
   const mirrored = view === "camera" && !!props.mirror;
   const slow = props.slow ?? SPEEDS[speed].slow;
   // 描画のループからも、いまの見え方・スイッチを読む
-  const opts = useRef({ view, follow: follow && !props.simple, glow: glow && !props.simple });
-  opts.current = { view, follow: follow && !props.simple, glow: glow && !props.simple };
+  const glowOn = props.glow ?? (glow && !props.simple);
+  const followOn = props.slotFront || (follow && !props.simple);
+  const opts = useRef({ view, follow: followOn, glow: glowOn });
+  opts.current = { view, follow: followOn, glow: glowOn };
   const poses = useRef<Pose[]>([]);
   const hasPoses = !!props.poses?.length;
   const atRef = useRef(at);
   atRef.current = at;
   const pb = useRef<Playback | null>(null);
+  const slowRef = useRef(slow);
+  slowRef.current = slow;
   const restT = useRef<number | null>(null); // 止めた時刻（seek。止まっている間の向きはこの時刻の向き）
   const shownQ = useRef(new Quaternion());
   const snapNext = useRef(true);
@@ -201,7 +213,7 @@ export function ReplayCube(props: ReplayCubeProps) {
   statesRef.current = states;
 
   useEffect(() => {
-    poses.current = smoothPoses(props.poses ?? [], props.exact ? 100 : 250);
+    poses.current = smoothPoses(props.poses ?? [], props.exact ? 200 : 250);
   }, [props.poses]);
 
   // 実際の時刻 t の、カメラから見えていた向き（記録がなければ手ごとの向き）。カメラに映ったのと同じ向き
@@ -244,8 +256,9 @@ export function ReplayCube(props: ReplayCubeProps) {
       seen = [v.x, v.y, v.z];
     } else if (done?.orient !== null && done?.orient !== undefined) seen = apply(ORIENTATIONS[done.orient], dir);
     if (seen && p.solverFlip) seen = [-seen[0], seen[1], -seen[2]];
-    const sx = seen ? (seen[0] >= 0 ? 1 : -1) : 1;
-    const sz = seen ? (seen[2] >= -0.15 ? 1 : -1) : 1;
+    // slotFront: 入れたときの側によらず、いつも手前の右（上・右から見下ろす目線でいちばん見える）
+    const sx = p.slotFront ? 1 : seen ? (seen[0] >= 0 ? 1 : -1) : 1;
+    const sz = p.slotFront ? 1 : seen ? (seen[2] >= -0.15 ? 1 : -1) : 1;
     for (let r = 0; r < 4; r++) {
       const m = mul(yaw(r), hold);
       const w = apply(m, dir);
@@ -291,6 +304,7 @@ export function ReplayCube(props: ReplayCubeProps) {
   // realStart: 再生を始める実際の時刻（省略時はその手の回し始めの少し前）
   const play = (k0: number, realStart?: number) => {
     const ms = propsRef.current.moves;
+    const slow = slowRef.current; // 外から作った api からも、いまの速さで
     const from = k0 >= ms.length ? 0 : k0;
     jump(from);
     if (!ms.length) return;
@@ -322,8 +336,6 @@ export function ReplayCube(props: ReplayCubeProps) {
     const r = sched[j].real + (tp - sched[j].at) / slowRef.current;
     return j + 1 < sched.length ? Math.min(r, sched[j + 1].real) : r;
   };
-  const slowRef = useRef(slow);
-  slowRef.current = slow;
 
   useEffect(() => {
     const s = new CubeScene();
@@ -367,10 +379,12 @@ export function ReplayCube(props: ReplayCubeProps) {
       // 向き: 目標をなめらかに追い、ドラッグした分を足す
       const target = targetQuat(k, real);
       const before = shownQ.current.clone();
-      if (snapNext.current || propsRef.current.exact) {
-        // exact は追いかけず、その時刻の向きそのまま
+      if (snapNext.current) {
         shownQ.current.copy(target);
         snapNext.current = false;
+      } else if (propsRef.current.exact && opts.current.view === "camera") {
+        // exact の camera は追いかけず、その時刻の向きへ（速すぎる変化・飛びだけ ROT_MAX までに抑える）
+        shownQ.current.rotateTowards(target, (ROT_MAX * dt) / 1000);
       } else approach(shownQ.current, target, dt, opts.current.view === "camera" ? 90 : 170);
       const d = drag.current;
       if (!d.on) approach(d.q, new Quaternion(), dt, 110);
@@ -418,7 +432,7 @@ export function ReplayCube(props: ReplayCubeProps) {
   useEffect(() => {
     if (!ready || slowSeen.current === props.slow) return;
     slowSeen.current = props.slow;
-    if (pb.current) play(atRef.current);
+    if (pb.current && !props.exact) play(atRef.current); // exact は外（リザルト画面）が時刻から再生し直す
   }, [props.slow]);
 
   // 見え方・スイッチを変えたら光り方を変える（向きは描画のループがなめらかに追う）
@@ -427,7 +441,7 @@ export function ReplayCube(props: ReplayCubeProps) {
     scene.current?.setEye(view === "camera");
     setMask(atRef.current);
     scene.current?.invalidate();
-  }, [view, follow, glow]);
+  }, [view, follow, glow, props.glow]);
 
   // ドラッグ: 指のとおりに回し、離すと戻る
   const onDown = (e: PointerEvent) => {
