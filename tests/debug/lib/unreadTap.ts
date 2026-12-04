@@ -10,7 +10,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { decode } from "../../../src/aruco/codes";
 import type { StickerScheme } from "../../../src/aruco/codes";
-import { frameRefs, skinFraction } from "../../../src/aruco/colorFill";
+import { frameRefs, isFinger, skinFraction } from "../../../src/aruco/colorFill";
 import { type VisibleFace, cellH } from "../../../src/aruco/cube";
 import type { StickerDesign } from "../../../src/aruco/design";
 import type { Marker } from "../../../src/aruco/detect";
@@ -101,6 +101,8 @@ export function skinFractionLight(img: PixelSource, H: Mat3, cell: number, minL:
 }
 // 案 2 の列（行の終わり: VARIANTS の後に足す）
 export const SKIN_FIXES = ["L30", "L40", "L30+fix16"] as const;
+// 指の判定の案 A〜C（src/aruco/colorFill.ts の isFinger）の列（SKIN_FIXES の後）: 本体で直接読めた ID があった（0/1）・案 B の肌・案 C の肌（0/1）
+export const FINGER_COLS = ["bodyDirect", "fingerB", "fingerC"] as const;
 
 // マスの中の明るさ（max(R,G,B)）の構造テンソル: 勾配のいちばん小さい向き（ぶれの向き）と、その強さ（(λ1 − λ2) / (λ1 + λ2)）
 function tensorDir(img: PixelSource, H: Mat3, cell: number): { dir: [number, number]; aniso: number } | null {
@@ -147,7 +149,7 @@ function tensorDir(img: PixelSource, H: Mat3, cell: number): { dir: [number, num
 
 // 1 マスの記録: [slot, cell, 面の ID, 画像の外, 回している層, 指（今）, 指（直し 0.10）, 指（直し 0.16）, 直接読めた ID, 動き px/フレーム,
 //   向きの出どころ（0 なし・1 動き・2 勾配）, 向き x, 向き y, 勾配の強さ, マーカーの辺 px, マーカーのマス px, ...VARIANTS の読んだ ID（-1 読めない・-2 向きがない・
-//   -3 読まなかった: only）, ...SKIN_FIXES の指の割合]
+//   -3 読まなかった: only）, ...SKIN_FIXES の指の割合, ...FINGER_COLS]
 export type UnreadRow = number[];
 export interface UnreadFrame {
   t: number;
@@ -174,7 +176,7 @@ export class UnreadTap {
     if (cropDir) mkdirSync(cropDir, { recursive: true });
   }
 
-  tap = (x: { img: PixelSource; t: number; tag: string; det: Marker[]; faces: VisibleFace[]; frame: FunnelFrame; design: StickerDesign; scheme: StickerScheme }) => {
+  tap = (x: { img: PixelSource; t: number; tag: string; det: Marker[]; faces: VisibleFace[]; frame: FunnelFrame; design: StickerDesign; scheme: StickerScheme; direct?: Map<number, boolean[]> }) => {
     if (x.tag !== this.tagOnly) return;
     const { img, t, det, design, scheme } = x;
     const W = img.width;
@@ -285,6 +287,8 @@ export class UnreadTap {
             row.push(g ? g.sticker : -1);
           }
           row.push(r2(skinFractionLight(img, Hc, cell, 30)), r2(skinFractionLight(img, Hc, cell, 40)), r2(skinFractionLight(img, Hc, cell, 30, refs, 0.16)));
+          // 指の判定の案（FINGER_COLS）: 本体で ID なし追跡の前に ID が入っていたか（案 A〜C はそのマスを指と見ない）・案 B・C の肌の判定（読めたかは見ない）
+          row.push(x.direct?.get(f.slot)?.[cell] ? 1 : 0, isFinger(img as never, Hc, cell, "B") ? 1 : 0, isFinger(img as never, Hc, cell, "C") ? 1 : 0);
           rows.push(row);
           // 指と判定したマスの切り抜き（今の判定か直した判定のどちらか）
           if (this.cropDir && this.crops < 4000 && (row[5] > 0.15 || row[7] > 0.15)) this.saveCrop(img, corners, `${this.name}_${Math.round(t)}_${f.slot}_${cell}`);

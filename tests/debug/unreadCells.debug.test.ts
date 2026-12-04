@@ -16,7 +16,7 @@ import { VIEW, applyMove } from "../../src/cube/model";
 import { stickerIds } from "../../src/cube/stickers";
 import type { RefineResult } from "../../src/vision/refine";
 import { truthAt } from "./lib/funnelTruth";
-import { SKIN_FIXES, type UnreadFrame, VARIANTS } from "./lib/unreadTap";
+import { FINGER_COLS, SKIN_FIXES, type UnreadFrame, VARIANTS } from "./lib/unreadTap";
 
 type V = "ok" | "bad" | "?";
 type VC = { ok: number; bad: number; unk: number };
@@ -32,7 +32,8 @@ const addVC = (a: VC, b: VC) => {
   a.unk += b.unk;
 };
 const COLORS = ["白", "赤", "緑", "黄", "橙", "青"]; // U R F D L B（色 = センターの面）
-const FIXES = ["fix10", "fix16", ...SKIN_FIXES] as string[];
+// A・B・C: 指の判定の案（src/aruco/colorFill.ts の isFinger。本体で直接 ID の読めたマスは指と見ない。記録に FINGER_COLS の列があるときだけ）
+const FIXES = ["fix10", "fix16", ...SKIN_FIXES, "A", "B", "C"] as string[];
 // 組み合わせ（d）: 並べた読み方のどれかで読めた ID（読めたものが全部同じときだけ。食い違えば読めないとする）。時間は全部を読んだ合計
 const UNIONS = (process.env.UNREAD_UNIONS ?? "g|luma,sh5|g,sh5|luma,sh5|g|luma,sh3|g|luma,base|g|luma|sh5|b,r|g|b|luma|sh2|sh3|sh5|anP|anA").split(",").filter(Boolean);
 const COL = { slot: 0, cell: 1, id: 2, out: 3, layer: 4, skin: 5, fix10: 6, fix16: 7, direct: 8, motion: 9, src: 10, dx: 11, dy: 12, aniso: 13, side: 14, module: 15, v0: 16 };
@@ -46,8 +47,10 @@ interface ColorStats {
   skinRead: number; // そのうち同じマスで ID が正しく読めていた
   skinUnread: number; // そのうち ID が読めていない
   fix: Record<string, { skin: number; skinRead: number; dropUnread: number; n: number }>; // 直した判定: 指と判定・そのうち読めていた・今は指で読めていないマスのうち直した判定で指でなくなった
+  // 本体で指の判定を使うマス（ID なし追跡の前に ID の入っていないマス: FINGER_COLS の bodyDirect = 0）: マス・今 / 案 B / 案 C で指と判定（A は今と同じ）
+  body: { n: number; now: number; B: number; C: number };
 }
-const newColor = (): ColorStats => ({ cells: 0, withId: 0, readOk: 0, readAny: 0, skin: 0, skinRead: 0, skinUnread: 0, fix: Object.fromEntries(FIXES.map((f) => [f, { skin: 0, skinRead: 0, dropUnread: 0, n: 0 }])) });
+const newColor = (): ColorStats => ({ cells: 0, withId: 0, readOk: 0, readAny: 0, skin: 0, skinRead: 0, skinUnread: 0, fix: Object.fromEntries(FIXES.map((f) => [f, { skin: 0, skinRead: 0, dropUnread: 0, n: 0 }])), body: { n: 0, now: 0, B: 0, C: 0 } });
 interface VarStats {
   read: VC; // 対象（面に ID がない）のマスで読めた
   gain: VC; // そのうち今の読み方（base）では読めなかった
@@ -96,6 +99,7 @@ function merge(into: Stats, s: Stats): void {
     const t = into.colors[i];
     for (const k of ["cells", "withId", "readOk", "readAny", "skin", "skinRead", "skinUnread"] as const) t[k] += c[k];
     for (const f of FIXES) for (const k of ["skin", "skinRead", "dropUnread", "n"] as const) t.fix[f][k] += c.fix[f][k];
+    for (const k of ["n", "now", "B", "C"] as const) t.body[k] += c.body[k];
   });
   for (const [name, v] of Object.entries(s.vars)) {
     const t = into.vars[name];
@@ -139,6 +143,13 @@ const EXTRA = COL.v0 + VARIANTS.length; // SKIN_FIXES の列の始まり
 // 直した判定の値（なければ NaN）: fix10・fix16 は記録の列、SKIN_FIXES は記録の後ろの列か、測り直した記録（extra）から
 function fixOf(row: number[], f: string, extra?: number[]): number {
   if (f === "fix10" || f === "fix16") return row[COL[f]];
+  if (f === "A" || f === "B" || f === "C") {
+    const at = EXTRA + SKIN_FIXES.length;
+    const r = row.length >= at + FINGER_COLS.length ? row : extra && extra.length >= at + FINGER_COLS.length ? extra : null;
+    if (!r) return Number.NaN;
+    if (r[at]) return 0;
+    return f === "A" ? row[COL.skin] : r[at + (f === "B" ? 1 : 2)];
+  }
   const k = SKIN_FIXES.indexOf(f as (typeof SKIN_FIXES)[number]);
   if (row.length > EXTRA + k) return row[EXTRA + k];
   return extra && extra.length > EXTRA + k ? extra[EXTRA + k] : Number.NaN;
@@ -218,6 +229,14 @@ function measure(name: string, frames: UnreadFrame[], start: Uint8Array, res: Re
           }
           if (skin && !readAny && !fs) c.fix[f].dropUnread++;
         }
+        const at = EXTRA + SKIN_FIXES.length;
+        const fr2 = row.length >= at + FINGER_COLS.length ? row : extra && extra.length >= at + FINGER_COLS.length ? extra : null;
+        if (fr2 && !fr2[at]) {
+          c.body.n++;
+          if (skin) c.body.now++;
+          if (fr2[at + 1]) c.body.B++;
+          if (fr2[at + 2]) c.body.C++;
+        }
         for (const n of NAMES) if (judge(valOf(row, n)) === "ok") st.vars[n].colorRead[color]++;
       }
       // (2) 面の中の ID のないマス
@@ -290,6 +309,7 @@ function report(name: string, s: Stats, ms: Record<string, [number, number]>): s
       `| ${COLORS[i]} | ${c.cells} | ${pct(c.withId, c.cells)}・${pct(c.readOk, c.cells)} | ${pct(c.skin, c.cells)}（${c.skin}） | ${pct(c.skinRead, c.skin)} | ${c.skinUnread} | ${FIXES.map((f) => `${pct(c.fix[f].skin, c.fix[f].n)}・${pct(c.fix[f].skinRead, c.fix[f].skin)}`).join(" | ")} | ${FIXES.map((f) => (c.fix[f].n ? pct(c.fix[f].dropUnread, c.skinUnread) : "-")).join("・")} |`,
     ),
   );
+  L.push(`本体で指の判定を使うマス（ID なし追跡の前に ID のないマス）で指と判定（今・B・C）: ${s.colors.map((c, i) => `${COLORS[i]} ${c.body.n} マス ${pct(c.body.now, c.body.n)}・${pct(c.body.B, c.body.n)}・${pct(c.body.C, c.body.n)}`).join("、")}`);
   L.push(`### 2 理由（${fixName}）: ${Object.entries(s.why).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${pct(n, s.target)}（${per(n, s.frames)}）`).join("・")}`);
   L.push(`向きの出どころ（対象のマス）: なし ${pct(s.src[0], s.target)}・動き ${pct(s.src[1], s.target)}・勾配 ${pct(s.src[2], s.target)}。今の読み方で読めた ${per(s.baseOnTarget.ok + s.baseOnTarget.bad + s.baseOnTarget.unk, s.frames)}/フレーム・正 ${prec(s.baseOnTarget)}`);
   const whys = Object.keys(s.why).sort((a, b) => s.why[b] - s.why[a]);
