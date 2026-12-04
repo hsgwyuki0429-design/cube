@@ -159,7 +159,10 @@ const q = (xs: number[], p: number) => {
   return s[Math.min(s.length - 1, Math.floor(s.length * p))];
 };
 
-const minSt = Number(process.env.MF2_MINST ?? 0); // 古い記録（姿勢をステッカー 1 枚でも出した）を、これより少ない姿勢を出さなかったことにして数える
+// 姿勢を出す決まりを後から厳しくして数える（v0 は記録と同じになる。つなぐ変種は、つなぎ方が記録のときの決まりのまま）:
+// MF2_MINST=3（姿勢に使ったステッカーがこれより少なければ出さなかったことに）・MF2_NOSLAB=1（1 つの外側の層だけで決めた姿勢も）
+const minSt = Number(process.env.MF2_MINST ?? 0);
+const noSlab = process.env.MF2_NOSLAB === "1";
 function measure(frames: MF2Frame[], start: Uint8Array, res: RefineResult, solveFrom: number, vars: string[]): Stats {
   const st = newStats();
   const truth = truthAt(start, res);
@@ -211,7 +214,7 @@ function measure(frames: MF2Frame[], start: Uint8Array, res: RefineResult, solve
     for (const name of vars) {
       const v = varOf(fr, name);
       if (!v) continue;
-      if (minSt && v.st < minSt && v.pose) {
+      if (v.pose && ((minSt && v.st < minSt) || (noSlab && v.slab))) {
         // 姿勢に使ったステッカーが少ない: 姿勢を出さなかったことにする（当てたもの・読んだものを数えない）
         v.pose = false;
         v.placed = v.placed.map((p) => (p[4] ? p : [p[0], p[1], p[2], p[3], "few", p[5]]));
