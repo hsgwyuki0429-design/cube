@@ -49,6 +49,8 @@ export interface RefineInput {
   // 1 回目の解き直しで、読みが薄い観測（とその後しばらく）だけ候補の数・深く探す仮説の数を広げる（src/track/offline.ts の ThinOptions。
   // true は THIN_OFFLINE。既定は使わない: URL の ?thin=1）
   thin?: boolean | Partial<ThinOptions>;
+  // false: 1 回目でつながらなくても 2 回目の深い解き直し（DEEP_DECODER）をしない（調査用: 比べるとき。省けば今まで通りする）
+  deep?: boolean;
   piecesOptions?: { table?: Partial<PiecesTableOptions>; decode?: Partial<PiecesDecodeOptions>; solve?: Partial<PiecesSolveOptions> };
   // 検出を別の Worker に分ける（src/vision/detectPool.ts）。true はコア数から（poolSize。コアが少ない・Worker を作れないときは分けない）、
   // 数を渡すとその数（URL の ?refinepool=0・1・2）。省略時: 動画ファイルの解析は true、タイマーの解析は分けない（vision.worker.ts の Stream.par）
@@ -533,7 +535,7 @@ export class Refiner {
     const pieces = target && this.input.pieces ? this.decodeByPieces(target, tick) : null;
     let stage: RefineResult["decodeStage"] = pieces ? "pieces" : "first";
     let off: OfflineResult = pieces ?? decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...this.offlineOptions(), tick, ...this.searchHook("first") }, this.forward ?? undefined);
-    if (!pieces && target && off.method !== "meet" && off.method !== "backward") {
+    if (!pieces && target && off.method !== "meet" && off.method !== "backward" && this.input.deep !== false) {
       const base = this.offlineOptions();
       const verdict = this.startVerdict as StartVerdict | null; // 1 回目の解き直しの中で書き換わる
       const rejected = verdict !== null && !verdict.ok;

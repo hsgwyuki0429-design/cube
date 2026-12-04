@@ -577,10 +577,14 @@ it("実際のプレイ動画", async () => {
       const rf = refiner as unknown as { forward: OfflineForward | null; offlineOptions(): OfflineOptions };
       const baseForward = rf.forward;
       for (const m of process.env.REAL_METHODS.split(",")) {
-        inp.pieces = m === "old" || m === "thin" ? false : (m as "v1" | "and");
-        (inp as { thin?: unknown }).thin = m === "thin" ? JSON.parse(process.env.REAL_THIN ?? "true") : undefined;
+        // thin・thinA・thinF-nodeep など: REAL_THINS='{"A":{…},"F":{…}}' のその名前の設定（なければ REAL_THIN か既定）。-nodeep は 2 回目をしない
+        const isThin = m.startsWith("thin");
+        const tkey = m.slice(4).replace(/-nodeep$/, "");
+        inp.pieces = m === "old" || m === "old-nodeep" || isThin ? false : (m as "v1" | "and");
+        (inp as { thin?: unknown }).thin = isThin ? (JSON.parse(process.env.REAL_THINS ?? "{}")[tkey] ?? JSON.parse(process.env.REAL_THIN ?? "true")) : undefined;
+        (inp as { deep?: boolean }).deep = m.endsWith("-nodeep") ? false : undefined;
         let fwdMs: number | null = null;
-        if (m === "thin") {
+        if (isThin) {
           const f0 = performance.now();
           const pre = new OfflineForward(Uint8Array.from(inp.state as number[]), rf.offlineOptions());
           for (const o of refiner.engine.observationLog) pre.feed(o);
