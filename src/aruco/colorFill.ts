@@ -131,6 +131,44 @@ export function skinFraction(img: ImageLike, H: Mat3, cell: number): number {
   return n ? skin / n : 0;
 }
 
+// 指の判定の決まり（docs/history.md の「指の判定を直す」）。どれも「肌らしい点（7×7 点）の割合が 15% を超えたら指」が土台:
+//   now: 今のまま（skinFraction）
+//   A: そのフレームでそのマスのマーカーの ID が直接読めたら指と見ない（read を渡す）
+//   B: A + Lab の L が 30 より暗い肌らしい点を数えない（マーカーの黒とステッカーの色が混ざった暗い点が赤・橙・白で肌の色相に入る。
+//      本当の指の点の L は 37〜46、混ざった点は 18〜28）
+//   C: A + 肌らしい点の L の中央が 30 以上のときだけ指（点ごとに落とす B と違い、影で暗い点の混じる本当の指の割合を減らさない）
+export type FingerRule = "now" | "A" | "B" | "C";
+export const FINGER_RULES: readonly FingerRule[] = ["now", "A", "B", "C"];
+export const FINGER_SKIN = 0.15; // 肌らしい点の割合がこれを超えたら指
+const FINGER_MIN_L = 30;
+
+export function isFinger(img: ImageLike, H: Mat3, cell: number, rule: FingerRule = "now", read = false): boolean {
+  if (rule === "now") return skinFraction(img, H, cell) > FINGER_SKIN;
+  if (read) return false;
+  if (rule === "A") return skinFraction(img, H, cell) > FINGER_SKIN;
+  const r = Math.floor(cell / 3);
+  const c = cell % 3;
+  let n = 0;
+  const ls: number[] = [];
+  for (let i = 0; i < 7; i++)
+    for (let j = 0; j < 7; j++) {
+      const [x, y] = applyH(H, c + 0.08 + (0.84 * (j + 0.5)) / 7, r + 0.08 + (0.84 * (i + 0.5)) / 7);
+      const xi = Math.round(x);
+      const yi = Math.round(y);
+      if (xi < 0 || yi < 0 || xi >= img.width || yi >= img.height) continue;
+      const k = (yi * img.width + xi) * 4;
+      n++;
+      const lab = rgbToLab(img.data[k], img.data[k + 1], img.data[k + 2]);
+      if (!skinLike(lab)) continue;
+      if (rule === "B" && lab[0] < FINGER_MIN_L) continue;
+      ls.push(lab[0]);
+    }
+  if (!n || ls.length / n <= FINGER_SKIN) return false;
+  if (rule === "B") return true;
+  ls.sort((a, b) => a - b);
+  return ls[ls.length >> 1] >= FINGER_MIN_L;
+}
+
 // rgb をフレームの基準の色に分ける。十分近く、2 番目と差があるときだけ（なければ -1）
 export function classifyByFrame(rgb: [number, number, number], refs: (Chroma | null)[], o: ColorFillOptions = DEFAULT_COLOR_FILL): number {
   if (skinLike(rgbToLab(...rgb))) return -1;

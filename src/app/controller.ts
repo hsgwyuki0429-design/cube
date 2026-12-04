@@ -1,4 +1,5 @@
 // アプリの中枢: カメラ → 認識 Worker → スキャン／追跡 の流れをまとめる。UI はこのストアを購読するだけ。
+import { FINGER_RULES, type FingerRule } from "../aruco/colorFill";
 import { LIVE_TRACKED_ORIENT } from "../track/orient";
 import type { FramePath } from "../vision/frameGate";
 import { Matrix4, Quaternion } from "three";
@@ -126,6 +127,8 @@ const LIVE_PIECES = typeof location === "undefined" || new URLSearchParams(locat
 // ?unslotted=1: 面の割り当てで捨てたフレームの面も、スロットなしの見え方としてソルブ中の推定に渡す（試し。既定では渡さない:
 // 35 通りの 3D の一致は 76.7 → 77.2% だが、停止の判定が 35 通り中 2 通りで 50〜100ms 動いた。docs/history.md の「読めた ID はどこで捨てられているか」）
 const UNSLOTTED = typeof location !== "undefined" && new URLSearchParams(location.search).get("unslotted") === "1";
+// ?finger=A・B・C: 指の判定の決まり（src/aruco/colorFill.ts の isFinger。既定は今のまま。docs/history.md の「指の判定を直す」）
+const FINGER = ((r) => (FINGER_RULES as readonly string[]).includes(r) ? (r as FingerRule) : null)(typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("finger") ?? ""));
 
 class Controller {
   readonly store = createStore<AppState>({
@@ -293,7 +296,7 @@ class Controller {
   // 認識の設定（ステッカーの符号・マーカーの配置は STICKERS だけ。既定は 4 個、URL の ?stickers=standard で 1 個）。ライブも直前の
   // マーカーの周りだけで検出する（arucoRegion）。ライブ・精密解析・スキャン・開始と停止の判定はどれもこの設定の認識の結果を使う
   pipelineConfig(): Partial<PipelineConfig> {
-    return { ...stickerPipeline(STICKERS), arucoRegion: true, arucoTrack: true };
+    return { ...stickerPipeline(STICKERS), arucoRegion: true, arucoTrack: true, ...(FINGER ? { arucoFinger: FINGER } : {}) };
   }
 
   // ライブの認識: 面の格子で追う（arucoGrid。src/vision/arucoFrame.ts の liveMarkers）。回転途中の形（arucoTurn）は使わない。

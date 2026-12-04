@@ -45,6 +45,8 @@ export interface PipelineConfig {
   arucoUnslotted?: boolean;
   // 専用の検出（src/aruco/quadDetect.ts。OpenCV を使わない）。true か、その設定
   arucoQuad?: boolean | Partial<import("../aruco/quadDetect").QuadOptions>;
+  // 指の判定の決まり（既定 now。src/aruco/colorFill.ts の isFinger。ID なし追跡で引き継いでよいマス・手の時刻に使わないマス masked）
+  arucoFinger?: import("../aruco/colorFill").FingerRule;
 }
 
 export const DEFAULT_PIPELINE: PipelineConfig = { stickers: "unique54" };
@@ -97,5 +99,6 @@ export function processFrame(cv: CV, img: PixelSource, t: number, config: Pipeli
     fineWindows: config.arucoFineWindows,
     quad: config.arucoQuad,
     unslotted: config.arucoUnslotted,
+    finger: config.arucoFinger,
   }, detected);
 }

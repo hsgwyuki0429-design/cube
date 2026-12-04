@@ -2,7 +2,7 @@
 // 色を読む代わりにマーカーの ID から色（センターの面）が確定するので、面の格子を探して色を読む代わりに
 // マーカーから面を組み立て（src/aruco/cube.ts）、各セルの色を代表色の Lab にして返す。追跡・スキャン・精密解析は
 // 普通のステッカーと同じ経路（FrameResult）で動く。
-import { fillByColor, frameRefs, ringGeometry, skinFraction } from "../aruco/colorFill";
+import { type FingerRule, fillByColor, frameRefs, isFinger, ringGeometry } from "../aruco/colorFill";
 import { IdTracker } from "../aruco/idTrack";
 import { type FaceTrace, type FacesResult, type VisibleFace, cellH, readConfidence, reconstructFaces, setFaceTrace, trustedColors, turnMarkers } from "../aruco/cube";
 import { DEFAULT_GRID, type GridRead, colorFits, colorRefsOf, gridReadCell, gridReadFaces, stickerSide } from "../aruco/gridRead";
@@ -514,6 +514,7 @@ export const liveStats = { tracked: 0, gridded: 0, partial: 0, detected: 0, last
 // opts.region: 直前のフレームのマーカーの周りだけで検出する（本体のライブと精密解析。既定 false）、
 // opts.design: ステッカーの中のマーカーの配置（src/aruco/design.ts の key。既定は今の配置 standard）、
 // opts.turn: 回転途中の形状認識で、回している層と回し始めからの角度を出す（既定 true。src/aruco/turn.ts）
+// opts.finger: 指の判定の決まり（既定 now = 今のまま。src/aruco/colorFill.ts の isFinger）
 export function processAruco(
   cv: CV,
   img: PixelSource,
@@ -521,7 +522,7 @@ export function processAruco(
   memory: object,
   scheme: StickerScheme = "aruco54",
   thorough = false,
-  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; shrink?: boolean; track?: boolean; grid?: boolean; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean } = {},
+  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; shrink?: boolean; track?: boolean; grid?: boolean; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean; finger?: FingerRule } = {},
   detected?: Marker[], // 別の Worker で検出したマーカー（精密解析の並列化。detectWithHint）
 ): FrameResult {
   const design = designOf(opts.design ?? STANDARD_DESIGN.key);
@@ -589,12 +590,17 @@ export function processAruco(
   if (opts.grid && !liveGrid && r.faces.length) markers = [...markers, ...gridReadFaces(img, r.faces, markers, scheme, design)];
   // 色による補完: 読めたマーカー（ID から色が分かる）の写った色を、そのフレームの色の基準にする
   if (opts.colorFill !== false && r.faces.length) fillByColor(img, r.faces, frameRefs(trustedColors(markers, scheme)), ringGeometry(design, markerSize(scheme)));
+  // 指の判定（opts.finger。src/aruco/colorFill.ts の isFinger）: 案 A〜C は、このフレームでマーカーの ID を直接読めたマス（ここまでで
+  // 面に入った ID: 検出・格子で読む。色で補う・ID なし追跡はここより後か ID を入れない）を指と見ない
+  const finger: FingerRule = opts.finger ?? "now";
+  const direct = new Map(r.faces.map((f) => [f.slot, f.ids.map((id) => id >= 0)]));
+  const fingerAt = (f: VisibleFace, cell: number) => isFinger(img, cellH(f, cell), cell, finger, !!direct.get(f.slot)?.[cell]);
   // ID なし追跡: 色で補ったマス（色が合えば）と読めなかったマスに、直前のフレームの同じマスのステッカーを引き継ぐ
   if (opts.idTrack !== false) {
     let tracker = trackers.get(memory);
     if (!tracker) trackers.set(memory, (tracker = new IdTracker()));
     const bySlot = new Map(r.faces.map((f) => [f.slot, f]));
-    tracker.update(t, r.faces, null, (slot, cell) => skinFraction(img, cellH(bySlot.get(slot)!, cell), cell) > 0.15);
+    tracker.update(t, r.faces, null, (slot, cell) => fingerAt(bySlot.get(slot)!, cell));
   }
   const before = trace ? new Set(r.faces.flatMap((f) => f.ids.filter((x) => x >= 0))) : null;
   if (scheme === "unique54" && r.faces.length > 1) r = { ...r, faces: dedupeStickers(r.faces) };
@@ -637,7 +643,7 @@ export function processAruco(
       weight: f.conf,
       // 指で隠れている: マーカーが読めず、マスに肌らしい色が多い（手の時刻の判定に使わない。指が横切ってマーカーが読めなくなったのを
       // 層の動き出しと取り違えないように）。マーカーが読めたマスは隠れていない
-      masked: Array.from({ length: 9 }, (_, cell) => (shifts ? !shifts[fi][cell] && skinFraction(img, cellH(f, cell), cell) > FINGER_SKIN : false)),
+      masked: Array.from({ length: 9 }, (_, cell) => (shifts ? !shifts[fi][cell] && fingerAt(f, cell) : false)),
       // 1 列・1 枚の面: 色は使うが、外枠は推定なので 3D の傾き（estimatePose）には使わない
       held: !!f.partial,
       ...(f.ids.some((id) => id >= 0) ? { ids: f.ids } : {}),
@@ -709,7 +715,6 @@ function cellShifts(f: VisibleFace, markers: Marker[], design: StickerDesign): (
   for (let c = 0; c < 9; c++) if (sum[c][2]) out[c] = [sum[c][0] / sum[c][2], sum[c][1] / sum[c][2]];
   return out;
 }
-const FINGER_SKIN = 0.15; // 肌らしい色の点の割合がこれを超えたら指で隠れている（ID なし追跡と同じ）
 const VIRTUAL_SIDE = 0.84; // マーカーの辺 / ステッカーの辺（今の配置。4 個の配置の仮想のマーカーも同じ: src/aruco/cube.ts の virtualMarkers）
 
 // 回転途中の形状認識: 回している層と角度を求める（本体の姿勢は前のフレームのものも候補に入れる）
