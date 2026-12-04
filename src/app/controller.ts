@@ -29,7 +29,7 @@ import { parseSolveLoad } from "./solveLoad";
 import { LiveRest } from "./liveRest";
 import { beginShow } from "./stopShow";
 
-// 画面: プレイ・データ（グラフと履歴）・1 回の記録の詳しい画面・解析（スロー動画・ArUco の画面）・設定（使い方も）
+// 画面: プレイ・データ（グラフと履歴）・1 回の記録（リザルト画面と同じ）・解析（スロー動画・ArUco の画面）・設定（使い方も）
 export type Screen = "play" | "data" | "solve" | "analyze" | "settings";
 // 解析の画面のタブ
 export type AnalyzeTab = "timer-video" | "free-video" | "aruco";
@@ -63,7 +63,7 @@ export interface ScanUi {
 export interface AppState {
   screen: Screen;
   analyzeTab: AnalyzeTab;
-  solveId: string | null; // 詳しい画面で開いている記録
+  solveId: string | null; // データの画面から開いている記録
   panel: Panel;
   camera: "off" | "starting" | "on" | "error";
   cameraError: string | null;
@@ -106,11 +106,16 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 
 // 精密解析の検出の Worker の数を URL で決める（?refinepool=0・1・2。比べるとき。省略時はコア数から: src/vision/detectPool.ts の poolSize）。
 // ?pieces=1: ステッカーの動きの方程式で先に解き直す（RefineInput.pieces。表の AND 版。?pieces=v1 は最初の版。比べるとき。既定は使わない）
-function refinePool(): Pick<RefineInput, "parallel" | "pieces"> {
+// ?thin=1: 1 回目の解き直しで、読みが薄い区間だけ候補を広げる（RefineInput.thin。比べるとき。既定は使わない）
+function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin"> {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   const v = q?.get("refinepool") ?? null;
   const p = q?.get("pieces");
-  return { ...(v === null || !/^\d+$/.test(v) ? {} : { parallel: Number(v) }), ...(p === "1" || p === "and" ? { pieces: "and" as const } : p === "v1" ? { pieces: "v1" as const } : {}) };
+  return {
+    ...(v === null || !/^\d+$/.test(v) ? {} : { parallel: Number(v) }),
+    ...(p === "1" || p === "and" ? { pieces: "and" as const } : p === "v1" ? { pieces: "v1" as const } : {}),
+    ...(q?.get("thin") === "1" ? { thin: true } : {}),
+  };
 }
 
 // ?solveload=…: ソルブ中の重さの配り方（src/app/solveLoad.ts）
@@ -753,7 +758,7 @@ class Controller {
     this.store.set({ baseMoves: this.store.get().track?.moves.length ?? 0 });
   }
 
-  // 直近のキューブの連続的な向き（キューブ固定 → カメラの四元数）。記録の詳しい画面の 3D で、カメラから見えた傾きのまま再生する
+  // 直近のキューブの連続的な向き（キューブ固定 → カメラの四元数）。リザルト画面の 3D で、カメラから見えた傾きのまま再生する
   readonly poseLog: { t: number; q: number[] }[] = [];
   private onFrame(m: FrameMessage): void {
     this.latestFrame = m;

@@ -1,6 +1,6 @@
 #!/bin/bash
 # 版の worktree で: WT=<worktree> bash refiner.sh $BENCH/m1 → まとめ: RC_ROWS=$BENCH/m1/rows.jsonl RC_OUT=$BENCH/m1/rc.jsonl PB_TRUTH=$BENCH/truth PB_BM=$BENCH/bm npx vitest run -c vitest.debug.config.ts tests/debug/refinerCompare.debug.test.ts → python3 refinersum.py $BENCH/m1/rc.jsonl
-# 精密解析 4: 本体の流れ（Refiner.result）を old・and で。1 本ずつ別のプロセスで、続けて（ほかの重い処理なし）
+# 本体の流れ（Refiner.result）を方法ごとに（METHODS。既定 old,and = 精密解析 4。深い解き直しの件は METHODS=old,thinA,thinF,thinF-nodeep THINS=…）。1 本ずつ別のプロセスで、続けて（ほかの重い処理なし）
 # 引数: 出力フォルダ。WT = 計測の版の worktree
 BENCH=${BENCH:-/home/user/bench}; WT=${WT:-.}; OUT=$1; mkdir -p $OUT/rr $OUT/log
 ver=$(cd $WT && git rev-parse --short HEAD); echo $ver > $OUT/ver
@@ -29,7 +29,7 @@ for l in open('$BENCH/rv/stops.jsonl'):
   if r['name']=='$n' and str(r['fps'])=='15': print('%.3f,%.3f'%(r['at']/1000,r['until']/1000)); break
 ")
   [ -n "$stop" ] && extra="$extra REAL_METHODS_STOP=$stop"
-  (cd $WT && env $extra REAL_LONG=$long REAL_VIDEO=$v REAL_NAME=$nm REAL_NOLIVE=1 REAL_STILL=1 REAL_END=solved REAL_PIECES=1 REAL_METHODS=old,and REAL_METHODS_OUT=$OUT/rows.jsonl \
+  (cd $WT && env $extra REAL_LONG=$long REAL_VIDEO=$v REAL_NAME=$nm REAL_NOLIVE=1 REAL_STILL=1 REAL_END=solved REAL_PIECES=1 REAL_METHODS=${METHODS:-old,and} REAL_THINS="$THINS" REAL_METHODS_OUT=$OUT/rows.jsonl \
     REAL_RREADINGS=$OUT/rr/$nm.read.json REAL_OBS=$OUT/rr/$nm.obs.json \
     npx vitest run -c vitest.debug.config.ts tests/debug/realVideo.debug.test.ts --silent=false > $OUT/log/$nm.log 2>&1)
   echo "$nm $(date +%T)" >> $OUT/progress

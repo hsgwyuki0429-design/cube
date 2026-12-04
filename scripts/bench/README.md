@@ -87,3 +87,12 @@
   npx vitest run -c vitest.debug.config.ts tests/debug/unreadCells.debug.test.ts --silent=false`（`UNREAD_PER=1` で本ごと、`UNREAD_UNIONS` で組み合わせ）
   → `python3 unreadsum.py $BENCH/unread/joined.json [$BENCH/unread-time/time.json]`（表）・`python3 unreadmontage.py $BENCH/unread/croplist.json $BENCH/unread/crops <出力> 10 _orig`
   （色 × 読めていたか ごとに 10 枚ずつ並べた画像。行の名前は標準出力）
+
+## 深い解き直しを待たないために（読みが薄い区間だけ広げる。2026-12-04）
+
+- 材料: 上の「既定の切り替えの判断」と同じ（`mat/` の原画質 7 本と `cropmat/` の画面全体 1280 の 63 本、止めた時刻 `rv/stops.jsonl`）
+- 書き出した観測で 1 本ずつ: `WT=版の worktree bash deepthin.sh <出力> <old|thin> ['<DT_THIN の JSON>'] [track]`（`deepThin`。段ごとの時間・
+  2 回目に入ったか・正解が前向き / 後ろ向きの候補から消えた所）→ `python3 deepthinsum.py <出力>/rows.jsonl`。消えた所の前後の読みは `DT_PER=1`
+- 本体の流れ（`Refiner.result`）: `METHODS=old,old-nodeep,thinA,thinF,thinF-nodeep THINS='{"A":{…},"F":{…}}' WT=… bash refiner.sh <出力>`（前向きだけ広げる Ff は
+  `METHODS=thinFf,thinFf-nodeep THINS='{"Ff":{…,"backward":false}}'`）
+  （`-nodeep` は 2 回目を省く: `RefineInput.deep: false`）→ `refinerCompare`（上と同じ）→ `python3 thinsum.py <出力>/rc.jsonl old,old-nodeep,thinA,thinF,thinF-nodeep`
