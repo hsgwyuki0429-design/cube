@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { D, F, L, R, applyMoves, invertMoves, parseMoves, rotateOrientation, solvedState } from "../src/cube/model";
-import { type StatsMove, idleSeries, regripRotation, slotSide, solveStats, statsInputFromSolve, tpsCurve } from "../src/cube/solveStats";
+import { type StatsMove, idleSeries, regripRotation, slotSide, solveStats, statsInputFromSolve, timelineBlocks, tpsCurve } from "../src/cube/solveStats";
 
 const SUNE = "R U R' U R U2 R'";
 const TPERM = "R U R' U' R' F R2 U' R' U' R U R' F'";
@@ -270,5 +270,27 @@ describe("リザルトのタイムラインの列", () => {
     expect(slotSide([R, F], 0)).toBe("前右");
     expect(slotSide([L, F], 0)).toBe("前左");
     expect(slotSide([R, F], 0, true)).toBe("後ろ左");
+  });
+});
+
+describe("タイムラインのブロック（フェーズと間）", () => {
+  const rec = record(MAIN, { gap: { 2: 800, 8: 400, 13: 350, 16: 600, 23: 200 }, orient: () => 0, inferred: [14] });
+  const st = solveStats(rec);
+  it("フェーズの間の回していない時間を間のブロックに（しきい値より短い間は出さない）", () => {
+    const b = timelineBlocks(rec, st, 150);
+    expect(b.map((x) => x.name)).toEqual(["クロス", "クロス→F2L 1", "F2L 1", "F2L 2", "F2L 3", "F2L 3→F2L 4", "F2L 4", "F2L 4→OLL", "OLL", "OLL→PLL", "PLL"]);
+    // F2L 1→F2L 2 の 50ms はしきい値より短いので間にしない
+    expect(b[3]).toMatchObject({ name: "F2L 2", t0: 2800 });
+    // クロス: 1000〜1400・手の間 50ms × 2
+    expect(b[0]).toMatchObject({ kind: "phase", t0: 1000, t1: 1400, ms: 400, moves: 3, idleMs: 100 });
+    // クロスの後の 800ms の止まり
+    expect(b[1]).toMatchObject({ kind: "gap", t0: 1400, t1: 2200, ms: 800, moves: 0, uncertain: false });
+    // F2L 1: 4 手、手の間 50ms × 3
+    expect(b[2]).toMatchObject({ t0: 2200, ms: 550, moves: 4, idleMs: 150 });
+    // F2L 3→F2L 4 の間は推定の手（14）の前なので不確か
+    expect(b[5]).toMatchObject({ kind: "gap", ms: 350, uncertain: true });
+    // 時刻の順に、重ならない
+    for (let i = 1; i < b.length; i++) expect(b[i].t0).toBeGreaterThanOrEqual(b[i - 1].t1);
+    expect(b[b.length - 1].t1).toBe(st.end);
   });
 });

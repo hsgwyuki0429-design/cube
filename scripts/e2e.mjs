@@ -277,10 +277,10 @@ try {
               await page.waitForTimeout(3000);
               const idleB = await metric();
               mainLine = `再生中 ${perSec(playA, playB)}・止まっている間 ${perSec(playB, idleB)}・再生中にライブが休んでいた ${restDuring.yes}/${restDuring.yes + restDuring.no} 回・止めた後に休んでいる ${await page.evaluate(() => window.__cubevision.liveRest.resting)}`;
-              // フェーズの帯を押す（OLL があればそこへ）
-              const seg = page.locator(".rs-seg").nth(5);
-              if (await seg.count()) await seg.click();
-              else await page.locator(".rs-seg").first().click();
+              // ブロックの帯を押す（OLL があればそこへ）
+              const seg = page.locator(".rs-block", { hasText: "OLL" });
+              if (await seg.count()) await seg.first().click();
+              else await page.locator(".rs-block").first().click();
               await page.waitForTimeout(1500);
               await page.screenshot({ path: `${dir}/seed${seed}-4-phase.png` });
               console.log(`  止めた後の画面: ${dir}/seed${seed}-4-phase.png`);

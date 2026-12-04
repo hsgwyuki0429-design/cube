@@ -1,59 +1,22 @@
-// リザルト画面（src/ui/ResultScreen.tsx）のタイムラインの canvas: 止まり具合のヒートマップ・TPS の曲線（動かない絵。大きさが変わったときだけ
-// 描く）と、帯の上を流れる手順（再生位置が動くたびに描く）。描くだけで、状態は持たない。時間はどれも drawStats に数える（src/ui/stopDraw.ts）
+// リザルト画面（src/ui/ResultScreen.tsx）のタイムラインの canvas: TPS の曲線（動かない絵。大きさが変わったときだけ描く）と、帯の上を流れる
+// 手順（再生位置が動くたびに描く）。描くだけで、状態は持たない。時間はどれも drawStats に数える（src/ui/stopDraw.ts）
 import type { Series } from "../cube/solveStats";
 import { type Size, drawTimed, fitCanvas } from "./stopDraw";
 
-const RED = [255, 90, 82];
-
-// 灰色の斜線（分からない所）の模様
-let hatch: CanvasPattern | null = null;
-function hatchPattern(ctx: CanvasRenderingContext2D): CanvasPattern | null {
-  if (hatch) return hatch;
-  const c = document.createElement("canvas");
-  c.width = c.height = 6;
-  const g = c.getContext("2d");
-  if (!g) return null;
-  g.fillStyle = "rgba(160,160,170,0.28)";
-  g.fillRect(0, 0, 6, 6);
-  g.strokeStyle = "rgba(220,220,230,0.55)";
-  g.lineWidth = 1.2;
-  g.beginPath();
-  g.moveTo(-1, 7);
-  g.lineTo(7, -1);
-  g.stroke();
-  hatch = ctx.createPattern(c, "repeat");
-  return hatch;
-}
-
 export interface TrackOptions {
-  idle: Series; // 止まり具合（0..1）
   tps: Series; // TPS（1 秒あたりの手）
   from: number; // 時間軸の始まり・終わり（ms）
   to: number;
-  heatH: number; // ヒートマップの高さ（px）
-  gap: number; // ヒートマップと曲線の間
 }
 
-// ヒートマップ（上）と TPS の曲線（下）
+// TPS の曲線（なめらかに: Catmull-Rom → 3 次ベジェ）と薄い塗り
 export function drawTrack(canvas: HTMLCanvasElement, size: Size, o: TrackOptions): void {
   drawTimed(() => {
     const f = fitCanvas(canvas, size);
     if (!f) return;
     const { ctx, w, h } = f;
     const X = (t: number) => ((t - o.from) / Math.max(1, o.to - o.from)) * w;
-    // 止まり具合: 区間ごとに赤の濃さ。分からない区間は灰色の斜線
-    const pat = hatchPattern(ctx);
-    const { idle } = o;
-    for (let k = 0; k < idle.values.length; k++) {
-      const a = X(idle.from + k * idle.stepMs);
-      const b = Math.min(w, X(idle.from + (k + 1) * idle.stepMs));
-      if (b <= a) continue;
-      if (idle.unknown[k] && pat) ctx.fillStyle = pat;
-      else ctx.fillStyle = `rgba(${RED[0]},${RED[1]},${RED[2]},${(0.06 + 0.84 * idle.values[k]).toFixed(3)})`;
-      ctx.fillRect(a, 0, b - a + 0.5, o.heatH);
-    }
-    // TPS の曲線（なめらかに: Catmull-Rom → 3 次ベジェ）と薄い塗り
-    const top = o.heatH + o.gap;
+    const top = 3;
     const ch = h - top - 2;
     const vals = o.tps.values;
     if (!vals.length || ch <= 4) return;
@@ -101,7 +64,7 @@ export function drawTicker(canvas: HTMLCanvasElement, size: Size, moves: TickerM
       const x = ((moves[i].s - t) / span) * w + w / 2;
       if (x < -30 || x > w + 30) continue;
       const now = i === cur;
-      ctx.font = `${now ? 700 : 500} ${now ? 19 : 15}px ui-monospace, Menlo, monospace`;
+      ctx.font = `${now ? 700 : 500} ${now ? 16 : 13}px ui-monospace, Menlo, monospace`;
       ctx.fillStyle = now ? "#ffd60a" : i < cur ? "rgba(235,235,245,0.38)" : "rgba(242,242,244,0.9)";
       ctx.fillText(moves[i].label, x, y);
       if (moves[i].inferred) {
@@ -111,8 +74,8 @@ export function drawTicker(canvas: HTMLCanvasElement, size: Size, moves: TickerM
         ctx.lineWidth = 1;
         ctx.setLineDash([2, 2]);
         ctx.beginPath();
-        ctx.moveTo(x - tw / 2, y + 11);
-        ctx.lineTo(x + tw / 2, y + 11);
+        ctx.moveTo(x - tw / 2, y + 10);
+        ctx.lineTo(x + tw / 2, y + 10);
         ctx.stroke();
         ctx.setLineDash([]);
       }
