@@ -9,7 +9,7 @@ import { DataScreen } from "./DataScreen";
 import { DataIcon, PlayIcon, SettingsIcon } from "./icons";
 import { PlayScreen, useFocus } from "./PlayScreen";
 import { SettingsPage } from "./SettingsPage";
-import { SolveDetail } from "./SolveDetail";
+import { SolveScreen } from "./SolveScreen";
 
 const NAV: { id: Screen; label: string; icon: () => preact.JSX.Element }[] = [
   { id: "play", label: "プレイ", icon: PlayIcon },
@@ -45,7 +45,7 @@ export function App() {
           <PlayScreen />
         </div>
         {screen === "data" && <DataScreen />}
-        {screen === "solve" && <SolveDetail />}
+        {screen === "solve" && <SolveScreen />}
         <AnalyzeScreen active={screen === "analyze"} />
         {screen === "settings" && <SettingsPage />}
       </main>

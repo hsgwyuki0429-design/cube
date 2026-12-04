@@ -93,7 +93,7 @@ function TimerTop() {
   );
 }
 
-// 記録: best・ao5・ao12 と直近のタイム（押すとその記録の詳しい画面）
+// 記録: best・ao5・ao12 と直近のタイム（押すとその記録のリザルト画面）
 function Records() {
   const solves = useStore(timerStore, (s) => s.solves);
   // スクランブルを 1 手でも回したら、次のソルブが終わるまで記録は出さない（画面をすっきりさせる）

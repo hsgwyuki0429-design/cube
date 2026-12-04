@@ -10,7 +10,8 @@
 //   E2E_MODE=timer E2E_FAKECAM=動画.y4m E2E_SCRAMBLE='R2 B2 …'（デモの合成カメラの代わりに、偽のカメラ（Chromium の
 //   --use-file-for-fake-video-capture）で 60fps の合成動画を流す: tests/debug/fakeCamVideo.debug.test.ts。E2E_CORES=4 で Chromium を CPU 4 つに絞る。
 //   E2E_PERF=rows.jsonl で 1 秒ごとの処理の様子を足す。ソルブ中の重さの配り方は E2E_QUERY='&solveload=pause' など）
-//   E2E_MODE=timer E2E_STOP_SHOTS=フォルダ（止めた後の画面を段ごとに撮り、リザルト画面の再生中のメインスレッドの時間を出す）・E2E_PENALTY=1（リザルト画面の
+//   E2E_MODE=timer E2E_STOP_SHOTS=フォルダ（止めた後の画面を段ごとに撮り、リザルト画面の再生中のメインスレッドの時間を出す。続けて見やすい向き・½ の画面と、
+//   データの画面から開いた記録がリザルト画面になるか）・E2E_PENALTY=1（リザルト画面の
 //   +2・DNF・削除が今と同じに動くか）
 //   E2E_MODE=timer E2E_NEXT=1（止めた後、精密解析の間にライブが休み始めたら「次のソルブ」を押し、合成キューブで案内どおりに崩す。
 //   休みが「次のソルブ」で解け、案内が最後まで進んでインスペクションになれば OK: src/app/liveRest.ts。デモの合成カメラのときだけ）
@@ -284,6 +285,27 @@ try {
               await page.waitForTimeout(1500);
               await page.screenshot({ path: `${dir}/seed${seed}-4-phase.png` });
               console.log(`  止めた後の画面: ${dir}/seed${seed}-4-phase.png`);
+              // 見やすい向き・½ の速さで F2L の 2 つ目から（ペアが光る）
+              await page.locator(".rs-views button", { hasText: "見やすい向き" }).click();
+              await page.locator(".rs-speeds button", { hasText: "½" }).click();
+              const f2 = page.locator(".rs-block", { hasText: "F2L 2" });
+              if (await f2.count()) await f2.first().click();
+              else await page.locator(".rs-block").nth(2).click();
+              await page.waitForTimeout(900);
+              await page.screenshot({ path: `${dir}/seed${seed}-5-easy.png` });
+              console.log(`  止めた後の画面: ${dir}/seed${seed}-5-easy.png`);
+              await page.locator(".rs-views button", { hasText: "実際の向き" }).click();
+              await page.locator(".rs-speeds button", { hasText: "1×" }).click();
+              // データの画面から開いた記録も同じリザルト画面
+              await page.locator('.appnav button[aria-label="データ"]').click();
+              await page.waitForTimeout(500);
+              await page.locator(".history-list button").first().click();
+              await page.waitForTimeout(2500);
+              const saved = await page.locator(".solve-view .rs-timeline").count();
+              await page.screenshot({ path: `${dir}/seed${seed}-6-saved.png` });
+              console.log(`  止めた後の画面: ${dir}/seed${seed}-6-saved.png（リザルト画面 ${saved ? "OK" : "なし"}）`);
+              await page.locator(".sv-back").click();
+              await page.locator('.appnav button[aria-label="プレイ"]').click();
               break;
             }
           } else {

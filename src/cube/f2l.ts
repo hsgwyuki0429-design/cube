@@ -1,5 +1,5 @@
 // F2L の進み具合: クロスの面を下にしたときの 4 つのスロット（コーナー 1 つ + エッジ 1 つの組）と、手順のどの時点で次にどのスロットが
-// 入るか。記録の詳しい画面の 3D で、次に入るペアを光らせる・入るスロットの側から見せるのに使う。DOM を知らない
+// 入るか。リザルト画面の 3D で、次に入るペアを光らせる・入るスロットの側から見せるのに使う。DOM を知らない
 import { crossDone } from "./analysis";
 import { type CubeState, NORMAL, OPPOSITE, applyMove, faceletGeometry } from "./model";
 

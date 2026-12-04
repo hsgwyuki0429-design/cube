@@ -3,9 +3,11 @@
 //   キューブを大きく（記録のリプレイ ReplayCube。答えが出た時点で 1 回、最初から実際の速さで再生する）、その横にタイム
 //   タイムライン（ソルブ全体を 1 本）: ブロックの帯（クロス・間・F2L 1・間…。フェーズと、フェーズの間で手を回していなかった時間を色分けして。
 //     押すとその始めへ）・TPS の曲線・再生位置の線と丸・帯の上を流れる手順（再生位置のまわり 2.4 秒。一定の速さで流れる）。なぞると再生位置が動く
-//   再生・一時停止と再生位置の秒数
+//   再生・一時停止・速さ（1×・½・¼）・F2L のペアを光らせる・再生位置の秒数。3D の向きは「実際の向き」（カメラから見えていた向き）と
+//   「見やすい向き」（クロスの面を下に、上・右から見下ろし、次に入るスロットを手前の右に）を 3D の下で切り替える（端末に覚える）
 //   下: 今いるブロックの名前・一言・時間・手数・TPS・止まり（間は時間だけ。クロスはおすすめの X クロスも）
-//   次のソルブ（形のあるボタンはこれだけ）・詳しく・共有・+2・DNF・削除（PenaltyRow）・開発用の書き出し
+//   次のソルブ（形のあるボタンはこれだけ）・共有・+2・DNF・削除（PenaltyRow）・開発用の書き出し
+// データの画面から記録を開いたとき（src/ui/SolveScreen.tsx）も同じ画面（saved: 次のソルブ・開発用の書き出しの代わりに戻る。ライブは休ませない）
 // 数字は src/cube/solveStats.ts から。再生している間はライブの認識を休ませる（controller.liveRest.replay。止めたら解く）。
 // 速報値（failed）はタイムと速報値の印だけ（タイムラインは出さない）。一部推定（partial）は端が不確かなことを出す
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -39,10 +41,10 @@ import {
 import { optimalXCross } from "../cube/solver";
 import { DevExport } from "./DevExport";
 import { type ReplayApi, ReplayCube } from "./ReplayCube";
-import { replayMoves } from "./SolveDetail";
+import { replayMoves } from "./replayMoves";
 import { drawTicker, drawTrack } from "./resultDraw";
 import { shareSolve } from "./shareCard";
-import { PenaltyRow, bestGain, openSolve } from "./solveUi";
+import { PenaltyRow, bestGain } from "./solveUi";
 import { type Size, watchSize } from "./stopDraw";
 
 const FACE_COLOR = ["白", "赤", "緑", "黄", "橙", "青"];
@@ -51,6 +53,32 @@ const TICKER_SPAN_MS = 2400; // 帯の上に流す手順の秒数
 const GAP_MIN_MS = 150; // フェーズの間をブロックにする長さ
 
 const sec = (ms: number) => (Math.max(0, ms) / 1000).toFixed(2);
+const SPEEDS = [
+  { slow: 1, label: "1×" },
+  { slow: 2, label: "½" },
+  { slow: 4, label: "¼" },
+];
+
+// 見え方・光らせるかは端末に覚える（読めなくても既定で動く）
+function usePref<T extends string | boolean>(key: string, fallback: T): [T, (v: T) => void] {
+  const [v, setV] = useState<T>(() => {
+    try {
+      const x = localStorage.getItem(`cubevision.result.${key}`);
+      return x === null ? fallback : (JSON.parse(x) as T);
+    } catch {
+      return fallback;
+    }
+  });
+  const set = (x: T) => {
+    setV(x);
+    try {
+      localStorage.setItem(`cubevision.result.${key}`, JSON.stringify(x));
+    } catch {
+      // 覚えられなくても表示はできる
+    }
+  };
+  return [v, set];
+}
 
 export interface ResultData {
   start: CubeState;
@@ -121,27 +149,34 @@ function phaseNote(
 const phaseTitle = (name: string) =>
   name.startsWith("F2L") ? `F2L ${name.slice(4)} つ目` : name;
 
+// saved: データの画面から開いた記録（戻る。次のソルブ・開発用の書き出しを出さず、ライブを休ませない）
+export interface SavedView {
+  onBack: () => void;
+}
+
 export function ResultScreen({
   r,
   data,
   solves,
+  saved,
 }: {
   r: Solve;
   data: ResultData | null;
   solves: Solve[];
+  saved?: SavedView;
 }) {
   const gain = bestGain(solves, r);
-  const failed = r.analysis === "failed" || !data;
+  const failed = r.analysis === "failed" || r.analysis === "pending" || !data;
   return (
     <div class={`rs${failed ? " rs-failed" : ""}`}>
       {failed || !data ? (
         <>
           <div class="rs-hero only">
-            <ResultTop r={r} gain={gain} />
+            <ResultTop r={r} gain={gain} saved={!!saved} />
           </div>
           <div class="rs-right">
             <div class="rs-spacer" />
-            <ResultActions r={r} solves={solves} />
+            <ResultActions r={r} solves={solves} saved={saved} />
           </div>
         </>
       ) : (
@@ -149,17 +184,19 @@ export function ResultScreen({
           r={r}
           d={data}
           gain={gain}
-          actions={<ResultActions r={r} solves={solves} />}
+          saved={!!saved}
+          actions={<ResultActions r={r} solves={solves} saved={saved} />}
         />
       )}
     </div>
   );
 }
 
-function ResultTop({ r, gain }: { r: Solve; gain: number | null }) {
+function ResultTop({ r, gain, saved }: { r: Solve; gain: number | null; saved?: boolean }) {
   const inferred = r.moves.filter((m) => m.inferred).length;
   return (
     <div class={`rs-top${gain !== null ? " pb" : ""}`}>
+      {saved && <div class="rs-date">{new Date(r.date).toLocaleString()}</div>}
       <div class="rs-time" key={`t-${r.id}-${r.penalty}`}>
         {formatTime(effectiveTime(r))}
         {r.penalty === "+2" && <small> +2</small>}
@@ -184,6 +221,7 @@ function ResultTop({ r, gain }: { r: Solve; gain: number | null }) {
           </span>
         )}
         {r.analysis === "failed" && <span class="sp-chip bad">速報値</span>}
+        {r.analysis === "pending" && <span class="sp-chip">解析中</span>}
         {r.analysis === "partial" && (
           <span class="sp-chip warn">確定（一部推定）</span>
         )}
@@ -217,11 +255,13 @@ function ResultBody({
   r,
   d,
   gain,
+  saved,
   actions,
 }: {
   r: Solve;
   d: ResultData;
   gain: number | null;
+  saved: boolean;
   actions: preact.ComponentChildren;
 }) {
   const notation = useStore(settingsStore, (s) => s.notation);
@@ -230,6 +270,9 @@ function ResultBody({
   const demo = useStore(controller.store, (s) => s.demo);
   const selfView = viewpoint === "user" && !demo;
   const hold = holdWithDown(d.face);
+  const [speed, setSpeed] = useState(1); // 再生の速さ（1 = 実際・2 = ½・4 = ¼）
+  const [view, setView] = usePref<"camera" | "down">("view", "camera");
+  const [glow, setGlow] = usePref<boolean>("f2lGlow", true);
   const plan = useMemo(() => f2lPlan(d.start, d.ids, d.face), [r.id]);
   const rmoves = useMemo(() => replayMoves(r.moves, d.ids), [r.id, r.moves]);
   const labels = r.moves.map((m) => (notation === "relative" ? m.r : m.m));
@@ -262,8 +305,10 @@ function ResultBody({
   const track = useRef<HTMLCanvasElement>(null);
   const trackSize = useRef<Size>({ w: 0, h: 0 });
   const dragging = useRef<{ wasPlaying: boolean } | null>(null);
-  // 再生位置は一定の速さで進める（3D は exact: 計測した時刻・長さのとおりに回すので、この時計と一致する）
-  const steady = useRef<{ wall0: number; t0: number } | null>(null);
+  // 再生位置は一定の速さで進める（3D は exact: 計測した時刻のとおりに回すので、この時計と一致する）。slow: 速さ（½ なら 2）
+  const steady = useRef<{ wall0: number; t0: number; slow: number } | null>(null);
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
   const raf = useRef(0);
   const span = d.to - d.from;
 
@@ -300,13 +345,13 @@ function ResultBody({
   const loop = () => {
     const s = steady.current;
     if (!s) return;
-    const t = s.t0 + (performance.now() - s.wall0);
+    const t = s.t0 + (performance.now() - s.wall0) / s.slow;
     show(t);
     if (t < d.to) raf.current = requestAnimationFrame(loop);
     else steady.current = null;
   };
   const startSteady = (t: number) => {
-    steady.current = { wall0: performance.now(), t0: t };
+    steady.current = { wall0: performance.now(), t0: t, slow: speedRef.current };
     cancelAnimationFrame(raf.current);
     raf.current = requestAnimationFrame(loop);
   };
@@ -335,15 +380,18 @@ function ResultBody({
     return watchSize(c, tickerSize.current, draw);
   }, [r.id]);
 
-  // 再生している間はライブの認識を休ませる（止めたら・画面を離れたら解く）
+  // 再生している間はライブの認識を休ませる（止めたら・画面を離れたら解く）。データの画面から開いた記録では休ませない
   useEffect(() => {
+    if (saved) return;
     controller.liveRest.replay(playing, performance.now());
     (
       window as unknown as { __cubevisionResultPlaying?: boolean }
     ).__cubevisionResultPlaying = playing; // E2E が読む
   }, [playing]);
   useEffect(
-    () => () => controller.liveRest.replay(false, performance.now()),
+    () => () => {
+      if (!saved) controller.liveRest.replay(false, performance.now());
+    },
     [],
   );
 
@@ -357,6 +405,13 @@ function ResultBody({
     api.current = a;
     playFrom(d.from);
   };
+  // 速さを変えたら、いまの再生位置からその速さで（3D も同じ時刻から）
+  const speedSeen = useRef(speed);
+  useEffect(() => {
+    if (speedSeen.current === speed) return;
+    speedSeen.current = speed;
+    if (steady.current) playFrom(tRef.current);
+  }, [speed]);
   const pause = () => {
     stopSteady();
     // 3D が遅れていたら、再生位置の状態にそろえる
@@ -408,6 +463,10 @@ function ResultBody({
           <ReplayCube
             bare
             exact
+            view={view}
+            slotFront
+            glow={glow}
+            slow={speed}
             setupAlg={r.scramble}
             moves={rmoves}
             from={0}
@@ -426,8 +485,20 @@ function ResultBody({
               if (!p && !steady.current) show(tRef.current);
             }}
           />
+          <div class="rs-views" role="radiogroup" aria-label="3D の向き">
+            {(
+              [
+                ["camera", "実際の向き"],
+                ["down", "見やすい向き"],
+              ] as const
+            ).map(([id, label]) => (
+              <button key={id} type="button" role="radio" aria-checked={view === id} onClick={() => setView(id)}>
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
-        <ResultTop r={r} gain={gain} />
+        <ResultTop r={r} gain={gain} saved={saved} />
       </div>
       <div class="rs-right">
         <section class="rs-timeline" aria-label="タイムライン">
@@ -517,6 +588,22 @@ function ResultBody({
                 <path d="M3 1.5 L12 7 L3 12.5 Z" fill="currentColor" />
               </svg>
             )}
+          </button>
+          <div class="rs-speeds" role="radiogroup" aria-label="再生の速さ">
+            {SPEEDS.map((x) => (
+              <button key={x.slow} type="button" role="radio" aria-checked={speed === x.slow} onClick={() => setSpeed(x.slow)}>
+                {x.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            class="rs-glow"
+            aria-pressed={glow}
+            onClick={() => setGlow(!glow)}
+            title="F2L で次に入るペアを光らせる"
+          >
+            F2L ペア
           </button>
           <span class="rs-clock">
             <span ref={clock}>0.00</span> 秒
@@ -620,7 +707,7 @@ function BlockInfo({
   );
 }
 
-// おすすめの X クロス（記録の詳しい画面の「X クロスの最短」と同じ: optimalXCross）。表記はクロスの面を下にした持ち方
+// おすすめの X クロス（optimalXCross）。表記はクロスの面を下にした持ち方
 function XCrossTip({ d, hold }: { d: ResultData; hold: number }) {
   const [moves, setMoves] = useState<number[] | null | "busy">("busy");
   useEffect(() => {
@@ -641,22 +728,26 @@ function XCrossTip({ d, hold }: { d: ResultData; hold: number }) {
   );
 }
 
-// 下: 次のソルブ・詳しく・共有・+2・DNF・削除・開発用の書き出し（今の止めた後の画面と同じ動き）
-function ResultActions({ r, solves }: { r: Solve; solves: Solve[] }) {
+// 下: 次のソルブ・共有・+2・DNF・削除・開発用の書き出し（今の止めた後の画面と同じ動き）。saved は次のソルブ・書き出しの代わりに戻る
+function ResultActions({ r, solves, saved }: { r: Solve; solves: Solve[]; saved?: SavedView }) {
   const reads = r.liveReads;
   return (
     <div class="rs-actions">
-      <button class="btn primary rs-next" onClick={() => newScramble()}>
-        次のソルブ
-      </button>
-      <div class="rs-links">
-        <button class="sp-text" onClick={() => openSolve(r.id)}>
-          詳しく
+      {!saved && (
+        <button class="btn primary rs-next" onClick={() => newScramble()}>
+          次のソルブ
         </button>
+      )}
+      <div class="rs-links">
+        {saved && (
+          <button class="sp-text" onClick={saved.onBack}>
+            戻る
+          </button>
+        )}
         <button class="sp-text" onClick={() => shareSolve(r, solves)}>
           共有
         </button>
-        <PenaltyRow solve={r} />
+        <PenaltyRow solve={r} onDeleted={saved?.onBack} />
       </div>
       {(reads || r.settleMs !== undefined) && (
         <p class="rs-foot">
@@ -669,7 +760,7 @@ function ResultActions({ r, solves }: { r: Solve; solves: Solve[] }) {
             : ""}
         </p>
       )}
-      <DevExport />
+      {!saved && <DevExport />}
     </div>
   );
 }

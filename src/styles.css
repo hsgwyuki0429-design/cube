@@ -3661,3 +3661,103 @@ button.mv {
     display: none;
   }
 }
+
+/* ===================== リザルト画面の操作: 3D の向き・速さ・F2L のペア（src/ui/ResultScreen.tsx） ===================== */
+/* 3D の向き: キューブの下に文字だけの切り替え */
+.rs-views {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  z-index: 1;
+}
+.rs-views button,
+.rs-speeds button,
+.rs-glow {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: rgba(235, 235, 245, 0.5);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.rs-views button[aria-checked="true"],
+.rs-speeds button[aria-checked="true"],
+.rs-glow[aria-pressed="true"] {
+  color: #fff;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.rs-cube .replay-cube {
+  bottom: 30px;
+}
+.rs-play {
+  gap: 6px;
+}
+.rs-speeds {
+  display: flex;
+  gap: 0;
+}
+.rs-speeds button {
+  min-width: 34px;
+  min-height: 44px;
+  padding: 0 6px;
+  font-size: 13px;
+}
+.rs-glow {
+  min-height: 44px;
+}
+.rs-play .rs-clock {
+  margin-left: auto;
+}
+.rs-date {
+  font-size: 11px;
+  color: rgba(235, 235, 245, 0.5);
+}
+
+/* ===================== データの画面から開いた記録（src/ui/SolveScreen.tsx）: リザルト画面と同じ ===================== */
+.shell[data-screen="solve"] .screen {
+  padding-bottom: 0;
+}
+.stage.solve-view {
+  background: #0b0b0d;
+}
+.sv-back {
+  position: absolute;
+  top: max(8px, env(safe-area-inset-top));
+  left: 10px;
+  width: 40px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: rgba(235, 235, 245, 0.8);
+  cursor: pointer;
+  z-index: 2;
+}
+.sv-missing {
+  margin: 80px 24px 0;
+  color: rgba(235, 235, 245, 0.62);
+  font-size: 13px;
+}
+@media (min-width: 900px), (orientation: landscape) and (max-height: 540px) {
+  .shell[data-screen="solve"] .screen {
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .sv-back {
+    left: auto;
+    right: calc(16px + env(safe-area-inset-right));
+  }
+}

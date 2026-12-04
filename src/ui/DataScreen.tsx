@@ -1,4 +1,4 @@
-// データ画面: 上に成績（best・ao5・ao12・平均）、グラフ 2 つ（それぞれ中身を選べる）、下に履歴（押すとその記録の詳しい画面）。書き出し・読み込みも
+// データ画面: 上に成績（best・ao5・ao12・平均）、グラフ 2 つ（それぞれ中身を選べる）、下に履歴（押すとその記録のリザルト画面: src/ui/SolveScreen.tsx）。書き出し・読み込みも
 import { useState } from "preact/hooks";
 import { type Solve, averageOf, effectiveTime, formatTime } from "../app/storage";
 import { useStore } from "../app/store";
@@ -102,7 +102,7 @@ export function DataScreen() {
         <div class="card-head">
           履歴
           <span class="spacer" />
-          <span class="muted small">新しい順・押すと詳しく</span>
+          <span class="muted small">新しい順・押すと再生</span>
         </div>
         {solves.length ? (
           <ul class="history-list">
