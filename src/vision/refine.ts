@@ -22,6 +22,8 @@ import type { DecodeInfo } from "./videoDecoder";
 import { DEFAULT_PIPELINE, type FrameResult, type PipelineConfig, frameReading, processFrame } from "./pipeline";
 import { type FaceLayer, cellH } from "../aruco/cube";
 import type { Marker } from "../aruco/detect";
+import type { MarkerFirstConfig } from "../aruco/markerFirstTrack";
+import { WEAK_OBSERVER } from "../track/observer";
 import { type DetectHint, detectHint } from "./arucoFrame";
 import { type Mat3, applyH } from "./homography";
 
@@ -56,6 +58,9 @@ export interface RefineInput {
   stop?: LiveStop;
   // 止めた後の画面に見せる知らせの送り先（src/vision/showFeed.ts。タイマーの解析だけ。解き方は変えない）
   show?: ShowRef;
+  // マーカーを先に読む（M3。既定は使わない: URL の ?markerfirst=v0・c250）: 面が 0 のフレームに読めたマーカーを前の姿勢でマスに当て
+  // （src/aruco/markerFirstTrack.ts）、弱い読みの観測にする（src/track/observer.ts の WEAK_OBSERVER）。chain = 部品の出した姿勢をつなぐ長さ（ms。0 = つながない）
+  markerFirst?: MarkerFirstConfig | null;
 }
 
 // 軽い検査: 全フレームを精密に処理する代わりに、前に精密に処理したフレーム（基準）の面の格子で、各マスの真ん中あたりの色を数点だけ測り
@@ -294,6 +299,7 @@ export class Refiner {
     const opts = input.engine ?? {};
     this.engine = new TrackerEngine(Uint8Array.from(input.state), input.refs, {
       ...opts,
+      ...(input.markerFirst ? { observer: { ...opts.observer, weak: WEAK_OBSERVER } } : {}),
       decoder: { ...opts.decoder, ...REFINE_ENGINE.decoder },
       logMs: Infinity,
       keepObservations: true,
@@ -302,7 +308,7 @@ export class Refiner {
     this.forward = input.keepPatchesMs === undefined ? new OfflineForward(Uint8Array.from(input.state), this.offlineOptions()) : null;
     // ソルブ後の解析は時間をかけてよいので、二値化の窓を細かく試し、読めなかったマスは全部読み直す。
     // 直前のフレームのマーカーの周りだけで検出する（縁の近くに見つかったら全体でやり直す）
-    this.config = { ...DEFAULT_PIPELINE, ...REFINE_PIPELINE, ...input.pipeline, arucoThorough: true, arucoRegion: true };
+    this.config = { ...DEFAULT_PIPELINE, ...REFINE_PIPELINE, ...input.pipeline, arucoThorough: true, arucoRegion: true, ...(input.markerFirst ? { arucoMarkerFirst: input.markerFirst } : {}) };
   }
 
   // インスペクションの終わり（リアルタイムが回し始めたと判定した少し前）。それより前のフレームは間引いて渡されている

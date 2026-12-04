@@ -22,6 +22,7 @@ export interface Observation {
   faces: FaceObservation[];
   turns?: TurnHint[]; // 前の観測からこの観測までに、回転途中の形で見えた層の回転（手の手がかり）
   orient?: OrientHint | null; // 前の観測からこの観測までの、キューブ全体の向きの入れ替わり（src/track/orient.ts。ライブだけ）
+  weak?: boolean; // 面が 0 のフレームの弱い読みから出した観測（src/track/observer.ts の options.weak。精密解析で設定したときだけ）
 }
 
 // キューブ全体の向きを手とは別に追った結果（src/track/orient.ts）: 前の観測から、同じ面の同じマスに残っていたステッカー（その間に

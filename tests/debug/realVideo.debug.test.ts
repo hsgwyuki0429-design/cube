@@ -21,6 +21,9 @@
 //   REAL_REF=ファイル（精密解析の結果を書き出す。REAL_REFINE=0 なら読み込んで、ライブの一致だけ測る: ライブを直して何度も測るとき）
 //   REAL_DESIGN=standard（ステッカーのマーカーの配置。書き出した録画は撮ったときの配置: lib/recording.ts の exportLayout）
 //   REAL_PIECES=1（精密解析の解き直しをステッカーの動きの方程式で: RefineInput.pieces。表の AND 版。REAL_PIECES=v1 は最初の版）
+//   REAL_MF=v0・c250（マーカーを先に読む M3: RefineInput.markerFirst。面が 0 のフレームのマーカーを前の姿勢で当てて弱い読みの観測に）。
+//   REAL_ROW_OUT=ファイル: この 1 回の Refiner.result を refinerCompare の行の形で足す（REAL_ROW_METHOD=名前、止めた時刻は REAL_METHODS_STOP を先に渡す）。
+//     精密解析の認識の 1 フレームの時間・面 0 のフレームの弱い読み・観測の時刻と ID も入れる（scripts/bench/mf3sum.py）
 // 設定画面の「録画を書き出す」で書き出した録画（cubevision-rec-….mp4）は、REAL_VIDEO=そのファイル だけで本体と同じ条件になる
 // （止めた後の画面の開発用の「書き出す」でまとめたファイル cubevision-日時-タイム.mp4 も同じ。中の要約を「要約（アプリ）」に出す。
 //   REAL_OUT=ファイル で 1 行の JSON: アプリの結果と同じか・手元の結果。scripts/real-table.mjs が読む）
@@ -259,6 +262,9 @@ it("実際のプレイ動画", async () => {
   let liveTurn = 0;
   const pieces = process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {};
   const refineEngine = JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}");
+  // REAL_MF=v0・c250: マーカーを先に読む M3（RefineInput.markerFirst）
+  const mfm = process.env.REAL_MF?.match(/^(?:v0|c(\d+))$/);
+  const mfInput = mfm ? { markerFirst: { chain: mfm[1] ? Number(mfm[1]) : 0 } } : {};
   // 書き出した録画: 本体が解析に渡した入力（認識・追跡の設定も）のまま。本体の解析の Worker は認識の設定を DEFAULT_PIPELINE に重ねる
   const refiner =
     process.env.REAL_REFINE === "0"
@@ -270,11 +276,12 @@ it("実際のプレイ動画", async () => {
             ...(process.env.REAL_FROM ? { from: from * 1000 } : {}),
             ...(process.env.REAL_TO ? { to: to * 1000 } : {}),
             ...pieces,
+            ...mfInput,
             ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}),
             engine: { ...plan.input.engine, ...refineEngine, decoder: { ...plan.input.engine?.decoder, ...refineEngine.decoder } },
             pipeline: { ...DEFAULT_PIPELINE, ...plan.input.pipeline, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") },
           })
-        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}"), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") } });
+        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...mfInput, ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}"), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") } });
   // REAL_RFRAMES=22.1-23.0: 精密解析が精密に処理したフレームの面
   // 精密解析が精密に処理したフレームの読み（ID が読めたマスの数。認識の良し悪し）
   const rstat = { frames: 0, faces: 0, ids: 0, empty: 0 };
@@ -321,6 +328,27 @@ it("実際のプレイ動画", async () => {
       if (!r.faces.length) rstat.empty++;
       for (const f of r.faces) for (const id of f.ids ?? []) if (id >= 0) rstat.ids++;
     };
+  // REAL_ROW_OUT: 精密解析の認識の 1 フレームの時間（processFrame: full の呼び出しから onFrame まで）と、面 0 のフレームの弱い読み
+  const rowOut = process.env.REAL_ROW_OUT;
+  const recMs: [number, number, number][] = []; // [t, ms, 面の数]
+  const weakFrames: (number | string | boolean)[][] = []; // [t, why, prior, age, own, pose, ステッカー, マーカー, ms]
+  if (refiner && rowOut) {
+    const full0 = refiner.full.bind(refiner);
+    let a0 = 0;
+    refiner.full = (img, t, detected) => {
+      a0 = performance.now();
+      full0(img, t, detected);
+    };
+    const prevOnFrame = refiner.onFrame;
+    refiner.onFrame = (t, r) => {
+      recMs.push([Math.round(t * 10) / 10, Math.round((performance.now() - a0) * 100) / 100, r.faces.length]);
+      if (r.weak) {
+        const w = r.weak;
+        weakFrames.push([Math.round(t * 10) / 10, w.why, w.prior, w.age, w.own, w.pose, w.stickers.length, w.markers, w.ms]);
+      }
+      prevOnFrame?.(t, r);
+    };
+  }
   if (refiner && process.env.REAL_RFRAMES) {
     const [f0, f1] = process.env.REAL_RFRAMES.split("-").map((x) => Number(x) * 1000);
     refiner.onFrame = (t, r: FrameResult) => {
@@ -531,7 +559,47 @@ it("実際のプレイ動画", async () => {
       console.log(out.join("\n"));
       return;
     }
+    const rowStop = rowOut ? process.env.REAL_METHODS_STOP?.split(",").map((x) => Number(x) * 1000) : undefined;
+    if (refiner && rowStop) refiner.setStop({ at: rowStop[0], until: rowStop[1] ?? rowStop[0] });
+    const rowT0 = performance.now();
     const res = cached ?? refiner!.result(end);
+    if (refiner && rowOut) {
+      const r = res;
+      const obs = refiner.engine.observationLog.map((o) => [Math.round(o.t * 10) / 10, o.weak ? 1 : 0, o.faces.map((f) => [f.slot, ...Array.from(f.ids ?? new Array(9).fill(-1))])]);
+      const row = {
+        name: process.env.REAL_NAME ?? file,
+        method: process.env.REAL_ROW_METHOD ?? "old",
+        used: r.method,
+        solved: r.solved,
+        moves: r.moves.map((x) => `${MOVE_NAMES[x.move]}${x.inferred ? "?" : ""}`).join(" "),
+        inferred: r.inferred,
+        start: r.start,
+        end: r.end,
+        startUncertain: r.startUncertain,
+        endUncertain: r.endUncertain,
+        startMoveInferred: r.startMoveInferred,
+        endMoveInferred: r.endMoveInferred,
+        ms: Math.round(performance.now() - rowT0),
+        piecesMs: Math.round(refiner.piecesMs),
+        timed: r.moves.map((x) => ({ move: x.move, start: x.start, end: x.end, ...(x.inferred ? { inferred: true } : {}) })),
+        startState: r.startState ?? null,
+        forced: r.forced,
+        gapped: !!r.gapped,
+        stopCut: r.stopCut ?? null,
+        endApproxMs: r.endApproxMs ?? null,
+        stop: rowStop ?? null,
+        stopTried: refiner.stopTried,
+        decodeStage: r.decodeStage ?? null,
+        deepTimedOut: refiner.deepTimedOut,
+        frames: refiner.frames,
+        gated: refiner.gated,
+        weakEmitted: refiner.engine.observer.weakEmitted,
+        recMs,
+        weakFrames,
+        obs,
+      };
+      appendFileSync(rowOut, `${JSON.stringify(row)}\n`);
+    }
     if (refiner && refFile) writeFileSync(refFile, JSON.stringify(res));
     // 書き出した録画: 録画の設定と、本体の結果との比べ
     if (exp) {

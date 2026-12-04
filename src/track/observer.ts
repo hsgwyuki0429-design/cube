@@ -21,6 +21,16 @@ export interface FrameReading {
   t: number;
   faces: FaceReading[];
   turn?: TurnSnapshot; // 回転途中の形で見えた層の回転（src/aruco/turn.ts）
+  // 面が 0 のフレームに読めたマーカーを前の姿勢でマスに当てた弱い読み（精密解析で設定したときだけ: src/aruco/markerFirstTrack.ts）。
+  // スロットは前の姿勢の面のフレームの続き
+  weak?: WeakReading[];
+}
+
+export interface WeakReading {
+  slot: number;
+  cell: number;
+  id: number; // ステッカー（揃った状態での facelet 番号）
+  lab: Lab; // その ID の代表色
 }
 
 export interface ObserverOptions {
@@ -42,6 +52,22 @@ export interface ObserverOptions {
   transientWaitMs?: number; // 取っておいた 1 枚を決めるのを待つ長さ（既定 200ms。読めないフレームが続いたら捨てる）
   transientIdBoost?: number; // その 1 枚の ID の矛盾のコストの倍率（既定 idBoost。1 枚だけの観測は singleFrameWeight で軽くなる）
   transientMinIds?: number; // その 1 枚で ID が読めたマスがこれより少なければ観測にしない（既定 0）
+  // 面が 0 のフレームの弱い読み（FrameReading.weak）を、1 枚で観測にする（精密解析で設定したときだけ。既定は使わない）
+  weak?: WeakObserverOptions;
+}
+
+// 弱い読みの観測: 読み違いの見込み eps（M2 の当てたステッカーの正しさ 96〜98% から）を、面の読み（faceEps。面の組み立ての ID の正しさ 99.5%）と
+// 対数尤度比で比べ、1 枚だけの面の観測の重み（singleFrameWeight）に掛ける。1 つのフレームにステッカーが minStickers 枚以上のときだけ
+export interface WeakObserverOptions {
+  eps: number;
+  faceEps: number;
+  minStickers: number;
+}
+export const WEAK_OBSERVER: WeakObserverOptions = { eps: 0.03, faceEps: 0.005, minStickers: 2 };
+// 弱い読みのマスの重み（1 枚だけの面の観測のマスに対して）
+export function weakWeight(o: WeakObserverOptions, singleFrameWeight: number): number {
+  const llr = (e: number) => Math.log(((1 - e) * 23) / e);
+  return singleFrameWeight * (llr(o.eps) / llr(o.faceEps));
 }
 
 // 2 つの読みが同じマスで読めた数と、食い違った数（色・ID）
@@ -115,6 +141,11 @@ export class FaceObserver {
   private held: { labeled: Labeled; frame: FrameReading } | null = null;
   emitted = 0;
   transients = 0; // 1 枚だけ見えた状態から出した観測の数（調査用）
+  weakEmitted = 0; // 弱い読みから出した観測の数（調査用）
+  // 弱い読み（options.weak）: 最後に出した観測の種類・最後の弱い観測の読み（slot * 9 + cell → ID）と、それが続いていた最後の時刻
+  private lastKind: "face" | "weak" | null = null;
+  private lastWeak: Map<number, number> | null = null;
+  private weakEnd = 0;
   lastWasRepeat = false; // 最後に出した観測が、前回と同じ読みの出し直しだった
 
   constructor(
@@ -132,6 +163,8 @@ export class FaceObserver {
     this.frames = [];
     this.last = null;
     this.held = null;
+    this.lastKind = null;
+    this.lastWeak = null;
   }
 
   // 前の観測と食い違う 1 枚を取っておく（2 枚続かなかったとき）
@@ -185,6 +218,70 @@ export class FaceObserver {
 
   // repeat: 前回と同じ読みでも、安定していれば観測を出し直す（TrackerEngine の repeatMs）
   push(frame: FrameReading, repeat = false): Observation | null {
+    const obs = this.pushFaces(frame, repeat);
+    if (obs || !this.options.weak) return obs;
+    return this.pushWeak(frame, this.options.weak);
+  }
+
+  // 面が 0 のフレームの弱い読みを 1 枚で観測にする。前に出した観測（面か弱い読み）と同じマスで食い違わず、新しく分かったマスが 2 つより
+  // 少なければ出さない。1 枚だけ見えた面の状態を取っておいている間は出さない（観測の時刻が前後しないように）。面の観測の扱いは変えない
+  private pushWeak(frame: FrameReading, o: WeakObserverOptions): Observation | null {
+    const w = frame.weak;
+    if (!w?.length || frame.faces.length || this.held) return null;
+    const read = new Map<number, number>();
+    for (const r of w) read.set(r.slot * 9 + r.cell, r.id);
+    if (new Set(read.values()).size < o.minStickers) return null;
+    let ref: Map<number, number> | null = null;
+    if (this.lastKind === "weak") ref = this.lastWeak;
+    else if (this.last) {
+      ref = new Map();
+      for (const [slot, ids] of this.last.ids) if (ids) for (let c = 0; c < 9; c++) if (ids[c] >= 0) ref.set(slot * 9 + c, ids[c]);
+    }
+    if (ref) {
+      let diff = 0;
+      let gained = 0;
+      for (const [k, id] of read) {
+        const r = ref.get(k);
+        if (r === undefined) gained++;
+        else if (r !== id) diff++;
+      }
+      if (!diff && gained < 2) {
+        if (this.lastKind === "weak") this.weakEnd = frame.t;
+        return null;
+      }
+    }
+    const weight = weakWeight(o, this.options.singleFrameWeight);
+    const bySlot = new Map<number, WeakReading[]>();
+    for (const r of w) bySlot.set(r.slot, [...(bySlot.get(r.slot) ?? []), r]);
+    const faces: FaceObservation[] = [];
+    for (const [slot, rs] of bySlot) {
+      const cost = new Float32Array(54);
+      const labels = new Int8Array(9).fill(-1);
+      const ids = new Int16Array(9).fill(-1);
+      const idCost = new Float32Array(9);
+      for (const r of rs) {
+        const label = this.colors.costs(r.lab, cost, r.cell * 6);
+        if (label < 0 || label !== Math.floor(r.id / 9)) {
+          for (let c = 0; c < 6; c++) cost[r.cell * 6 + c] = 0;
+          continue;
+        }
+        for (let c = 0; c < 6; c++) cost[r.cell * 6 + c] *= weight;
+        labels[r.cell] = label;
+        ids[r.cell] = r.id;
+        idCost[r.cell] = (this.options.idMismatchCost ?? 1) * weight;
+      }
+      if (ids.some((x) => x >= 0)) faces.push({ slot, cost, labels, ids, idCost });
+    }
+    if (!faces.length) return null;
+    const tPrevEnd = this.lastKind === "weak" ? Math.min(this.weakEnd, frame.t) : this.last ? Math.min(this.lastConsistentT, frame.t) : frame.t;
+    this.lastKind = "weak";
+    this.lastWeak = read;
+    this.weakEnd = frame.t;
+    this.weakEmitted++;
+    return { t: frame.t, tPrevEnd, faces, weak: true };
+  }
+
+  private pushFaces(frame: FrameReading, repeat: boolean): Observation | null {
     const labeled: Labeled = {
       t: frame.t,
       faces: frame.faces.map((f) => ({
@@ -302,7 +399,8 @@ export class FaceObserver {
   private emit(faces: FaceObservation[], frameT: number, repeat: boolean, t0 = this.frames[0].t): Observation | null {
     const slots = faces.map((f) => f.slot).sort().join(",");
     let sameAsLast = false;
-    if (this.last) {
+    // 弱い読みの観測（options.weak）の後は、前の面の観測と同じ読みでも出す（間に弱い観測が入ったので、同じかは前の面の観測では決まらない）
+    if (this.last && this.lastKind !== "weak") {
       const same =
         this.last.slots === slots &&
         faces.every((f) => {
@@ -323,7 +421,9 @@ export class FaceObserver {
     }
     this.lastWasRepeat = !!this.last && repeat && sameAsLast;
     const t = t0;
-    const tPrevEnd = this.last ? Math.min(this.lastConsistentT, t) : t;
+    // 弱い読みの観測（options.weak）の後: 前の観測はその弱い観測
+    const tPrevEnd = this.lastKind === "weak" ? Math.min(this.weakEnd, t) : this.last ? Math.min(this.lastConsistentT, t) : t;
+    this.lastKind = "face";
     this.last = { slots, faces: new Map(faces.map((f) => [f.slot, f.labels])), ids: new Map(faces.map((f) => [f.slot, f.ids ?? null])) };
     this.lastConsistentT = frameT;
     this.emitted++;

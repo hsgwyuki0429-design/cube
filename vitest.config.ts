@@ -18,6 +18,7 @@ export const SLOW_TESTS = [
   "tests/arucoTurn.test.ts",
   "tests/homeView.test.ts",
   "tests/markerFirst.test.ts",
+  "tests/markerFirstTrack.test.ts",
 ];
 
 const EXCLUDE = ["tests/debug/**", "node_modules/**"];

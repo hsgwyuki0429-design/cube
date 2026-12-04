@@ -106,11 +106,17 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 
 // 精密解析の検出の Worker の数を URL で決める（?refinepool=0・1・2。比べるとき。省略時はコア数から: src/vision/detectPool.ts の poolSize）。
 // ?pieces=1: ステッカーの動きの方程式で先に解き直す（RefineInput.pieces。表の AND 版。?pieces=v1 は最初の版。比べるとき。既定は使わない）
-function refinePool(): Pick<RefineInput, "parallel" | "pieces"> {
+// ?markerfirst=v0・c250: 面が 0 のフレームのマーカーを前の姿勢で当てて弱い読みに（RefineInput.markerFirst。マーカーを先に読む M3。既定は使わない）
+function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "markerFirst"> {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   const v = q?.get("refinepool") ?? null;
   const p = q?.get("pieces");
-  return { ...(v === null || !/^\d+$/.test(v) ? {} : { parallel: Number(v) }), ...(p === "1" || p === "and" ? { pieces: "and" as const } : p === "v1" ? { pieces: "v1" as const } : {}) };
+  const mf = q?.get("markerfirst")?.match(/^(?:v0|c(\d+))$/);
+  return {
+    ...(v === null || !/^\d+$/.test(v) ? {} : { parallel: Number(v) }),
+    ...(p === "1" || p === "and" ? { pieces: "and" as const } : p === "v1" ? { pieces: "v1" as const } : {}),
+    ...(mf ? { markerFirst: { chain: mf[1] ? Number(mf[1]) : 0 } } : {}),
+  };
 }
 
 // ?solveload=…: ソルブ中の重さの配り方（src/app/solveLoad.ts）

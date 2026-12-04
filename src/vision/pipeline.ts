@@ -3,6 +3,8 @@
 import { stickerScheme } from "../aruco/codes";
 import type { FaceLayer } from "../aruco/cube";
 import type { Marker } from "../aruco/detect";
+import type { MarkerFirstConfig, WeakFrame } from "../aruco/markerFirstTrack";
+import { ARUCO_REFS } from "../aruco/palette";
 import { processAruco } from "./arucoFrame";
 import type { Lab } from "./color";
 import type { Mat3, Pt } from "./homography";
@@ -45,13 +47,19 @@ export interface PipelineConfig {
   arucoUnslotted?: boolean;
   // 専用の検出（src/aruco/quadDetect.ts。OpenCV を使わない）。true か、その設定
   arucoQuad?: boolean | Partial<import("../aruco/quadDetect").QuadOptions>;
+  // 精密解析: 面が 0 のフレームに読めたマーカーを前の姿勢でマスに当て、弱い読みとして返す（FrameResult.weak。src/aruco/markerFirstTrack.ts。
+  // 既定は使わない: RefineInput.markerFirst）
+  arucoMarkerFirst?: MarkerFirstConfig | null;
 }
 
 export const DEFAULT_PIPELINE: PipelineConfig = { stickers: "unique54" };
 
 // 1 フレームの結果を、追跡エンジン（TrackerEngine.push）に渡す読みにする
 export function frameReading(t: number, r: FrameResult): FrameReading {
-  return { t, faces: r.faces.map((f) => ({ slot: f.slot, labs: f.labs, valid: f.valid, weight: f.weight, spread: f.spread, masked: f.masked, ids: f.ids, shift: f.shift })), turn: r.turn };
+  const reading: FrameReading = { t, faces: r.faces.map((f) => ({ slot: f.slot, labs: f.labs, valid: f.valid, weight: f.weight, spread: f.spread, masked: f.masked, ids: f.ids, shift: f.shift })), turn: r.turn };
+  // 面 0 のフレームの弱い読み（PipelineConfig.arucoMarkerFirst のときだけ）。色はその ID の代表色
+  if (r.weak?.stickers.length) reading.weak = r.weak.stickers.map((s) => ({ slot: s.slot, cell: s.cell, id: s.id, lab: [...ARUCO_REFS[Math.floor(s.id / 9)]] as Lab }));
+  return reading;
 }
 
 export interface DetectedFace {
@@ -78,6 +86,8 @@ export interface FrameResult {
   // 面の割り当てで捨てたフレームの面（arucoUnslotted のときだけ）。スロットは当てにならないので、置き方をセンターの ID と面の接し方で
   // 決める読み（ソルブ中のライブの状態の推定）だけに使う
   unslotted?: SightFace[];
+  // 面が 0 のフレームに読めたマーカーを前の姿勢で当てた弱い読み（arucoMarkerFirst のときだけ。スロットは前の姿勢の面のフレームの続き）
+  weak?: WeakFrame;
 }
 
 // memory: フレームの間で引き継ぐもの（キューブの傾き・ID なし追跡・直前のマーカーの範囲）の入れ物。同じ映像には同じものを渡す
@@ -97,5 +107,6 @@ export function processFrame(cv: CV, img: PixelSource, t: number, config: Pipeli
     fineWindows: config.arucoFineWindows,
     quad: config.arucoQuad,
     unslotted: config.arucoUnslotted,
+    markerFirst: config.arucoMarkerFirst,
   }, detected);
 }

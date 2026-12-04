@@ -13,6 +13,7 @@ import type { Pose } from "./pose";
 import { ArucoBench, DEFAULT_CONFIGS, type Marker, type MarkerDetector, type Region, THOROUGH_PARAMS } from "../aruco/detect";
 import { QuadBench, type QuadOptions } from "../aruco/quadDetect";
 import { trackMarkers } from "../aruco/markerTrack";
+import { type MarkerFirstConfig, MarkerFirstTracker, type WeakFrame } from "../aruco/markerFirstTrack";
 import { type StickerScheme, decode, markerSize } from "../aruco/codes";
 import { STANDARD_DESIGN, type StickerDesign, designOf } from "../aruco/design";
 import { ARUCO_REFS } from "../aruco/palette";
@@ -32,6 +33,7 @@ const tilts = new WeakMap<object, { t: number; tilt: number[] | null }>();
 const trackers = new WeakMap<object, IdTracker>();
 const TILT_MS = 1000;
 // 回転途中の形状認識（記憶の入れ物ごと）: 直前の本体の姿勢と、回している層のつながり（回し始めからの角度）
+const firsts = new WeakMap<object, MarkerFirstTracker>(); // マーカーを先に読む（opts.markerFirst。src/aruco/markerFirstTrack.ts）
 const rereads = new WeakMap<object, RereadMemory>(); // 読み直しに失敗したマスの見た目（src/aruco/reread.ts）
 const turnStates = new WeakMap<object, { pose: Pose | null; poseT: number; track: TurnTrack | null; snap: TurnSnapshot | null }>();
 const POSE_MS = 500;
@@ -514,6 +516,8 @@ export const liveStats = { tracked: 0, gridded: 0, partial: 0, detected: 0, last
 // opts.region: 直前のフレームのマーカーの周りだけで検出する（本体のライブと精密解析。既定 false）、
 // opts.design: ステッカーの中のマーカーの配置（src/aruco/design.ts の key。既定は今の配置 standard）、
 // opts.turn: 回転途中の形状認識で、回している層と回し始めからの角度を出す（既定 true。src/aruco/turn.ts）
+// opts.markerFirst: 面が 0 のフレームに読めたマーカーを前の姿勢でマスに当て、弱い読みとして返す（FrameResult.weak。精密解析で設定したときだけ:
+//   src/aruco/markerFirstTrack.ts。面のあるフレームの結果は変えない）
 export function processAruco(
   cv: CV,
   img: PixelSource,
@@ -521,7 +525,7 @@ export function processAruco(
   memory: object,
   scheme: StickerScheme = "aruco54",
   thorough = false,
-  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; shrink?: boolean; track?: boolean; grid?: boolean; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean } = {},
+  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; shrink?: boolean; track?: boolean; grid?: boolean; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean; markerFirst?: MarkerFirstConfig | null } = {},
   detected?: Marker[], // 別の Worker で検出したマーカー（精密解析の並列化。detectWithHint）
 ): FrameResult {
   const design = designOf(opts.design ?? STANDARD_DESIGN.key);
@@ -558,6 +562,7 @@ export function processAruco(
     markers = detectMarkers(b, img, t, memory, !!opts.region, opts.shrink === false || thorough ? Infinity : SHRINK_SIDE, !!opts.track && !thorough);
     r = build(markers);
   }
+  const det = markers; // 組み立ての前のマーカー（opts.markerFirst。下で格子で読んだマーカーを足すときは別の配列にする）
   // 面の割り当てが、消えた面の代わりに入れ替わった（下の slotJump）フレームは使わない。ライブの格子で追う状態も前のフレームのままにする
   let frameWhy = "";
   const builtN = trace ? r.faces.filter((f) => !f.partial).length : 0; // idFunnel: 捨てる前に組み立てた面の数
@@ -618,6 +623,16 @@ export function processAruco(
     idFunnel.tap?.({ img, t, tag: idFunnel.tag, det: trace.det, faces: r.faces, frame: traced, design, scheme });
     trace = null;
   }
+  // マーカーを先に読む（opts.markerFirst）: 面のあるフレームは姿勢を覚え、面 0 のフレーム（面ができなかった・組んだ面を捨てた）は前の姿勢でマーカーを当てる。
+  // 1 列・1 枚の面だけのフレームは使わない（面の観測に入る）
+  let weak: WeakFrame | undefined;
+  if (opts.markerFirst) {
+    let mf = firsts.get(memory);
+    if (!mf) firsts.set(memory, (mf = new MarkerFirstTracker(opts.markerFirst)));
+    const hasFront = r.faces.some((f) => f.slot === 2);
+    if (hasFront) mf.faceFrame(img, t, r.faces, det, design);
+    else weak = mf.emptyFrame(img, t, det, frameWhy === "slotjump" ? "slotjump" : r.faces.length ? "nofront" : "none", scheme, design);
+  }
   const turn = tr ? turnSnapshot(tr, t, memory) : undefined;
   const shifts = scheme === "unique54" ? r.faces.map((f) => cellShifts(f, markers, design)) : null;
   const quads: Pt[][] = markers.map((m) => cornerPoints(m.corners));
@@ -658,9 +673,9 @@ export function processAruco(
     if (opts.unslotted && (faces.length || jumped?.length)) {
       const list = faces.length ? faces : unslottedFaces(jumped!, scheme);
       const sf = sightFrame(t, { faces: list, quads }).faces.filter((f) => !f.held && f.rot.some((x) => x >= 0));
-      if (sf.length) return { faces: [], quads, turn, unslotted: sf };
+      if (sf.length) return { faces: [], quads, turn, unslotted: sf, ...(weak ? { weak } : {}) };
     }
-    return { faces: [], quads, turn };
+    return { faces: [], quads, turn, ...(weak ? { weak } : {}) };
   }
   return { faces: [front, ...faces.filter((f) => f !== front)], quads, turn };
 }
