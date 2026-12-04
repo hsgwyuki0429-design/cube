@@ -160,7 +160,7 @@ it("深い解き直しに入る本・読みが薄い区間だけ広げる", () =
         const bwdHas: boolean[] = new Array(valid.length).fill(false);
         for (let j = 0; j < rev.length; j++) {
           const k = valid.length - 1 - j;
-          if (first.thin) bwd.setOptions(thinWidth(first, rev, j));
+          if (first.thin && first.thin.backward !== false) bwd.setOptions(thinWidth(first, rev, j));
           bwd.observe(rev[j]);
           bwdHas[k] = has(bwd.hypotheses(), valid[k].t);
           bSpread[k] = spread(bwd.hypotheses());

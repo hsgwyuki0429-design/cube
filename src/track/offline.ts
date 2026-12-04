@@ -44,6 +44,8 @@ export interface ThinOptions {
   holdMs: number; // 薄い観測の後、これだけの間は広げたまま（正解が候補に残ったまま、読みの多い所まで運ぶ）
   beamWidth: number;
   deepHyps: number;
+  // false: 前向きだけ広げる（後ろ向きは止めた後に走るので、広げた分がそのまま待ちになる。前向きはソルブ中に観測ごとに進めておける）
+  backward?: boolean;
 }
 
 // 調査用: 段ごとの時間（ms）と、後ろ向きを止めた観測（backStop: 何番目の観測まで後ろ向きに進めたか。最後まで進めたら 0）
@@ -210,7 +212,7 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     const k = valid.length - 1 - j;
     options.tick?.();
     if (performance.now() > backDeadline) break;
-    if (options.thin) bwd.setOptions(thinAt(options, rev, j));
+    if (options.thin && options.thin.backward !== false) bwd.setOptions(thinAt(options, rev, j));
     bwd.observe(rev[j]);
     B[k] = { hyps: [...bwd.hypotheses()], offset: bwd.costOffset };
     const fm = new Map<string, Hypothesis>();
