@@ -4,7 +4,7 @@
 //   指の判定: 今の skinFraction（colorFill.ts。マスの中の 7×7 点のうち肌らしい点の割合）と、直し方の案（そのフレームの読めたマーカーの色の基準
 //     frameRefs に色味が近い点は肌に数えない: 近さ 0.10・0.16）
 //   直接読めた ID: 組み立ての前に読めたマーカー（det）の中心がそのマスに入るステッカー
-//   読み方（src/aruco/gridReadAlt.ts）: base = 今の読み方（M2 の d の「同じ格子で大きさを合わせ直す」と同じ: 位置 ±0.12・大きさ 0.92〜1.08）と、
+//   読み方（tests/debug/lib/gridReadAlt.ts）: base = 今の読み方（M2 の d の「同じ格子で大きさを合わせ直す」と同じ: 位置 ±0.12・大きさ 0.92〜1.08）と、
 //     明るさの取り方を変えたもの。ぶれの向きは、直前（50ms 以内）の面の姿勢からのマスの中心の動き（M2 と同じ）。なければ、マスの中の明るさの
 //     勾配の向き（構造テンソルで勾配のいちばん小さい向き）
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -15,7 +15,7 @@ import { type VisibleFace, cellH } from "../../../src/aruco/cube";
 import type { StickerDesign } from "../../../src/aruco/design";
 import type { Marker } from "../../../src/aruco/detect";
 import { DEFAULT_GRID } from "../../../src/aruco/gridRead";
-import { type AltReadOptions, gridReadCellAlt } from "../../../src/aruco/gridReadAlt";
+import { type AltReadOptions, gridReadCellAlt } from "./gridReadAlt";
 import { type CamPose, camPoseOf, latticeImg, project, stickerSideOf } from "../../../src/aruco/markerFirst";
 import { chroma } from "../../../src/lib/util";
 import { skinLike } from "../../../src/track/colorModel";

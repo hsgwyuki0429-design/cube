@@ -1,6 +1,6 @@
 // 読めないマスを別の読み方で読む（docs/history.md の「読めないマスを別の読み方で読む」）: realVideo の REAL_UNREAD の記録（tests/debug/lib/unreadTap.ts）を
 // 正解と照らして、(1) 指の判定（skinFraction）がステッカーの色ごとにどれだけ「指」と見たか・そのうち同じマスで ID が正しく読めていた割合、
-// (2) 面の中の ID のないマスを別の読み方（src/aruco/gridReadAlt.ts）で読んだ数・正しさ・化け・時間 を出す。
+// (2) 面の中の ID のないマスを別の読み方（tests/debug/lib/gridReadAlt.ts）で読んだ数・正しさ・化け・時間 を出す。
 //   UNREAD_DIR=フォルダ UNREAD_SETS="名前:記録:正解,…"（UNREAD_DIR からの相対。正解は buildTruth の truth/*.ref.json）
 //   UNREAD_SOLVE="IMG_5046=12.88,…"（回し始めの判定。これより後の最初の手の回し始め〜最後の手の回し終わりをソルブ中）・UNREAD_OUT=ファイル（JSON）・
 //   UNREAD_FIX=L30（理由の「指（判定の間違い）」に使う直した判定: fix10・fix16・L30・L40・L30+fix16）・

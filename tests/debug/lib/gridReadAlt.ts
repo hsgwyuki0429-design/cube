@@ -7,12 +7,12 @@
 //   aniso: ぶれの向きで枠の線の扱いを変える。relax の線（"perp" = ぶれに直角な向きの線 = ぶれで両側の明るい所と混ざる線、"along" = ぶれに
 //          沿った線）は、位置合わせの点数で重みを下げ（weight）、「枠が黒いか」・暗さの基準・fit に数えない。符号のマスの 2×2 点は、ぶれの
 //          向きにいちばん近い面の軸の向きだけマスの真ん中に寄せる（ぶれで隣のマスと混ざる縁を読まない）
-// 何も指定しなければ gridReadCell と同じ結果になる（tests/gridReadAlt.test.ts）。DOM もカメラも知らない
-import { type Mat3, type Pt, applyH } from "../vision/homography";
-import { type StickerScheme, centerOffset, codesOf, decode, rotCode } from "./codes";
-import type { ImageLike, Marker } from "./detect";
-import type { StickerDesign } from "./design";
-import { DEFAULT_GRID, type GridOptions, type GridRead } from "./gridRead";
+// 何も指定しなければ gridReadCell と同じ結果になる（tests/debug/lib/gridReadAlt.debug.test.ts）。DOM もカメラも知らない
+import { type StickerScheme, centerOffset, codesOf, decode, rotCode } from "../../../src/aruco/codes";
+import type { ImageLike, Marker } from "../../../src/aruco/detect";
+import type { StickerDesign } from "../../../src/aruco/design";
+import { DEFAULT_GRID, type GridOptions, type GridRead } from "../../../src/aruco/gridRead";
+import { type Mat3, type Pt, applyH } from "../../../src/vision/homography";
 
 export type Channel = "max" | "r" | "g" | "b" | "luma";
 export interface AltReadOptions {

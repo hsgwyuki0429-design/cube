@@ -1,15 +1,16 @@
-// 格子で読む・明るさの取り方を変えた版（src/aruco/gridReadAlt.ts。調査用）: 何も指定しなければ gridReadCell と同じ結果、
+// 格子で読む・明るさの取り方を変えた版（tests/debug/lib/gridReadAlt.ts。調査用）: 何も指定しなければ gridReadCell と同じ結果、
 // 指定しても、はっきり写った画像では違う ID を読まない
+//   npx vitest run -c vitest.debug.config.ts tests/debug/lib/gridReadAlt.debug.test.ts
 import { beforeAll, describe, expect, it } from "vitest";
-import { cellH } from "../src/aruco/cube";
-import { designOf, stickerPipeline, stickersOf } from "../src/aruco/design";
-import { gridReadCell } from "../src/aruco/gridRead";
-import { type AltReadOptions, gridReadCellAlt } from "../src/aruco/gridReadAlt";
-import { type Vec3, parseMoves } from "../src/cube/model";
-import type { CV } from "../src/vision/image";
-import { processFrame } from "../src/vision/pipeline";
-import { applyMoveStickers, renderArucoCube, solvedStickers } from "./arucoCube";
-import { loadTestOpenCv } from "./cv";
+import { cellH } from "../../../src/aruco/cube";
+import { designOf, stickerPipeline, stickersOf } from "../../../src/aruco/design";
+import { gridReadCell } from "../../../src/aruco/gridRead";
+import { type Vec3, parseMoves } from "../../../src/cube/model";
+import type { CV } from "../../../src/vision/image";
+import { processFrame } from "../../../src/vision/pipeline";
+import { applyMoveStickers, renderArucoCube, solvedStickers } from "../../arucoCube";
+import { loadTestOpenCv } from "../../cv";
+import { type AltReadOptions, gridReadCellAlt } from "./gridReadAlt";
 
 let cv: CV;
 beforeAll(async () => {
