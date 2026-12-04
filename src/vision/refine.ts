@@ -530,6 +530,8 @@ export class Refiner {
   deepUsed = false; // 調査用: 2 回目の深い解き直しの結果を使った
   stopTried = ""; // 調査用: 止めた時刻での打ち切りを試した結果（"" = 試さない・prefix・decode・decode-rejected: 理由）
   deepTimedOut = false; // 調査用: 2 回目が時間の上限で打ち切られた
+  // 調査用: 1 回目・2 回目の解き直しの結果の形と、つないだ観測の時刻（meet: つないだ観測・bridge: 隠れた区間の始まり）
+  passes: { first: string; firstJoinT: number | null; deep?: string; deepJoinT?: number | null } = { first: "", firstJoinT: null };
   result(target: CubeState | null = solvedState(), onPhase?: (phase: "decode" | "timing") => void): RefineResult {
     const dec = this.engine.decoder;
     const tick = onPhase ? () => onPhase("decode") : undefined;
@@ -541,6 +543,8 @@ export class Refiner {
     const pieces = target && this.input.pieces ? this.decodeByPieces(target, tick) : null;
     let stage: RefineResult["decodeStage"] = pieces ? "pieces" : "first";
     let off: OfflineResult = pieces ?? decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...this.offlineOptions(), tick, ...this.searchHook("first") }, this.forward ?? undefined);
+    const joinT = (r: OfflineResult) => (r.method === "meet" || r.method === "bridge") && r.meetAt >= 0 ? (this.engine.observationLog.filter((o) => o.faces.length)[r.meetAt]?.t ?? null) : null;
+    this.passes = { first: off.method, firstJoinT: joinT(off) };
     if (!pieces && target && off.method !== "meet" && off.method !== "backward" && this.input.deep !== false) {
       const base = this.offlineOptions();
       const verdict = this.startVerdict as StartVerdict | null; // 1 回目の解き直しの中で書き換わる
@@ -548,6 +552,8 @@ export class Refiner {
       const budget = Math.min(this.input.deepMs ?? Infinity, rejected ? DEEP_AFTER_REJECT_MS : Infinity);
       const deep = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...base, decoder: { ...base.decoder, ...DEEP_DECODER }, backwardMs: DEEP_BACKWARD_MS, tick, ...this.searchHook("deep"), ...(budget < Infinity ? { deadline: performance.now() + budget } : {}) });
       this.deepTimedOut = !!deep.timedOut;
+      this.passes.deep = deep.method;
+      this.passes.deepJoinT = joinT(deep);
       const guessed = (r: typeof off) => r.moves.filter((m) => m.inferred).length;
       // 時間の上限（deepMs）を超えた 2 回目は使わない
       const cutOff = this.input.deepMs !== undefined && !!deep.timedOut;

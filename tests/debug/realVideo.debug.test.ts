@@ -652,6 +652,7 @@ it("実際のプレイ動画", async () => {
           fwdMs,
           cap: cap ?? null,
           deepMs: deepSec ? Number(deepSec) * 1000 : null,
+          passes: refiner.passes,
         };
         appendFileSync(process.env.REAL_METHODS_OUT, JSON.stringify(row) + "\n");
       }
