@@ -1,6 +1,6 @@
 #!/bin/bash
 # マーカーを先に読む M3: 本体の流れ（Refiner.result）を、面 0 のフレームの弱い読みなし（off）・v0・c250 で。1 本ずつ別のプロセスで、続けて
-# （ほかの重い処理なし）。材料は refiner.sh と同じ（mat/ の原画質と cropenc/ の full 63 本、止めた時刻は $BENCH/rv/stops.jsonl）。
+# （ほかの重い処理なし）。ONLY=正規表現 で名前を絞る（試すとき）。材料は refiner.sh と同じ（mat/ の原画質と cropenc/ の full 63 本、止めた時刻は $BENCH/rv/stops.jsonl）。
 # 版の worktree で: WT=<worktree> bash scripts/bench/mf3.sh $BENCH/mf3 → まとめ:
 #   RC_ROWS=$BENCH/mf3/rows.jsonl RC_OUT=$BENCH/mf3/rc.jsonl PB_TRUTH=$BENCH/truth PB_BM=$BENCH/bm npx vitest run -c vitest.debug.config.ts tests/debug/refinerCompare.debug.test.ts
 #   python3 scripts/bench/mf3sum.py $BENCH/mf3/rc.jsonl
@@ -14,6 +14,7 @@ list() {
 }
 list | while read n q; do
   nm=${n}_${q}
+  [ -n "$ONLY" ] && ! [[ $nm =~ $ONLY ]] && continue
   for m in $METHODS; do
     grep -q "\"name\":\"$nm\",\"method\":\"$m\"" $OUT/rows.jsonl 2>/dev/null && continue
     if [ $q = orig ]; then v=$(ls $BENCH/videos/${n}.*); long=1280; else v=$BENCH/cropenc/$nm.mp4; long=$(python3 -c "import json;print(max(json.load(open('$v.crop.json'))['size']))"); fi
