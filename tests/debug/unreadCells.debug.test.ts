@@ -33,6 +33,8 @@ const addVC = (a: VC, b: VC) => {
 };
 const COLORS = ["白", "赤", "緑", "黄", "橙", "青"]; // U R F D L B（色 = センターの面）
 const FIXES = ["fix10", "fix16", ...SKIN_FIXES] as string[];
+// 組み合わせ（d）: 並べた読み方のどれかで読めた ID（読めたものが全部同じときだけ。食い違えば読めないとする）。時間は全部を読んだ合計
+const UNIONS = (process.env.UNREAD_UNIONS ?? "g|luma,sh5|g,sh5|luma,sh5|g|luma,sh3|g|luma,base|g|luma|sh5|b,r|g|b|luma|sh2|sh3|sh5|anP|anA").split(",").filter(Boolean);
 const COL = { slot: 0, cell: 1, id: 2, out: 3, layer: 4, skin: 5, fix10: 6, fix16: 7, direct: 8, motion: 9, src: 10, dx: 11, dy: 12, aniso: 13, side: 14, module: 15, v0: 16 };
 
 interface ColorStats {
@@ -56,8 +58,11 @@ interface VarStats {
   wrongOnRead: VC; // 面に ID のあるマスで読んだ ID の正しさ
   colorRead: number[]; // 色ごと: 場所が合っているマスで読めた（正しい）
   noDir: number; // 向きがなく読まなかった対象のマス
+  gainColor: number[]; // 救えたマス（正しい）の正解の色ごと
+  badNear: number; // 救えたマスの間違いのうち、正解の状態を ±300ms に広げると合うもの（正解の手の時刻のずれ）
+  badSame: number; // 救えたマスの間違いのうち、読んだ ID が正解のステッカーと同じ色（同じ面の別のステッカー）
 }
-const newVar = (): VarStats => ({ read: vc(), gain: vc(), gainBy: {}, gainSrc: {}, bake: 0, bakeBase: 0, wrongOnRead: vc(), colorRead: [0, 0, 0, 0, 0, 0], noDir: 0 });
+const newVar = (): VarStats => ({ read: vc(), gain: vc(), gainBy: {}, gainSrc: {}, bake: 0, bakeBase: 0, wrongOnRead: vc(), colorRead: [0, 0, 0, 0, 0, 0], noDir: 0, gainColor: [0, 0, 0, 0, 0, 0], badNear: 0, badSame: 0 });
 interface Stats {
   frames: number;
   target: number; // 面の中の ID のないマス
@@ -68,7 +73,18 @@ interface Stats {
   faceV: VC; // 面の ID の正しさ（物差しの基準）
   baseOnTarget: VC;
 }
-const newStats = (): Stats => ({ frames: 0, target: 0, why: {}, src: [0, 0, 0], colors: COLORS.map(newColor), vars: Object.fromEntries(VARIANTS.map((v) => [v.name, newVar()])), faceV: vc(), baseOnTarget: vc() });
+const NAMES = [...VARIANTS.map((v) => v.name), ...UNIONS];
+const NEED_DIR = new Set([...VARIANTS.filter((v) => v.needDir).map((v) => v.name), ...UNIONS.filter((u) => u.split("|").every((n) => VARIANTS.find((v) => v.name === n)?.needDir))]);
+// 読み方 name の読んだ ID（-1 読めない・-2 向きがない・-3 読まなかった）
+function valOf(row: number[], name: string): number {
+  const i = VARIANTS.findIndex((v) => v.name === name);
+  if (i >= 0) return row[COL.v0 + i];
+  const xs = name.split("|").map((n) => valOf(row, n));
+  if (xs.every((x) => x <= -2)) return xs.includes(-3) ? -3 : -2;
+  const got = xs.filter((x) => x >= 0);
+  return got.length && got.every((x) => x === got[0]) ? got[0] : -1;
+}
+const newStats = (): Stats => ({ frames: 0, target: 0, why: {}, src: [0, 0, 0], colors: COLORS.map(newColor), vars: Object.fromEntries(NAMES.map((n) => [n, newVar()])), faceV: vc(), baseOnTarget: vc() });
 function merge(into: Stats, s: Stats): void {
   into.frames += s.frames;
   into.target += s.target;
@@ -91,7 +107,10 @@ function merge(into: Stats, s: Stats): void {
     t.bake += v.bake;
     t.bakeBase += v.bakeBase;
     t.noDir += v.noDir;
+    t.badNear += v.badNear;
+    t.badSame += v.badSame;
     v.colorRead.forEach((n, i) => (t.colorRead[i] += n));
+    v.gainColor.forEach((n, i) => (t.gainColor[i] += n));
   }
 }
 
@@ -199,9 +218,7 @@ function measure(name: string, frames: UnreadFrame[], start: Uint8Array, res: Re
           }
           if (skin && !readAny && !fs) c.fix[f].dropUnread++;
         }
-        VARIANTS.forEach((v, i) => {
-          if (judge(row[COL.v0 + i]) === "ok") st.vars[v.name].colorRead[color]++;
-        });
+        for (const n of NAMES) if (judge(valOf(row, n)) === "ok") st.vars[n].colorRead[color]++;
       }
       // (2) 面の中の ID のないマス
       if (id < 0) {
@@ -222,9 +239,9 @@ function measure(name: string, frames: UnreadFrame[], start: Uint8Array, res: Re
                   : "ぶれ・圧縮など";
         st.why[why] = (st.why[why] ?? 0) + 1;
         if (base >= 0) addV(st.baseOnTarget, judge(base));
-        VARIANTS.forEach((v, i) => {
-          const x = row[COL.v0 + i];
-          const s = st.vars[v.name];
+        NAMES.forEach((n) => {
+          const x = valOf(row, n);
+          const s = st.vars[n];
           if (x === -2) {
             s.noDir++;
             return;
@@ -236,13 +253,19 @@ function measure(name: string, frames: UnreadFrame[], start: Uint8Array, res: Re
             addV(s.gain, j);
             addV((s.gainBy[why] ??= vc()), j);
             addV((s.gainSrc[["なし", "動き", "勾配"][row[COL.src]]] ??= vc()), j);
+            if (j === "ok" && color >= 0) s.gainColor[color]++;
+            if (j === "bad") {
+              const wide = [...truth(fr.t - 300), ...truth(fr.t + 300)];
+              if (wide.some((c) => c.at[facelet] === x)) s.badNear++;
+              if (cands.some((c) => Math.floor(c.at[facelet] / 9) === Math.floor(x / 9))) s.badSame++;
+            }
           }
         });
       } else {
         // 化け: 面に ID があり今の読み方で読めたマス
-        VARIANTS.forEach((v, i) => {
-          const x = row[COL.v0 + i];
-          const s = st.vars[v.name];
+        NAMES.forEach((n) => {
+          const x = valOf(row, n);
+          const s = st.vars[n];
           if (x >= 0) addV(s.wrongOnRead, judge(x));
           if (base < 0 || x === -2) return;
           s.bakeBase++;
@@ -272,14 +295,17 @@ function report(name: string, s: Stats, ms: Record<string, [number, number]>): s
   const whys = Object.keys(s.why).sort((a, b) => s.why[b] - s.why[a]);
   L.push(`| 読み方 | 救えた（今の読み方で読めないマス）/フレーム・正しさ | ${whys.join(" | ")} | 化け/フレーム（率） | 面に ID のあるマスで読んだ ID の正しさ | ms/マス | 色ごとの読めた割合（${COLORS.join("・")}） |`);
   L.push(`|---|---|${whys.map(() => "---|").join("")}---|---|---|---|`);
-  for (const v of VARIANTS) {
+  const msOf = (n: string): number => n.split("|").reduce((a, m) => a + (ms[m] ? ms[m][0] / ms[m][1] : Number.NaN), 0);
+  for (const name of NAMES) {
+    const v = { name };
     const x = s.vars[v.name];
-    const t = ms[v.name];
     L.push(
-      `| ${v.name} | ${per(x.gain.ok + x.gain.bad + x.gain.unk, s.frames)}・${prec(x.gain)} | ${whys.map((w) => (x.gainBy[w] ? `${per(x.gainBy[w].ok + x.gainBy[w].bad + x.gainBy[w].unk, s.frames)}・${prec(x.gainBy[w])}` : "0")).join(" | ")} | ${per(x.bake, s.frames)}（${pct(x.bake, x.bakeBase)}） | ${prec(x.wrongOnRead)} | ${t ? (t[0] / t[1]).toFixed(2) : "-"} | ${x.colorRead.map((n, i) => pct(n, s.colors[i].cells)).join("・")} |`,
+      `| ${v.name} | ${per(x.gain.ok + x.gain.bad + x.gain.unk, s.frames)}・${prec(x.gain)} | ${whys.map((w) => (x.gainBy[w] ? `${per(x.gainBy[w].ok + x.gainBy[w].bad + x.gainBy[w].unk, s.frames)}・${prec(x.gainBy[w])}` : "0")).join(" | ")} | ${per(x.bake, s.frames)}（${pct(x.bake, x.bakeBase)}） | ${prec(x.wrongOnRead)} | ${msOf(name).toFixed(2)} | ${x.colorRead.map((n, i) => pct(n, s.colors[i].cells)).join("・")} |`,
     );
   }
-  L.push(`向きの出どころごとの救えた数・正しさ: ${VARIANTS.filter((v) => v.needDir).map((v) => `${v.name} ${Object.entries(s.vars[v.name].gainSrc).map(([k, x]) => `${k} ${per(x.ok + x.bad + x.unk, s.frames)}・${prec(x)}`).join("、")}`).join("／")}`);
+  L.push(`救えたマスの間違い: ${NAMES.map((n) => `${n} ${s.vars[n].gain.bad}（±300ms で合う ${s.vars[n].badNear}・同じ色 ${s.vars[n].badSame}）`).join("／")}`);
+  L.push(`救えたマス（正しい）の正解の色（${COLORS.join("・")}）: ${NAMES.map((n) => `${n} ${s.vars[n].gainColor.map((x) => per(x, s.frames)).join("・")}`).join("／")}`);
+  L.push(`向きの出どころごとの救えた数・正しさ: ${NAMES.filter((n) => NEED_DIR.has(n)).map((n) => `${n} ${Object.entries(s.vars[n].gainSrc).map(([k, x]) => `${k} ${per(x.ok + x.bad + x.unk, s.frames)}・${prec(x)}`).join("、")}`).join("／")}`);
   return L.join("\n");
 }
 
