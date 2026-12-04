@@ -24,6 +24,7 @@ export interface FrameReading {
   // 面が 0 のフレームに読めたマーカーを前の姿勢でマスに当てた弱い読み（精密解析で設定したときだけ: src/aruco/markerFirstTrack.ts）。
   // スロットは前の姿勢の面のフレームの続き
   weak?: WeakReading[];
+  weakFaceT?: number; // 弱い読みの前の姿勢のもとになった面のフレームの時刻
 }
 
 export interface WeakReading {
@@ -146,6 +147,9 @@ export class FaceObserver {
   private lastKind: "face" | "weak" | null = null;
   private lastWeak: Map<number, number> | null = null;
   private weakEnd = 0;
+  // 最後に面（正面あり）の読めたフレームの時刻と、それが前に出した面の観測と同じスロットで食い違わなかった（か、それを観測にした）か。
+  // 弱い読みのスロットはその面のフレームの続きなので、まだ観測になっていない置き方（傾けて面の割り当てが入れ替わった直後など）の続きは使わない
+  private faceSeen: { t: number; ok: boolean } | null = null;
   lastWasRepeat = false; // 最後に出した観測が、前回と同じ読みの出し直しだった
 
   constructor(
@@ -164,6 +168,7 @@ export class FaceObserver {
     this.last = null;
     this.held = null;
     this.lastKind = null;
+    this.faceSeen = null;
     this.lastWeak = null;
   }
 
@@ -219,7 +224,10 @@ export class FaceObserver {
   // repeat: 前回と同じ読みでも、安定していれば観測を出し直す（TrackerEngine の repeatMs）
   push(frame: FrameReading, repeat = false): Observation | null {
     const obs = this.pushFaces(frame, repeat);
-    if (obs || !this.options.weak) return obs;
+    if (!this.options.weak) return obs;
+    // このフレームが前の面の観測と食い違わなかったか、このフレームまでの読みを観測にしたなら、faceSeen はもう ok（pushFaces・emit）
+    if (frame.faces.some((f) => f.slot === 2) && this.faceSeen?.t !== frame.t) this.faceSeen = { t: frame.t, ok: false };
+    if (obs) return obs;
     return this.pushWeak(frame, this.options.weak);
   }
 
@@ -228,6 +236,8 @@ export class FaceObserver {
   private pushWeak(frame: FrameReading, o: WeakObserverOptions): Observation | null {
     const w = frame.weak;
     if (!w?.length || frame.faces.length || this.held) return null;
+    // 前の姿勢の面のフレームが、前に出した面の観測と同じ置き方だったときだけ（スロットがその観測と同じ並びになる）
+    if (frame.weakFaceT === undefined || !this.faceSeen?.ok || this.faceSeen.t !== frame.weakFaceT) return null;
     const read = new Map<number, number>();
     for (const r of w) read.set(r.slot * 9 + r.cell, r.id);
     if (new Set(read.values()).size < o.minStickers) return null;
@@ -295,6 +305,7 @@ export class FaceObserver {
     // 前回の観測とまだ矛盾していないなら、その観測は「この時刻まで続いていた」
     if (this.last && signature(labeled) === this.last.slots && labeled.faces.every((f) => conflicts(f.labels, this.last!.faces.get(f.slot)!) === 0 && idConflicts(f.ids, this.last!.ids.get(f.slot)) === 0)) {
       this.lastConsistentT = frame.t;
+      if (this.options.weak) this.faceSeen = { t: frame.t, ok: true };
     }
     if (this.lastT !== null && frame.t > this.lastT) {
       this.deltas.push(frame.t - this.lastT);
@@ -426,6 +437,7 @@ export class FaceObserver {
     this.lastKind = "face";
     this.last = { slots, faces: new Map(faces.map((f) => [f.slot, f.labels])), ids: new Map(faces.map((f) => [f.slot, f.ids ?? null])) };
     this.lastConsistentT = frameT;
+    if (this.options.weak) this.faceSeen = { t: frameT, ok: true };
     this.emitted++;
     return { t, tPrevEnd, faces };
   }

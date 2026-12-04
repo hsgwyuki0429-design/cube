@@ -58,7 +58,10 @@ export const DEFAULT_PIPELINE: PipelineConfig = { stickers: "unique54" };
 export function frameReading(t: number, r: FrameResult): FrameReading {
   const reading: FrameReading = { t, faces: r.faces.map((f) => ({ slot: f.slot, labs: f.labs, valid: f.valid, weight: f.weight, spread: f.spread, masked: f.masked, ids: f.ids, shift: f.shift })), turn: r.turn };
   // 面 0 のフレームの弱い読み（PipelineConfig.arucoMarkerFirst のときだけ）。色はその ID の代表色
-  if (r.weak?.stickers.length) reading.weak = r.weak.stickers.map((s) => ({ slot: s.slot, cell: s.cell, id: s.id, lab: [...ARUCO_REFS[Math.floor(s.id / 9)]] as Lab }));
+  if (r.weak?.stickers.length) {
+    reading.weak = r.weak.stickers.map((s) => ({ slot: s.slot, cell: s.cell, id: s.id, lab: [...ARUCO_REFS[Math.floor(s.id / 9)]] as Lab }));
+    reading.weakFaceT = r.weak.faceT;
+  }
   return reading;
 }
 

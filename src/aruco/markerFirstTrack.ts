@@ -39,13 +39,14 @@ export interface WeakFrame {
   prior: boolean; // 前の姿勢があった（100ms 以内）
   age: number; // 前の姿勢からの時間（ms。prior のときだけ）
   own: boolean; // 前の姿勢がこの部品の出したもの（つないだ）
+  faceT: number; // 前の姿勢のもとになった面のフレームの時刻（つないだ姿勢でも、つなぎ始めた面のフレーム。prior のときだけ）
   pose: boolean; // 姿勢が出た（ステッカー 2 枚以上）
   stickers: WeakSticker[]; // 当てて確かめを通ったステッカー（1 つのステッカーは 1 か所。4 個の配置は同じ ID のマーカーをまとめた）
   markers: number; // 組み立ての前に読めたマーカー
   ms: number; // 部品にかかった時間（調査用）
 }
 
-type Prev = { t: number; pose: CamPose; centers: Map<number, number>; own: boolean };
+type Prev = { t: number; pose: CamPose; centers: Map<number, number>; own: boolean; faceT: number };
 
 // 24 通りの格子の回転（符号つきの置換で行列式 1）
 const ROTS: number[][] = (() => {
@@ -165,7 +166,7 @@ export class MarkerFirstTracker {
       }
       seen.set(face, s);
     }
-    this.lastFace = { t, pose: fpose, centers, own: false };
+    this.lastFace = { t, pose: fpose, centers, own: false, faceT: t };
     this.prev = this.lastFace;
     this.lastFaceT = t;
   }
@@ -173,13 +174,13 @@ export class MarkerFirstTracker {
   // 面 0 のフレーム: 前の姿勢でマーカーをマスに当てる
   emptyFrame(img: PixelSource, t: number, det: Marker[], why: WeakFrame["why"], scheme: StickerScheme, design: StickerDesign): WeakFrame {
     const prev = this.prev && t - this.prev.t <= MARKER_FIRST_PREV_MS && t > this.prev.t ? this.prev : null;
-    const base = { why, prior: !!prev, age: prev ? Math.round(t - prev.t) : -1, own: !!prev?.own, markers: det.length };
+    const base = { why, prior: !!prev, age: prev ? Math.round(t - prev.t) : -1, own: !!prev?.own, faceT: prev ? prev.faceT : -1, markers: det.length };
     if (!prev || !det.length) return { ...base, pose: false, stickers: [], ms: 0 };
     const a = performance.now();
     const res = markerFirst(img as never, det, prev.pose, scheme, design, this.S, prev.centers, this.opts);
     const ms = performance.now() - a;
     const stickers = weakStickers(res.pose ? res.placed : []);
-    if (this.config.chain > 0 && res.pose && !res.slab && t - this.lastFaceT <= this.config.chain) this.prev = { t, pose: res.pose, centers: prev.centers, own: true };
+    if (this.config.chain > 0 && res.pose && !res.slab && t - this.lastFaceT <= this.config.chain) this.prev = { t, pose: res.pose, centers: prev.centers, own: true, faceT: prev.faceT };
     return { ...base, pose: !!res.pose, stickers, ms: Math.round(ms * 100) / 100 };
   }
 }

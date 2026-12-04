@@ -103,15 +103,15 @@ describe("弱い読みの観測（FaceObserver の options.weak）", () => {
   it("設定しなければ弱い読みは観測にならない", () => {
     const o = obs(false);
     expect(o.push({ t: 0, faces: [front] })).not.toBeNull();
-    expect(o.push({ t: 16, faces: [], weak: weak([[2, 0, 20], [2, 2, 18]]) })).toBeNull();
+    expect(o.push({ t: 16, faces: [], weakFaceT: 0, weak: weak([[2, 0, 20], [2, 2, 18]]) })).toBeNull();
   });
 
   it("前の観測と食い違う弱い読みを 1 枚で観測にする（重みは 1 枚だけの面より小さい）・同じ読みは出し直さない", () => {
     const o = obs(true);
     expect(o.push({ t: 0, faces: [front] })).not.toBeNull();
     // 1 枚だけ（ステッカー 2 枚より少ない）は出さない
-    expect(o.push({ t: 16, faces: [], weak: weak([[2, 0, 20]]) })).toBeNull();
-    const w = o.push({ t: 33, faces: [], weak: weak([[2, 0, 20], [2, 2, 18], [0, 4, 4]]) })!;
+    expect(o.push({ t: 16, faces: [], weakFaceT: 0, weak: weak([[2, 0, 20]]) })).toBeNull();
+    const w = o.push({ t: 33, faces: [], weakFaceT: 0, weak: weak([[2, 0, 20], [2, 2, 18], [0, 4, 4]]) })!;
     expect(w.weak).toBe(true);
     expect(w.tPrevEnd).toBe(0);
     const f2 = w.faces.find((f) => f.slot === 2)!;
@@ -121,7 +121,7 @@ describe("弱い読みの観測（FaceObserver の options.weak）", () => {
     expect(k).toBeLessThan(0.6);
     expect(f2.idCost![0]).toBeCloseTo(k, 5);
     expect(f2.cost[0 * 6 + 0]).toBeCloseTo(1.5 * k, 3);
-    expect(o.push({ t: 50, faces: [], weak: weak([[2, 0, 20], [2, 2, 18]]) })).toBeNull();
+    expect(o.push({ t: 50, faces: [], weakFaceT: 0, weak: weak([[2, 0, 20], [2, 2, 18]]) })).toBeNull();
     // 弱い観測の後の面の観測: 前の観測（弱い観測）が最後に見えていた時刻から
     const f = o.push({ t: 67, faces: [front] })!;
     expect(f.weak).toBeUndefined();
@@ -129,10 +129,23 @@ describe("弱い読みの観測（FaceObserver の options.weak）", () => {
     expect(o.weakEmitted).toBe(1);
   });
 
+  it("前の姿勢の面のフレームが、まだ観測になっていない置き方なら出さない", () => {
+    const o = new FaceObserver(new ColorModel(ARUCO_REFS), { ...ARUCO_OBSERVER, stableFrames: 2, weak: WEAK_OBSERVER });
+    o.push({ t: 0, faces: [front] });
+    expect(o.push({ t: 16, faces: [front] })).not.toBeNull();
+    // 面の割り当てが入れ替わった読み（正面に上の面）: 1 枚ではまだ観測にならない
+    const top = { ...front, ids: [0, 1, 2, 3, 4, 5, 6, 7, 8], labs: front.labs.map(() => lab(0)) };
+    expect(o.push({ t: 33, faces: [top] })).toBeNull();
+    expect(o.push({ t: 50, faces: [], weakFaceT: 33, weak: weak([[2, 0, 20], [2, 2, 18], [0, 4, 4]]) })).toBeNull();
+    // 前の観測と同じ置き方の面のフレームの続きなら出す
+    expect(o.push({ t: 66, faces: [front] })).toBeNull();
+    expect(o.push({ t: 83, faces: [], weakFaceT: 66, weak: weak([[2, 0, 20], [2, 2, 18], [0, 4, 4]]) })).not.toBeNull();
+  });
+
   it("面の観測と同じマスで食い違わず、新しいマスが 2 つより少なければ出さない", () => {
     const o = obs(true);
     o.push({ t: 0, faces: [front] });
-    expect(o.push({ t: 16, faces: [], weak: weak([[2, 0, 18], [2, 1, 19], [0, 4, 4]]) })).toBeNull();
-    expect(o.push({ t: 33, faces: [], weak: weak([[2, 0, 18], [0, 1, 1], [0, 4, 4]]) })).not.toBeNull();
+    expect(o.push({ t: 16, faces: [], weakFaceT: 0, weak: weak([[2, 0, 18], [2, 1, 19], [0, 4, 4]]) })).toBeNull();
+    expect(o.push({ t: 33, faces: [], weakFaceT: 0, weak: weak([[2, 0, 18], [0, 1, 1], [0, 4, 4]]) })).not.toBeNull();
   });
 });

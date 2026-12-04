@@ -143,6 +143,8 @@ function markerFirstStats(r: Row, start: CubeState, moves: { move: number; start
           for (let i = i0; i <= i1 && !hit; i++) hit = stickerIdAt(prefix[i], VIEW[(orient * 6 + f[0]) * 9 + cell]) === id;
           if (hit) ok++;
           else bad++;
+          // RC_DUMP=1: 弱い観測の読みごと（時刻・スロット・マス・ID・正しいか・回している手の数）
+          if (process.env.RC_DUMP) process.stdout.write(`W ${r.name} ${r.method} ${(t / 1000).toFixed(3)} ${f[0]}:${cell}:${id} ${hit ? "ok" : "BAD"} moves ${i0}-${i1} o${orient}\n`);
         }
     }
   return {
