@@ -50,6 +50,8 @@ import { layerAtRest } from "../../src/track/timing";
 import { ARUCO_OBSERVER, type FrameReading, LIVE_OBSERVER } from "../../src/track/observer";
 import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, reversedObservations } from "../../src/track/offline";
 import { idFunnel, liveStats } from "../../src/vision/arucoFrame";
+import { DEFAULT_MARKER_FIRST } from "../../src/aruco/markerFirst";
+import { MarkerFirstTap } from "./lib/markerFirstTap";
 import { type FrameResult, frameReading, processFrame } from "../../src/vision/pipeline";
 import { StillSkipper } from "../../src/vision/motion";
 import { sightFrame } from "../../src/track/sight";
@@ -286,6 +288,11 @@ it("実際のプレイ動画", async () => {
   // フレームごとに出した観測（ID）を書き出す（tests/debug/idFunnel.debug.test.ts で正解と照らして数える）
   const funnelOut = process.env.REAL_FUNNEL;
   if (funnelOut) Object.assign(idFunnel, { on: true, tag: "", frames: [] });
+  // REAL_MF2=ファイル: マーカーを先に読む M2（src/aruco/markerFirst.ts）を認識のフレームごとに面を使わずに動かし、面の組み立てと比べる材料を
+  // 書き出す（tests/debug/markerFirst2.debug.test.ts で正解と照らす）。REAL_MF2_OPTS='{"outlier":0.12}' などで部品の設定
+  const mf2Out = process.env.REAL_MF2;
+  const mf2 = mf2Out ? new MarkerFirstTap(undefined, { ...DEFAULT_MARKER_FIRST, ...JSON.parse(process.env.REAL_MF2_OPTS ?? "{}") }) : null;
+  if (mf2) Object.assign(idFunnel, { on: true, tag: "", frames: [], tap: mf2.tap });
   const robs: { t: number; obs: { t: number; faces: { slot: number; ids: number[] }[] }[] }[] = [];
   let robsLen = 0;
   let robsT = Number.NaN;
@@ -471,6 +478,10 @@ it("実際のプレイ動画", async () => {
   if (process.env.REAL_READINGS) writeFileSync(process.env.REAL_READINGS, JSON.stringify({ start: Array.from(start), readings }));
   applyEnd(); // 止めた知らせが最後のフレームの後だった
   if (process.env.REAL_RREADINGS) writeFileSync(process.env.REAL_RREADINGS, JSON.stringify({ start: Array.from(start), readings: rreadings }));
+  if (mf2Out && mf2) {
+    writeFileSync(mf2Out, JSON.stringify({ start: Array.from(start), size: [W, H], frames: mf2.frames }));
+    Object.assign(idFunnel, { on: false, frames: [], tap: null });
+  }
   if (funnelOut) {
     flushObs();
     writeFileSync(funnelOut, JSON.stringify({ start: Array.from(start), size: [W, H], frames: idFunnel.frames, robs }));
