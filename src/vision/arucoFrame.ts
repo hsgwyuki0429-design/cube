@@ -477,7 +477,14 @@ export interface FunnelFrame {
   dedupe: number[];
   faces: { slot: number; ids: number[]; held: boolean; at: number[]; rot?: number[]; H?: number[] }[];
 }
-export const idFunnel: { on: boolean; tag: string; frames: FunnelFrame[] } = { on: false, tag: "", frames: [] };
+// tap: 記録したフレームごとに呼ぶ（「マーカーを先に読む」M2 の測り方: tests/debug/lib/markerFirstTap.ts）。det は組み立てる前のマーカー、
+// faces は出した面。読むだけで、認識の結果は変えない
+export const idFunnel: {
+  on: boolean;
+  tag: string;
+  frames: FunnelFrame[];
+  tap?: ((x: { img: PixelSource; t: number; tag: string; det: Marker[]; faces: VisibleFace[]; frame: FunnelFrame; design: StickerDesign; scheme: StickerScheme }) => void) | null;
+} = { on: false, tag: "", frames: [] };
 function stickersOf(markers: Marker[], scheme: StickerScheme): [number, number, number, number][] {
   return [...stickerGroups(markers, scheme)].map(([id, a]) => [id, Math.round(a.x / a.n), Math.round(a.y / a.n), Math.round((a.s / a.n) * 10) / 10]);
 }
@@ -608,6 +615,7 @@ export function processAruco(
       faces: hasFront ? r.faces.map((f) => ({ slot: f.slot, ids: [...f.ids], held: !!f.partial, H: Array.from(f.H, (v) => +v.toPrecision(7)), at: Array.from({ length: 9 }, (_, c) => applyH(cellH(f, c), (c % 3) + 0.5, Math.floor(c / 3) + 0.5).map((v) => Math.round(v))).flat() })) : [],
     };
     idFunnel.frames.push(traced);
+    idFunnel.tap?.({ img, t, tag: idFunnel.tag, det: trace.det, faces: r.faces, frame: traced, design, scheme });
     trace = null;
   }
   const turn = tr ? turnSnapshot(tr, t, memory) : undefined;
