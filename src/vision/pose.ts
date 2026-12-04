@@ -268,3 +268,83 @@ export function rotationAngle(a: number[], b: number[]): number {
   for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) tr += a[k * 3 + i] * b[k * 3 + i];
   return Math.acos(Math.min(1, Math.max(-1, (tr - 1) / 2)));
 }
+
+// 3D の点（画像処理の座標系: x 右・y 下・z 奥）と画像の点の組から、姿勢 X = R·P + t（同じ座標系）を当てはめ直す（「マーカーを先に読む」:
+// src/aruco/markerFirst.ts）。init から R = R0·exp([δ]×)・t で δ と t を合わせる（レーベンバーグ・マーカート法、数値微分）。
+// weights: 点ごとの重み（外れ値を弱める）。prior: init に引き戻す強さ（px / ラジアン・px / 単位。点が少なく決まらないときの支え）。
+// estimatePose（面の格子から）とは別の関数: 面がなくてもマーカーの 4 隅だけで使える
+export interface PointPose {
+  R: number[]; // 3x3 行優先（画像処理の座標系）
+  t: number[];
+}
+export function refinePosePoints(
+  pts3: number[][],
+  pts2: Pt[],
+  init: PointPose,
+  focal: number,
+  center: Pt,
+  opts: { weights?: number[]; prior?: [number, number]; iters?: number } = {},
+): PointPose & { cost: number } {
+  const [cx, cy] = center;
+  const w = opts.weights ?? pts3.map(() => 1);
+  const [kr, kt] = opts.prior ?? [0, 0];
+  const R0 = init.R;
+  const t0 = init.t;
+  const res = (p: number[]): number[] => {
+    const R = mul3(R0, rodrigues([p[0], p[1], p[2]]));
+    const out: number[] = [];
+    for (let i = 0; i < pts3.length; i++) {
+      const P = pts3[i];
+      const X = R[0] * P[0] + R[1] * P[1] + R[2] * P[2] + p[3];
+      const Y = R[3] * P[0] + R[4] * P[1] + R[5] * P[2] + p[4];
+      const Z = R[6] * P[0] + R[7] * P[1] + R[8] * P[2] + p[5];
+      const s = Math.sqrt(w[i]);
+      if (Z <= 0.1) {
+        out.push(1e4 * s, 1e4 * s);
+        continue;
+      }
+      out.push((cx + (focal * X) / Z - pts2[i][0]) * s, (cy + (focal * Y) / Z - pts2[i][1]) * s);
+    }
+    if (kr) out.push(p[0] * kr, p[1] * kr, p[2] * kr);
+    if (kt) out.push((p[3] - t0[0]) * kt, (p[4] - t0[1]) * kt, (p[5] - t0[2]) * kt);
+    return out;
+  };
+  const sq = (r: number[]) => r.reduce((s, v) => s + v * v, 0);
+  let params = [0, 0, 0, t0[0], t0[1], t0[2]];
+  let r = res(params);
+  let cost = sq(r);
+  let damping = 1e-3;
+  const iters = opts.iters ?? 15;
+  for (let it = 0; it < iters; it++) {
+    const J: number[][] = [];
+    for (let k = 0; k < 6; k++) {
+      const p2 = [...params];
+      const h = k < 3 ? 1e-5 : 1e-4;
+      p2[k] += h;
+      const r2v = res(p2);
+      J.push(r2v.map((v, i) => (v - r[i]) / h));
+    }
+    const A = Array.from({ length: 6 }, (_, i) => Array.from({ length: 6 }, (_, j) => J[i].reduce((s, v, q) => s + v * J[j][q], 0)));
+    const g = Array.from({ length: 6 }, (_, i) => -J[i].reduce((s, v, q) => s + v * r[q], 0));
+    let improved = false;
+    for (let tries = 0; tries < 5 && !improved; tries++) {
+      const Ad = A.map((row, i) => row.map((v, j) => (i === j ? v * (1 + damping) + 1e-9 : v)));
+      const d = solve(Ad, g);
+      if (!d) break;
+      const cand = params.map((v, i) => v + d[i]);
+      const rc = res(cand);
+      const cc = sq(rc);
+      if (cc < cost) {
+        params = cand;
+        r = rc;
+        const gain = cost - cc;
+        cost = cc;
+        damping = Math.max(1e-6, damping / 3);
+        improved = true;
+        if (gain < 1e-6 * cost) it = iters;
+      } else damping *= 4;
+    }
+    if (!improved) break;
+  }
+  return { R: mul3(R0, rodrigues(params.slice(0, 3))), t: params.slice(3, 6), cost };
+}
