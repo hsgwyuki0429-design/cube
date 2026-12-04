@@ -66,3 +66,11 @@
   `WT=記録を足した版の worktree`。ライブと精密解析を 1 回で通して `$BENCH/mf/<名前>.funnel.json`。並べてよい: 時間は測らない）
 - 集計: `MF_DIR=$BENCH MF_SETS="IMG_5046_orig:mf/IMG_5046_orig.funnel.json:truth/IMG_5046.ref.json,…" MF_SOLVE="IMG_5046=12.88,IMG_5047=14.62,IMG_5048=21.04,IMG_5049=12.79"
   MF_OUT=$BENCH/mf/mf.json npx vitest run -c vitest.debug.config.ts tests/debug/markerFirst.debug.test.ts --silent=false`（`MF_PER=1` で本ごと、`MF_ANGLE` で見えているはずの面の角度）
+
+## 深い解き直しを待たないために（読みが薄い区間だけ広げる。2026-12-04）
+
+- 材料: 上の「既定の切り替えの判断」と同じ（`mat/` の原画質 7 本と `cropmat/` の画面全体 1280 の 63 本、止めた時刻 `rv/stops.jsonl`）
+- 書き出した観測で 1 本ずつ: `WT=版の worktree bash deepthin.sh <出力> <old|thin> ['<DT_THIN の JSON>'] [track]`（`deepThin`。段ごとの時間・
+  2 回目に入ったか・正解が前向き / 後ろ向きの候補から消えた所）→ `python3 deepthinsum.py <出力>/rows.jsonl`。消えた所の前後の読みは `DT_PER=1`
+- 本体の流れ（`Refiner.result`）: `METHODS=old,old-nodeep,thinA,thinF,thinF-nodeep THINS='{"A":{…},"F":{…}}' WT=… bash refiner.sh <出力>`
+  （`-nodeep` は 2 回目を省く: `RefineInput.deep: false`）→ `refinerCompare`（上と同じ）→ `python3 thinsum.py <出力>/rc.jsonl old,old-nodeep,thinA,thinF,thinF-nodeep`
