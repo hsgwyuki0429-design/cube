@@ -148,6 +148,11 @@ it("深い解き直しに入る本・読みが薄い区間だけ広げる", () =
           return hyps.some((h) => c.has(key(h.state)));
         };
         const fwdHas = pre.F.map((f, k) => has(f.hyps, valid[k].t));
+        // 観測ごとの候補の詰まり具合: 残した候補の数・いちばん高い候補と最良のコストの差（候補が上限まで詰まっていれば、それより
+        // 少し高いだけの候補は落ちている）・最良の観測の矛盾
+        const spread = (hs: readonly { cost: number; obsCost: number }[]) => [hs.length, +(hs[hs.length - 1].cost - hs[0].cost).toFixed(2), +hs[0].obsCost.toFixed(2)];
+        const fSpread = pre.F.map((f) => spread(f.hyps));
+        const bSpread: number[][] = new Array(valid.length);
         // 後ろ向きは本体と同じ設定で、最後まで（止めた所 s1.backStop も出す）
         const bwd = new MoveDecoder(end, first.decoder);
         bwd.prior = pre.fwd.prior;
@@ -158,6 +163,7 @@ it("深い解き直しに入る本・読みが薄い区間だけ広げる", () =
           if (first.thin) bwd.setOptions(thinWidth(first, rev, j));
           bwd.observe(rev[j]);
           bwdHas[k] = has(bwd.hypotheses(), valid[k].t);
+          bSpread[k] = spread(bwd.hypotheses());
         }
         const runs = (h: boolean[], dirF: boolean) => {
           const out: { from: number; to: number; obs: number; recovered: boolean }[] = [];
@@ -210,7 +216,8 @@ it("深い解き直しに入る本・読みが薄い区間だけ広げる", () =
             a = -1;
           }
         }
-        const tr = { name, method, fwdLost: fl, bwdLost: bl, neither, backStopT: +(valid[s1.backStop]?.t / 1000).toFixed(2), fwdKeep: fwdHas.filter(Boolean).length / valid.length, bwdKeep: bwdHas.filter(Boolean).length / valid.length };
+        const tr = { name, method, fwdLost: fl, bwdLost: bl, neither, backStopT: +(valid[s1.backStop]?.t / 1000).toFixed(2), fwdKeep: fwdHas.filter(Boolean).length / valid.length, bwdKeep: bwdHas.filter(Boolean).length / valid.length,
+          per: process.env.DT_PER ? valid.map((o, k) => ({ t: Math.round(o.t), ids: obsIds(o), f: fwdHas[k], b: bwdHas[k], fs: fSpread[k], bs: bSpread[k] })) : undefined };
         appendFileSync(process.env.DT_TRACK_OUT ?? "/dev/null", `${JSON.stringify(tr)}\n`);
         console.log(JSON.stringify(tr));
       }
