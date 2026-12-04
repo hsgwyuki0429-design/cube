@@ -187,7 +187,7 @@ describe("必ず結果を出す", () => {
 describe("読みが薄い区間だけ候補を広げる（OfflineOptions.thin）", () => {
   const ids = (n: number): Observation["faces"][number] => ({ slot: 0, cost: new Float32Array(54), labels: new Int8Array(9), ids: Int16Array.from({ length: 9 }, (_, i) => (i < n ? i : -1)), idCost: new Float32Array(9) });
   const ob = (t: number, n: number): Observation => ({ t, tPrevEnd: t - 30, faces: [ids(n)] });
-  const opts = { ...DEFAULT_OFFLINE, thin: { ...THIN_OFFLINE, maxIds: 3, gapMs: 400, holdMs: 500, beamWidth: 512, deepHyps: 64 } };
+  const opts = { ...DEFAULT_OFFLINE, thin: { ...THIN_OFFLINE, maxIds: 3, gapMs: 400, holdMs: 500, beamWidth: 512, deepHyps: 64, backward: true } };
   it("薄い観測（ID が少ない・前の観測から間がある）と、その後 holdMs の間だけ広げる", () => {
     const seq = [ob(0, 9), ob(100, 9), ob(200, 2), ob(500, 9), ob(800, 9), ob(1300, 9), ob(1400, 9)];
     const w = seq.map((_, j) => thinAt(opts, seq, j).beamWidth);

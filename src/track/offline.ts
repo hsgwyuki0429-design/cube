@@ -73,8 +73,11 @@ export const DEFAULT_OFFLINE: OfflineOptions = {
   decoder: { beamWidth: 128, maxMovesPerStep: 4, deepHyps: 16, lostAfter: 1000 },
 };
 
-// 既定の広げ方（OfflineOptions.thin に渡す値。既定の解き直しでは使わない）
-export const THIN_OFFLINE: ThinOptions = { maxIds: 6, gapMs: 400, holdMs: 1000, beamWidth: 512, deepHyps: 64 };
+// 広げ方の値（OfflineOptions.thin に渡す。**既定の解き直しでは使わない**: RefineInput.thin・?thin=1 のときだけ）。bench-2 の 70 本で選んだ
+// 「Ff」（docs/history.md の「深い解き直しを待たないために」）: 読めた ID 3 以下か前の観測から 300ms 以上の観測と、その後 300ms を、候補 1024・
+// 深く探す仮説 128 に。前向きだけ（後ろ向きも広げると止めた後の解き直しの中央が 2.7 → 8 秒に延びた）。1 回目でつながる本が増え（2 回目 15 → 10 本）
+// 確定の間違いも減るが、前向きの時間が約 3 倍（ソルブ中に精密解析の Worker で認識と同じ所で進めるので、実機では待ちに足される見込み）
+export const THIN_OFFLINE: ThinOptions = { maxIds: 3, gapMs: 300, holdMs: 300, beamWidth: 1024, deepHyps: 128, backward: false };
 
 const idsOf = (o: Observation): number => {
   let n = 0;
