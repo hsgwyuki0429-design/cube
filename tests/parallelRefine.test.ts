@@ -76,7 +76,9 @@ describe("精密解析の並列化", () => {
     const par = make();
     const cfg = par.pipelineConfig;
     const fine = cfg.arucoFineWindows ?? !!cfg.arucoThorough;
-    // 4 枚に 1 枚と、その次の 1 枚は、ステッカーごとにマーカーを 1 個だけ残す（4 個の配置でステッカーの中の位置が決まらず、面が組めない）
+    // 手の回し始めの 30ms 前から回し始め + 250ms まで（回し終わりの後 80ms）は、ステッカーごとにマーカーを 1 個だけ残す（4 個の配置でステッカーの中の
+    // 位置が決まらず、面が組めない）。手の間は面が組めて観測になる。弱い読みは前の姿勢の面のフレームが前の観測と同じ置き方のときだけ観測になるので、
+    // 回す前の面から部品の姿勢をつないで（c250）、回し終わった後の弱い読みが観測になる
     const frameNo = new Map<number, number>();
     const thin = (ms: Marker[]): Marker[] => {
       const seen = new Set<number>();
@@ -96,7 +98,7 @@ describe("精密解析の並列化", () => {
         return new Promise<Marker[]>((resolve) =>
           setTimeout(() => {
             const ms = detectWithHint(detectorFor(cv, "unique54", fine, "quad-half"), copy, hint);
-            resolve(k % 4 === 1 || k % 4 === 2 ? thin(ms) : ms);
+            resolve((((k * 1000) / 60 - 270) % 500 + 500) % 500 < 280 ? thin(ms) : ms);
           }, delay),
         );
       };
