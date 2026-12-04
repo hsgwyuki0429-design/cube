@@ -4,7 +4,7 @@
 import { type CubeState, OPPOSITE, applyMove, isSolved, moveFace, solvedState, statesEqual } from "../cube/model";
 import { type EngineOptions, TrackerEngine } from "../track/engine";
 import { mergeQuickRepeats, separateMotions, simplifyMoves } from "../track/merge";
-import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type SearchStep, decodeOffline, finishDeep } from "../track/offline";
+import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type SearchStep, THIN_OFFLINE, type ThinOptions, decodeOffline, finishDeep } from "../track/offline";
 import type { SearchStage, ShowRef } from "./showProtocol";
 import { type DecodeOptions as PiecesDecodeOptions, decodePieces } from "../track/pieces/decode";
 import { type SolveOptions as PiecesSolveOptions, solvePieces } from "../track/pieces/solve";
@@ -46,6 +46,11 @@ export interface RefineInput {
   // （decodeOffline）に戻す。CLAUDE.md の「ステッカーの動きの方程式による解き直し」。true・"and" = 区間を表の AND で解く版（solve.ts）、
   // "v1" = 最初の版（ビームで手を 1 つずつ足す: decode.ts。比べるため）
   pieces?: boolean | "and" | "v1";
+  // 1 回目の解き直しで、読みが薄い観測（とその後しばらく）だけ候補の数・深く探す仮説の数を広げる（src/track/offline.ts の ThinOptions。
+  // true は THIN_OFFLINE。既定は使わない: URL の ?thin=1）
+  thin?: boolean | Partial<ThinOptions>;
+  // false: 1 回目でつながらなくても 2 回目の深い解き直し（DEEP_DECODER）をしない（調査用: 比べるとき。省けば今まで通りする）
+  deep?: boolean;
   piecesOptions?: { table?: Partial<PiecesTableOptions>; decode?: Partial<PiecesDecodeOptions>; solve?: Partial<PiecesSolveOptions> };
   // 検出を別の Worker に分ける（src/vision/detectPool.ts）。true はコア数から（poolSize。コアが少ない・Worker を作れないときは分けない）、
   // 数を渡すとその数（URL の ?refinepool=0・1・2）。省略時: 動画ファイルの解析は true、タイマーの解析は分けない（vision.worker.ts の Stream.par）
@@ -325,7 +330,14 @@ export class Refiner {
   }
 
   private offlineOptions(): OfflineOptions {
-    return { decoder: { ...this.input.engine?.decoder, ...DEFAULT_OFFLINE.decoder }, personal: this.input.engine?.personal, backwardMs: BACKWARD_MS, startCheck: (s, until) => this.checkBackwardStart(s, until) };
+    const th = this.input.thin;
+    return {
+      decoder: { ...this.input.engine?.decoder, ...DEFAULT_OFFLINE.decoder },
+      personal: this.input.engine?.personal,
+      backwardMs: BACKWARD_MS,
+      startCheck: (s, until) => this.checkBackwardStart(s, until),
+      ...(th ? { thin: { ...THIN_OFFLINE, ...(typeof th === "object" ? th : {}) } } : {}),
+    };
   }
 
   // 後ろ向きだけでたどり着いた始まりの状態を、回し始める前（その答えの最初の手の START_GUARD_MS 前まで。インスペクションの終わりが
@@ -523,7 +535,7 @@ export class Refiner {
     const pieces = target && this.input.pieces ? this.decodeByPieces(target, tick) : null;
     let stage: RefineResult["decodeStage"] = pieces ? "pieces" : "first";
     let off: OfflineResult = pieces ?? decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...this.offlineOptions(), tick, ...this.searchHook("first") }, this.forward ?? undefined);
-    if (!pieces && target && off.method !== "meet" && off.method !== "backward") {
+    if (!pieces && target && off.method !== "meet" && off.method !== "backward" && this.input.deep !== false) {
       const base = this.offlineOptions();
       const verdict = this.startVerdict as StartVerdict | null; // 1 回目の解き直しの中で書き換わる
       const rejected = verdict !== null && !verdict.ok;

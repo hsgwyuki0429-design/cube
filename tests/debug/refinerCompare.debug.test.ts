@@ -34,6 +34,9 @@ type Row = {
   gapped: boolean;
   stopCut: { how: string; dropped: number } | null;
   stop: number[] | null;
+  stage?: string | null;
+  deepTimedOut?: boolean;
+  fwdMs?: number | null;
 };
 
 it("本体の流れを方法ごとに並べる", () => {
@@ -107,6 +110,10 @@ it("本体の流れを方法ごとに並べる", () => {
       ms: r.ms,
       piecesMs: r.piecesMs,
       forced: r.forced,
+      // 解き直しの段（first / deep-tried / deep / pieces）・2 回目が時間切れ・前向きを通し直した時間（thin）
+      stage: r.stage ?? null,
+      deepTimedOut: !!r.deepTimedOut,
+      fwdMs: r.fwdMs ?? null,
     };
     process.stdout.write(
       `${r.name.padEnd(26)} ${r.method.padEnd(4)} ${(r.used ?? "").padEnd(14)} ${solved ? "完成" : startDiff ? "始まり違い" : "未完"} ${out.same ? "同じ" : `距離 ${dist}`} 確定 ${ws.ok}/${want.length} 間違い ${ws.wrong}/${bs.wrong} 推定 ${r.inferred} ${analysis}${out.liveEdges.length ? `(${out.liveEdges.join(",")})` : ""} 誤差 ${timeErr ?? "-"}ms（始め ${startErr ?? "-"}・終わり ${endErr ?? "-"}） ${(r.ms / 1000).toFixed(1)}秒${r.stopCut ? ` 打ち切り ${r.stopCut.how}:${r.stopCut.dropped}` : ""}\n`,

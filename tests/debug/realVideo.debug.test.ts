@@ -48,7 +48,7 @@ import { TrackerEngine } from "../../src/track/engine";
 import { simplifyMoves } from "../../src/track/merge";
 import { layerAtRest } from "../../src/track/timing";
 import { ARUCO_OBSERVER, type FrameReading, LIVE_OBSERVER } from "../../src/track/observer";
-import { DEFAULT_OFFLINE, reversedObservations } from "../../src/track/offline";
+import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, reversedObservations } from "../../src/track/offline";
 import { idFunnel, liveStats } from "../../src/vision/arucoFrame";
 import { DEFAULT_MARKER_FIRST } from "../../src/aruco/markerFirst";
 import { MarkerFirstTap } from "./lib/markerFirstTap";
@@ -579,12 +579,29 @@ it("実際のプレイ動画", async () => {
     // REAL_METHODS=old,v1,and・REAL_METHODS_OUT=ファイル: 同じ読みで解き直しの方法ごとに結果を 1 行ずつ足す（REAL_PIECES=1 と一緒に:
     // ピースの材料を集めるため）。タイムの端の前の決まり（端の手が inferred なら時刻も不確か）での不確かさも出す
     if (refiner && process.env.REAL_METHODS && process.env.REAL_METHODS_OUT) {
-      const inp = (refiner as unknown as { input: { pieces?: boolean | "v1" | "and" } }).input;
+      const inp = (refiner as unknown as { input: { pieces?: boolean | "v1" | "and"; state: number[] } }).input;
       // REAL_METHODS_STOP=44.93,45.13（秒）: 止めた時刻（RefineInput.stop）を渡して方法ごとに出す（stopCut まで本体の流れと同じに）
       const ms0 = process.env.REAL_METHODS_STOP?.split(",").map((x) => Number(x) * 1000);
       if (ms0) refiner.setStop({ at: ms0[0], until: ms0[1] ?? ms0[0] });
+      // thin（読みが薄い区間だけ候補を広げる: RefineInput.thin。REAL_THIN='{"beamWidth":512}' で上書き）: 前向きは本体ではソルブ中に進めておく分なので、
+      // その設定で観測を通し直したもの（時間は fwdMs に別に出す）に差し替えてから result を呼ぶ（解き直しの時間に前向きを入れない）
+      const rf = refiner as unknown as { forward: OfflineForward | null; offlineOptions(): OfflineOptions };
+      const baseForward = rf.forward;
       for (const m of process.env.REAL_METHODS.split(",")) {
-        inp.pieces = m === "old" ? false : (m as "v1" | "and");
+        // thin・thinA・thinF-nodeep など: REAL_THINS='{"A":{…},"F":{…}}' のその名前の設定（なければ REAL_THIN か既定）。-nodeep は 2 回目をしない
+        const isThin = m.startsWith("thin");
+        const tkey = m.slice(4).replace(/-nodeep$/, "");
+        inp.pieces = m === "old" || m === "old-nodeep" || isThin ? false : (m as "v1" | "and");
+        (inp as { thin?: unknown }).thin = isThin ? (JSON.parse(process.env.REAL_THINS ?? "{}")[tkey] ?? JSON.parse(process.env.REAL_THIN ?? "true")) : undefined;
+        (inp as { deep?: boolean }).deep = m.endsWith("-nodeep") ? false : undefined;
+        let fwdMs: number | null = null;
+        if (isThin) {
+          const f0 = performance.now();
+          const pre = new OfflineForward(Uint8Array.from(inp.state as number[]), rf.offlineOptions());
+          for (const o of refiner.engine.observationLog) pre.feed(o);
+          fwdMs = Math.round(performance.now() - f0);
+          rf.forward = pre;
+        } else rf.forward = baseForward;
         const t0 = performance.now();
         const r = refiner.result(end);
         const e = refiner.edgeInfo;
@@ -614,6 +631,9 @@ it("実際のプレイ動画", async () => {
           endApproxMs: r.endApproxMs ?? null,
           stop: ms0 ?? null,
           stopTried: refiner.stopTried,
+          stage: r.decodeStage ?? null,
+          deepTimedOut: refiner.deepTimedOut,
+          fwdMs,
         };
         appendFileSync(process.env.REAL_METHODS_OUT, JSON.stringify(row) + "\n");
       }

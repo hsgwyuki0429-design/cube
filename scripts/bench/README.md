@@ -75,3 +75,12 @@
 - 集計: `MF2_DIR=$BENCH MF2_SETS="IMG_5046_orig:mf2/IMG_5046_orig.mf2.json:truth/IMG_5046.ref.json,…" MF2_SOLVE="IMG_5046=12.88,IMG_5047=14.62,IMG_5048=21.04,IMG_5049=12.79"
   MF2_OUT=$BENCH/mf2/mf2.json npx vitest run -c vitest.debug.config.ts tests/debug/markerFirst2.debug.test.ts --silent=false`（`MF2_PER=1` で本ごと、`MF2_VARS` で前の姿勢の
   決め方 v0・c250・c500・c1000、`MF2_MINST`・`MF2_NOSLAB` で姿勢を出す決まりを後から厳しく、`MF2_BAD` で間違えたフレーム）→ `python3 mf2sum.py $BENCH/mf2/mf2.json v0 精密解析`
+
+## 深い解き直しを待たないために（読みが薄い区間だけ広げる。2026-12-04）
+
+- 材料: 上の「既定の切り替えの判断」と同じ（`mat/` の原画質 7 本と `cropmat/` の画面全体 1280 の 63 本、止めた時刻 `rv/stops.jsonl`）
+- 書き出した観測で 1 本ずつ: `WT=版の worktree bash deepthin.sh <出力> <old|thin> ['<DT_THIN の JSON>'] [track]`（`deepThin`。段ごとの時間・
+  2 回目に入ったか・正解が前向き / 後ろ向きの候補から消えた所）→ `python3 deepthinsum.py <出力>/rows.jsonl`。消えた所の前後の読みは `DT_PER=1`
+- 本体の流れ（`Refiner.result`）: `METHODS=old,old-nodeep,thinA,thinF,thinF-nodeep THINS='{"A":{…},"F":{…}}' WT=… bash refiner.sh <出力>`（前向きだけ広げる Ff は
+  `METHODS=thinFf,thinFf-nodeep THINS='{"Ff":{…,"backward":false}}'`）
+  （`-nodeep` は 2 回目を省く: `RefineInput.deep: false`）→ `refinerCompare`（上と同じ）→ `python3 thinsum.py <出力>/rc.jsonl old,old-nodeep,thinA,thinF,thinF-nodeep`
