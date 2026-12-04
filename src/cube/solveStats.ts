@@ -518,3 +518,43 @@ const NORMALS = [
   [-1, 0, 0],
   [0, 0, -1],
 ];
+
+// リザルト画面のタイムラインのブロック: フェーズ（クロス・F2L 1〜4・OLL・PLL。最初の手の回し始め〜最後の手の回し終わり）と、フェーズの間で
+// 手を回していなかった時間（前のフェーズの最後の手の回し終わり〜次のフェーズの最初の手の回し始め。minGapMs 以上のときだけ）を時刻の順に。
+// 手のないフェーズ（スキップ）は出さない。idleMs: フェーズの中の手と手の間の合計
+export interface TimelineBlock {
+  kind: "phase" | "gap";
+  name: string; // フェーズの名前。間は「クロス→F2L 1」
+  t0: number;
+  t1: number;
+  ms: number;
+  moves: number; // 間は 0
+  tps: number;
+  idleMs: number;
+  uncertain: boolean; // フェーズ: 推定の手・時刻を決められなかった端の手を含む。間: 両側の手のどちらかの時刻が確かでない
+  phase?: PhaseStat; // フェーズのとき
+}
+
+export function timelineBlocks(input: StatsInput, stats: SolveStats, minGapMs = 150): TimelineBlock[] {
+  const moves = input.stopAt === undefined ? input.moves : input.moves.filter((m) => m.end <= input.stopAt!);
+  const sure = (m: StatsMove) => !m.inferred && m.exact !== false;
+  const out: TimelineBlock[] = [];
+  let prev: { name: string; end: number; last: StatsMove } | null = null;
+  for (const p of stats.phases ?? []) {
+    if (p.to <= p.from) continue;
+    const first = moves[p.from];
+    const last = moves[p.to - 1];
+    if (prev && first.start - prev.end >= minGapMs) {
+      const ms = first.start - prev.end;
+      out.push({ kind: "gap", name: `${prev.name}→${p.name}`, t0: prev.end, t1: first.start, ms, moves: 0, tps: 0, idleMs: ms, uncertain: !sure(prev.last) || !sure(first) });
+    }
+    const t0 = prev ? Math.max(first.start, Math.min(prev.end, first.start)) : first.start;
+    const t1 = Math.max(t0, last.end);
+    let idle = 0;
+    for (let i = p.from; i + 1 < p.to; i++) idle += Math.max(0, moves[i + 1].start - moves[i].end);
+    const ms = t1 - t0;
+    out.push({ kind: "phase", name: p.name, t0, t1, ms, moves: p.moves, tps: ms > 0 ? p.moves / (ms / 1000) : 0, idleMs: idle, uncertain: p.uncertain, phase: p });
+    prev = { name: p.name, end: t1, last };
+  }
+  return out;
+}
