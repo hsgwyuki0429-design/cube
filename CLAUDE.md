@@ -493,12 +493,20 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 | `IMG_4971.MOV` | `test-videos-1` | ゆっくりの T-perm 2 回 | `REAL_END=solved` |
 | `IMG_4972.MOV` | `test-videos-1` | インスペクションの後のソルブ（約 80 手・14.5 秒） | `REAL_START=scan REAL_SOLVE_FROM=11.4 REAL_END=solved` |
 | `IMG_5046`〜`5049.mov` | `Testvideo2` | 崩すところからのソルブ（30 秒前後・80〜90 手） | 崩す手のあと（手の番号 32・35・79・30 から）。下 |
+| `cubevision-…-quad.mp4`（5 本）・`cam2-.IMG_1014.MOV` | `real-2026-12` | 実機（iPhone）の書き出し（4 個の配置・15〜23 秒）と、同じソルブを 2 台目（iPad のカメラ・1080p 60fps）で横から撮った 7.5 分（6 ソルブ） | 書き出しは `REAL_VIDEO=` だけ。cam2 は `scripts/real/cam2-truth.mjs`。下 |
 
 - `tests/debug/realVideo.debug.test.ts`（`REAL_VIDEO=…`。ffmpeg で読み、本体のライブと精密解析に通す。オプションはファイルの先頭）。
   精密解析だけなら `REAL_NOLIVE=1 REAL_STILL=1`
 - `Testvideo2` をソルブだけで通すとき: 元の画質で全体を解析した結果の、インスペクション（いちばん長い間）の後の状態を `REAL_START_FILE`
   （`{"startState":[…]}`）にし、`REAL_FROM`（崩し終わり + 0.3 秒）・`REAL_SOLVE_FROM`（回し始め − 0.5 秒）・`REAL_END=solved` を付ける。
   2026-11-20 の値（`REAL_FROM`・`REAL_SOLVE_FROM`）: 5046 は 10.10・12.88、5047 は 10.33・14.62、5048 は 14.35・21.04、5049 は 4.21・12.79 秒
+- **実機の材料（`real-2026-12`。これから 1×1 の配置・2026-11-27・28 の書き出し・cam2 が足される）**（`scripts/real/README.md`・`docs/history.md` の
+  「実機の材料 real-2026-12 と 2 台目のカメラの正解」）: `scripts/real/fetch.sh [タグ]`（全部取って `SHA256SUMS`。足されても同じコマンド）→
+  `node scripts/real-table.mjs /home/user/real/real-2026-12 --group stickers`（ソルブごとの表。手元の解き直しがアプリと同じか・段・Node の時間も）→
+  `node scripts/real/cam2-truth.mjs`（cam2 を揃いの見え方でソルブごとに区切り、書き出しと時刻で組にし、縮めずに精密解析して正解
+  `truth/<書き出し>.ref.json` を作り、アプリの結果と比べる。正解にするのは cam2 が完成し、両方のカメラの確かな読みでアプリの答え以上に合うときだけ。
+  idFunnel・markerFirst・realVideo の `REAL_STATS_REF` にそのまま使える）。**cam2 の答えは本当の手順とは限らない**（横から 1 面ほどしか写らず、
+  読めるマスは iPhone と同じくらい: 2026-12-04 は 5 本中 cam2 だけで完成 2 本）
 - **本体の録画の画質でも確かめる**（`ffmpeg -vf scale=1280:-2 -r 60 -c:v libx264 -profile:v baseline -preset veryfast -tune zerolatency -b:v 5000k -maxrate 5000k -bufsize 2500k -g 60`）。
   元の画質だけでは実機で起きる問題が出ない
 - **実機の録画で確かめる**（`docs/history.md` の「実機の録画を書き出して比べる道具」「1 つにまとめた書き出し」）: 実機でタイマーのソルブをしたら、
