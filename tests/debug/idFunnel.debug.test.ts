@@ -11,11 +11,9 @@
 // どちらも、面のスロット（正面・上…）が正しいかは見ない（面の中身が正しいか）
 import { readFileSync, writeFileSync } from "node:fs";
 import { it } from "vitest";
-import { COLDIR, NORMAL, ROWDIR, applyMove } from "../../src/cube/model";
-import { stickerIds } from "../../src/cube/stickers";
-import { CELL_TURN } from "../../src/track/sight";
 import type { FunnelFrame } from "../../src/vision/arucoFrame";
 import type { RefineResult } from "../../src/vision/refine";
+import { type Verdict, faceVerdict, median, nearVerdict, truthAt } from "./lib/funnelTruth";
 
 type Obs = { t: number; faces: { slot: number; ids: number[] }[] };
 interface RecDump {
@@ -26,63 +24,6 @@ interface RecDump {
 interface LiveDump {
   switched: number;
   frames: { t: number; drop: boolean; mode: string; obs?: { slot: number; ids: number[] }[]; used?: [number, number, number][]; unused?: [number, number, number, string][] }[];
-}
-
-// facelet の中心（キューブの座標。マスの間隔 1）
-const POS: [number, number, number][] = [];
-for (let f = 0; f < 54; f++) {
-  const face = Math.floor(f / 9);
-  const r = Math.floor((f % 9) / 3);
-  const c = f % 3;
-  POS.push([0, 1, 2].map((k) => NORMAL[face][k] * 1.5 + ROWDIR[face][k] * (r - 1) + COLDIR[face][k] * (c - 1)) as [number, number, number]);
-}
-const near3 = (a: number, b: number) => Math.hypot(POS[a][0] - POS[b][0], POS[a][1] - POS[b][1], POS[a][2] - POS[b][2]) <= 1.5;
-
-// 正解の状態の候補（時刻 t に回している手の前後。100ms のずれまで）: ステッカー → facelet、facelet → ステッカー
-function truthAt(start: Uint8Array, res: RefineResult): (t: number) => { at: Int16Array; where: Int16Array }[] {
-  const states: Uint8Array[] = [start];
-  for (const m of res.moves) states.push(applyMove(states[states.length - 1], m.move));
-  const tabs = states.map((s) => {
-    const at = stickerIds(s);
-    const where = new Int16Array(54);
-    for (let f = 0; f < 54; f++) where[at[f]] = f;
-    return { at, where };
-  });
-  return (t: number) => {
-    const out: (typeof tabs)[number][] = [];
-    for (let j = 0; j <= res.moves.length; j++) {
-      const began = j === 0 || res.moves[j - 1].start <= t + 100;
-      const still = j === res.moves.length || res.moves[j].end >= t - 100;
-      if (!began) break;
-      if (still) out.push(tabs[j]);
-    }
-    return out;
-  };
-}
-
-type Verdict = "ok" | "bad" | "?";
-// 面の中の並び: 正解のどこかの面・向きで、そのマスにそのステッカーがいる数がいちばん多いもの → マスごと
-function faceVerdict(ids: number[], cands: { at: Int16Array }[]): Verdict[] {
-  let best: boolean[] | null = null;
-  let bn = -1;
-  // 回している途中の面は、回している層と残りで前後の状態が混ざるので、マスごとに候補のどれかと合えばよい
-  for (let F = 0; F < 6; F++)
-    for (let r = 0; r < 4; r++) {
-      const ok = ids.map((id, c) => id >= 0 && cands.some((s) => s.at[F * 9 + CELL_TURN[r * 9 + c]] === id));
-      const n = ok.filter(Boolean).length;
-      if (n > bn) {
-        bn = n;
-        best = ok;
-      }
-    }
-  return ids.map((id, c) => (id < 0 ? "?" : best![c] ? "ok" : "bad"));
-}
-// 近くの読みとの隣り合い
-function nearVerdict(id: number, x: number, y: number, pitch: number, others: { id: number; x: number; y: number }[], cands: { where: Int16Array }[]): Verdict {
-  const nb = others.filter((o) => o.id !== id && Math.hypot(o.x - x, o.y - y) < 1.6 * pitch);
-  if (!nb.length) return "?";
-  const good = nb.filter((o) => cands.some((s) => near3(s.where[id], s.where[o.id]))).length;
-  return good * 2 >= nb.length ? "ok" : "bad";
 }
 
 // 段ごとの数: 残った・捨てた（理由ごと）、それぞれ正しい・間違い・分からない
@@ -231,8 +172,3 @@ it("直接読めた ID が各段でどれだけ残ったか", () => {
   if (process.env.FUNNEL_OUT) writeFileSync(process.env.FUNNEL_OUT, JSON.stringify({ frames: frameCount, table: Object.fromEntries(table) }, null, 1));
 }, 600_000);
 
-function median(xs: number[]): number {
-  if (!xs.length) return 0;
-  const s = [...xs].sort((a, b) => a - b);
-  return s[s.length >> 1];
-}

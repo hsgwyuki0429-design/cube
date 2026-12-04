@@ -59,3 +59,10 @@
 - `real.sh`: 実機の録画（`$BENCH/real/*.mp4`）を書き出しの条件のまま old・and で。正解の代わり（本体の結果）は録画ごとに別のフォルダへ
   （`truthOf` は名前の先頭 8 文字で探すので: `$BENCH/realm/t<時刻>/`）、読み・観測は `$BENCH/m1/rr` にリンクする
 - `cutoff.sh <ラベル> '<PB_SOLVE>'`: 打ち切りの設定を変えて piecesBench（and）を 1 本ずつ（`PB_TIMELINE` も）→ `python3 cutoffsum.py base <ラベル>…`
+
+## マーカーを先に読む M1（伸びしろ）
+
+- 上の 1〜4・6（Testvideo2 の 4 本の動画・`encode.sh`・`full.sh`・`startfiles.mjs`・正解）のあと、`markerfirst.sh <動画> <orig|5000k|2500k|1500k>`（16 本。
+  `WT=記録を足した版の worktree`。ライブと精密解析を 1 回で通して `$BENCH/mf/<名前>.funnel.json`。並べてよい: 時間は測らない）
+- 集計: `MF_DIR=$BENCH MF_SETS="IMG_5046_orig:mf/IMG_5046_orig.funnel.json:truth/IMG_5046.ref.json,…" MF_SOLVE="IMG_5046=12.88,IMG_5047=14.62,IMG_5048=21.04,IMG_5049=12.79"
+  MF_OUT=$BENCH/mf/mf.json npx vitest run -c vitest.debug.config.ts tests/debug/markerFirst.debug.test.ts --silent=false`（`MF_PER=1` で本ごと、`MF_ANGLE` で見えているはずの面の角度）
