@@ -94,8 +94,8 @@ export function f2lMask(c: number, step: F2LStep | null): string | null {
 // スロットの向き（キューブ固定の座標で、クロスの面に平行な方向）
 export const slotDir = ([a, b]: Slot): [number, number, number] => add(NORMAL[a], NORMAL[b]) as [number, number, number];
 
-// 次に入るペアを光らせる見せ方（ピースの色の組 → on / dim / gray）。次に入るペアだけふつうの色、クロスのエッジ・入ったスロット・
-// センターは暗く（場所が分かる）、ほかは灰色。F2L の途中でなければ null（全部ふつう）
+// 次に入るペアを光らせる見せ方（ピースの色の組 → on / dim / gray）。次に入るペアだけ光らせ、ほかは色味を薄く（3D は dim・gray を
+// 同じ見せ方にする: src/ui/cubeScene.ts）。F2L の途中でなければ null（全部ふつう）
 export function f2lLook(c: number, step: F2LStep | null): ((colors: number[]) => "on" | "dim" | "gray") | null {
   if (!step) return null;
   const k = (fs: number[]) => [...fs].sort().join(",");
