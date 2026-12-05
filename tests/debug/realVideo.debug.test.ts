@@ -57,6 +57,9 @@ import { DEFAULT_MARKER_FIRST } from "../../src/aruco/markerFirst";
 import { MarkerFirstTap } from "./lib/markerFirstTap";
 import { UnreadTap } from "./lib/unreadTap";
 import { CarryTap } from "./lib/skinCarry";
+import { OracleTap, type OracleTruth } from "./lib/oracleTap";
+import { wrongByState, wrongSure } from "./piecesBench.debug.test";
+import { canonical } from "../../src/track/pieces/decode";
 import { type FrameResult, frameReading, processFrame } from "../../src/vision/pipeline";
 import { StillSkipper } from "../../src/vision/motion";
 import { sightFrame } from "../../src/track/sight";
@@ -320,6 +323,24 @@ it("実際のプレイ動画", async () => {
   const carryOut = process.env.REAL_CARRY;
   const carry = carryOut ? new CarryTap(() => idFunnel.tag, Number(process.env.REAL_SOLVE_FROM ?? -Infinity) * 1000) : null;
   const uncarry = carry?.install();
+  // REAL_ORACLE=all・only:finger・only:noface+offgrid・rand:0.25・none: 読めないマスに正解の ID を入れる上限（tests/debug/lib/oracleTap.ts。
+  // docs/history.md の「読めないマスに正解の ID を入れたときの上限」）。REAL_ORACLE_TRUTH=正解（buildTruth の truth/*.ref.json か cam2 の正解:
+  // startState・moves の時刻は書き出しの時間軸）・REAL_ORACLE_TAGS=L,R（入れる側: ライブ L・精密解析 R）・REAL_ORACLE_OUT=ファイル（1 行の JSON:
+  // 読めないマスの理由ごとの数・入れた数と、精密解析の結果を正解と比べたもの）。ライブの読みは REAL_READINGS（REAL_NOLIVE=0）→ liveReplay の LIVE_SETS に正解を
+  const oracleTruth = process.env.REAL_ORACLE ? (JSON.parse(readFileSync(process.env.REAL_ORACLE_TRUTH!, "utf8")) as OracleTruth) : null;
+  const oracle = oracleTruth
+    ? new OracleTap(oracleTruth, process.env.REAL_ORACLE!, [oracleTruth.moves[0].start, oracleTruth.moves[oracleTruth.moves.length - 1].end], (process.env.REAL_ORACLE_TAGS ?? "L,R").split(","))
+    : null;
+  if (oracle)
+    Object.assign(idFunnel, {
+      on: true,
+      tag: "",
+      frames: [],
+      tap: (x: Parameters<OracleTap["tap"]>[0]) => {
+        idFunnel.frames.length = 0; // 記録はためない（入れるだけ）
+        oracle.tap(x);
+      },
+    });
   const robs: { t: number; obs: { t: number; faces: { slot: number; ids: number[] }[] }[] }[] = [];
   let robsLen = 0;
   let robsT = Number.NaN;
@@ -568,6 +589,42 @@ it("実際のプレイ動画", async () => {
       return;
     }
     const res = cached ?? refiner!.result(end);
+    if (oracle && oracleTruth && process.env.REAL_ORACLE_OUT) {
+      const tm = oracleTruth.moves;
+      const want = canonical(tm.map((m) => m.move));
+      const tStart = Uint8Array.from(oracleTruth.startState);
+      const solveMs = Math.round(performance.now() - r0);
+      const row = {
+        name: process.env.REAL_NAME ?? file.split("/").pop(),
+        mode: process.env.REAL_ORACLE,
+        tags: process.env.REAL_ORACLE_TAGS ?? "L,R",
+        stats: Object.fromEntries(["L", "R"].map((k) => [k, oracle.stats(k)])),
+        ...(refiner
+          ? {
+              solved: res.solved,
+              method: res.method,
+              stage: res.decodeStage ?? null,
+              deep: refiner.deepUsed,
+              solveMs,
+              readMs: Math.round(refineMs),
+              refined: refiner.frames,
+              moves: res.moves.length,
+              inferred: res.moves.filter((m) => m.inferred).length,
+              same: res.solved && (!res.startState || statesEqual(Uint8Array.from(res.startState), tStart)) && canonical(res.moves.map((m) => m.move)).join() === want.join(),
+              wrongSure: res.solved ? wrongSure(res.moves, want).wrong : null,
+              wrongByState: res.solved ? wrongByState(res.moves, tm, Uint8Array.from(res.startState ?? oracleTruth.startState)).wrong : null,
+              start: res.start,
+              end: res.end,
+              startUncertain: res.startUncertain,
+              endUncertain: res.endUncertain,
+              truthStart: tm[0].start,
+              truthEnd: tm[tm.length - 1].end,
+              truthMoves: tm.length,
+            }
+          : {}),
+      };
+      appendFileSync(process.env.REAL_ORACLE_OUT, `${JSON.stringify(row)}\n`);
+    }
     if (refiner && refFile) writeFileSync(refFile, JSON.stringify(res));
     // 書き出した録画: 録画の設定と、本体の結果との比べ
     if (exp) {
