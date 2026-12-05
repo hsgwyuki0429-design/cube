@@ -73,7 +73,9 @@ it("深い解き直しに入る本・読みが薄い区間だけ広げる", () =
       };
       // 本体と同じ（refine.ts の offlineOptions: controller.engineOptions の探索の設定 + DEFAULT_OFFLINE）
       const base: OfflineOptions = { decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...DEFAULT_OFFLINE.decoder }, backwardMs: 30000, startCheck };
-      const first: OfflineOptions = method === "thin" ? { ...base, thin: { ...THIN_OFFLINE, ...thinOver } } : base;
+      // DT_FIRST='{"backLostMs":1000,"bridgeSteps":40}': 1 回目（と 2 回目）の打ち切り（RefineInput.cap と同じ）
+      const capOver = JSON.parse(process.env.DT_FIRST ?? "{}") as Partial<OfflineOptions>;
+      const first: OfflineOptions = { ...(method === "thin" ? { ...base, thin: { ...THIN_OFFLINE, ...thinOver } } : base), ...capOver };
       const s1 = stats0();
       const t0 = performance.now();
       const pre = new OfflineForward(start, first);
@@ -89,7 +91,7 @@ it("深い解き直しに入る本・読みが薄い区間だけ広げる", () =
       let deepMethod = "";
       if (process.env.DT_DEEP !== "0" && off.method !== "meet" && off.method !== "backward") {
         const t2 = performance.now();
-        const deep = decodeOffline(obs, start, end, raw.lastT, { ...base, decoder: { ...base.decoder, beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity }, backwardMs: 60000, stats: s2, ...(rejected ? { deadline: performance.now() + 30000 } : {}) });
+        const deep = decodeOffline(obs, start, end, raw.lastT, { ...base, ...capOver, decoder: { ...base.decoder, beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity }, backwardMs: 60000, stats: s2, ...(rejected ? { deadline: performance.now() + 30000 } : {}) });
         deepMs = performance.now() - t2;
         deepMethod = deep.method + (deep.timedOut ? "(時間切れ)" : "");
         const guessed = (r: OfflineResult) => r.moves.filter((m) => m.inferred).length;
@@ -115,6 +117,8 @@ it("深い解き直しに入る本・読みが薄い区間だけ広げる", () =
         s1: { backMs: Math.round(s1.backMs), bridgeMs: Math.round(s1.bridgeMs), finishMs: Math.round(s1.finishMs), backStop: s1.backStop },
         deepMs: Math.round(deepMs),
         s2: { fwdMs: Math.round(s2.fwdMs), backMs: Math.round(s2.backMs), bridgeMs: Math.round(s2.bridgeMs), finishMs: Math.round(s2.finishMs), backStop: s2.backStop },
+        // 仕事の量（評価した候補・橋渡しで調べた観測）: 時間ではなく量の打ち切りを決めるため
+        work: { fwd: pre.fwd.totalExpanded, back1: s1.backEvals, bridge1: s1.bridgeSteps ?? 0, backLost1: !!s1.backLost, fwd2: s2.fwdEvals, back2: s2.backEvals, bridge2: s2.bridgeSteps ?? 0 },
       };
       if (truth) {
         const want = canonical(truth.moves.map((m) => m.move));

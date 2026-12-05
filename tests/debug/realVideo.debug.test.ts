@@ -588,20 +588,21 @@ it("実際のプレイ動画", async () => {
       const rf = refiner as unknown as { forward: OfflineForward | null; offlineOptions(): OfflineOptions };
       const baseForward = rf.forward;
       // REAL_CAPS='{"bl1":{"backLostMs":1000},…}': 解き直しの打ち切り（RefineInput.cap）の名前。方法の名前の先頭に使う（bl1・bl1-deep5 など）
-      const caps = JSON.parse(process.env.REAL_CAPS ?? "{}") as Record<string, { backLostMs?: number; bridgeMs?: number }>;
+      const caps = JSON.parse(process.env.REAL_CAPS ?? "{}") as Record<string, { backLostMs?: number; bridgeSteps?: number }>;
       let oldFwdMs: number | null = null; // 今の前向き（thin でない方法で共通）を観測から通し直した時間
       for (const m of process.env.REAL_METHODS.split(",")) {
         // thin・thinA・thinF-nodeep など: REAL_THINS='{"A":{…},"F":{…}}' のその名前の設定（なければ REAL_THIN か既定）。-nodeep は 2 回目をしない。
-        // -deep5 など: 2 回目を 5 秒で打ち切る（RefineInput.deepMs）
-        const head = m.replace(/-(nodeep|deep\d+(\.\d+)?)$/, "");
-        const deepSec = /-deep(\d+(\.\d+)?)$/.exec(m)?.[1];
+        // -deep20m など: 2 回目を評価した候補 2000 万で打ち切る（RefineInput.deepEvals。m = 100 万）
+        const head = m.replace(/-(nodeep|deep\d+(\.\d+)?m)$/, "");
+        const deepM = /-deep(\d+(\.\d+)?)m$/.exec(m)?.[1];
+        const deepEvals = deepM ? Number(deepM) * 1e6 : undefined;
         const isThin = head.startsWith("thin");
         const tkey = head.slice(4);
         const cap = caps[head];
         inp.pieces = head === "old" || isThin || cap ? false : (head as "v1" | "and");
         (inp as { thin?: unknown }).thin = isThin ? (JSON.parse(process.env.REAL_THINS ?? "{}")[tkey] ?? JSON.parse(process.env.REAL_THIN ?? "true")) : undefined;
         (inp as { deep?: boolean }).deep = m.endsWith("-nodeep") ? false : undefined;
-        (inp as { deepMs?: number }).deepMs = deepSec ? Number(deepSec) * 1000 : undefined;
+        (inp as { deepEvals?: number }).deepEvals = deepEvals;
         (inp as { cap?: unknown }).cap = cap;
         let fwdMs: number | null = null;
         if (!isThin && !inp.pieces && oldFwdMs === null) {
@@ -651,8 +652,9 @@ it("実際のプレイ動画", async () => {
           deepTimedOut: refiner.deepTimedOut,
           fwdMs,
           cap: cap ?? null,
-          deepMs: deepSec ? Number(deepSec) * 1000 : null,
+          deepEvals: deepEvals ?? null,
           passes: refiner.passes,
+          stats: refiner.stats,
         };
         appendFileSync(process.env.REAL_METHODS_OUT, JSON.stringify(row) + "\n");
       }

@@ -242,7 +242,7 @@ describe("解き直しの打ち切り（OfflineOptions.backLostMs・bridgeMs・d
   it("つながる本は、見失いで後ろ向きをやめる設定（1000ms）でも同じ答え", () => {
     const s = hidden(7, 8, 14, 0.5);
     const a = decodeOffline(s.obs, s.start, solvedState(), s.lastT);
-    const b = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, backLostMs: 1000, bridgeMs: 3000 });
+    const b = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, backLostMs: 1000, bridgeSteps: 40 });
     expect(a.method).toBe("meet");
     expect(b.method).toBe("meet");
     expect(b.moves.map((m) => m.move)).toEqual(a.moves.map((m) => m.move));
@@ -267,4 +267,33 @@ describe("解き直しの打ち切り（OfflineOptions.backLostMs・bridgeMs・d
     const r = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, deadline: performance.now() - 1 });
     expect(r.timedOut).toBe(true);
   });
+
+  // 量の上限は計算機の速さによらない: 同じ入力なら打ち切る所も答えも同じ
+  it("評価した候補の数の上限（maxEvals）で打ち切る所は毎回同じ", () => {
+    const s = session(42, 25, [99, 99]);
+    const all = stats();
+    const a = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, stats: all });
+    expect(a.timedOut).toBeUndefined();
+    const total = all.fwdEvals! + all.backEvals!;
+    expect(total).toBeGreaterThan(0);
+    // 前向きの途中で尽きる
+    const half = Math.round(all.fwdEvals! / 2);
+    const r1 = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, maxEvals: half });
+    const r2 = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, maxEvals: half });
+    expect(r1.timedOut).toBe(true);
+    expect(r1.reachedEnd).toBe(false);
+    expect(r2.moves.map((m) => m.move)).toEqual(r1.moves.map((m) => m.move));
+    // 足りれば打ち切らずに同じ答え
+    const b = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, maxEvals: total + 1 });
+    expect(b.timedOut).toBeUndefined();
+    expect(b.moves.map((m) => m.move)).toEqual(a.moves.map((m) => m.move));
+  });
+
+  it("橋渡しで調べる観測の数の上限（bridgeSteps）", () => {
+    const s = hidden(3, 10, 20, 0.4);
+    const st = stats();
+    const r = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, backLostMs: 1000, bridgeSteps: 0, stats: st });
+    expect(r.method).not.toBe("bridge");
+    expect(st.bridgeSteps ?? 0).toBe(0);
+  }, 120000);
 });

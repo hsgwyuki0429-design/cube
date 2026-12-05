@@ -38,8 +38,11 @@ export interface OfflineOptions {
   // 後ろ向きをそこでやめる（橋渡しへ進む）。省けば今まで通り最初の観測まで（または backwardMs まで）進める。見失った後ろ向きは最初の観測まで
   // 進んでも、後ろ向きだけの答え（見失いが 4 観測続くと認めない）にもならない
   backLostMs?: number;
-  // 隠れた区間の橋渡しに使う時間の上限（ms。省けば BRIDGE_MS）
-  bridgeMs?: number;
+  // 隠れた区間の橋渡しで調べる観測の数の上限（後ろ向きの仮説のある観測で数える。省けば BRIDGE_MS の時間まで）。計算機の速さによらない
+  bridgeSteps?: number;
+  // 解き直し全体で評価してよい候補の数（前向きをここで進めるならその分も・後ろ向き。MoveDecoder.totalExpanded）。超えたら deadline と同じく
+  // そこで打ち切る（timedOut）。計算機の速さによらない上限（同じソルブならどの端末でも同じ答え）
+  maxEvals?: number;
 }
 
 // 読みが薄い区間だけ、候補の数（beamWidth）と 3 手より深く探す仮説の数（deepHyps）を広げる。前向きは時刻の順、後ろ向きは逆の順に、
@@ -62,6 +65,9 @@ export interface OfflineStats {
   finishMs: number;
   backStop: number;
   backLost?: boolean; // 後ろ向きを見失いでやめた（backLostMs）
+  fwdEvals?: number; // 評価した候補の数（前向きはここで進めた分だけ）
+  backEvals?: number;
+  bridgeSteps?: number; // 橋渡しで調べた観測の数
 }
 
 // 探索の 1 歩: 前向き（f）・後ろ向き（b）がその観測（時刻 t）まで進んだときの仮説。meetT: つないだ所（見つかっていれば、その観測の時刻）。
@@ -112,7 +118,7 @@ export interface OfflineResult {
   meetAt: number; // つないだ観測の番号（meet のとき）
   cost: number;
   reachedEnd: boolean;
-  timedOut?: boolean; // 時間の上限（deadline）で打ち切った（後ろ向きを途中でやめてつないだ meet にも付く）
+  timedOut?: boolean; // 時間・量の上限（deadline・maxEvals）で打ち切った（後ろ向きを途中でやめてつないだ meet にも付く）
 }
 
 interface Snapshot {
@@ -190,6 +196,10 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   };
   let fwd: MoveDecoder;
   let F: Snapshot[];
+  let fwdEvals = 0; // ここで進めた前向きの評価した候補の数
+  let bwd: MoveDecoder | null = null;
+  // 時間・量の上限を過ぎたか
+  const over = () => (options.deadline !== undefined && performance.now() > options.deadline) || (options.maxEvals !== undefined && fwdEvals + (bwd?.totalExpanded ?? 0) > options.maxEvals);
   if (pre?.covers(valid, start, options)) {
     fwd = pre.fwd;
     F = pre.F;
@@ -197,12 +207,17 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     const p = new OfflineForward(start, options);
     for (const o of valid) {
       p.feed(o);
+      fwdEvals = p.fwd.totalExpanded;
       options.onSearch?.({ dir: "f", t: o.t, hyps: p.F[p.F.length - 1].hyps });
-      if (options.deadline !== undefined && performance.now() > options.deadline) return { moves: p.fwd.bestMoves(), method: "forward", meetAt: -1, cost: p.fwd.costOffset, reachedEnd: false, timedOut: true };
+      if (over()) {
+        if (st) st.fwdEvals = fwdEvals;
+        return { moves: p.fwd.bestMoves(), method: "forward", meetAt: -1, cost: p.fwd.costOffset, reachedEnd: false, timedOut: true };
+      }
     }
     fwd = p.fwd;
     F = p.F;
   }
+  if (st) st.fwdEvals = fwdEvals;
   lap("fwdMs");
   const forwardBest = (): OfflineResult => {
     const moves = fwd.bestMoves();
@@ -210,7 +225,7 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   };
   if (!end || !valid.length) return forwardBest();
 
-  const bwd = new MoveDecoder(end, options.decoder);
+  bwd = new MoveDecoder(end, options.decoder);
   bwd.prior = fwd.prior;
   const rev = reversedObservations(valid, lastT);
   const B: Snapshot[] = new Array(valid.length).fill(NO_SNAPSHOT);
@@ -224,8 +239,8 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   for (let j = 0; j < rev.length; j++) {
     const k = valid.length - 1 - j;
     options.tick?.();
-    if (performance.now() > backDeadline) {
-      cut = options.deadline !== undefined && performance.now() > options.deadline;
+    if (performance.now() > backDeadline || over()) {
+      cut = over();
       break;
     }
     if (options.thin && options.thin.backward !== false) bwd.setOptions(thinAt(options, rev, j));
@@ -260,6 +275,7 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     }
   }
   lap("backMs");
+  if (st) st.backEvals = bwd.totalExpanded;
   if (best) {
     const head = listOf(best.f);
     // 後ろ向きの手は、逆の手を逆の順に。時刻も反転する
@@ -290,9 +306,9 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     if (!options.startCheck || options.startCheck(b0.state, until)) return { moves, method: "backward", meetAt: -1, cost: b0.cost + B[0].offset, reachedEnd: true, startState: Uint8Array.from(b0.state) };
   }
   // 前後どちらも、隠れていた同じ区間で見失った: 隠れる前の前向きの仮説と、隠れた後の後ろ向きの仮説を短い手順でつなぐ
-  const late = () => options.deadline !== undefined && performance.now() > options.deadline;
+  const late = over;
   options.onSearch?.({ dir: "bridge" });
-  const bridged = options.bridge === false || late() ? null : bridge(F, B, valid, options.tick, options.deadline, options.bridgeMs);
+  const bridged = options.bridge === false || late() ? null : bridge(F, B, valid, options.tick, options.deadline, options.bridgeSteps, st);
   lap("bridgeMs");
   if (bridged) return bridged;
   // それでもつながらない: 前向きの結果を、終わりの状態にたどり着くよう補う
@@ -417,12 +433,13 @@ function tableOf(snap: Snapshot, top: number, reachOf: (s: Uint8Array) => Reach)
 const BRIDGE_MS = 10000; // 結果を出すことを優先して長めに（表は直近の分だけなのでメモリは増えない）。この間も tick で「動いている」と知らせる
 const LOST_COST = 3; // 観測の矛盾がこれ以上の観測が 3 つ続いたら見失っている
 
-function bridge(F: Snapshot[], B: Snapshot[], obs: Observation[], tick?: () => void, until = Number.POSITIVE_INFINITY, ms = BRIDGE_MS): OfflineResult | null {
+function bridge(F: Snapshot[], B: Snapshot[], obs: Observation[], tick?: () => void, until = Number.POSITIVE_INFINITY, maxSteps = Number.POSITIVE_INFINITY, st?: OfflineStats): OfflineResult | null {
   const N = obs.length;
   const TOP = 16;
   const DEPTH = 3;
   const GAP = 10;
-  const deadline = Math.min(performance.now() + ms, until);
+  const deadline = Math.min(performance.now() + BRIDGE_MS, until);
+  let steps = 0; // 調べた観測の数（後ろ向きの仮説のある観測）
   const cache = new Map<number, Reach>();
   const reachOf = (s: Uint8Array): Reach => {
     const h = hash53(s);
@@ -453,6 +470,9 @@ function bridge(F: Snapshot[], B: Snapshot[], obs: Observation[], tick?: () => v
       if (performance.now() > deadline) return;
       for (const k of window.keys()) if (k < k2 - GAP) window.delete(k);
       if (!B[k2].hyps.length) continue;
+      if (steps >= maxSteps) return;
+      steps++;
+      if (st) st.bridgeSteps = steps;
       const bt = tableOf(B[k2], TOP, reachOf);
       for (let k1 = k2 - 1; k1 >= Math.max(0, k2 - GAP); k1--) {
         const gap = k2 - k1;
