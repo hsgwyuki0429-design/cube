@@ -37,6 +37,7 @@ type Row = {
   stage?: string | null;
   deepTimedOut?: boolean;
   fwdMs?: number | null;
+  passes?: unknown;
 };
 
 it("本体の流れを方法ごとに並べる", () => {
@@ -147,6 +148,7 @@ it("本体の流れを方法ごとに並べる", () => {
       stage: r.stage ?? null,
       deepTimedOut: !!r.deepTimedOut,
       fwdMs: r.fwdMs ?? null,
+      passes: r.passes ?? null,
     };
     process.stdout.write(
       `${r.name.padEnd(26)} ${r.method.padEnd(4)} ${(r.used ?? "").padEnd(14)} ${solved ? "完成" : startDiff ? "始まり違い" : "未完"} ${out.same ? "同じ" : `距離 ${dist}`} 確定 ${ws.ok}/${want.length} 間違い ${ws.wrong}/${bs.wrong} 推定 ${r.inferred} ${analysis}${out.liveEdges.length ? `(${out.liveEdges.join(",")})` : ""} 誤差 ${timeErr ?? "-"}ms（始め ${startErr ?? "-"}・終わり ${endErr ?? "-"}） ${(r.ms / 1000).toFixed(1)}秒${r.stopCut ? ` 打ち切り ${r.stopCut.how}:${r.stopCut.dropped}` : ""}\n`,

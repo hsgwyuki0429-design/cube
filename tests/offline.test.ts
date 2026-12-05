@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { F, R, U, applyMove, applyMoves, invertMoves, isSolved, solvedState } from "../src/cube/model";
 import { MoveDecoder } from "../src/track/decoder";
-import { DEFAULT_OFFLINE, OfflineForward, THIN_OFFLINE, decodeOffline, thinAt } from "../src/track/offline";
+import { DEFAULT_OFFLINE, OfflineForward, type OfflineStats, THIN_OFFLINE, decodeOffline, thinAt } from "../src/track/offline";
 import type { Observation } from "../src/track/types";
 import { ALL_MOVES, canonical, editDistance, observe, randomMove, rng } from "./sim";
 
@@ -102,6 +102,20 @@ describe("offline reconstruction (forward + backward meet)", () => {
       expect(isSolved(applyMoves(s.start, off.moves.map((m) => m.move)))).toBe(true);
       expect(acc(off.moves.map((m) => m.move), s.truth)).toBe(1);
     }
+  });
+
+  // 精密解析は 1 回目がつながらなければ 2 回目を先にする（defer）: 後から続けた答えは、続けずに進めた答えと同じ
+  it("橋渡しの前で返して（defer）後から続けても同じ答え", () => {
+    const s = hiddenStretch(20, 20, 6, 10);
+    const opts = { ...DEFAULT_OFFLINE, decoder: { ...DEFAULT_OFFLINE.decoder, beamWidth: 64, maxMovesPerStep: 3, deepHyps: Number.POSITIVE_INFINITY } };
+    const a = decodeOffline(s.obs, s.start, solvedState(), s.lastT, opts);
+    const d = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...opts, defer: true });
+    expect(d.reachedEnd).toBe(false);
+    expect(d.resume).toBeDefined();
+    const b = d.resume!();
+    expect(b.method).toBe(a.method);
+    expect(b.moves.map((m) => [m.move, m.t, m.inferred])).toEqual(a.moves.map((m) => [m.move, m.t, m.inferred]));
+    expect(d.resume!()).toBe(b);
   });
 
   // 観測の多い長いソルブで長く隠れて、つなげない: 橋渡しの表を全観測ぶん持っていた間は数 GB 使って落ちた（iPhone でタブごと）。
@@ -215,4 +229,85 @@ describe("読みが薄い区間だけ候補を広げる（OfflineOptions.thin）
     expect(wide.covers(s.obs.filter((o) => o.faces.length), s.start, opts)).toBe(true);
     expect(wide.covers(s.obs.filter((o) => o.faces.length), s.start, { ...opts, thin: { ...opts.thin, backward: false } })).toBe(false);
   });
+});
+
+describe("解き直しの打ち切り（OfflineOptions.backLostMs・bridgeMs・deadline）", () => {
+  const hidden = (seed: number, b0: number, b1: number, misread: number) => {
+    const rnd = rng(seed);
+    const truth: number[] = [];
+    let prev: number | undefined;
+    for (let i = 0; i < 24; i++) truth.push((prev = randomMove(rnd, prev, ALL_MOVES)));
+    const start = applyMoves(solvedState(), invertMoves(truth));
+    const obs: Observation[] = [];
+    let state = start;
+    let t = 0;
+    const clean = { misread: 0.03, hidden: 0.1, mismatchCost: 1.5 };
+    obs.push(observe(state, 0, [F, U, R], t, t, rnd, clean));
+    for (let i = 0; i < truth.length; i++) {
+      state = applyMove(state, truth[i]);
+      t += 200;
+      obs.push(observe(state, 0, [F, U, R], t, t - 150, rnd, i >= b0 && i < b1 ? { misread, hidden: 0.5, mismatchCost: 1.5 } : clean));
+    }
+    return { start, obs, lastT: t };
+  };
+  const stats = (): OfflineStats => ({ fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: -1 });
+
+  // 読み違いの多い区間で後ろ向きの一番よい仮説が 600ms 合わなくても、その後つながることがある（600 では橋渡しになり推定 5 手。1000 なら同じ meet）
+  it("つながる本は、見失いで後ろ向きをやめる設定（1000ms）でも同じ答え", () => {
+    const s = hidden(7, 8, 14, 0.5);
+    const a = decodeOffline(s.obs, s.start, solvedState(), s.lastT);
+    const b = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, backLostMs: 1000, bridgeSteps: 40 });
+    expect(a.method).toBe("meet");
+    expect(b.method).toBe("meet");
+    expect(b.moves.map((m) => m.move)).toEqual(a.moves.map((m) => m.move));
+  }, 120000);
+
+  it("つながる所がないまま後ろ向きが見失い続けたら、最初の観測まで進まずにやめて橋渡しへ", () => {
+    const s = hidden(3, 10, 20, 0.4);
+    const full = stats();
+    const a = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, stats: full });
+    const cut = stats();
+    const b = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, backLostMs: 1000, stats: cut });
+    expect(full.backStop).toBe(0);
+    expect(cut.backLost).toBe(true);
+    expect(cut.backStop).toBeGreaterThan(5);
+    expect(a.method).toBe("bridge");
+    expect(b.method).toBe("bridge");
+    expect(b.moves.map((m) => m.move)).toEqual(a.moves.map((m) => m.move));
+  }, 120000);
+
+  it("deadline で打ち切った答えには timedOut が付く", () => {
+    const s = session(42, 25, [99, 99]);
+    const r = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, deadline: performance.now() - 1 });
+    expect(r.timedOut).toBe(true);
+  });
+
+  // 量の上限は計算機の速さによらない: 同じ入力なら打ち切る所も答えも同じ
+  it("評価した候補の数の上限（maxEvals）で打ち切る所は毎回同じ", () => {
+    const s = session(42, 25, [99, 99]);
+    const all = stats();
+    const a = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, stats: all });
+    expect(a.timedOut).toBeUndefined();
+    const total = all.fwdEvals! + all.backEvals!;
+    expect(total).toBeGreaterThan(0);
+    // 前向きの途中で尽きる
+    const half = Math.round(all.fwdEvals! / 2);
+    const r1 = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, maxEvals: half });
+    const r2 = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, maxEvals: half });
+    expect(r1.timedOut).toBe(true);
+    expect(r1.reachedEnd).toBe(false);
+    expect(r2.moves.map((m) => m.move)).toEqual(r1.moves.map((m) => m.move));
+    // 足りれば打ち切らずに同じ答え
+    const b = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, maxEvals: total + 1 });
+    expect(b.timedOut).toBeUndefined();
+    expect(b.moves.map((m) => m.move)).toEqual(a.moves.map((m) => m.move));
+  });
+
+  it("橋渡しで調べる観測の数の上限（bridgeSteps）", () => {
+    const s = hidden(3, 10, 20, 0.4);
+    const st = stats();
+    const r = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...DEFAULT_OFFLINE, backLostMs: 1000, bridgeSteps: 0, stats: st });
+    expect(r.method).not.toBe("bridge");
+    expect(st.bridgeSteps ?? 0).toBe(0);
+  }, 120000);
 });
