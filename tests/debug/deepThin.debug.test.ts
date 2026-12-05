@@ -10,7 +10,7 @@
 import { appendFileSync, readFileSync, readdirSync } from "node:fs";
 import { it } from "vitest";
 import { type CubeState, applyMove, solvedState, statesEqual } from "../../src/cube/model";
-import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type OfflineStats, THIN_OFFLINE, decodeOffline, reversedObservations } from "../../src/track/offline";
+import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type OfflineStats, THIN_OFFLINE, decodeOffline, reversedObservations, thinAt } from "../../src/track/offline";
 import { MoveDecoder } from "../../src/track/decoder";
 import { judgeBackwardStart, stableFrames } from "../../src/track/startCheck";
 import type { Observation } from "../../src/track/types";
@@ -73,7 +73,9 @@ it("深い解き直しに入る本・読みが薄い区間だけ広げる", () =
       };
       // 本体と同じ（refine.ts の offlineOptions: controller.engineOptions の探索の設定 + DEFAULT_OFFLINE）
       const base: OfflineOptions = { decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...DEFAULT_OFFLINE.decoder }, backwardMs: 30000, startCheck };
-      const first: OfflineOptions = method === "thin" ? { ...base, thin: { ...THIN_OFFLINE, ...thinOver } } : base;
+      // DT_FIRST='{"backLostMs":1000,"bridgeSteps":40}': 1 回目（と 2 回目）の打ち切り（RefineInput.cap と同じ）
+      const capOver = JSON.parse(process.env.DT_FIRST ?? "{}") as Partial<OfflineOptions>;
+      const first: OfflineOptions = { ...(method === "thin" ? { ...base, thin: { ...THIN_OFFLINE, ...thinOver } } : base), ...capOver };
       const s1 = stats0();
       const t0 = performance.now();
       const pre = new OfflineForward(start, first);
@@ -84,16 +86,18 @@ it("深い解き直しに入る本・読みが薄い区間だけ広げる", () =
       const firstMethod = off.method;
       const firstMs = performance.now() - t1;
       const s2 = stats0();
+      const deepEvals = Number(process.env.DT_DEEP_EVALS ?? 0);
       let deepMs = 0;
       let deepUsed = false;
       let deepMethod = "";
       if (process.env.DT_DEEP !== "0" && off.method !== "meet" && off.method !== "backward") {
         const t2 = performance.now();
-        const deep = decodeOffline(obs, start, end, raw.lastT, { ...base, decoder: { ...base.decoder, beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity }, backwardMs: 60000, stats: s2, ...(rejected ? { deadline: performance.now() + 30000 } : {}) });
+        const deep = decodeOffline(obs, start, end, raw.lastT, { ...base, ...capOver, decoder: { ...base.decoder, beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity, ...JSON.parse(process.env.DT_DEEP_DEC ?? "{}") }, backwardMs: 60000, ...JSON.parse(process.env.DT_DEEP_OPTS ?? "{}"), stats: s2, ...(rejected ? { deadline: performance.now() + 30000 } : {}), ...(deepEvals ? { maxEvals: deepEvals } : {}) });
         deepMs = performance.now() - t2;
         deepMethod = deep.method + (deep.timedOut ? "(時間切れ)" : "");
         const guessed = (r: OfflineResult) => r.moves.filter((m) => m.inferred).length;
-        if (deep.reachedEnd && (!off.reachedEnd || guessed(deep) < guessed(off) || (guessed(deep) === guessed(off) && deep.method === "meet"))) {
+        // DT_DEEP_EVALS: 量の上限（RefineInput.deepEvals）に届いた 2 回目は使わない（refine.ts と同じ）
+        if (!(deepEvals && deep.timedOut) && deep.reachedEnd && (!off.reachedEnd || guessed(deep) < guessed(off) || (guessed(deep) === guessed(off) && deep.method === "meet"))) {
           off = deep;
           deepUsed = true;
         }
@@ -115,6 +119,8 @@ it("深い解き直しに入る本・読みが薄い区間だけ広げる", () =
         s1: { backMs: Math.round(s1.backMs), bridgeMs: Math.round(s1.bridgeMs), finishMs: Math.round(s1.finishMs), backStop: s1.backStop },
         deepMs: Math.round(deepMs),
         s2: { fwdMs: Math.round(s2.fwdMs), backMs: Math.round(s2.backMs), bridgeMs: Math.round(s2.bridgeMs), finishMs: Math.round(s2.finishMs), backStop: s2.backStop },
+        // 仕事の量（評価した候補・橋渡しで調べた観測）: 時間ではなく量の打ち切りを決めるため
+        work: { fwd: pre.fwd.totalExpanded, back1: s1.backEvals, bridge1: s1.bridgeSteps ?? 0, backLost1: !!s1.backLost, fwd2: s2.fwdEvals, back2: s2.backEvals, bridge2: s2.bridgeSteps ?? 0 },
       };
       if (truth) {
         const want = canonical(truth.moves.map((m) => m.move));
@@ -160,7 +166,7 @@ it("深い解き直しに入る本・読みが薄い区間だけ広げる", () =
         const bwdHas: boolean[] = new Array(valid.length).fill(false);
         for (let j = 0; j < rev.length; j++) {
           const k = valid.length - 1 - j;
-          if (first.thin && first.thin.backward !== false) bwd.setOptions(thinWidth(first, rev, j));
+          if (first.thin && first.thin.backward !== false) bwd.setOptions(thinAt(first, rev, j, true, bwd.hypotheses()));
           bwd.observe(rev[j]);
           bwdHas[k] = has(bwd.hypotheses(), valid[k].t);
           bSpread[k] = spread(bwd.hypotheses());
@@ -225,8 +231,3 @@ it("深い解き直しに入る本・読みが薄い区間だけ広げる", () =
   }
 }, 3600000);
 
-// 後ろ向きの j 番目の観測での広げ方（offline.ts の thinAt と同じ）
-import { thinAt } from "../../src/track/offline";
-function thinWidth(o: OfflineOptions, seq: Observation[], j: number) {
-  return thinAt(o, seq, j);
-}
