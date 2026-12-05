@@ -92,7 +92,7 @@ it("深い解き直しに入る本・読みが薄い区間だけ広げる", () =
       let deepMethod = "";
       if (process.env.DT_DEEP !== "0" && off.method !== "meet" && off.method !== "backward") {
         const t2 = performance.now();
-        const deep = decodeOffline(obs, start, end, raw.lastT, { ...base, ...capOver, decoder: { ...base.decoder, beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity }, backwardMs: 60000, stats: s2, ...(rejected ? { deadline: performance.now() + 30000 } : {}), ...(deepEvals ? { maxEvals: deepEvals } : {}) });
+        const deep = decodeOffline(obs, start, end, raw.lastT, { ...base, ...capOver, decoder: { ...base.decoder, beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity, ...JSON.parse(process.env.DT_DEEP_DEC ?? "{}") }, backwardMs: 60000, stats: s2, ...(rejected ? { deadline: performance.now() + 30000 } : {}), ...(deepEvals ? { maxEvals: deepEvals } : {}) });
         deepMs = performance.now() - t2;
         deepMethod = deep.method + (deep.timedOut ? "(時間切れ)" : "");
         const guessed = (r: OfflineResult) => r.moves.filter((m) => m.inferred).length;
