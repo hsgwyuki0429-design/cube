@@ -401,16 +401,18 @@ export function faceTurnTiming(frames: LoggedFrame[], m: DecodedMove, opts: Timi
     const f = turning(fr);
     if (!f) return -1;
     if (reads(f) < R) return f.masked?.some(Boolean) ? -1 : 0;
-    // 隣（前後で、回す面が読めたフレーム。40ms 以内）と向きを比べる。どちらかで大きく変わっていれば動いている
+    // 隣（前後で、回す面が読めたフレーム。40ms 以内）と向きを比べる。どちらかと同じなら止まっている（回し終えた最初のフレームは、前の
+    // 回している途中のフレームとは向きが違う）、比べられた隣のどれとも大きく違えば動いている
+    if (f.spin === undefined) return -1;
     let seen = false;
     for (const j of [k - 1, k + 1]) {
       if (j < 0 || j >= frames.length || Math.abs(frames[j].t - fr.t) > 40) continue;
       const g = readable(j);
       if (!g) continue;
       seen = true;
-      if (spinDiff(f.spin!, g.spin!) >= spinLimit(Math.abs(frames[j].t - fr.t))) return 0;
+      if (spinDiff(f.spin, g.spin!) < spinLimit(Math.abs(frames[j].t - fr.t))) return 1;
     }
-    return seen && f.spin !== undefined ? 1 : -1;
+    return seen ? 0 : -1;
   };
   // 回す前・後の並び: t0 以前・t 以後でいちばん近い、回す面が読めたフレームの ID
   let pre: number[] | null = null;

@@ -2,7 +2,7 @@
 // 層の動きを見る。色（代表色）は層が回っても変わらないフレームで、回し始め・回し終わりをマーカーから決める
 import { describe, expect, it } from "vitest";
 import { ARUCO_REFS } from "../src/aruco/palette";
-import { DEFAULT_TIMING, type LoggedFrame, cellInLayer, edgeTiming, moveTiming } from "../src/track/timing";
+import { DEFAULT_TIMING, type LoggedFrame, cellInLayer, edgeTiming, faceTurnTiming, moveTiming } from "../src/track/timing";
 import type { Lab } from "../src/vision/color";
 
 const R = 3; // R（時計回り）
@@ -89,5 +89,59 @@ describe("手の時刻（マーカーの位置）", () => {
     expect(edgeTiming(m, "end", (x) => moveTiming(hidden, x, opts)).sure).toBe(false);
     // 別の面の手（L: 層は動いていない）と取り違えていれば、動き出しが見つからないので確かにならない
     expect(edgeTiming({ ...m, move: 12 }, "start", timing).sure).toBe(false);
+  });
+});
+
+// 案 A（TimingOptions.faceTurn）: カメラを向いた面（正面のスロット）を回す手。層の側面は写らず、回す面そのもののマーカーが止まって読めた
+// フレームと、動いている（ぶれて面が組めない・格子の向きが変わった）フレームの境で端を決める
+describe("カメラを向いた面を回す手の時刻（faceTurn）", () => {
+  const F = 6; // F（時計回り）: 姿勢 0 で F は正面
+  // 正面だけ。moving(i) = 面が組めない（ぶれ）、spin(i) = 格子の向き、after(i) = 回した後の並び、masked(i) = 指（マーカーが読めない）
+  const faceOnly = (o: { moving?: (i: number) => boolean; spin?: (i: number) => number; after: (i: number) => boolean; masked?: (i: number) => boolean }): LoggedFrame[] =>
+    Array.from({ length: 16 }, (_, i) => ({
+      t: i * DT,
+      faces: o.moving?.(i)
+        ? []
+        : [
+            {
+              slot: 2,
+              labs: Array.from({ length: 9 }, () => [...ARUCO_REFS[2]] as Lab),
+              valid: new Array(9).fill(true),
+              spread: new Array(9).fill(0),
+              masked: Array.from({ length: 9 }, (_, c) => !!o.masked?.(i) && c !== 4),
+              shift: Array.from({ length: 9 }, (_, c) => (o.masked?.(i) && c !== 4 ? null : ([0, 0] as [number, number]))),
+              ids: Array.from({ length: 9 }, (_, c) => (o.masked?.(i) && c !== 4 ? -1 : c === 4 ? 22 : 18 + c + (o.after(i) ? 100 : 0))),
+              spin: o.spin?.(i) ?? (o.after(i) ? -5 : 2),
+            },
+          ],
+    }));
+  const opts = { ...DEFAULT_TIMING, refs: ARUCO_REFS };
+  const m = { move: F, t0: 6 * DT, t: 10 * DT, orient: 0 };
+
+  it("面が組めないフレーム（ぶれ）の前後で、回し始め・回し終わりが決まる。設定がなければ決まらない", () => {
+    const fr = faceOnly({ moving: (i) => i >= 7 && i <= 9, after: (i) => i >= 10 });
+    expect(moveTiming(fr, m, opts).endExact).toBe(false);
+    const tm = moveTiming(fr, m, { ...opts, faceTurn: true });
+    expect(tm.exact && tm.moved && tm.endExact).toBe(true);
+    expect(tm.start).toBeCloseTo((6 * DT + 7 * DT) / 2, 0);
+    expect(tm.end).toBeCloseTo((9 * DT + 10 * DT) / 2, 0);
+  });
+
+  it("読めたまま格子の向きが大きく変われば動いている", () => {
+    const spin = (i: number) => (i <= 6 ? 2 : i >= 10 ? -5 : 2 + 20 * (i - 6));
+    const tm = moveTiming(faceOnly({ spin, after: (i) => i >= 8 }), m, { ...opts, faceTurn: true });
+    expect(tm.endExact).toBe(true);
+    expect(tm.end).toBeCloseTo((9 * DT + 10 * DT) / 2, 0);
+  });
+
+  it("指で隠れたフレームでは決めない", () => {
+    const tm = moveTiming(faceOnly({ masked: (i) => i >= 7 && i <= 9, after: (i) => i >= 10 }), m, { ...opts, faceTurn: true });
+    expect(tm.endExact).toBe(false);
+    expect(tm.moved).toBe(false);
+  });
+
+  it("回す面が正面にない姿勢では使わない", () => {
+    const fr = faceOnly({ moving: (i) => i >= 7 && i <= 9, after: (i) => i >= 10 });
+    expect(faceTurnTiming(fr, { ...m, move: 0 }, { ...opts, faceTurn: true })).toEqual({ start: null, end: null });
   });
 });
