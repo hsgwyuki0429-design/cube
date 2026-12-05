@@ -20,6 +20,7 @@
 //   REAL_OBS=ファイル（精密解析の観測を書き出す: obsReplay.debug.test.ts で解き直しだけを測る）・REAL_OBS_ONLY=1（書き出したら解き直さない）
 //   REAL_REF=ファイル（精密解析の結果を書き出す。REAL_REFINE=0 なら読み込んで、ライブの一致だけ測る: ライブを直して何度も測るとき）
 //   REAL_DESIGN=standard（ステッカーのマーカーの配置。書き出した録画は撮ったときの配置: lib/recording.ts の exportLayout）
+//   REAL_SEEK=1（長い動画の一部だけ: REAL_FROM へシークして読む。時刻はパケットの pts から。2 台目のカメラ: scripts/real/cam2-truth.mjs）
 //   REAL_PIECES=1（精密解析の解き直しをステッカーの動きの方程式で: RefineInput.pieces。表の AND 版。REAL_PIECES=v1 は最初の版）
 // 設定画面の「録画を書き出す」で書き出した録画（cubevision-rec-….mp4）は、REAL_VIDEO=そのファイル だけで本体と同じ条件になる
 // （止めた後の画面の開発用の「書き出す」でまとめたファイル cubevision-日時-タイム.mp4 も同じ。中の要約を「要約（アプリ）」に出す。
@@ -128,14 +129,25 @@ it("実際のプレイ動画", async () => {
   const W = Math.round((sw * s) / 2) * 2;
   const H = Math.round((sh * s) / 2) * 2;
   // フレームの時刻（秒。書き出した録画は readExportFrames が本体の時間軸で）
+  // REAL_SEEK=1（長い動画の一部: 2 台目のカメラ cam2 など）: 時刻はパケットの pts を並べ替えて（復号しない）、REAL_FROM の手前のフレームの間へ
+  // シークしてから読む（ffmpeg の -ss は入力の前なら、その時刻より前のフレームを捨てる: 出る最初のフレーム = 時刻が REAL_FROM 以上の最初のフレーム）
+  const seek = !exp && process.env.REAL_SEEK === "1";
   const times = exp
     ? []
-    : spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts_time", "-of", "csv=p=0", file], { encoding: "utf8", maxBuffer: 1 << 26 })
-        .stdout.trim()
-        .split("\n")
-        .map((l) => Number.parseFloat(l)); // 行の終わりに "," が付く
+    : seek
+      ? spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", file], { encoding: "utf8", maxBuffer: 1 << 28 })
+          .stdout.trim()
+          .split("\n")
+          .map((l) => Number.parseFloat(l))
+          .filter((x) => Number.isFinite(x))
+          .sort((a, b) => a - b)
+      : spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts_time", "-of", "csv=p=0", file], { encoding: "utf8", maxBuffer: 1 << 26 })
+          .stdout.trim()
+          .split("\n")
+          .map((l) => Number.parseFloat(l)); // 行の終わりに "," が付く
   const from = Number(process.env.REAL_FROM ?? (exp ? -Infinity : 0));
   const to = Number(process.env.REAL_TO ?? Infinity);
+  const seekK = seek ? Math.max(0, times.findIndex((x) => x >= from)) : 0;
   const allTimes: number[] = []; // 読んだフレームの時刻（ms。REAL_STATS_OUT の fps・抜け）
   // 動画を 1 フレームずつ読む（時刻 ms）
   const readFrames = async (each: (img: Img, t: number) => void, until = to) => {
@@ -150,10 +162,11 @@ it("実際のプレイ動画", async () => {
       });
       return;
     }
-    const proc = spawn("ffmpeg", ["-v", "error", "-i", file, "-vf", `scale=${W}:${H}`, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]);
+    const ss = seek && seekK > 0 ? ["-ss", String((times[seekK - 1] + times[seekK]) / 2)] : [];
+    const proc = spawn("ffmpeg", ["-v", "error", ...ss, "-i", file, ...(seek ? ["-map", "0:v:0"] : []), "-vf", `scale=${W}:${H}`, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]);
     const size = W * H * 4;
     let buf = Buffer.alloc(0);
-    let k = 0;
+    let k = seekK;
     for await (const chunk of proc.stdout) {
       buf = Buffer.concat([buf, chunk as Buffer]);
       while (buf.length >= size) {
@@ -561,7 +574,8 @@ it("実際のプレイ動画", async () => {
       else if (refiner) {
         const diff = compareResults(a.result, res);
         // REAL_OUT=ファイル: 1 行の JSON（アプリの結果と同じか・手元の結果。scripts/real-table.mjs が読む）
-        if (process.env.REAL_OUT) appendFileSync(process.env.REAL_OUT, `${JSON.stringify({ file, sameAsApp: sameAsApp ? diff.length === 0 : null, diff, solved: res.solved, method: res.method, moves: res.moves.length, inferred: res.moves.filter((m) => m.inferred).length, start: res.start, end: res.end })}\n`);
+        // 時間（Node）: 認識（精密解析に渡したフレームの処理）・解き直し（result）。段は 1 回目・深い解き直し（decodeStage）
+        if (process.env.REAL_OUT) appendFileSync(process.env.REAL_OUT, `${JSON.stringify({ file, sameAsApp: sameAsApp ? diff.length === 0 : null, diff, solved: res.solved, method: res.method, moves: res.moves.length, inferred: res.moves.filter((m) => m.inferred).length, start: res.start, end: res.end, stage: res.decodeStage ?? null, appStage: a.result.decodeStage ?? null, readMs: Math.round(refineMs), solveMs: Math.round(performance.now() - r0), refined: refiner.frames, appRefined: a.result.decodeInfo?.refined ?? null })}\n`);
         out.push(sameAsApp ? `アプリの結果と同じ: ${diff.length ? "いいえ" : "はい"}` : `アプリの結果との違い（条件を変えたので参考）: ${diff.length ? "" : "なし"}`);
         for (const d of diff) out.push(`  ${d}`);
         if (process.env.REAL_EXPECT_SAME && diff.length) {
