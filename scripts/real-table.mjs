@@ -140,7 +140,9 @@ for (const it of items) {
     const got = lastRow(out).pop();
     // 読める量の物差し（recordingStats と同じ行: 精密に処理した 1 フレームに読めたマス・ピース・誤読・面が組めない・指・確かな読みのない区間）
     row.stats = lastRow(statOut).pop() ?? null;
-    row.refine = got ? { sameAsApp: got.sameAsApp, solved: got.solved, inferred: got.inferred, moves: got.moves, diff: got.diff?.slice(0, 3) } : { error: `終了コード ${r.code}` };
+    row.refine = got
+      ? { sameAsApp: got.sameAsApp, solved: got.solved, inferred: got.inferred, moves: got.moves, diff: got.diff?.slice(0, 3), stage: got.stage, readMs: got.readMs, solveMs: got.solveMs, refined: got.refined, appRefined: got.appRefined }
+      : { error: `終了コード ${r.code}` };
   }
   if (!noLive && live) {
     const out = join(tmp, `live-${k}.jsonl`);
@@ -167,7 +169,7 @@ const stamp = (d) => {
   const p = (n) => String(n).padStart(2, "0");
   return `${t.getMonth() + 1}/${t.getDate()} ${p(t.getHours())}:${p(t.getMinutes())}`;
 };
-const head = ["録画", "ライブの記録", "日時", "配置", "タイム", "解析", "推定/手", "段", "待ち", "渡し方 ライブ・録画（一時）", "休み", "カメラ fps", "ライブ 枚/秒", "マス（中央）", "面なし", "録画 抜け・間引き", "3D の一致（手元）", "ライブ 実機と同じ", "アプリの結果と同じ", "精密解析の読めたマス（平均）", "誤読"];
+const head = ["録画", "ライブの記録", "日時", "配置", "タイム", "解析", "推定/手", "段", "待ち", "渡し方 ライブ・録画（一時）", "休み", "カメラ fps", "ライブ 枚/秒", "マス（中央）", "面なし", "録画 抜け・間引き", "3D の一致（手元）", "ライブ 実機と同じ", "アプリの結果と同じ", "手元 段・解き直し（Node）・認識", "手元 処理した枚数（アプリ）", "精密解析の読めたマス（平均）", "誤読"];
 const md = [`| ${head.join(" | ")} |`, `|${head.map(() => "---").join("|")}|`];
 for (const r of rows) {
   const s = r.summary;
@@ -196,6 +198,8 @@ for (const r of rows) {
     r.replay ? (r.replay.error ?? `${n1(r.replay.match3d)}%`) : "-",
     r.replay && !r.replay.error ? `${r.replay.same}/${r.replay.same + r.replay.differ}` : "-",
     r.refine ? (r.refine.error ?? (r.refine.sameAsApp === null ? "-" : r.refine.sameAsApp ? "はい" : "いいえ")) : "-",
+    r.refine && !r.refine.error && r.refine.solveMs !== undefined ? `${STAGE[r.refine.stage] ?? r.refine.stage ?? "-"}・${(r.refine.solveMs / 1000).toFixed(1)} 秒・${(r.refine.readMs / 1000).toFixed(1)} 秒` : "-",
+    r.refine && !r.refine.error && r.refine.refined !== undefined ? `${r.refine.refined}（${r.refine.appRefined ?? "-"}）` : "-",
     r.stats ? r.stats.cells.toFixed(2) : "-",
     r.stats?.misread !== undefined ? `${(r.stats.misread * 100).toFixed(2)}%` : "-",
   ];
