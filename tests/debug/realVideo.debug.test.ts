@@ -618,7 +618,7 @@ it("実際のプレイ動画", async () => {
       for (const m of process.env.REAL_METHODS.split(",")) {
         // thin・thinA・thinF-nodeep など: REAL_THINS='{"A":{…},"F":{…}}' のその名前の設定（なければ REAL_THIN か既定）。-nodeep は 2 回目をしない。
         // -deep20m など: 2 回目を評価した候補 2000 万で打ち切る（RefineInput.deepEvals。m = 100 万）
-        const head = m.replace(/-(nodeep|deep\d+(\.\d+)?m)$/, "");
+        const head = m.replace(/-eager$/, "").replace(/-(nodeep|deep\d+(\.\d+)?m)$/, "");
         const deepM = /-deep(\d+(\.\d+)?)m$/.exec(m)?.[1];
         const deepEvals = deepM ? Number(deepM) * 1e6 : undefined;
         const isThin = head.startsWith("thin");
@@ -627,6 +627,8 @@ it("実際のプレイ動画", async () => {
         inp.pieces = head === "old" || isThin || cap ? false : (head as "v1" | "and");
         (inp as { thin?: unknown }).thin = isThin ? (JSON.parse(process.env.REAL_THINS ?? "{}")[tkey] ?? JSON.parse(process.env.REAL_THIN ?? "true")) : undefined;
         (inp as { deep?: boolean }).deep = m.endsWith("-nodeep") ? false : undefined;
+        // -eager: 1 回目の橋渡しを 2 回目の前に（RefineInput.defer: false。前の順番）
+        (inp as { defer?: boolean }).defer = m.endsWith("-eager") ? false : undefined;
         (inp as { deepEvals?: number }).deepEvals = deepEvals;
         (inp as { cap?: unknown }).cap = cap;
         let fwdMs: number | null = null;

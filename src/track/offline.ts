@@ -43,6 +43,9 @@ export interface OfflineOptions {
   // 解き直し全体で評価してよい候補の数（前向きをここで進めるならその分も・後ろ向き。MoveDecoder.totalExpanded）。超えたら deadline と同じく
   // そこで打ち切る（timedOut）。計算機の速さによらない上限（同じソルブならどの端末でも同じ答え）
   maxEvals?: number;
+  // true: 前後がつながらず後ろ向きだけの答えもないとき、隠れた区間の橋渡し・前向きを補う所へ進まずに返す（OfflineResult.resume で
+  // 後から続ける）。精密解析は 1 回目がつながらなければ 2 回目に入るので、2 回目が推定なしでつながればこの続きは要らない（refine.ts）
+  defer?: boolean;
 }
 
 // 読みが薄い区間だけ、候補の数（beamWidth）と 3 手より深く探す仮説の数（deepHyps）を広げる。前向きは時刻の順、後ろ向きは逆の順に、
@@ -148,6 +151,8 @@ export interface OfflineResult {
   cost: number;
   reachedEnd: boolean;
   timedOut?: boolean; // 時間・量の上限（deadline・maxEvals）で打ち切った（後ろ向きを途中でやめてつないだ meet にも付く）
+  // OfflineOptions.defer で橋渡しの前に返したとき: 続き（橋渡し・前向きを補う・届かない）を実行して、defer なしと同じ結果を返す
+  resume?: () => OfflineResult;
 }
 
 interface Snapshot {
@@ -336,20 +341,35 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   }
   // 前後どちらも、隠れていた同じ区間で見失った: 隠れる前の前向きの仮説と、隠れた後の後ろ向きの仮説を短い手順でつなぐ
   const late = over;
-  options.onSearch?.({ dir: "bridge" });
-  const bridged = options.bridge === false || late() ? null : bridge(F, B, valid, options.tick, options.deadline, options.bridgeSteps, st);
-  lap("bridgeMs");
-  if (bridged) return bridged;
-  // それでもつながらない: 前向きの結果を、終わりの状態にたどり着くよう補う
-  options.onSearch?.({ dir: "finish" });
-  const fixed = late() ? null : finishDeep(fwd, end, lastT, options.tick);
-  lap("finishMs");
-  if (fixed) return { moves: fixed, method: "forward-finish", meetAt: -1, cost: fwd.costOffset, reachedEnd: true };
-  // 届かない: 後ろ向きが終わりから続けて追えていた所までの手順を付ける（タイムの終わりは決められる）
-  let kT = valid.length;
-  while (kT > 0 && !lostAt(kT - 1)) kT--;
-  const tb = kT < valid.length ? B[kT].hyps[0] : undefined;
-  return { ...forwardBest(), ...(tb ? { tail: backMoves(tb) } : {}), ...(late() ? { timedOut: true } : {}) };
+  const endState: CubeState = end;
+  const fallback = (): OfflineResult => {
+    options.onSearch?.({ dir: "bridge" });
+    const bridged = options.bridge === false || late() ? null : bridge(F, B, valid, options.tick, options.deadline, options.bridgeSteps, st);
+    lap("bridgeMs");
+    if (bridged) return bridged;
+    // それでもつながらない: 前向きの結果を、終わりの状態にたどり着くよう補う
+    options.onSearch?.({ dir: "finish" });
+    const fixed = late() ? null : finishDeep(fwd, endState, lastT, options.tick);
+    lap("finishMs");
+    if (fixed) return { moves: fixed, method: "forward-finish", meetAt: -1, cost: fwd.costOffset, reachedEnd: true };
+    // 届かない: 後ろ向きが終わりから続けて追えていた所までの手順を付ける（タイムの終わりは決められる）
+    let kT = valid.length;
+    while (kT > 0 && !lostAt(kT - 1)) kT--;
+    const tb = kT < valid.length ? B[kT].hyps[0] : undefined;
+    return { ...forwardBest(), ...(tb ? { tail: backMoves(tb) } : {}), ...(late() ? { timedOut: true } : {}) };
+  };
+  if (options.defer) {
+    let done: OfflineResult | null = null;
+    const resume = () => {
+      if (!done) {
+        clock = performance.now();
+        done = fallback();
+      }
+      return done;
+    };
+    return { ...forwardBest(), reachedEnd: false, resume };
+  }
+  return fallback();
 }
 
 // 前向きの有力な仮説から、終わりの状態に届く手を足す（2 手で届かなければ 3 手・4 手まで。足した手は inferred）。

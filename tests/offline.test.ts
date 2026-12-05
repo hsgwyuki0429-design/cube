@@ -104,6 +104,20 @@ describe("offline reconstruction (forward + backward meet)", () => {
     }
   });
 
+  // 精密解析は 1 回目がつながらなければ 2 回目を先にする（defer）: 後から続けた答えは、続けずに進めた答えと同じ
+  it("橋渡しの前で返して（defer）後から続けても同じ答え", () => {
+    const s = hiddenStretch(20, 20, 6, 10);
+    const opts = { ...DEFAULT_OFFLINE, decoder: { ...DEFAULT_OFFLINE.decoder, beamWidth: 64, maxMovesPerStep: 3, deepHyps: Number.POSITIVE_INFINITY } };
+    const a = decodeOffline(s.obs, s.start, solvedState(), s.lastT, opts);
+    const d = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...opts, defer: true });
+    expect(d.reachedEnd).toBe(false);
+    expect(d.resume).toBeDefined();
+    const b = d.resume!();
+    expect(b.method).toBe(a.method);
+    expect(b.moves.map((m) => [m.move, m.t, m.inferred])).toEqual(a.moves.map((m) => [m.move, m.t, m.inferred]));
+    expect(d.resume!()).toBe(b);
+  });
+
   // 観測の多い長いソルブで長く隠れて、つなげない: 橋渡しの表を全観測ぶん持っていた間は数 GB 使って落ちた（iPhone でタブごと）。
   // いまは表を直近の分だけ持ち、時間の上限で打ち切る
   it("gives up bridging a long hidden stretch without blowing up memory", () => {
