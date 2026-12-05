@@ -235,8 +235,10 @@ export interface Truth {
   state: ArrayLike<number>; // 範囲の始まりの状態（色）
   moves: { move: number; start: number; end: number }[];
 }
+// 手は答えの順のまま当てる（回し終わりの順に並べ替えると、重なって回した交換できない 2 手の順が入れ替わり、その後ずっと違う状態と照らして
+// いた: 2026-12-05 に直した。それまでの誤読の数字は、照らせたフレームが少なく本ごとにばらばらだった: docs/history.md の「実機で 4 個と 1×1 を比べる」）
 export function misreadOf(frames: StatFrame[], truth: Truth, range: [number, number]): { rate: number; reads: number; frames: number } {
-  const moves = [...truth.moves].sort((a, b) => a.end - b.end);
+  const moves = truth.moves;
   let state: CubeState = Uint8Array.from(truth.state);
   let k = 0;
   let ids = stickerIds(state);

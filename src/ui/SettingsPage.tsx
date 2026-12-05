@@ -47,8 +47,8 @@ function Toggle<K extends keyof Settings>({ k }: { k: K }) {
 // ステッカーのマーカーの配置（src/aruco/design.ts の STICKERS）。認識の Worker・精密解析・デモの合成キューブは起動したときの配置で動くので、
 // 変えたら保存してページを読み込み直す（URL の ?stickers= は外す: 付いているとそちらが優先される）。解析中のソルブがあれば先に確かめる
 const LAYOUT_OPTIONS: [StickerLayout, string][] = [
-  ["quad-half", "1 枚に 4 個"],
   ["standard", "1 枚に 1 個"],
+  ["quad-half", "1 枚に 4 個"],
 ];
 function StickerSelect() {
   return (
@@ -162,7 +162,7 @@ export function SettingsPage() {
           <Field label="使うカメラ" desc={info ? `使用中: ${info.label || "カメラ"}（${info.width}×${info.height}${info.frameRate ? `・${Math.round(info.frameRate)}fps` : ""}）` : "カメラを一度許可すると、超広角などのカメラも選べます"}>
             <CameraSelect />
           </Field>
-          <Field label="ステッカー" desc={`貼ったステッカーのマーカーの数（印刷用 PDF の 5 ページ目が 4 個、2 ページ目が 1 個）。切り替えるとページを読み込み直します${new URLSearchParams(location.search).has("stickers") ? "（いまは URL の ?stickers= で選ばれています）" : ""}`}>
+          <Field label="ステッカー" desc={`貼ったステッカーのマーカーの数（印刷用 PDF の 2 ページ目が 1 個、5 ページ目が 4 個）。切り替えるとページを読み込み直します${new URLSearchParams(location.search).has("stickers") ? "（いまは URL の ?stickers= で選ばれています）" : ""}`}>
             <StickerSelect />
           </Field>
         </div>

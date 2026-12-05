@@ -81,16 +81,26 @@ describe("読んだステッカーをデコーダの観測に使う", () => {
 });
 
 describe("ステッカーの配置の選び方（起動したとき）", () => {
-  it("URL の ?stickers= が優先・なければ設定・なければ既定（知らない値は既定）", async () => {
+  it("URL の ?stickers= が優先・なければ設定・なければ既定（1 個。知らない値は既定）", async () => {
     const { stickersAtStart, stickerPipeline } = await import("../src/aruco/design");
-    expect(stickersAtStart("", null).arucoDesign).toBe("quad-half");
-    expect(stickersAtStart("", "standard").arucoDesign).toBe("standard");
-    expect(stickersAtStart("?stickers=quad-half", "standard").arucoDesign).toBe("quad-half");
-    expect(stickersAtStart("?demo&stickers=standard", null).arucoDesign).toBe("standard");
-    expect(stickersAtStart("?stickers=xx", "standard").arucoDesign).toBe("quad-half");
-    expect(stickersAtStart("", "xx").arucoDesign).toBe("quad-half");
+    expect(stickersAtStart("", null).arucoDesign).toBe("standard");
+    expect(stickersAtStart("", "quad-half").arucoDesign).toBe("quad-half");
+    expect(stickersAtStart("?stickers=standard", "quad-half").arucoDesign).toBe("standard");
+    expect(stickersAtStart("?demo&stickers=quad-half", null).arucoDesign).toBe("quad-half");
+    expect(stickersAtStart("?stickers=xx", "quad-half").arucoDesign).toBe("standard");
+    expect(stickersAtStart("", "xx").arucoDesign).toBe("standard");
     // 1 個の配置は専用の検出、4 個は配置から決まる既定のまま
-    expect(stickerPipeline(stickersAtStart("", "standard")).arucoQuad).toBe(true);
-    expect(stickerPipeline(stickersAtStart("", null)).arucoQuad).toBeUndefined();
+    expect(stickerPipeline(stickersAtStart("", null)).arucoQuad).toBe(true);
+    expect(stickerPipeline(stickersAtStart("", "quad-half")).arucoQuad).toBeUndefined();
+  });
+  it("配置を選んでいない前からの端末（設定か記録がある）は前の既定の 4 個・初めての端末は 1 個", async () => {
+    const { savedLayoutOf } = await import("../src/aruco/design");
+    expect(savedLayoutOf(null, false)).toBeNull();
+    expect(savedLayoutOf(null, true)).toBe("quad-half");
+    expect(savedLayoutOf(JSON.stringify({ sound: true }), false)).toBe("quad-half");
+    expect(savedLayoutOf(JSON.stringify({ stickerLayout: "standard" }), true)).toBe("standard");
+    expect(savedLayoutOf(JSON.stringify({ stickerLayout: "quad-half" }), false)).toBe("quad-half");
+    expect(savedLayoutOf(JSON.stringify({ stickerLayout: "xx" }), false)).toBe("quad-half");
+    expect(savedLayoutOf("{", false)).toBe("quad-half");
   });
 });

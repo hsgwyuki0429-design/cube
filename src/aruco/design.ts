@@ -113,13 +113,17 @@ export function designLook(d: StickerDesign, scheme: StickerScheme = "unique54")
   return { colorArea: area, meanDeltaE: dE, minPairDeltaE: minPair, pairs };
 }
 
-// 対応するステッカー: 各ステッカーに 54 種類（マスごとに違う 3×3 の符号）の色付き ArUco マーカーを、既定は幅 1/2 で 2×2 に 4 個
-// （cubevision_unique54_designs.pdf の 5 ページ目「4 個・幅 1/2」。src/aruco/codes.ts・この DESIGNS）。
-// 1 枚に大きいマーカー 1 個（standard。PDF の 2 ページ目・16mm）も設定の画面の「ステッカー」か URL の ?stickers=standard で選べる
-// （ライブ・精密解析・スキャン・開始と停止・デモの合成キューブまで同じ配置）。記録（Solve.stickers）と書き出しに残し、手元で解析し直すときもそれに従う
+// 対応するステッカー: 各ステッカーに 54 種類（マスごとに違う 3×3 の符号）の色付き ArUco マーカーを、既定は 1 枚に大きいマーカー 1 個
+// （standard。cubevision_unique54_designs.pdf の 2 ページ目・16mm。src/aruco/codes.ts・この DESIGNS）。幅 1/2 で 2×2 に 4 個
+// （quad-half。PDF の 5 ページ目「4 個・幅 1/2」）も設定の画面の「ステッカー」か URL の ?stickers=quad-half で選べる
+// （ライブ・精密解析・スキャン・開始と停止・デモの合成キューブまで同じ配置）。記録（Solve.stickers）と書き出しに残し、手元で解析し直すときもそれに従う。
+// 既定は 2026-12-05 に 4 個から 1 個にした（実機の書き出しで比べた: docs/history.md の「実機で 4 個と 1×1 を比べる」）
 export type StickerLayout = "quad-half" | "standard";
 export const STICKER_LAYOUTS: readonly StickerLayout[] = ["quad-half", "standard"];
-export const DEFAULT_LAYOUT: StickerLayout = "quad-half";
+export const DEFAULT_LAYOUT: StickerLayout = "standard";
+// 既定を 1 個にする前の既定。前から使っていた端末（設定か記録が残っている）で配置を選んでいなければこちら（4 個のキューブのまま
+// 更新した人の配置が黙って変わらないように）
+export const LEGACY_LAYOUT: StickerLayout = "quad-half";
 export interface StickerChoice {
   stickers: "unique54";
   arucoDesign: StickerLayout;
@@ -133,20 +137,34 @@ export const stickersOf = (layout: string | null | undefined): StickerChoice => 
 export const stickersFromQuery = (search: string): StickerChoice => stickersOf(new URLSearchParams(search).get("stickers"));
 // 設定の画面の「ステッカー」（src/app/settings.ts の stickerLayout。localStorage の設定から直接読む: この部品は app を知らない）
 export const SETTINGS_KEY = "cubevision.settings.v1";
+const SOLVES_KEY = "cubevision.solves.v1"; // src/app/storage.ts の記録
+// 保存した設定の配置。設定に配置がなく、前から使っていた端末（設定か記録がある）なら前の既定（LEGACY_LAYOUT）、初めての端末なら null（既定）
+export function savedLayoutOf(settingsRaw: string | null, hasSolves: boolean): string | null {
+  let saved: string | null = null;
+  try {
+    saved = settingsRaw ? ((JSON.parse(settingsRaw) as { stickerLayout?: string }).stickerLayout ?? null) : null;
+  } catch {
+    saved = null;
+  }
+  if (saved && STICKER_LAYOUTS.includes(saved as StickerLayout)) return saved;
+  return settingsRaw !== null || hasSolves ? LEGACY_LAYOUT : null;
+}
 function savedLayout(): string | null {
   try {
-    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(SETTINGS_KEY);
-    return raw ? ((JSON.parse(raw) as { stickerLayout?: string }).stickerLayout ?? null) : null;
+    if (typeof localStorage === "undefined") return null;
+    return savedLayoutOf(localStorage.getItem(SETTINGS_KEY), localStorage.getItem(SOLVES_KEY) !== null);
   } catch {
     return null;
   }
 }
+// 設定の画面に出す配置（URL の ?stickers= は入れない: 設定に保存するのはこちら）
+export const SAVED_LAYOUT: StickerLayout = stickersOf(savedLayout()).arucoDesign;
 // 起動したときに決まる（切り替えるとページを読み込み直す: 設定の画面）。URL の ?stickers= があればそちらを優先、なければ設定、なければ既定
 export function stickersAtStart(search: string, saved: string | null): StickerChoice {
   const q = new URLSearchParams(search).get("stickers");
   return stickersOf(q ?? saved);
 }
-export const STICKERS: StickerChoice = stickersAtStart(typeof location === "undefined" ? "" : location.search, savedLayout());
+export const STICKERS: StickerChoice = stickersAtStart(typeof location === "undefined" ? "" : location.search, SAVED_LAYOUT);
 // 認識の設定（PipelineConfig の一部）: 符号・配置と検出器。1 個の配置も専用の検出（src/aruco/quadDetect.ts。OpenCV を読み込まない）で
 // 読む（arucoQuad: true。合成の 60 場面で色が正しいマス OpenCV 74.0% → 75.9%・誤り 0）。arucoQuad の既定（配置から決める
 // usesQuad）は変えないので、配置だけを指定したテスト・比較は今まで通り OpenCV
