@@ -10,6 +10,7 @@ import { StreamDecoder, decodeRecording } from "./decode";
 import type { DecodeInfo } from "./videoDecoder";
 import type { Recording } from "./recorder";
 import { StillSkipper } from "./motion";
+import { FrameTurn, drawTurned, sampleGray } from "./frameTurn";
 import { FocalTracker, rotationAngle } from "./pose";
 import { type RefineInput, Refiner } from "./refine";
 import { DetectPool, ParallelFeeder, poolSize } from "./detectPool";
@@ -237,8 +238,10 @@ interface QueuedFrame {
   motion?: number;
   seq?: number; // 送った順の通し番号（下の「認識を Worker 2 つで」）
   helper?: boolean; // 補助の Worker として受けた（認識だけして返す）
+  ref?: Uint8Array; // 映像の向きの絵（src/vision/frameTurn.ts。時々だけ添えてある）
 }
 const queue: QueuedFrame[] = [];
+const frameTurn = new FrameTurn(); // VideoFrame を描く向き（Worker ごと）
 let scheduled = false;
 let thumbCtx: OffscreenCanvasRenderingContext2D | null = null;
 let lastThumb: Uint8ClampedArray | null = null;
@@ -296,6 +299,7 @@ function pickFrame(): QueuedFrame | null {
   for (const f of queue) if (f.motion !== undefined && best.motion !== undefined && f.motion < best.motion * STILLER) best = f;
   for (const f of queue.splice(0)) {
     if (f === best) continue;
+    best.ref ??= f.ref; // 向きの絵は捨てずに選んだフレームで比べる（少し前の絵でも向きは分かる）
     f.bitmap.close();
     post({ type: "frame-skipped", id: f.id, seq: f.seq });
     if (!f.helper && engine) liveLog.skip();
@@ -369,8 +373,10 @@ function processLiveFrame(msg: QueuedFrame): void {
   const w = msg.w ?? (bitmap as ImageBitmap).width;
   const h = msg.h ?? (bitmap as ImageBitmap).height;
   if (!ctx || ctx.canvas.width !== w || ctx.canvas.height !== h) ctx = new OffscreenCanvas(w, h).getContext("2d", { willReadFrequently: true });
+  // VideoFrame は端末の向きの回転が落ちて描かれることがある（iPhone）: 映像の向きに合わせて回して描く（src/vision/frameTurn.ts）
+  const vframe = typeof VideoFrame !== "undefined" && bitmap instanceof VideoFrame;
   try {
-    ctx!.drawImage(bitmap, 0, 0, w, h);
+    drawTurned(ctx!, bitmap, w, h, vframe ? frameTurn.turn : 0);
   } catch (e) {
     // VideoFrame を描けない端末: 本体に知らせて今までのやり方に戻してもらう（このフレームは処理しなかったとして返す）
     bitmap.close();
@@ -384,6 +390,7 @@ function processLiveFrame(msg: QueuedFrame): void {
   }
   bitmap.close();
   const img = ctx!.getImageData(0, 0, w, h);
+  if (vframe && msg.ref && frameTurn.update(msg.ref, sampleGray(img.data, w, h))) post({ type: "vframe-turn", turn: frameTurn.turn });
   const result: FrameResult = cv || !wantCv ? processFrame(cv as CV, img, msg.t, focus?.length ? { ...config, focus } : config, memory) : { faces: [], quads: [] };
   const procMs = performance.now() - t0;
   perf.busyMs += procMs;
@@ -703,12 +710,12 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         return;
       }
       case "frame": {
-        queue.push({ id: msg.id, t: msg.t, bitmap: msg.bitmap, seq: msg.seq, w: msg.w, h: msg.h });
+        queue.push({ id: msg.id, t: msg.t, bitmap: msg.bitmap, seq: msg.seq, w: msg.w, h: msg.h, ref: msg.ref });
         scheduleFrames();
         return;
       }
       case "recognize": {
-        queue.push({ id: msg.id, t: msg.t, bitmap: msg.bitmap, seq: msg.seq, helper: true, w: msg.w, h: msg.h });
+        queue.push({ id: msg.id, t: msg.t, bitmap: msg.bitmap, seq: msg.seq, helper: true, w: msg.w, h: msg.h, ref: msg.ref });
         scheduleFrames();
         return;
       }

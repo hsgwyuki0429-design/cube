@@ -227,6 +227,7 @@ class Controller {
     this.vision.onStat = (k) => perf.count(k);
     this.vision.videoFrames = SOLVE_LOAD.vframe;
     this.recorder.videoFrames = SOLVE_LOAD.vframe;
+    this.recorder.turned = () => (this.vision?.frameTurn ?? 0) !== 0;
     perf.rests = this.liveRest.spans;
     this.recorder.onQueue = (n) => perf.queue(n);
     perf.workers = async () => {
@@ -832,6 +833,9 @@ class Controller {
       recorderNote: this.recorder.videoFrameNote,
       recorderWaits: this.recorder.frameGate.waits,
       recorderWaitNote: this.recorder.frameGate.waitNote,
+      liveTurn: this.vision?.frameTurn ?? 0,
+      liveTurnChanges: this.vision?.turnChanges ?? 0,
+      recorderTurned: this.recorder.turnedFrames,
     };
   }
 

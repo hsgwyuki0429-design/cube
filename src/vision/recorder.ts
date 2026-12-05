@@ -112,6 +112,10 @@ export class FrameRecorder {
   set videoFrames(on: boolean) {
     this.frameGate.enabled = on;
   }
+  // VideoFrame の絵が映像と向きが違う（ライブの Worker が回して描いている: src/vision/frameTurn.ts）。そのときは canvas に描く
+  // （VideoFrame のまま圧縮すると、回った絵が映像の大きさで録られる）
+  turned: () => boolean = () => false;
+  turnedFrames = 0; // 向きが違って canvas に描いたフレームの数（調査用）
   get videoFrameNote(): string | null {
     return this.frameGate.note; // VideoFrame をやめた理由（調査用）
   }
@@ -231,7 +235,9 @@ export class FrameRecorder {
     // vframe（既定）: 大きさが同じなら、カメラのフレームをそのまま圧縮に渡す（canvas に描かない）。映像のフレームがまだない（一時的）なら
     // このフレームは足さずに次を待つ（canvas に描いても古い・空の絵になる）。映像があるのに続けて作れなければ canvas に描くやり方に戻す
     let frame: VideoFrame | null = null;
-    if (this.frameGate.enabled && video.videoWidth === this.width && video.videoHeight === this.height) {
+    const turned = this.frameGate.enabled && this.turned();
+    if (turned) this.turnedFrames++;
+    if (this.frameGate.enabled && !turned && video.videoWidth === this.width && video.videoHeight === this.height) {
       const made = this.frameGate.make(video, Math.round(t * 1000));
       if (made.kind === "wait") return;
       if (made.kind === "frame") frame = made.frame;
