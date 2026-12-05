@@ -46,6 +46,9 @@ export interface OfflineOptions {
   // true: 前後がつながらず後ろ向きだけの答えもないとき、隠れた区間の橋渡し・前向きを補う所へ進まずに返す（OfflineResult.resume で
   // 後から続ける）。精密解析は 1 回目がつながらなければ 2 回目に入るので、2 回目が推定なしでつながればこの続きは要らない（refine.ts）
   defer?: boolean;
+  // 後ろ向きで評価してよい候補の数（MoveDecoder.totalExpanded）。超えたら backwardMs と同じく後ろ向きをそこでやめて、つなぐ・橋渡しへ進む
+  // （maxEvals と違って打ち切った答えにはしない）。計算機の速さによらない
+  backwardEvals?: number;
 }
 
 // 読みが薄い区間だけ、候補の数（beamWidth）と 3 手より深く探す仮説の数（deepHyps）を広げる。前向きは時刻の順、後ろ向きは逆の順に、
@@ -273,7 +276,7 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   for (let j = 0; j < rev.length; j++) {
     const k = valid.length - 1 - j;
     options.tick?.();
-    if (performance.now() > backDeadline || over()) {
+    if (performance.now() > backDeadline || over() || (options.backwardEvals !== undefined && bwd.totalExpanded > options.backwardEvals)) {
       cut = over();
       break;
     }
