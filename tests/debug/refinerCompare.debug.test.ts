@@ -38,6 +38,8 @@ type Row = {
   deepTimedOut?: boolean;
   fwdMs?: number | null;
   passes?: unknown;
+  recog?: { n: number; med: number; p99: number } | null;
+  cfg?: string | null;
 };
 
 it("本体の流れを方法ごとに並べる", () => {
@@ -149,6 +151,9 @@ it("本体の流れを方法ごとに並べる", () => {
       deepTimedOut: !!r.deepTimedOut,
       fwdMs: r.fwdMs ?? null,
       passes: r.passes ?? null,
+      // 精密解析の認識の 1 フレームの時間（realVideo の recog）と、上書きした認識の設定（REAL_REFINE_CFG。部品の棚卸し）
+      recog: r.recog ?? null,
+      cfg: r.cfg ?? null,
     };
     process.stdout.write(
       `${r.name.padEnd(26)} ${r.method.padEnd(4)} ${(r.used ?? "").padEnd(14)} ${solved ? "完成" : startDiff ? "始まり違い" : "未完"} ${out.same ? "同じ" : `距離 ${dist}`} 確定 ${ws.ok}/${want.length} 間違い ${ws.wrong}/${bs.wrong} 推定 ${r.inferred} ${analysis}${out.liveEdges.length ? `(${out.liveEdges.join(",")})` : ""} 誤差 ${timeErr ?? "-"}ms（始め ${startErr ?? "-"}・終わり ${endErr ?? "-"}） ${(r.ms / 1000).toFixed(1)}秒${r.stopCut ? ` 打ち切り ${r.stopCut.how}:${r.stopCut.dropped}` : ""}\n`,

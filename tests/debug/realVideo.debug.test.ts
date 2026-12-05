@@ -40,7 +40,28 @@
 // （手を回している間とその後 300ms は数えない）
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { it } from "vitest";
+import { it, vi } from "vitest";
+
+// 精密解析の認識の 1 フレームの時間（processFrame だけ。追跡・解き直しは入らない）: Refiner が呼ぶ processFrame を包んで測る
+// （部品を外して測る棚卸し: docs/parts.md。REAL_METHODS の行・REAL_OUT の行の recog に中央・99%・枚数）
+const frameClock = vi.hoisted(() => ({ ms: [] as number[] }));
+vi.mock("../../src/vision/pipeline", async (importOriginal) => {
+  const m = await importOriginal<typeof import("../../src/vision/pipeline")>();
+  return {
+    ...m,
+    processFrame: (...a: Parameters<typeof m.processFrame>) => {
+      const t0 = performance.now();
+      const r = m.processFrame(...a);
+      frameClock.ms.push(performance.now() - t0);
+      return r;
+    },
+  };
+});
+function recogStats(): { n: number; med: number; p99: number } {
+  const v = [...frameClock.ms].sort((a, b) => a - b);
+  const q = (p: number) => (v.length ? +v[Math.min(v.length - 1, Math.floor(p * v.length))].toFixed(2) : 0);
+  return { n: v.length, med: q(0.5), p99: q(0.99) };
+}
 import { STICKERS, stickerPipeline, stickersOf } from "../../src/aruco/design";
 import { ARUCO_REFS } from "../../src/aruco/palette";
 import { MOVE_NAMES, VIEW, applyMove, applyMoves, inverseMove, isSolved, parseMoves, solvedState, statesEqual } from "../../src/cube/model";
@@ -587,7 +608,7 @@ it("実際のプレイ動画", async () => {
         const diff = compareResults(a.result, res);
         // REAL_OUT=ファイル: 1 行の JSON（アプリの結果と同じか・手元の結果。scripts/real-table.mjs が読む）
         // 時間（Node）: 認識（精密解析に渡したフレームの処理）・解き直し（result）。段は 1 回目・深い解き直し（decodeStage）
-        if (process.env.REAL_OUT) appendFileSync(process.env.REAL_OUT, `${JSON.stringify({ file, sameAsApp: sameAsApp ? diff.length === 0 : null, diff, solved: res.solved, method: res.method, moves: res.moves.length, inferred: res.moves.filter((m) => m.inferred).length, start: res.start, end: res.end, stage: res.decodeStage ?? null, appStage: a.result.decodeStage ?? null, readMs: Math.round(refineMs), solveMs: Math.round(performance.now() - r0), refined: refiner.frames, appRefined: a.result.decodeInfo?.refined ?? null })}\n`);
+        if (process.env.REAL_OUT) appendFileSync(process.env.REAL_OUT, `${JSON.stringify({ file, sameAsApp: sameAsApp ? diff.length === 0 : null, diff, solved: res.solved, method: res.method, moves: res.moves.length, inferred: res.moves.filter((m) => m.inferred).length, start: res.start, end: res.end, stage: res.decodeStage ?? null, appStage: a.result.decodeStage ?? null, readMs: Math.round(refineMs), solveMs: Math.round(performance.now() - r0), refined: refiner.frames, appRefined: a.result.decodeInfo?.refined ?? null, recog: recogStats(), cfg: process.env.REAL_REFINE_CFG ?? null, deepUsed: refiner.deepUsed, appSolved: a.result.solved, appInferred: a.result.moves.filter((m) => m.inferred).length })}\n`);
         out.push(sameAsApp ? `アプリの結果と同じ: ${diff.length ? "いいえ" : "はい"}` : `アプリの結果との違い（条件を変えたので参考）: ${diff.length ? "" : "なし"}`);
         for (const d of diff) out.push(`  ${d}`);
         if (process.env.REAL_EXPECT_SAME && diff.length) {
@@ -696,6 +717,8 @@ it("実際のプレイ動画", async () => {
           deepEvals: deepEvals ?? null,
           passes: refiner.passes,
           stats: refiner.stats,
+          recog: recogStats(),
+          cfg: process.env.REAL_REFINE_CFG ?? null,
         };
         appendFileSync(process.env.REAL_METHODS_OUT, JSON.stringify(row) + "\n");
       }
