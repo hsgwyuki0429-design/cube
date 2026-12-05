@@ -82,8 +82,6 @@ export class CubeScene {
   private turn: Turn | null = null;
   private queue: { move: number; dur: number; instant?: boolean; at?: number; smooth?: boolean }[] = [];
   private dimMats: MeshStandardMaterial[];
-  private grayMat: MeshStandardMaterial;
-  private glowMats: MeshStandardMaterial[]; // 光らせるピース（マスクの on。少し自分で光る）
   private mask: PieceMask | null = null;
   // 手を回し始めたとき（instant: 回さずに塗り替えた）
   onTurn: ((move: number, instant: boolean) => void) | null = null;
@@ -113,9 +111,9 @@ export class CubeScene {
     this.setEye(false);
 
     this.mats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c), roughness: 0.28, metalness: 0, envMapIntensity: 0.55 }));
-    this.dimMats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c).multiplyScalar(0.3), roughness: 0.5, metalness: 0, envMapIntensity: 0.2 }));
-    this.glowMats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c), emissive: new Color(c).multiplyScalar(0.45), roughness: 0.28, metalness: 0, envMapIntensity: 0.55 }));
-    this.grayMat = new MeshStandardMaterial({ color: 0x38383d, roughness: 0.6, metalness: 0, envMapIntensity: 0.2 });
+    // 光らせるピース（マスクの on）はふつうの色のまま、ほか（dim・gray）は色は分かるまま色味を薄く（灰色に寄せる）。前は灰色で塗りつぶし、
+    // ほかの色が見えなかった（自分で光らせた色は白っぽくなり、薄くしたほかと見分けにくかった）
+    this.dimMats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c).lerp(new Color(0x48484e), 0.6), roughness: 0.55, metalness: 0, envMapIntensity: 0.25 }));
     const body = new MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.42, metalness: 0, envMapIntensity: 0.6 });
     const boxGeo = new RoundedBoxGeometry(0.985, 0.985, 0.985, 4, 0.11);
     const stickerGeo = roundedSquare(0.86, 0.14);
@@ -238,7 +236,7 @@ export class CubeScene {
       for (const ids of PIECES) {
         const colors = ids.map((i) => this.state[i]);
         const look = mask(colors);
-        for (const i of ids) this.stickers[i].material = look === "gray" ? this.grayMat : look === "dim" ? this.dimMats[this.state[i]] : this.glowMats[this.state[i]];
+        for (const i of ids) this.stickers[i].material = look === "on" ? this.mats[this.state[i]] : this.dimMats[this.state[i]];
       }
     this.dirty = true;
   }
