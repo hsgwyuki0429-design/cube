@@ -111,9 +111,9 @@ export class CubeScene {
     this.setEye(false);
 
     this.mats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c), roughness: 0.28, metalness: 0, envMapIntensity: 0.55 }));
-    // 光らせるピース（マスクの on）はふつうの色のまま、ほか（dim・gray）は色は分かるまま色味を薄く（灰色に寄せる）。前は灰色で塗りつぶし、
+    // 光らせるピース（マスクの on）はふつうの色のまま、ほか（dim・gray）は大きく暗く（色はかすかに分かる。黒に 93% 寄せ: 光の強さの空間で混ぜるので、8 割では暗さが足りなかった）。前は灰色で塗りつぶし、
     // ほかの色が見えなかった（自分で光らせた色は白っぽくなり、薄くしたほかと見分けにくかった）
-    this.dimMats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c).lerp(new Color(0x48484e), 0.6), roughness: 0.55, metalness: 0, envMapIntensity: 0.25 }));
+    this.dimMats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c).lerp(new Color(0x101013), 0.93), roughness: 0.8, metalness: 0, envMapIntensity: 0.08 }));
     const body = new MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.42, metalness: 0, envMapIntensity: 0.6 });
     const boxGeo = new RoundedBoxGeometry(0.985, 0.985, 0.985, 4, 0.11);
     const stickerGeo = roundedSquare(0.86, 0.14);
