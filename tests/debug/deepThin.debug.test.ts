@@ -10,7 +10,7 @@
 import { appendFileSync, readFileSync, readdirSync } from "node:fs";
 import { it } from "vitest";
 import { type CubeState, applyMove, solvedState, statesEqual } from "../../src/cube/model";
-import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type OfflineStats, THIN_OFFLINE, decodeOffline, reversedObservations } from "../../src/track/offline";
+import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type OfflineStats, THIN_OFFLINE, decodeOffline, reversedObservations, thinAt } from "../../src/track/offline";
 import { MoveDecoder } from "../../src/track/decoder";
 import { judgeBackwardStart, stableFrames } from "../../src/track/startCheck";
 import type { Observation } from "../../src/track/types";
@@ -164,7 +164,7 @@ it("深い解き直しに入る本・読みが薄い区間だけ広げる", () =
         const bwdHas: boolean[] = new Array(valid.length).fill(false);
         for (let j = 0; j < rev.length; j++) {
           const k = valid.length - 1 - j;
-          if (first.thin && first.thin.backward !== false) bwd.setOptions(thinWidth(first, rev, j));
+          if (first.thin && first.thin.backward !== false) bwd.setOptions(thinAt(first, rev, j, true, bwd.hypotheses()));
           bwd.observe(rev[j]);
           bwdHas[k] = has(bwd.hypotheses(), valid[k].t);
           bSpread[k] = spread(bwd.hypotheses());
@@ -229,8 +229,3 @@ it("深い解き直しに入る本・読みが薄い区間だけ広げる", () =
   }
 }, 3600000);
 
-// 後ろ向きの j 番目の観測での広げ方（offline.ts の thinAt と同じ）
-import { thinAt } from "../../src/track/offline";
-function thinWidth(o: OfflineOptions, seq: Observation[], j: number) {
-  return thinAt(o, seq, j);
-}

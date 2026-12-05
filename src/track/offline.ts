@@ -55,6 +55,13 @@ export interface ThinOptions {
   deepHyps: number;
   // false: 前向きだけ広げる（後ろ向きは止めた後に走るので、広げた分がそのまま待ちになる。前向きはソルブ中に観測ごとに進めておける）
   backward?: boolean;
+  // 後ろ向きで広げるときの候補の数・深く探す仮説の数（省けば beamWidth・deepHyps）
+  backBeamWidth?: number;
+  backDeepHyps?: number;
+  // 広げた観測で 1 観測に探す手の数（省けば decoder.maxMovesPerStep のまま）
+  maxMoves?: number;
+  // 候補の点差が詰まっている（探索が迷っている）: 観測の前の候補のうち一番から 1 以内のものがこれだけ以上なら、その観測も広げる
+  crowd?: number;
 }
 
 // 調査用: 段ごとの時間（ms）と、後ろ向きを止めた観測（backStop: 何番目の観測まで後ろ向きに進めたか。最後まで進めたら 0）
@@ -97,13 +104,35 @@ const idsOf = (o: Observation): number => {
   for (const f of o.faces) if (f.ids) for (let i = 0; i < f.ids.length; i++) if (f.ids[i] >= 0) n++;
   return n;
 };
-// seq[j] を観測するときの候補の数・深く探す仮説の数（seq は時刻の順。後ろ向きは reversedObservations の順）
-export function thinAt(options: OfflineOptions, seq: readonly Observation[], j: number): { beamWidth: number; deepHyps: number } {
+// seq[j] を観測するときの候補の数・深く探す仮説の数・1 観測の手の数（seq は時刻の順。後ろ向きは reversedObservations の順で back を true）。
+// hyps: その観測の前の候補（crowd を見るとき）。読みの量・間・候補の詰まり具合だけで決まり、計算時間には頼らない
+export function thinAt(
+  options: OfflineOptions,
+  seq: readonly Observation[],
+  j: number,
+  back = false,
+  hyps?: readonly Hypothesis[],
+): { beamWidth: number; deepHyps: number; maxMovesPerStep: number } {
   const th = options.thin!;
-  const base = { beamWidth: options.decoder.beamWidth ?? DEFAULT_DECODER.beamWidth, deepHyps: options.decoder.deepHyps ?? DEFAULT_DECODER.deepHyps };
-  for (let i = j; i >= 0 && seq[j].t - seq[i].t <= th.holdMs; i--) {
-    const gap = i > 0 ? seq[i].t - seq[i - 1].t : 0;
-    if (idsOf(seq[i]) <= th.maxIds || gap >= th.gapMs) return { beamWidth: Math.max(base.beamWidth, th.beamWidth), deepHyps: Math.max(base.deepHyps, th.deepHyps) };
+  const base = {
+    beamWidth: options.decoder.beamWidth ?? DEFAULT_DECODER.beamWidth,
+    deepHyps: options.decoder.deepHyps ?? DEFAULT_DECODER.deepHyps,
+    maxMovesPerStep: options.decoder.maxMovesPerStep ?? DEFAULT_DECODER.maxMovesPerStep,
+  };
+  const wide = () => ({
+    beamWidth: Math.max(base.beamWidth, back ? (th.backBeamWidth ?? th.beamWidth) : th.beamWidth),
+    deepHyps: Math.max(base.deepHyps, back ? (th.backDeepHyps ?? th.deepHyps) : th.deepHyps),
+    maxMovesPerStep: Math.max(base.maxMovesPerStep, th.maxMoves ?? 0),
+  });
+  if (th.crowd !== undefined && hyps?.length) {
+    const c0 = hyps[0].cost;
+    let n = 0;
+    for (const h of hyps) if (h.cost <= c0 + 1) n++;
+    if (n >= th.crowd) return wide();
+  }
+  for (let i = j; i >= 0 && Math.abs(seq[j].t - seq[i].t) <= th.holdMs; i--) {
+    const gap = i > 0 ? Math.abs(seq[i].t - seq[i - 1].t) : 0;
+    if (idsOf(seq[i]) <= th.maxIds || gap >= th.gapMs) return wide();
   }
   return base;
 }
@@ -173,7 +202,7 @@ export class OfflineForward {
   feed(o: Observation): void {
     if (!o.faces.length) return;
     this.seen.push(o);
-    if (this.options.thin) this.fwd.setOptions(thinAt(this.options, this.seen, this.seen.length - 1));
+    if (this.options.thin) this.fwd.setOptions(thinAt(this.options, this.seen, this.seen.length - 1, false, this.fwd.hypotheses()));
     this.fwd.observe(o);
     this.F.push({ hyps: [...this.fwd.hypotheses()], offset: this.fwd.costOffset });
   }
@@ -243,7 +272,7 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
       cut = over();
       break;
     }
-    if (options.thin && options.thin.backward !== false) bwd.setOptions(thinAt(options, rev, j));
+    if (options.thin && options.thin.backward !== false) bwd.setOptions(thinAt(options, rev, j, true, bwd.hypotheses()));
     bwd.observe(rev[j]);
     B[k] = { hyps: [...bwd.hypotheses()], offset: bwd.costOffset };
     const fm = new Map<string, Hypothesis>();
