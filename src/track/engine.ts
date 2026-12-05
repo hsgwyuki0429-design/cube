@@ -350,7 +350,7 @@ export class TrackerEngine {
   // unslotted: 認識が面の割り当てで捨てたフレームの面（FrameResult.unslotted）。ソルブ中の状態の推定だけが、見え方に面がないときに使う
   push(frame: FrameReading, sight?: SightFrame, unslotted?: SightFrame): TrackUpdate | null {
     this.orient?.push(frame, sight);
-    this.frames.push({ t: frame.t, faces: frame.faces.map((f) => ({ slot: f.slot, labs: f.labs, valid: f.valid, spread: f.spread, masked: f.masked, shift: f.shift, ids: f.ids })) });
+    this.frames.push({ t: frame.t, faces: frame.faces.map((f) => ({ slot: f.slot, labs: f.labs, valid: f.valid, spread: f.spread, masked: f.masked, shift: f.shift, ids: f.ids, spin: f.spin })) });
     while (this.frames.length && frame.t - this.frames[0].t > this.logMs) this.frames.shift();
     this.lastFrameT = frame.t;
     if (!this.live && this.watchCenters && sight?.faces.length) {

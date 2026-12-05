@@ -19,6 +19,7 @@ export interface LoggedFace {
   masked?: boolean[]; // 手で隠れている（判定に使わない）
   shift?: ([number, number] | null)[]; // 読んだマーカーの本体の格子からのずれ（マスの間隔 = 1。src/vision/arucoFrame.ts の cellShifts）
   ids?: number[]; // 読んだステッカー（-1 = 読めない）
+  spin?: number; // 面の格子の画像の中の向き（度、−45〜45。90° ごとの区別はない。src/vision/pipeline.ts の gridSpin）
 }
 
 export interface LoggedFrame {
@@ -36,6 +37,13 @@ export interface TimingOptions {
   onsetWindowMs: number;
   shiftDelta: number; // 読んだマーカーの本体の格子からのずれ（LoggedFace.shift）がこれ以上変わったら動いた（マスの間隔 = 1）
   refs?: Lab[]; // キューブの 6 色。分かっていれば、どの色からも遠いセル（指・手）を判定に使わない
+  // 案 A（既定オフ）: カメラを向いた面（正面のスロット）を回す手は、層の側面が周りの面の縁にしか写らない。その面のマーカーが止まって読めた
+  // フレームと、動いている（格子の向きが変わった・ぶれて読めない）フレームの境で、側面から決まらなかった回し始め・回し終わりを決める
+  // （faceTurnTiming。docs/history.md の「タイムの端」）
+  faceTurn?: boolean;
+  faceReads?: number; // 止まっているとみなす、面のマーカーが直接読めたマスの数（既定 5）
+  faceSpinDeg?: number; // 1 フレーム（17ms）で格子の向きがこれ以上変われば動いている（既定 4°）
+  faceGapMs?: number; // 止まったフレームと動いているフレームの間がこれより長ければ決めない（既定 50ms）
 }
 
 // onsetWindowMs: ArUco の面の色は代表色なので、層が回り始めても ID が読めている（格子に追従する・ID なし追跡と色で補う）間は前の見え方の
@@ -332,5 +340,112 @@ export function moveTiming(frames: LoggedFrame[], m: DecodedMove, opts: TimingOp
       break;
     }
   }
+  // 案 A: 側面から決まらなかった端を、回す面そのもので（カメラを向いた面）
+  if (opts.faceTurn && (!moved || !endExact)) {
+    const ft = faceTurnTiming(frames, m, opts);
+    if (!moved && ft.start !== null) {
+      start = ft.start;
+      exact = true;
+      moved = true;
+    }
+    if (!endExact && ft.end !== null && ft.end >= start) {
+      end = ft.end;
+      endExact = true;
+      moved = true;
+    }
+  }
   return { start, end: Math.max(start, end), exact, endExact, moved };
+}
+
+// 案 A: カメラを向いた面を回す手の回し始め・回し終わり（決まらなければ null）。回す面が正面（スロット 2）に見えているフレームで、
+//   止まっている = その面のマーカーが faceReads 枚以上直接読め、隣のフレーム（前か後で、同じように読めたもの）と格子の向きがほぼ同じ
+//   動いている = 面が組めない（ぶれ）・面のマーカーがほとんど読めず指でもない・格子の向きが隣のフレームから faceSpinDeg 以上変わった
+//   分からない = 正面が別の面・指で隠れた
+// 回し始め = 回す前の並びで止まっていた最後のフレームと、次の（動いている）フレームの間。回し終わり = 回した後の並びで止まった最初の
+// フレームと、その前の（動いている）フレームの間。並び（回す前・後）は、面の ID が手の観測の前（t0 まで）と後（t から）のどちらに近いか
+export function faceTurnTiming(frames: LoggedFrame[], m: DecodedMove, opts: TimingOptions = DEFAULT_TIMING): { start: number | null; end: number | null } {
+  const none = { start: null, end: null };
+  const face = moveFace(m.move);
+  if (!frames.length || m.inferred || !cellOnFace(m.orient, 2, 4, face)) return none;
+  const t0 = m.t0 ?? m.t;
+  const center = face * 9 + 4;
+  const R = opts.faceReads ?? 5;
+  const SPIN = opts.faceSpinDeg ?? 4;
+  const GAP = opts.faceGapMs ?? 50;
+  const from = indexAtOrBefore(frames, t0 - opts.onsetWindowMs);
+  let to = from < 0 ? 0 : from;
+  while (to + 1 < frames.length && frames[to + 1].t <= m.t + opts.searchMs) to++;
+  const lo = Math.max(0, from);
+  // 回す面（正面に見えていて、センターがこの面か、センターが読めず姿勢から見てこの面）
+  const turning = (fr: LoggedFrame): LoggedFace | null => {
+    const f = fr.faces.find((x) => x.slot === 2);
+    if (!f) return null;
+    const c = f.ids?.[4] ?? -1;
+    return c === center || c < 0 ? f : null;
+  };
+  const reads = (f: LoggedFace) => (f.shift ? f.shift.filter(Boolean).length : 0);
+  const readable = (k: number) => {
+    const f = turning(frames[k]);
+    return f && f.spin !== undefined && reads(f) >= R ? f : null;
+  };
+  const spinDiff = (a: number, b: number) => {
+    let d = Math.abs(a - b) % 90;
+    if (d > 45) d = 90 - d;
+    return d;
+  };
+  const spinLimit = (gapMs: number) => SPIN * Math.max(1, gapMs / 17);
+  // フレーム k の様子: 1 = 止まっている、0 = 動いている、-1 = 分からない
+  const state = (k: number): number => {
+    const fr = frames[k];
+    if (!fr.faces.length) return 0;
+    const f = turning(fr);
+    if (!f) return -1;
+    if (reads(f) < R) return f.masked?.some(Boolean) ? -1 : 0;
+    // 隣（前後で、回す面が読めたフレーム。40ms 以内）と向きを比べる。どちらかで大きく変わっていれば動いている
+    let seen = false;
+    for (const j of [k - 1, k + 1]) {
+      if (j < 0 || j >= frames.length || Math.abs(frames[j].t - fr.t) > 40) continue;
+      const g = readable(j);
+      if (!g) continue;
+      seen = true;
+      if (spinDiff(f.spin!, g.spin!) >= spinLimit(Math.abs(frames[j].t - fr.t))) return 0;
+    }
+    return seen && f.spin !== undefined ? 1 : -1;
+  };
+  // 回す前・後の並び: t0 以前・t 以後でいちばん近い、回す面が読めたフレームの ID
+  let pre: number[] | null = null;
+  let post: number[] | null = null;
+  for (let k = lo; k <= to; k++) {
+    const f = readable(k);
+    if (!f?.ids) continue;
+    if (frames[k].t <= t0) pre = f.ids;
+    else if (frames[k].t >= m.t && !post) post = f.ids;
+  }
+  const near = (k: number): "pre" | "post" | null => {
+    const ids = turning(frames[k])?.ids;
+    if (!ids) return null;
+    let a = 0;
+    let b = 0;
+    for (let c = 0; c < 9; c++) {
+      if (c === 4 || ids[c] < 0) continue;
+      if (pre && ids[c] === pre[c]) a++;
+      if (post && ids[c] === post[c]) b++;
+    }
+    return a > b ? "pre" : b > a ? "post" : null;
+  };
+  // 回し始め: t（観測）までで、回す前の並びで止まっていた最後のフレームの次が動いている
+  let start: number | null = null;
+  for (let k = indexAtOrBefore(frames, m.t); k >= lo; k--) {
+    if (state(k) !== 1 || near(k) !== "pre") continue;
+    if (k + 1 < frames.length && state(k + 1) === 0 && frames[k + 1].t - frames[k].t <= GAP) start = (frames[k].t + frames[k + 1].t) / 2;
+    break;
+  }
+  // 回し終わり: 回し始め（決まらなければ t0）より後で、回した後の並びで止まった最初のフレームの前が動いている
+  let end: number | null = null;
+  for (let k = Math.max(lo, indexAtOrBefore(frames, start ?? t0) + 1); k <= to; k++) {
+    if (state(k) !== 1 || near(k) !== "post") continue;
+    if (k > 0 && state(k - 1) === 0 && frames[k].t - frames[k - 1].t <= GAP) end = (frames[k - 1].t + frames[k].t) / 2;
+    break;
+  }
+  return { start, end: start !== null && end !== null && end < start ? null : end };
 }
