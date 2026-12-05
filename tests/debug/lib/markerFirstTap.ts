@@ -59,7 +59,7 @@ const ROTS: number[][] = (() => {
   return out;
 })();
 // 面の姿勢の格子 ← 部品の格子: 見えているマスの中心がいちばん重なる回転（中央のずれ）。Rf^T Ro を丸めるより確か
-function latticeFit(fp: CamPose, p: CamPose, W: number, H: number): number[] | null {
+export function latticeFit(fp: CamPose, p: CamPose, W: number, H: number): number[] | null {
   const cells: { X: number[]; a: number[] }[] = [];
   for (let slot = 0; slot < 6; slot++) {
     if (facing(fp, slot) <= READ_COS) continue;
@@ -87,7 +87,7 @@ function latticeFit(fp: CamPose, p: CamPose, W: number, H: number): number[] | n
   return best;
 }
 const mulV = (R: number[], v: readonly number[]) => [0, 1, 2].map((i) => R[i * 3] * v[0] + R[i * 3 + 1] * v[1] + R[i * 3 + 2] * v[2]);
-const mulTV = (R: number[], v: readonly number[]) => [0, 1, 2].map((i) => R[i] * v[0] + R[3 + i] * v[1] + R[6 + i] * v[2]);
+export const mulTV = (R: number[], v: readonly number[]) => [0, 1, 2].map((i) => R[i] * v[0] + R[3 + i] * v[1] + R[6 + i] * v[2]);
 // 格子の点 → いちばん近いスロット・マス（3D の点から。面の中心からの向きでスロット）
 function cellOfPoint(P: number[]): [number, number] {
   let slot = 0;

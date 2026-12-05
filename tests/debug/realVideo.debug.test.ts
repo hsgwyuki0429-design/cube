@@ -53,6 +53,7 @@ import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, reversedObservati
 import { idFunnel, liveStats } from "../../src/vision/arucoFrame";
 import { DEFAULT_MARKER_FIRST } from "../../src/aruco/markerFirst";
 import { MarkerFirstTap } from "./lib/markerFirstTap";
+import { UnreadTap } from "./lib/unreadTap";
 import { type FrameResult, frameReading, processFrame } from "../../src/vision/pipeline";
 import { StillSkipper } from "../../src/vision/motion";
 import { sightFrame } from "../../src/track/sight";
@@ -306,6 +307,12 @@ it("実際のプレイ動画", async () => {
   const mf2Out = process.env.REAL_MF2;
   const mf2 = mf2Out ? new MarkerFirstTap(undefined, { ...DEFAULT_MARKER_FIRST, ...JSON.parse(process.env.REAL_MF2_OPTS ?? "{}") }) : null;
   if (mf2) Object.assign(idFunnel, { on: true, tag: "", frames: [], tap: mf2.tap });
+  // REAL_UNREAD=ファイル: 読めないマスを別の読み方で読む（tests/debug/lib/unreadTap.ts）。精密解析のフレームの、組み立てた面のマスごとに
+  // 指の判定・直接読めた ID・読み方ごとの結果を書き出す（tests/debug/unreadCells.debug.test.ts で正解と照らす）。REAL_SOLVE_FROM より前は記録しない。
+  // REAL_UNREAD_CROPS=フォルダ: 指と判定したマスの切り抜き（PPM）・REAL_UNREAD_NAME=名前（切り抜きの名前の先頭）・REAL_UNREAD_ONLY=base（読む読み方だけ）
+  const unreadOut = process.env.REAL_UNREAD;
+  const unread = unreadOut ? new UnreadTap(Number(process.env.REAL_SOLVE_FROM ?? -Infinity) * 1000, Infinity, process.env.REAL_UNREAD_CROPS ?? null, process.env.REAL_UNREAD_NAME ?? "", "R", process.env.REAL_UNREAD_ONLY ? process.env.REAL_UNREAD_ONLY.split(",") : null) : null;
+  if (unread) Object.assign(idFunnel, { on: true, tag: "", frames: [], tap: unread.tap });
   const robs: { t: number; obs: { t: number; faces: { slot: number; ids: number[] }[] }[] }[] = [];
   let robsLen = 0;
   let robsT = Number.NaN;
@@ -491,6 +498,10 @@ it("実際のプレイ動画", async () => {
   if (process.env.REAL_READINGS) writeFileSync(process.env.REAL_READINGS, JSON.stringify({ start: Array.from(start), readings }));
   applyEnd(); // 止めた知らせが最後のフレームの後だった
   if (process.env.REAL_RREADINGS) writeFileSync(process.env.REAL_RREADINGS, JSON.stringify({ start: Array.from(start), readings: rreadings }));
+  if (unreadOut && unread) {
+    writeFileSync(unreadOut, JSON.stringify({ start: Array.from(start), size: [W, H], ms: unread.ms, frames: unread.frames }));
+    Object.assign(idFunnel, { on: false, frames: [], tap: null });
+  }
   if (mf2Out && mf2) {
     writeFileSync(mf2Out, JSON.stringify({ start: Array.from(start), size: [W, H], frames: mf2.frames }));
     Object.assign(idFunnel, { on: false, frames: [], tap: null });

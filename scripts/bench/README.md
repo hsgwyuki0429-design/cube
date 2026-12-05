@@ -76,6 +76,18 @@
   MF2_OUT=$BENCH/mf2/mf2.json npx vitest run -c vitest.debug.config.ts tests/debug/markerFirst2.debug.test.ts --silent=false`（`MF2_PER=1` で本ごと、`MF2_VARS` で前の姿勢の
   決め方 v0・c250・c500・c1000、`MF2_MINST`・`MF2_NOSLAB` で姿勢を出す決まりを後から厳しく、`MF2_BAD` で間違えたフレーム）→ `python3 mf2sum.py $BENCH/mf2/mf2.json v0 精密解析`
 
+## 読めないマスを別の読み方で読む（指の判定・明るさの取り方・向きのあるシャープ）
+
+- M1 と同じ材料のあと、`unread.sh <動画> <orig|5000k|2500k|1500k>`（16 本。`WT=測る版の worktree`。精密解析（本体の条件で止まったフレームを飛ばす）を通し、
+  組み立てた面のマスごとに指の判定・直接読めた ID・読み方ごとの ID（`tests/debug/lib/unreadTap.ts`、`realVideo` の `REAL_UNREAD`）を `$BENCH/unread/<名前>.unread.json`、
+  指と判定したマスの切り抜きを `$BENCH/unread/crops`。並べてよいが、時間は 1 本だけで測り直す: `OUT=unread-time CROPS=`）
+- 指の判定の直し方を足したときは、指の判定だけを測り直す: `OUT=unread-skin CROPS= REAL_UNREAD_ONLY=base`（読み方は base だけ読む）
+- 集計: `UNREAD_DIR=$BENCH UNREAD_SETS="IMG_5046_orig:unread/IMG_5046_orig.unread.json:truth/IMG_5046.ref.json,…" UNREAD_SKIN="IMG_5046_orig:unread-skin/IMG_5046_orig.unread.json,…"
+  UNREAD_FIX=L30 UNREAD_SOLVE="IMG_5046=12.88,IMG_5047=14.62,IMG_5048=21.04,IMG_5049=12.79" UNREAD_OUT=$BENCH/unread/joined.json UNREAD_CROPLIST=$BENCH/unread/croplist.json
+  npx vitest run -c vitest.debug.config.ts tests/debug/unreadCells.debug.test.ts --silent=false`（`UNREAD_PER=1` で本ごと、`UNREAD_UNIONS` で組み合わせ）
+  → `python3 unreadsum.py $BENCH/unread/joined.json [$BENCH/unread-time/time.json]`（表）・`python3 unreadmontage.py $BENCH/unread/croplist.json $BENCH/unread/crops <出力> 10 _orig`
+  （色 × 読めていたか ごとに 10 枚ずつ並べた画像。行の名前は標準出力）
+
 ## 深い解き直しを待たないために（読みが薄い区間だけ広げる。2026-12-04）
 
 - 材料: 上の「既定の切り替えの判断」と同じ（`mat/` の原画質 7 本と `cropmat/` の画面全体 1280 の 63 本、止めた時刻 `rv/stops.jsonl`）
