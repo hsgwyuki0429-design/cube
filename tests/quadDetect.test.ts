@@ -3,7 +3,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { markerBits } from "../src/aruco/codes";
 import { ArucoBench, DEFAULT_CONFIGS, measureCells } from "../src/aruco/detect";
-import { STICKERS, designOf } from "../src/aruco/design";
+import { designOf } from "../src/aruco/design";
 import { QuadDetector, makeThresholder } from "../src/aruco/quadDetect";
 import { type Vec3, parseMoves } from "../src/cube/model";
 import type { CV } from "../src/vision/image";
@@ -16,7 +16,8 @@ beforeAll(async () => {
   cv = await loadTestOpenCv();
 }, 120000);
 
-const design = designOf(STICKERS.arucoDesign);
+// 4 個の配置（1 枚に 4 個のマーカー: 数と隣の同じ ID の決まりを見る。既定の配置は 2026-12-05 に 1 個にした）
+const design = designOf("quad-half");
 
 function scene(alg: string, eye: Vec3, w = 1280, h = 720, noise = 2.5) {
   let st = solvedStickers();

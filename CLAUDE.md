@@ -26,12 +26,14 @@
 **認識は ArUco マーカー専用。** マーカーの ID から色（センターの面）が決まるので、揃ったキューブならスキャンなしで始められる。
 普通の色のステッカー・ステッカーレス・手の検出（MediaPipe）は削除した。
 
-- **ステッカーは既定で 4 個の配置**（`STICKERS`、`src/aruco/design.ts`）: 自作 3×3 の 54 種類 `unique54`（マスごとに違う。
-  ID = facelet 番号で向きも決めて貼る。1 枚の ID と向きから面の真ん中が分かる `centerOffset`）のマーカーを、幅 1/2 で 2×2 に 4 個
-  （`quad-half`。同じ ID・同じ向き）。印刷用 PDF は `docs/stickers/cubevision_unique54_designs.pdf` の 5 ページ目
-  （`node scripts/aruco-stickers.mjs designs`）。4 個は指に強く、ぶれ・遠さに弱い。デモ・E2E の合成キューブもこれを描く
-- **1 個の配置**（`standard`。1 枚に大きいマーカー 1 個・PDF の 2 ページ目 16mm）を**設定の画面の「ステッカー」**か URL の **`?stickers=standard`**
-  で選べる（下の「認識」の「配置の切り替え」）。**既定は 4 個のまま**（実機で比べてから決める: `docs/roadmap.md` の「マーカーの配置」）
+- **ステッカーは既定で 1 個の配置**（`STICKERS`、`src/aruco/design.ts`。2026-12-05 に 4 個から変えた: `docs/history.md` の
+  「実機で 4 個と 1×1 を比べる」）: 自作 3×3 の 54 種類 `unique54`（マスごとに違う。ID = facelet 番号で向きも決めて貼る。1 枚の ID と向きから
+  面の真ん中が分かる `centerOffset`）のマーカーを、1 枚に大きく 1 個（`standard`）。印刷用 PDF は `docs/stickers/cubevision_unique54_designs.pdf`
+  の 2 ページ目 16mm（`node scripts/aruco-stickers.mjs designs`）。1 個はぶれ・遠さ・圧縮に強く、指がかかるとそのマスは読めない。デモ・E2E の
+  合成キューブもこれを描く
+- **4 個の配置**（`quad-half`。幅 1/2 で 2×2 に 4 個・同じ ID・同じ向き。PDF の 5 ページ目）を**設定の画面の「ステッカー」**か URL の
+  **`?stickers=quad-half`** で選べる（下の「認識」の「配置の切り替え」）。4 個は指に強く、ぶれ・遠さに弱い。**前から使っていた端末（設定か記録が
+  残っている）で配置を選んでいなければ 4 個のまま**（`LEGACY_LAYOUT`・`savedLayoutOf`。4 個のキューブのまま更新した人の配置を黙って変えない）
 - 認識の部品（`src/aruco/`）はほかの符号（`aruco12`・`aruco`）と配置（1 個 `standard` など）も扱える（`PipelineConfig.stickers`・
   `arucoDesign`。テスト・ArUco の画面のテストモード・比較用）
 - **検出は専用の検出器**（`src/aruco/quadDetect.ts`。二値化は WASM SIMD `src/aruco/threshWasm.ts`、同じ結果の JS もある）。認識の Worker は
@@ -220,12 +222,12 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
   調査用で、本体では使わない
 - 読み直し（`src/aruco/reread.ts`、`arucoReread`）はライブ・精密解析とも使わない
 
-**配置の切り替え**（設定の「ステッカー」= `Settings.stickerLayout`、または `?stickers=standard`。既定は `quad-half`）: `STICKERS` は起動したときに
-決まる（`stickersAtStart`: URL が優先、なければ設定。設定の画面で変えたら保存して `?stickers=` を外して読み込み直す。解析中のソルブがあれば
+**配置の切り替え**（設定の「ステッカー」= `Settings.stickerLayout`、または `?stickers=quad-half`・`?stickers=standard`。既定は `standard`）: `STICKERS` は
+起動したときに決まる（`stickersAtStart`: URL が優先、なければ設定、なければ既定。設定に配置がない前からの端末は `quad-half`: `SAVED_LAYOUT`。設定の画面で変えたら保存して `?stickers=` を外して読み込み直す。解析中のソルブがあれば
 確かめてから。Worker は受け取った `PipelineConfig.arucoDesign` を使う）→
 `stickerPipeline`（認識の設定。1 個の配置も専用の検出: `arucoQuad: true`。`arucoQuad` を省いたときの既定 `usesQuad` は変えないので、配置だけを
 指定したテスト・比較は今まで通り OpenCV）→ `controller.pipelineConfig` を通るので、ライブ・精密解析・スキャン・開始と停止の判定・動画ファイルの
-解析が同じ配置。デモの合成キューブも `STICKERS` を描く（E2E は `E2E_QUERY='&stickers=standard'`、偽のカメラの動画は `FAKE_DESIGN=standard`）。
+解析が同じ配置。デモの合成キューブも `STICKERS` を描く（E2E の既定は 1 個・4 個は `E2E_QUERY='&stickers=quad-half'`、偽のカメラの動画は `FAKE_DESIGN=standard`。この道具の既定は 4 個のまま）。
 記録の `Solve.stickers`・録画とライブの記録の書き出しの `stickers` に残し、手元の解析し直し（`realVideo`）は書き出しの配置に従う
 （`tests/debug/lib/recording.ts` の `exportLayout`。ふつうの動画は `REAL_DESIGN=`）。1 個の配置の決まり:
 - 格子で読む（`gridRead.ts`）: マーカーの間がないので、明るい所はマーカーの外の色の縁（ステッカーの 0.42〜0.5）の真ん中を回る点。縁は細いので
@@ -501,14 +503,14 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 | `IMG_4971.MOV` | `test-videos-1` | ゆっくりの T-perm 2 回 | `REAL_END=solved` |
 | `IMG_4972.MOV` | `test-videos-1` | インスペクションの後のソルブ（約 80 手・14.5 秒） | `REAL_START=scan REAL_SOLVE_FROM=11.4 REAL_END=solved` |
 | `IMG_5046`〜`5049.mov` | `Testvideo2` | 崩すところからのソルブ（30 秒前後・80〜90 手） | 崩す手のあと（手の番号 32・35・79・30 から）。下 |
-| `cubevision-…-quad.mp4`（5 本）・`cam2-.IMG_1014.MOV` | `real-2026-12` | 実機（iPhone）の書き出し（4 個の配置・15〜23 秒）と、同じソルブを 2 台目（iPad のカメラ・1080p 60fps）で横から撮った 7.5 分（6 ソルブ） | 書き出しは `REAL_VIDEO=` だけ。cam2 は `scripts/real/cam2-truth.mjs`。下 |
+| `cubevision-…-quad.mp4`（8 本）・`…-std.mp4`（8 本）・`cam2-.IMG_1014.MOV` | `real-2026-12` | 実機（iPhone）の書き出し（4 個・1 個の配置・15〜23 秒。2026-12-05 の 20 時台の 11 本は同じ夜・同じ部屋）と、同じソルブを 2 台目（iPad のカメラ・1080p 60fps）で横から撮った 7.5 分（6 ソルブ） | 書き出しは `REAL_VIDEO=` だけ。cam2 は `scripts/real/cam2-truth.mjs`。下 |
 
 - `tests/debug/realVideo.debug.test.ts`（`REAL_VIDEO=…`。ffmpeg で読み、本体のライブと精密解析に通す。オプションはファイルの先頭）。
   精密解析だけなら `REAL_NOLIVE=1 REAL_STILL=1`
 - `Testvideo2` をソルブだけで通すとき: 元の画質で全体を解析した結果の、インスペクション（いちばん長い間）の後の状態を `REAL_START_FILE`
   （`{"startState":[…]}`）にし、`REAL_FROM`（崩し終わり + 0.3 秒）・`REAL_SOLVE_FROM`（回し始め − 0.5 秒）・`REAL_END=solved` を付ける。
   2026-11-20 の値（`REAL_FROM`・`REAL_SOLVE_FROM`）: 5046 は 10.10・12.88、5047 は 10.33・14.62、5048 は 14.35・21.04、5049 は 4.21・12.79 秒
-- **実機の材料（`real-2026-12`。これから 1×1 の配置・2026-11-27・28 の書き出し・cam2 が足される）**（`scripts/real/README.md`・`docs/history.md` の
+- **実機の材料（`real-2026-12`。これから 2026-11-27・28 の書き出し・cam2 が足される）**（`scripts/real/README.md`・`docs/history.md` の
   「実機の材料 real-2026-12 と 2 台目のカメラの正解」）: `scripts/real/fetch.sh [タグ]`（全部取って `SHA256SUMS`。足されても同じコマンド）→
   `node scripts/real-table.mjs /home/user/real/real-2026-12 --group stickers`（ソルブごとの表。手元の解き直しがアプリと同じか・段・Node の時間も）→
   `node scripts/real/cam2-truth.mjs`（cam2 を揃いの見え方でソルブごとに区切り、書き出しと時刻で組にし、縮めずに精密解析して正解

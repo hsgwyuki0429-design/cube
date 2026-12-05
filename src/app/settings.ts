@@ -1,5 +1,5 @@
 // 設定（localStorage に保存）
-import { DEFAULT_LAYOUT, SETTINGS_KEY, STICKER_LAYOUTS, type StickerLayout } from "../aruco/design";
+import { DEFAULT_LAYOUT, SAVED_LAYOUT, SETTINGS_KEY, type StickerLayout } from "../aruco/design";
 import { createStore } from "./store";
 
 export interface Settings {
@@ -78,13 +78,14 @@ function load(): Settings {
       for (const k of FIXED) delete saved[k];
       // 3D の向きは「追従 / 固定」の 2 つにした
       if (saved.cube3dView === "user") saved.cube3dView = "camera";
-      if (!STICKER_LAYOUTS.includes(saved.stickerLayout)) delete saved.stickerLayout;
+      // 配置は design.ts と同じ決め方（配置を選んでいない前からの端末は前の既定の 4 個: SAVED_LAYOUT）
+      saved.stickerLayout = SAVED_LAYOUT;
       return { ...DEFAULT_SETTINGS, ...saved, ...urlFlags() };
     }
   } catch {
     // 保存領域が使えない（プライベートモードなど）
   }
-  return { ...DEFAULT_SETTINGS, ...urlFlags() };
+  return { ...DEFAULT_SETTINGS, stickerLayout: SAVED_LAYOUT, ...urlFlags() };
 }
 
 export const settingsStore = createStore<Settings>(load());
