@@ -44,6 +44,7 @@ export interface TimingOptions {
   faceReads?: number; // 止まっているとみなす、面のマーカーが直接読めたマスの数（既定 5）
   faceSpinDeg?: number; // 1 フレーム（17ms）で格子の向きがこれ以上変われば動いている（既定 4°）
   faceGapMs?: number; // 止まったフレームと動いているフレームの間がこれより長ければ決めない（既定 50ms）
+  faceCreepDeg?: number; // 回り始め・回り終わりの、ゆっくり回っているとみなす 1 フレーム（17ms）の向きの変化（既定 1.2°）
 }
 
 // onsetWindowMs: ArUco の面の色は代表色なので、層が回り始めても ID が読めている（格子に追従する・ID なし追跡と色で補う）間は前の見え方の
@@ -357,12 +358,14 @@ export function moveTiming(frames: LoggedFrame[], m: DecodedMove, opts: TimingOp
   return { start, end: Math.max(start, end), exact, endExact, moved };
 }
 
-// 案 A: カメラを向いた面を回す手の回し始め・回し終わり（決まらなければ null）。回す面が正面（スロット 2）に見えているフレームで、
-//   止まっている = その面のマーカーが faceReads 枚以上直接読め、隣のフレーム（前か後で、同じように読めたもの）と格子の向きがほぼ同じ
-//   動いている = 面が組めない（ぶれ）・面のマーカーがほとんど読めず指でもない・格子の向きが隣のフレームから faceSpinDeg 以上変わった
-//   分からない = 正面が別の面・指で隠れた
-// 回し始め = 回す前の並びで止まっていた最後のフレームと、次の（動いている）フレームの間。回し終わり = 回した後の並びで止まった最初の
-// フレームと、その前の（動いている）フレームの間。並び（回す前・後）は、面の ID が手の観測の前（t0 まで）と後（t から）のどちらに近いか
+// 案 A: カメラを向いた面を回す手の回し始め・回し終わり（決まらなければ null）。回す面が正面（スロット 2）に見えているフレームだけを見る。
+//   読める = その面のマーカーが faceReads 枚以上直接読めた（格子の向き spin が当てになる）
+//   はっきり動いている = 面が組めない（ぶれ）・面のマーカーがほとんど読めず指でもない・格子の向きが前の読めたフレームから faceSpinDeg 以上変わった
+//   分からない = 正面が別の面・指で隠れた（ここを挟んだら決めない）
+// 回り始め・回り終わりはゆっくりなので（1 フレーム 2〜4°）、はっきり動いているフレームから、同じ向きに faceCreepDeg 以上ずつ回っている
+// 読めるフレームを遡った（進んだ）所を境にする。キューブ全体のゆっくりした傾き（1 フレーム 0.5° ほど）は境にしない。
+// 回し始め = 回す前の並び（面の ID が観測の t0 以前に近い）で止まっていた最後のフレームと次のフレームの間。回し終わり = 回した後の並び
+// （t 以後に近い）で止まった最初のフレームと前のフレームの間
 export function faceTurnTiming(frames: LoggedFrame[], m: DecodedMove, opts: TimingOptions = DEFAULT_TIMING): { start: number | null; end: number | null } {
   const none = { start: null, end: null };
   const face = moveFace(m.move);
@@ -371,60 +374,60 @@ export function faceTurnTiming(frames: LoggedFrame[], m: DecodedMove, opts: Timi
   const center = face * 9 + 4;
   const R = opts.faceReads ?? 5;
   const SPIN = opts.faceSpinDeg ?? 4;
+  const CREEP = opts.faceCreepDeg ?? 1.2;
   const GAP = opts.faceGapMs ?? 50;
-  const from = indexAtOrBefore(frames, t0 - opts.onsetWindowMs);
-  let to = from < 0 ? 0 : from;
+  const from = Math.max(0, indexAtOrBefore(frames, t0 - opts.onsetWindowMs));
+  let to = from;
   while (to + 1 < frames.length && frames[to + 1].t <= m.t + opts.searchMs) to++;
-  const lo = Math.max(0, from);
-  // 回す面（正面に見えていて、センターがこの面か、センターが読めず姿勢から見てこの面）
-  const turning = (fr: LoggedFrame): LoggedFace | null => {
-    const f = fr.faces.find((x) => x.slot === 2);
+  // 回す面（正面に見えていて、センターがこの面か、センターが読めない）
+  const turning = (k: number): LoggedFace | null => {
+    const f = frames[k].faces.find((x) => x.slot === 2);
     if (!f) return null;
     const c = f.ids?.[4] ?? -1;
     return c === center || c < 0 ? f : null;
   };
   const reads = (f: LoggedFace) => (f.shift ? f.shift.filter(Boolean).length : 0);
   const readable = (k: number) => {
-    const f = turning(frames[k]);
+    const f = turning(k);
     return f && f.spin !== undefined && reads(f) >= R ? f : null;
   };
-  const spinDiff = (a: number, b: number) => {
-    let d = Math.abs(a - b) % 90;
-    if (d > 45) d = 90 - d;
+  // 向きの差（−45〜45°。90° ごとの区別はないので、その範囲に折る）
+  const step = (a: number, b: number) => {
+    let d = (((b - a) % 90) + 90) % 90;
+    if (d > 45) d -= 90;
     return d;
   };
-  const spinLimit = (gapMs: number) => SPIN * Math.max(1, gapMs / 17);
-  // フレーム k の様子: 1 = 止まっている、0 = 動いている、-1 = 分からない
+  const per = (k: number, j: number) => Math.max(1, Math.abs(frames[k].t - frames[j].t) / 17);
+  // フレーム k の様子: 1 = 読める、0 = はっきり動いている（ぶれ）、-1 = 分からない
   const state = (k: number): number => {
-    const fr = frames[k];
-    if (!fr.faces.length) return 0;
-    const f = turning(fr);
+    if (!frames[k].faces.length) return 0;
+    const f = turning(k);
     if (!f) return -1;
-    if (reads(f) < R) return f.masked?.some(Boolean) ? -1 : 0;
-    // 隣（前後で、回す面が読めたフレーム。40ms 以内）と向きを比べる。どちらかと同じなら止まっている（回し終えた最初のフレームは、前の
-    // 回している途中のフレームとは向きが違う）、比べられた隣のどれとも大きく違えば動いている
-    if (f.spin === undefined) return -1;
-    let seen = false;
-    for (const j of [k - 1, k + 1]) {
-      if (j < 0 || j >= frames.length || Math.abs(frames[j].t - fr.t) > 40) continue;
-      const g = readable(j);
-      if (!g) continue;
-      seen = true;
-      if (spinDiff(f.spin, g.spin!) < spinLimit(Math.abs(frames[j].t - fr.t))) return 1;
-    }
-    return seen ? 0 : -1;
+    if (f.spin !== undefined && reads(f) >= R) return 1;
+    return f.masked?.some(Boolean) ? -1 : 0;
+  };
+  // 読めるフレーム k と前の読めるフレーム j（40ms 以内）の向きの変わり方（1 フレームあたり）。比べられなければ null
+  const rate = (j: number, k: number): number | null => {
+    if (j < 0 || state(j) !== 1 || state(k) !== 1 || frames[k].t - frames[j].t > 40) return null;
+    return step(readable(j)!.spin!, readable(k)!.spin!) / per(k, j);
+  };
+  const moving = (k: number) => {
+    const s = state(k);
+    if (s === 0) return true;
+    const r = s === 1 ? rate(k - 1, k) : null;
+    return r !== null && Math.abs(r) >= SPIN;
   };
   // 回す前・後の並び: t0 以前・t 以後でいちばん近い、回す面が読めたフレームの ID
   let pre: number[] | null = null;
   let post: number[] | null = null;
-  for (let k = lo; k <= to; k++) {
+  for (let k = from; k <= to; k++) {
     const f = readable(k);
     if (!f?.ids) continue;
     if (frames[k].t <= t0) pre = f.ids;
     else if (frames[k].t >= m.t && !post) post = f.ids;
   }
   const near = (k: number): "pre" | "post" | null => {
-    const ids = turning(frames[k])?.ids;
+    const ids = turning(k)?.ids;
     if (!ids) return null;
     let a = 0;
     let b = 0;
@@ -435,18 +438,46 @@ export function faceTurnTiming(frames: LoggedFrame[], m: DecodedMove, opts: Timi
     }
     return a > b ? "pre" : b > a ? "post" : null;
   };
-  // 回し始め: t（観測）までで、回す前の並びで止まっていた最後のフレームの次が動いている
-  let start: number | null = null;
-  for (let k = indexAtOrBefore(frames, m.t); k >= lo; k--) {
-    if (state(k) !== 1 || near(k) !== "pre") continue;
-    if (k + 1 < frames.length && state(k + 1) === 0 && frames[k + 1].t - frames[k].t <= GAP) start = (frames[k].t + frames[k + 1].t) / 2;
-    break;
+  // はっきり動いている最初のフレーム（回す前の並びで読めたフレームより後、t まで）。間に分からないフレームがあれば決めない
+  let seenPre = -1;
+  let M = -1;
+  for (let k = from; k <= to && frames[k].t <= m.t; k++) {
+    const s = state(k);
+    if (s === 1 && near(k) === "pre" && !moving(k)) seenPre = k;
+    if (seenPre >= 0 && k > seenPre && moving(k)) {
+      M = k;
+      break;
+    }
   }
-  // 回し終わり: 回し始め（決まらなければ t0）より後で、回した後の並びで止まった最初のフレームの前が動いている
+  // ゆっくり回っている（読めるフレームで、前の読めるフレームから同じ向きに CREEP 以上）
+  let dir = 0;
+  const creeping = (j: number, k: number) => {
+    const r = rate(j, k);
+    if (r === null || Math.abs(r) < CREEP || (dir && Math.sign(r) !== dir)) return false;
+    dir = Math.sign(r);
+    return true;
+  };
+  let start: number | null = null;
+  if (M > 0) {
+    if (state(M) === 1) dir = Math.sign(rate(M - 1, M) ?? 0);
+    // M から、ゆっくり回っている読めるフレームを遡る。first = 動き出した最初のフレーム
+    let first = M;
+    while (first - 1 > from && creeping(first - 2, first - 1)) first--;
+    // その前のフレームが回す前の並びで止まっていた（前の読めるフレームと向きがほぼ同じ）ときだけ。指で隠れたフレームで遡りが止まったら決めない
+    const prev = first - 1;
+    const still = prev > 0 ? rate(prev - 1, prev) : null;
+    if (prev >= 0 && near(prev) === "pre" && still !== null && Math.abs(still) < CREEP && frames[first].t - frames[prev].t <= GAP) start = (frames[prev].t + frames[first].t) / 2;
+  }
+  // 回し終わり: 回し始め（決まらなければ t0）より後で、回した後の並びで読めた最初のフレーム k の前がはっきり動いていて、k から同じ向きに
+  // ゆっくり回っている間を進んだ所（rest = 次の読めるフレームと向きが CREEP 未満しか違わない最初のフレーム）
   let end: number | null = null;
-  for (let k = Math.max(lo, indexAtOrBefore(frames, start ?? t0) + 1); k <= to; k++) {
-    if (state(k) !== 1 || near(k) !== "post") continue;
-    if (k > 0 && state(k - 1) === 0 && frames[k].t - frames[k - 1].t <= GAP) end = (frames[k - 1].t + frames[k].t) / 2;
+  for (let k = Math.max(from + 1, indexAtOrBefore(frames, start ?? t0) + 1); k <= to; k++) {
+    if (state(k) === -1) break;
+    if (state(k) !== 1 || near(k) !== "post" || !moving(k - 1)) continue;
+    let rest = k;
+    while (rest + 1 < frames.length && creeping(rest, rest + 1)) rest++;
+    const r = rest + 1 < frames.length ? rate(rest, rest + 1) : null;
+    if (r !== null && Math.abs(r) < CREEP && frames[rest].t - frames[rest - 1].t <= GAP) end = (frames[rest - 1].t + frames[rest].t) / 2;
     break;
   }
   return { start, end: start !== null && end !== null && end < start ? null : end };

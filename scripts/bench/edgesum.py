@@ -2,7 +2,7 @@
 # タイムの端の棚卸しの表（docs/history.md の「タイムの端」）。tests/debug/edgeTable.debug.test.ts の ET_OUT の行を読む。
 #   python3 edgesum.py out.jsonl [--variants base,A] [--group real|bench|all] [--per]
 # 端が決まらない理由: 端の手の層がカメラから見てどこか（カメラを向いた面・奥・下・上・横）× 端のまわり（回し始めの 250ms 前〜150ms 後、
-# 回し終わりの 150ms 前〜250ms 後）で層の側面のマスが写ったか・指・読めたか。端の手が推定・解析の範囲より前・完成しないは先に分ける
+# 回し終わりの 150ms 前〜250ms 後）で層の側面のマスが写ったか（2 フレーム以下なら写らない）・指（3 割以上）・読めたか（3 割未満なら読めない）。端の手が推定・解析の範囲より前・完成しないは先に分ける
 import json, sys, collections, statistics
 
 args = sys.argv[1:]
@@ -34,7 +34,7 @@ def reason(r, side):
     if e["inferred"] and not by:
         return ("端の手が推定", GEO[e["side"]])
     s = e["sight"]
-    if s["layerFrames"] == 0:
+    if s["layerFrames"] <= 2:
         vis = "層が写らない"
     elif s["layerMasked"] >= 0.3 * s["layerCells"]:
         vis = "指"
@@ -79,6 +79,10 @@ for g in (["real", "real7", "bench"] if opt.get("group", "all") == "all" else [o
             for r in rs:
                 if r["startUncertain"] or r["endUncertain"] or r["analysis"] != "done":
                     print(f"    {r['name']:44s} {r['analysis']:7s} 始 {reason(r,'start') if r['startUncertain'] else '-'} 終 {reason(r,'end') if r['endUncertain'] else '-'}")
+        # 案 A を端の手に直接当てた時刻と、今の方法で確かな端の時刻の差（A が決めた端だけ）
+        vs = [r["ftStartVsNow"] for r in rs if r["ftStartVsNow"] is not None and not r["startUncertain"]] + [r["ftEndVsNow"] for r in rs if r["ftEndVsNow"] is not None and not r["endUncertain"]]
+        if vs:
+            print(f"  A と今の確かな端の差 {errstats(vs)}（符号つき: {sorted(vs)}）")
         # 誤差（正解のある本）
         t = [r for r in rs if r["hasTruth"] and r["analysis"] != "failed"]
         if t:
