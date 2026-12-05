@@ -2,7 +2,7 @@
 // 材料は realVideo.debug.test.ts の REAL_PIECES=1 REAL_METHODS=old,and REAL_METHODS_OUT=rows.jsonl（REAL_NAME=名前、止めた時刻は
 // REAL_METHODS_STOP）の行。正解は piecesBench と同じ（truthOf: PB_TRUTH・PB_BM。T-perm 2 本の時刻は PB_BM の原画質の精密解析から）。
 //   RC_ROWS=rows.jsonl PB_TRUTH=$BENCH/truth PB_BM=$BENCH/bm npx vitest run -c vitest.debug.config.ts tests/debug/refinerCompare.debug.test.ts --silent=false
-//   RC_OUT=ファイル: 1 行ごとのまとめ（JSON）を足す。moveErr は手の時刻のずれ（解析 − 正解。同じ手で回し始めが ±400ms の正解の手と組にする）
+//   RC_TIMES_BM=1: buildTruth の正解の手の時刻を PB_BM の原画質の精密解析の回し始め・回し終わりに（下）。RC_OUT=ファイル: 1 行ごとのまとめ（JSON）を足す。moveErr は手の時刻のずれ（解析 − 正解。同じ手で回し始めが ±400ms の正解の手と組にする）
 // 記録の状態は timer.ts の analyzeRecordingInner と同じ決め方（止め方は見え方・追跡: 手動・GAN タイマーではない）:
 //   完成までつながった → 両端の時刻が確か = done、どちらかが不確か = partial（一部推定）
 //   つながらない → フレームから決められた端（最初の手の回し始め・後ろ向きに追えた最後の手の回し終わり）があれば partial、なければ failed（速報値）
@@ -54,6 +54,23 @@ it("本体の流れを方法ごとに並べる", () => {
       const rf = readdirSync(bmDir).find((f) => f.startsWith(base));
       const ref = JSON.parse(readFileSync(`${bmDir}/${rf}`, "utf8")) as { moves: { move: number; start: number; end: number }[] };
       if (ref.moves.length === tm.length) tm = tm.map((m, i) => ({ ...m, start: ref.moves[i].start, end: ref.moves[i].end }));
+    }
+    // RC_TIMES_BM=1: buildTruth の正解（手の時刻が状態の変わった 1 点: start = end）の手の時刻を、PB_BM の原画質の精密解析の同じ手
+    // （回し始めがいちばん近い・±500ms・まだ使っていない）の回し始め・回し終わりにする（組にならない手は NaN。端の誤差は出さない）
+    if (process.env.RC_TIMES_BM && bmDir && tm.every((m) => m.start === m.end)) {
+      const rf = readdirSync(bmDir).find((f) => f.startsWith(base));
+      const ref = JSON.parse(readFileSync(`${bmDir}/${rf}`, "utf8")) as { moves: { move: number; start: number; end: number }[] };
+      const used = new Set<number>();
+      tm = tm.map((m) => {
+        let best = -1;
+        ref.moves.forEach((b, i) => {
+          if (used.has(i) || b.move !== m.move || Math.abs((b.start + b.end) / 2 - m.start) > 500) return;
+          if (best < 0 || Math.abs((b.start + b.end) / 2 - m.start) < Math.abs((ref.moves[best].start + ref.moves[best].end) / 2 - m.start)) best = i;
+        });
+        if (best < 0) return { ...m, start: Number.NaN, end: Number.NaN };
+        used.add(best);
+        return { ...m, start: ref.moves[best].start, end: ref.moves[best].end };
+      });
     }
     // 止めた時刻の後の正解の手を除く（タイムの誤差だけに使う）
     let tEnd = tm.length;
