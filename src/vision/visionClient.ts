@@ -1,4 +1,5 @@
 // 認識 Worker のクライアント。空いているときだけ最新フレームを送る（詰まったら間引く）。
+import { TURN_REF_MS, TURN_REF_N, sampleGray } from "./frameTurn";
 import { markerSize, stickerScheme } from "../aruco/codes";
 import { STICKERS, designOf, stickerPipeline } from "../aruco/design";
 import type { EngineOptions, TrackUpdate } from "../track/engine";
@@ -104,6 +105,11 @@ export class VisionClient {
           this.disableVideoFrames(`Worker で描けない: ${m.message}`);
           return;
         }
+        if (m.type === "vframe-turn") {
+          this.frameTurn = m.turn;
+          this.turnChanges++;
+          return;
+        }
         if (m.type === "ready") {
           this.isReady = true;
           this.opencv = m.opencv;
@@ -156,6 +162,7 @@ export class VisionClient {
         const m = e.data;
         if (perfAnswer(m)) return;
         if (m.type === "vframe-failed") this.disableVideoFrames(`補助の Worker で描けない: ${m.message}`);
+        else if (m.type === "vframe-turn") return;
         else if (m.type === "ready") this.helperReady = true;
         else if (m.type === "recognized") {
           this.helperInflight = Math.max(0, this.helperInflight - 1);
@@ -191,6 +198,37 @@ export class VisionClient {
     this.worker.postMessage(msg, transfer);
   }
 
+  // VideoFrame を Worker で描く向き（主の Worker が映像に合わせた時計回りの 90° の数。src/vision/frameTurn.ts）。0 でなければ
+  // VideoFrame の絵は映像と向きが違う（録画は VideoFrame を使わずに描く: src/vision/recorder.ts）
+  frameTurn = 0;
+  turnChanges = 0; // 向きを変えた回数（調査用）
+  private refCanvas: HTMLCanvasElement | null = null;
+  private refAt = [-Infinity, -Infinity]; // 主・補助の Worker に映像の絵を最後に添えた時刻
+  private refSize = ["", ""];
+
+  // 映像（video 要素。正しい向き）を N×N に縮めた明るさ。Worker ごとに TURN_REF_MS に 1 回と、映像の大きさが変わったとき
+  private turnRef(video: HTMLVideoElement, helper: boolean): Uint8Array | undefined {
+    const k = helper ? 1 : 0;
+    const now = performance.now();
+    const size = `${video.videoWidth}x${video.videoHeight}`;
+    if (now - this.refAt[k] < TURN_REF_MS && size === this.refSize[k]) return undefined;
+    try {
+      if (!this.refCanvas) {
+        this.refCanvas = document.createElement("canvas");
+        this.refCanvas.width = this.refCanvas.height = TURN_REF_N;
+      }
+      const ctx = this.refCanvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return undefined;
+      ctx.drawImage(video, 0, 0, TURN_REF_N, TURN_REF_N);
+      const data = ctx.getImageData(0, 0, TURN_REF_N, TURN_REF_N).data;
+      this.refAt[k] = now;
+      this.refSize[k] = size;
+      return sampleGray(data, TURN_REF_N, TURN_REF_N);
+    } catch {
+      return undefined;
+    }
+  }
+
   onResult(cb: (m: FrameMessage) => void): () => void {
     this.listeners.add(cb);
     return () => this.listeners.delete(cb);
@@ -224,11 +262,13 @@ export class VisionClient {
       const w = Math.round(video.videoWidth * s);
       const h = Math.round(video.videoHeight * s);
       const id = this.nextId++;
+      let ref: Uint8Array | undefined;
       const send = (bitmap: ImageBitmap | VideoFrame) => {
-        if (toHelper && this.helper) this.helper.postMessage({ type: "recognize", id, t, bitmap, seq, w, h } satisfies ToWorker, [bitmap]);
-        else this.post({ type: "frame", id, t, bitmap, seq, w, h }, [bitmap]);
+        if (toHelper && this.helper) this.helper.postMessage({ type: "recognize", id, t, bitmap, seq, w, h, ref } satisfies ToWorker, [bitmap]);
+        else this.post({ type: "frame", id, t, bitmap, seq, w, h, ref }, [bitmap]);
       };
       if (frame) {
+        ref = this.turnRef(video, toHelper);
         try {
           send(frame);
           this.frameGate.sent();
