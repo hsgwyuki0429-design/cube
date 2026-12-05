@@ -86,16 +86,18 @@ it("深い解き直しに入る本・読みが薄い区間だけ広げる", () =
       const firstMethod = off.method;
       const firstMs = performance.now() - t1;
       const s2 = stats0();
+      const deepEvals = Number(process.env.DT_DEEP_EVALS ?? 0);
       let deepMs = 0;
       let deepUsed = false;
       let deepMethod = "";
       if (process.env.DT_DEEP !== "0" && off.method !== "meet" && off.method !== "backward") {
         const t2 = performance.now();
-        const deep = decodeOffline(obs, start, end, raw.lastT, { ...base, ...capOver, decoder: { ...base.decoder, beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity }, backwardMs: 60000, stats: s2, ...(rejected ? { deadline: performance.now() + 30000 } : {}) });
+        const deep = decodeOffline(obs, start, end, raw.lastT, { ...base, ...capOver, decoder: { ...base.decoder, beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity }, backwardMs: 60000, stats: s2, ...(rejected ? { deadline: performance.now() + 30000 } : {}), ...(deepEvals ? { maxEvals: deepEvals } : {}) });
         deepMs = performance.now() - t2;
         deepMethod = deep.method + (deep.timedOut ? "(時間切れ)" : "");
         const guessed = (r: OfflineResult) => r.moves.filter((m) => m.inferred).length;
-        if (deep.reachedEnd && (!off.reachedEnd || guessed(deep) < guessed(off) || (guessed(deep) === guessed(off) && deep.method === "meet"))) {
+        // DT_DEEP_EVALS: 量の上限（RefineInput.deepEvals）に届いた 2 回目は使わない（refine.ts と同じ）
+        if (!(deepEvals && deep.timedOut) && deep.reachedEnd && (!off.reachedEnd || guessed(deep) < guessed(off) || (guessed(deep) === guessed(off) && deep.method === "meet"))) {
           off = deep;
           deepUsed = true;
         }
