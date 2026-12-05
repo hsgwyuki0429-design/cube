@@ -576,7 +576,16 @@ it("実際のプレイ動画", async () => {
       console.log(out.join("\n"));
       return;
     }
+    // REAL_METHODS_REUSE=1（REAL_METHODS の最初が old のとき）: 止めた時刻（REAL_METHODS_STOP）をこの結果にも渡し、方法 old の行はこの結果を
+    // そのまま使う（解き直しを 2 回しない。部品の棚卸し: docs/parts.md）
+    const reuse = !!refiner && !!process.env.REAL_METHODS_REUSE && process.env.REAL_METHODS?.split(",")[0] === "old";
+    if (reuse && process.env.REAL_METHODS_STOP) {
+      const s0 = process.env.REAL_METHODS_STOP.split(",").map((x) => Number(x) * 1000);
+      refiner!.setStop({ at: s0[0], until: s0[1] ?? s0[0] });
+    }
+    const mainT0 = performance.now();
     const res = cached ?? refiner!.result(end);
+    const mainMs = Math.round(performance.now() - mainT0);
     if (refiner && refFile) writeFileSync(refFile, JSON.stringify(res));
     // 書き出した録画: 録画の設定と、本体の結果との比べ
     if (exp) {
@@ -649,7 +658,8 @@ it("実際のプレイ動画", async () => {
           rf.forward = pre;
         } else rf.forward = baseForward;
         const t0 = performance.now();
-        const r = refiner.result(end);
+        const reused = reuse && m === "old";
+        const r = reused ? res : refiner.result(end);
         const e = refiner.edgeInfo;
         const row = {
           name: process.env.REAL_NAME ?? file,
@@ -666,7 +676,7 @@ it("実際のプレイ動画", async () => {
           endMoveInferred: r.endMoveInferred,
           oldStartUncertain: r.startUncertain || e.startByLayer,
           oldEndUncertain: r.endUncertain || (e.endByLayer && !e.endByLooks),
-          ms: Math.round(performance.now() - t0),
+          ms: reused ? mainMs : Math.round(performance.now() - t0),
           piecesMs: Math.round(refiner.piecesMs),
           // まとめ（tests/debug/refinerCompare.debug.test.ts）の材料: 時刻つきの手・始まりの状態・打ち切り・完成の補い
           timed: r.moves.map((x) => ({ move: x.move, start: x.start, end: x.end, ...(x.inferred ? { inferred: true } : {}) })),
