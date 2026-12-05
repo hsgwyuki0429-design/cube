@@ -58,6 +58,8 @@ export interface RefineInput {
   // false: 1 回目がつながらなかったとき、2 回目の前に 1 回目の橋渡し・前向きを補う所まで進める（前の順番。比べるため）。省けば、2 回目を
   // 先にして、2 回目が推定なしでつながれば 1 回目の続きは省く（答えは同じ: どちらにしても 2 回目を使う）
   defer?: boolean;
+  // 2 回目の後ろ向きで評価してよい候補の数（src/track/offline.ts の backwardEvals。省けば DEEP_BACK_EVALS。Infinity で前の通り時間だけ）
+  deepBackEvals?: number;
   // 解き直し（1 回目・2 回目・止めた時刻での解き直し）の打ち切り（src/track/offline.ts の OfflineOptions の backLostMs・bridgeSteps。どちらも量:
   // 動画の時刻・観測の数）
   cap?: { backLostMs?: number; bridgeSteps?: number };
@@ -268,6 +270,11 @@ const BACKWARD_MS = 30000;
 // Node で 15〜25 秒かかるので、1 回目でつながったときは使わない
 const DEEP_DECODER = { beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity };
 const DEEP_BACKWARD_MS = 60000;
+// 2 回目の後ろ向きは、評価した候補がこれだけになっても前後がつながらなければやめて橋渡しへ（時間の DEEP_BACKWARD_MS と先に来た方）。
+// つながる本は 2 回目の後ろ向きが 0.3〜1.3M でつないでいた（実機 001936 が 1.34M でいちばん多い。1.0M ではつながらず推定 6 手の橋渡しになる）。
+// つながらない本は 60 秒（2.3〜3.0M）探していた。bench-2 の 1.5Mbps と実機で 2 回目に入る 14 本は答えが同じで、Node の止めた後の最大 122 → 98 秒
+// （docs/history.md の「止めた後の待ちを短くする」）。iPhone は Node の 2〜3 倍遅いので、そこでは時間の上限が先に来る（今より長くはならない）
+const DEEP_BACK_EVALS = 1_500_000;
 // 後ろ向きだけの答え（始まりの状態が違う）を認めなかった後の 2 回目の時間の上限（Node。iPhone では 2〜3 倍）。届かなければ 1 回目の結果
 // （終わりに届かない: タイムの終わりは後ろ向きに追えた手から）で終える。1.5Mbps の IMG_5048 で、2 回目が後ろ向き 60 秒・橋渡し・前向きを補うまで
 // 探して 1 本 133 秒かかり、それでも届かなかった
@@ -561,7 +568,7 @@ export class Refiner {
       const verdict = this.startVerdict as StartVerdict | null; // 1 回目の解き直しの中で書き換わる
       const rejected = verdict !== null && !verdict.ok;
       this.stats.deep = { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 };
-      const deep = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...base, decoder: { ...base.decoder, ...DEEP_DECODER }, backwardMs: DEEP_BACKWARD_MS, tick, stats: this.stats.deep, ...this.searchHook("deep"), ...(rejected ? { deadline: performance.now() + DEEP_AFTER_REJECT_MS } : {}), ...(this.input.deepEvals !== undefined ? { maxEvals: this.input.deepEvals } : {}) });
+      const deep = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...base, decoder: { ...base.decoder, ...DEEP_DECODER }, backwardMs: DEEP_BACKWARD_MS, backwardEvals: this.input.deepBackEvals ?? DEEP_BACK_EVALS, tick, stats: this.stats.deep, ...this.searchHook("deep"), ...(rejected ? { deadline: performance.now() + DEEP_AFTER_REJECT_MS } : {}), ...(this.input.deepEvals !== undefined ? { maxEvals: this.input.deepEvals } : {}) });
       this.deepTimedOut = !!deep.timedOut;
       this.passes.deep = deep.method;
       this.passes.deepJoinT = joinT(deep);
