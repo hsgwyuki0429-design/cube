@@ -22,6 +22,8 @@
 //   REAL_DESIGN=standard（ステッカーのマーカーの配置。書き出した録画は撮ったときの配置: lib/recording.ts の exportLayout）
 //   REAL_SEEK=1（長い動画の一部だけ: REAL_FROM へシークして読む。時刻はパケットの pts から。2 台目のカメラ: scripts/real/cam2-truth.mjs）
 //   REAL_PIECES=1（精密解析の解き直しをステッカーの動きの方程式で: RefineInput.pieces。表の AND 版。REAL_PIECES=v1 は最初の版）
+//   REAL_CARRY=ファイル（ID なし追跡が引き継いだ ID と、ライブの masked の数を書き出す: skinCarry.debug.test.ts。指の判定の案を切り替えた
+//   REAL_SKIN はブランチ claude/cubevision-finger-judge-4526 だけ: docs/history.md の「指の判定の見間違いを直すと」）
 // 設定画面の「録画を書き出す」で書き出した録画（cubevision-rec-….mp4）は、REAL_VIDEO=そのファイル だけで本体と同じ条件になる
 // （止めた後の画面の開発用の「書き出す」でまとめたファイル cubevision-日時-タイム.mp4 も同じ。中の要約を「要約（アプリ）」に出す。
 //   REAL_OUT=ファイル で 1 行の JSON: アプリの結果と同じか・手元の結果。scripts/real-table.mjs が読む）
@@ -54,6 +56,7 @@ import { idFunnel, liveStats } from "../../src/vision/arucoFrame";
 import { DEFAULT_MARKER_FIRST } from "../../src/aruco/markerFirst";
 import { MarkerFirstTap } from "./lib/markerFirstTap";
 import { UnreadTap } from "./lib/unreadTap";
+import { CarryTap } from "./lib/skinCarry";
 import { type FrameResult, frameReading, processFrame } from "../../src/vision/pipeline";
 import { StillSkipper } from "../../src/vision/motion";
 import { sightFrame } from "../../src/track/sight";
@@ -313,6 +316,10 @@ it("実際のプレイ動画", async () => {
   const unreadOut = process.env.REAL_UNREAD;
   const unread = unreadOut ? new UnreadTap(Number(process.env.REAL_SOLVE_FROM ?? -Infinity) * 1000, Infinity, process.env.REAL_UNREAD_CROPS ?? null, process.env.REAL_UNREAD_NAME ?? "", "R", process.env.REAL_UNREAD_ONLY ? process.env.REAL_UNREAD_ONLY.split(",") : null) : null;
   if (unread) Object.assign(idFunnel, { on: true, tag: "", frames: [], tap: unread.tap });
+  // REAL_CARRY=ファイル: ID なし追跡が引き継いだ ID（ライブ・精密解析。REAL_SOLVE_FROM より前は記録しない）と、ライブの masked の数
+  const carryOut = process.env.REAL_CARRY;
+  const carry = carryOut ? new CarryTap(() => idFunnel.tag, Number(process.env.REAL_SOLVE_FROM ?? -Infinity) * 1000) : null;
+  const uncarry = carry?.install();
   const robs: { t: number; obs: { t: number; faces: { slot: number; ids: number[] }[] }[] }[] = [];
   let robsLen = 0;
   let robsT = Number.NaN;
@@ -408,6 +415,7 @@ it("実際のプレイ動画", async () => {
     const r = processFrame(cv as never, img, t, liveCfg, liveMemories[liveTurn++ % liveMemories.length]);
     const a2 = performance.now();
     const reading = frameReading(t, r);
+    carry?.countMasked(t, r.faces);
     // sight: 面の外枠・マーカーの向き（src/track/pieces/frame.ts。スロットに頼らない位置の決め方を試すため）
     if (process.env.REAL_READINGS) readings.push({ ...reading, sight: sightFrame(t, r), ...(r.unslotted ? { unslotted: { t, faces: r.unslotted } } : {}) } as FrameReading);
     const u = live.push(reading);
@@ -501,6 +509,10 @@ it("実際のプレイ動画", async () => {
   if (unreadOut && unread) {
     writeFileSync(unreadOut, JSON.stringify({ start: Array.from(start), size: [W, H], ms: unread.ms, frames: unread.frames }));
     Object.assign(idFunnel, { on: false, frames: [], tap: null });
+  }
+  if (carryOut && carry) {
+    uncarry?.();
+    writeFileSync(carryOut, JSON.stringify({ start: Array.from(start), masked: carry.masked, frames: carry.frames }));
   }
   if (mf2Out && mf2) {
     writeFileSync(mf2Out, JSON.stringify({ start: Array.from(start), size: [W, H], frames: mf2.frames }));
