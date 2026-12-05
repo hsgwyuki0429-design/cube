@@ -83,6 +83,11 @@ for g in (["real", "real7", "bench"] if opt.get("group", "all") == "all" else [o
         vs = [r["ftStartVsNow"] for r in rs if r["ftStartVsNow"] is not None and not r["startUncertain"]] + [r["ftEndVsNow"] for r in rs if r["ftEndVsNow"] is not None and not r["endUncertain"]]
         if vs:
             print(f"  A と今の確かな端の差 {errstats(vs)}（符号つき: {sorted(vs)}）")
+        # リアルタイムの開始・停止の時刻と、解析の確かな端の差（符号つきの中央も）
+        for k, lab in (("liveVsSureStart", "開始"), ("liveVsSureEnd", "停止")):
+            a = [r[k] for r in rs if r.get(k) is not None]
+            if a:
+                print(f"  リアルタイムの{lab} − 解析の確かな端: {errstats(a)}・符号つき中央 {pct(a,0.5)}・範囲 {min(a)}〜{max(a)}")
         # 誤差（正解のある本）
         t = [r for r in rs if r["hasTruth"] and r["analysis"] != "failed"]
         if t:

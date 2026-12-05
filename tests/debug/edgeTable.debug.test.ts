@@ -141,6 +141,9 @@ it("タイムの端の棚卸し", () => {
         recStartErr: err(recStart, truth?.start),
         recEndErr: err(recEnd, truth?.end),
         recTimeErr: truth && recStart !== null && recEnd !== null ? Math.round(recEnd - recStart - (truth.end - truth.start)) : null,
+        // リアルタイムの時刻 − 解析の確かな端（正解のない本でも、確かな端を物差しにして）
+        liveVsSureStart: live && r.start !== null && !r.startUncertain && analysis !== "failed" ? Math.round(live.startT - r.start) : null,
+        liveVsSureEnd: live && r.end !== null && !r.endUncertain && analysis !== "failed" ? Math.round(live.endT - r.end) : null,
         // 案 A を端の手に直接当てた時刻と、出した端の時刻・正解の差
         ftStartErr: err(r.edges.start?.ft?.start, truth?.start),
         ftEndErr: err(r.edges.end?.ft?.end, truth?.end),
