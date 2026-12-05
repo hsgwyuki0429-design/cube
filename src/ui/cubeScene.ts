@@ -66,7 +66,12 @@ interface Turn {
   axis: Vector3;
   angle: number;
   smooth?: boolean;
+  u?: number; // 描いた進み（0〜1。smooth の手は 1 フレームに MAX_STEP までしか進めない）
 }
+
+// smooth（リザルト画面の実際の時刻どおり）の手は、1 フレームで進む量をこれまでにする: どの手も回っている途中が 3 フレーム以上見える
+// （フレームが遅れた・前の手の遅れを取り戻している間でも、途中を飛ばして回り終えた絵にしない）
+export const MAX_STEP = 0.3;
 
 export class CubeScene {
   readonly canvas: HTMLCanvasElement;
@@ -273,6 +278,14 @@ export class CubeScene {
     this.paint();
   }
 
+  // 今の手の進みを now まで進める（1 フレームに 1 回）
+  private advance(now: number): number {
+    const t = this.turn!;
+    const raw = Math.max(0, (now - t.start) / t.dur);
+    t.u = t.smooth ? Math.min(raw, (t.u ?? 0) + MAX_STEP) : raw;
+    return t.u;
+  }
+
   private last = 0;
   private loop = (now: number) => {
     if (this.disposed) return;
@@ -280,13 +293,13 @@ export class CubeScene {
     this.last = now;
     if (!this.turn && this.queue.length) this.startTurn(now);
     if (this.turn) {
-      const t = (now - this.turn.start) / this.turn.dur;
-      if (t >= 1) {
+      if (this.advance(now) >= 1) {
         this.endTurn(true);
         if (this.queue.length) this.startTurn(now);
+        if (this.turn) this.advance(now);
       }
       if (this.turn) {
-        const u = (now - this.turn.start) / this.turn.dur;
+        const u = this.turn.u ?? 0;
         const k = this.turn.smooth ? smoothEase(u) : turnEase(u);
         this.pivot.quaternion.setFromAxisAngle(this.turn.axis, this.turn.angle * k);
       }
