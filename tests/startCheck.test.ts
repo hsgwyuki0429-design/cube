@@ -2,7 +2,7 @@
 // スクランブルを本当に間違えて回したときは救い（回し始める前の読みが案内と食い違い、後ろ向きの状態と合う）、後ろ向きが別の道に入って
 // 違う始まりの状態に着いたとき・確かな読みがないときは「完成」にしない
 import { beforeAll, describe, expect, it } from "vitest";
-import { STICKERS, designOf } from "../src/aruco/design";
+import { STICKERS, designOf, stickerPipeline } from "../src/aruco/design";
 import { ARUCO_REFS } from "../src/aruco/palette";
 import { VIEW, type Vec3, applyMoves, inverseMove, invertMoves, isSolved, parseMoves, solvedState, statesEqual } from "../src/cube/model";
 import { stickerIds } from "../src/cube/stickers";
@@ -121,8 +121,11 @@ describe("精密解析（Refiner）: スクランブルを間違えて回した�
     const given = applyMoves(solvedState(), [...actualScramble, 0, 4, 8, 9, 13, 17, 2, 6, 11, 15, 3, 7, 12, 16, 1]);
     const actual = applyMoves(solvedState(), actualScramble);
     const solve = [...actualScramble].reverse().map(inverseMove);
-    // 本体と同じステッカー（STICKERS）と精密解析の追跡の設定（controller.engineOptions）
-    const refiner = new Refiner(cv, { state: Array.from(given), refs: ARUCO_REFS, from: 0, to: Infinity, engine: { observer: ARUCO_OBSERVER, decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5 } }, pipeline: { ...STICKERS } });
+    // 本体と同じステッカー（STICKERS）と精密解析の追跡の設定（controller.engineOptions）。本体と同じくインスペクションの終わり（setInspectUntil）を
+    // 渡す: 渡さないと、照らす読みは答えの最初の手の前までになり、1 個の配置では最初の手を回し終えた後〜次の手の前のフレームも確かに読めて
+    // 「回し始める前の読み」に入る（最初の手を落とした後ろ向きの答えを完成にしていた。2026-12-05 に既定を 1 個にしたとき）
+    const refiner = new Refiner(cv, { state: Array.from(given), refs: ARUCO_REFS, from: 0, to: Infinity, engine: { observer: ARUCO_OBSERVER, decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5 } }, pipeline: stickerPipeline(STICKERS) });
+    refiner.setInspectUntil(inspectMs);
     let st = solvedStickers();
     for (const m of actualScramble) st = applyMoveStickers(st, m);
     const memoryEye = (t: number): Vec3 => [EYE[0] + 0.15 * Math.sin(t / 250), EYE[1], EYE[2]];

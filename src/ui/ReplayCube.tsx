@@ -13,8 +13,9 @@
 // 指でドラッグしている間だけ指のとおりに向きを変え、離すと戻る。simple（X クロスの最短など）は等間隔に回す定点だけ。
 // exact（リザルト画面）: 実際と同じ時刻で再生する。1 手は計測した回し始めの時刻から、計測した長さで回す（行き過ぎて戻る動きはしない）。
 // ただし回っているのが見えるように 1 手は EXACT_MIN_MS より短くしない（遅れは手の間で取り戻す）。見え方は外から（view）: camera は
-// カメラから見えていた向き（読み違いの飛びを捨て、±200ms でならし、速すぎる向きの変化は ROT_MAX までに抑える）、down は解き方が分かる向き
+// カメラから見えていた向き（読み違いの飛びと層を回している間の向きを捨て、残りはそのままなぞる: src/ui/poseTrack.ts）、down は解き方が分かる向き
 // （slotFront: 次に入るスロットをいつも手前の右に）
+import { PoseTrack, cleanPoses } from "./poseTrack";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Quaternion, Vector3 } from "three";
 import { type F2LStep, f2lLook, slotDir } from "../cube/f2l";
@@ -34,7 +35,6 @@ const MIN_TURN_MS = 200; // 1 手の描画の長さの下限（画面の時間�
 const GAP_MS = 40; // 手と手の間の最小の止まり
 const UNKNOWN_TURN_MS = 150; // 回し終わりが分からない手の長さ（実際の時間）
 const EXACT_MIN_MS = 130; // exact: 1 手の描画の長さの下限（画面の時間。60fps で 8 フレーム: 回っているのが見える）
-const ROT_MAX = 12; // exact の camera: キューブ全体の向きを変える速さの上限（rad/秒。持ち替えの 90° は 0.13 秒）
 
 // 記録した向き（計測開始からの ms, x, y, z, w）をならす: 1 つだけ大きく跳ねた向き（持ち替えの読み違い）は捨て、前後 ±250ms を平均する
 // （細かく揺れると、層の回転よりキューブ全体の揺れが目に入って回転が見づらかった）
@@ -213,13 +213,17 @@ export function ReplayCube(props: ReplayCubeProps) {
   statesRef.current = states;
 
   useEffect(() => {
-    poses.current = smoothPoses(props.poses ?? [], props.exact ? 200 : 250);
+    poses.current = smoothPoses(props.poses ?? [], 250);
   }, [props.poses]);
+  // exact: 記録した向きをそのままなぞる（平均しない。層を回している間の向きは捨て、間は速さの途切れない曲線で: src/ui/poseTrack.ts）
+  const track = useMemo(() => new PoseTrack(cleanPoses(props.poses ?? [], props.moves.filter((m) => m.t > m.s))), [props.poses, props.moves]);
+  const trackRef = useRef(track);
+  trackRef.current = track;
 
   // 実際の時刻 t の、カメラから見えていた向き（記録がなければ手ごとの向き）。カメラに映ったのと同じ向き
   const cameraQuat = (t: number, k: number): Quaternion => {
     const p = propsRef.current;
-    const q = poseAt(poses.current, t);
+    const q = p.exact ? trackRef.current.at(t) : poseAt(poses.current, t);
     return q ?? matToQuat(ORIENTATIONS[p.moves[Math.min(k, p.moves.length - 1)]?.orient ?? 0]);
   };
 
@@ -383,8 +387,8 @@ export function ReplayCube(props: ReplayCubeProps) {
         shownQ.current.copy(target);
         snapNext.current = false;
       } else if (propsRef.current.exact && opts.current.view === "camera") {
-        // exact の camera は追いかけず、その時刻の向きへ（速すぎる変化・飛びだけ ROT_MAX までに抑える）
-        shownQ.current.rotateTowards(target, (ROT_MAX * dt) / 1000);
+        // exact の camera は追いかけず、その時刻の向きそのもの（記録した向きをなぞる曲線: src/ui/poseTrack.ts）
+        shownQ.current.copy(target);
       } else approach(shownQ.current, target, dt, opts.current.view === "camera" ? 90 : 170);
       const d = drag.current;
       if (!d.on) approach(d.q, new Quaternion(), dt, 110);

@@ -227,6 +227,7 @@ class Controller {
     this.vision.onStat = (k) => perf.count(k);
     this.vision.videoFrames = SOLVE_LOAD.vframe;
     this.recorder.videoFrames = SOLVE_LOAD.vframe;
+    this.recorder.turned = () => (this.vision?.frameTurn ?? 0) !== 0;
     perf.rests = this.liveRest.spans;
     this.recorder.onQueue = (n) => perf.queue(n);
     perf.workers = async () => {
@@ -290,7 +291,7 @@ class Controller {
     this.vision.setTrackingOptions(this.liveEngineOptions(s));
   }
 
-  // 認識の設定（ステッカーの符号・マーカーの配置は STICKERS だけ。既定は 4 個、URL の ?stickers=standard で 1 個）。ライブも直前の
+  // 認識の設定（ステッカーの符号・マーカーの配置は STICKERS だけ。既定は 1 個、設定の「ステッカー」か URL の ?stickers=quad-half で 4 個）。ライブも直前の
   // マーカーの周りだけで検出する（arucoRegion）。ライブ・精密解析・スキャン・開始と停止の判定はどれもこの設定の認識の結果を使う
   pipelineConfig(): Partial<PipelineConfig> {
     return { ...stickerPipeline(STICKERS), arucoRegion: true, arucoTrack: true };
@@ -832,6 +833,9 @@ class Controller {
       recorderNote: this.recorder.videoFrameNote,
       recorderWaits: this.recorder.frameGate.waits,
       recorderWaitNote: this.recorder.frameGate.waitNote,
+      liveTurn: this.vision?.frameTurn ?? 0,
+      liveTurnChanges: this.vision?.turnChanges ?? 0,
+      recorderTurned: this.recorder.turnedFrames,
     };
   }
 

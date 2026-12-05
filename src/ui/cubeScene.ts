@@ -66,7 +66,12 @@ interface Turn {
   axis: Vector3;
   angle: number;
   smooth?: boolean;
+  u?: number; // 描いた進み（0〜1。smooth の手は 1 フレームに MAX_STEP までしか進めない）
 }
+
+// smooth（リザルト画面の実際の時刻どおり）の手は、1 フレームで進む量をこれまでにする: どの手も回っている途中が 3 フレーム以上見える
+// （フレームが遅れた・前の手の遅れを取り戻している間でも、途中を飛ばして回り終えた絵にしない）
+export const MAX_STEP = 0.3;
 
 export class CubeScene {
   readonly canvas: HTMLCanvasElement;
@@ -82,8 +87,6 @@ export class CubeScene {
   private turn: Turn | null = null;
   private queue: { move: number; dur: number; instant?: boolean; at?: number; smooth?: boolean }[] = [];
   private dimMats: MeshStandardMaterial[];
-  private grayMat: MeshStandardMaterial;
-  private glowMats: MeshStandardMaterial[]; // 光らせるピース（マスクの on。少し自分で光る）
   private mask: PieceMask | null = null;
   // 手を回し始めたとき（instant: 回さずに塗り替えた）
   onTurn: ((move: number, instant: boolean) => void) | null = null;
@@ -113,9 +116,9 @@ export class CubeScene {
     this.setEye(false);
 
     this.mats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c), roughness: 0.28, metalness: 0, envMapIntensity: 0.55 }));
-    this.dimMats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c).multiplyScalar(0.3), roughness: 0.5, metalness: 0, envMapIntensity: 0.2 }));
-    this.glowMats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c), emissive: new Color(c).multiplyScalar(0.45), roughness: 0.28, metalness: 0, envMapIntensity: 0.55 }));
-    this.grayMat = new MeshStandardMaterial({ color: 0x38383d, roughness: 0.6, metalness: 0, envMapIntensity: 0.2 });
+    // 光らせるピース（マスクの on）はふつうの色のまま、ほか（dim・gray）は大きく暗く（色はかすかに分かる。黒に 93% 寄せ: 光の強さの空間で混ぜるので、8 割では暗さが足りなかった）。前は灰色で塗りつぶし、
+    // ほかの色が見えなかった（自分で光らせた色は白っぽくなり、薄くしたほかと見分けにくかった）
+    this.dimMats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c).lerp(new Color(0x101013), 0.93), roughness: 0.8, metalness: 0, envMapIntensity: 0.08 }));
     const body = new MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.42, metalness: 0, envMapIntensity: 0.6 });
     const boxGeo = new RoundedBoxGeometry(0.985, 0.985, 0.985, 4, 0.11);
     const stickerGeo = roundedSquare(0.86, 0.14);
@@ -238,7 +241,7 @@ export class CubeScene {
       for (const ids of PIECES) {
         const colors = ids.map((i) => this.state[i]);
         const look = mask(colors);
-        for (const i of ids) this.stickers[i].material = look === "gray" ? this.grayMat : look === "dim" ? this.dimMats[this.state[i]] : this.glowMats[this.state[i]];
+        for (const i of ids) this.stickers[i].material = look === "on" ? this.mats[this.state[i]] : this.dimMats[this.state[i]];
       }
     this.dirty = true;
   }
@@ -275,6 +278,14 @@ export class CubeScene {
     this.paint();
   }
 
+  // 今の手の進みを now まで進める（1 フレームに 1 回）
+  private advance(now: number): number {
+    const t = this.turn!;
+    const raw = Math.max(0, (now - t.start) / t.dur);
+    t.u = t.smooth ? Math.min(raw, (t.u ?? 0) + MAX_STEP) : raw;
+    return t.u;
+  }
+
   private last = 0;
   private loop = (now: number) => {
     if (this.disposed) return;
@@ -282,13 +293,13 @@ export class CubeScene {
     this.last = now;
     if (!this.turn && this.queue.length) this.startTurn(now);
     if (this.turn) {
-      const t = (now - this.turn.start) / this.turn.dur;
-      if (t >= 1) {
+      if (this.advance(now) >= 1) {
         this.endTurn(true);
         if (this.queue.length) this.startTurn(now);
+        if (this.turn) this.advance(now);
       }
       if (this.turn) {
-        const u = (now - this.turn.start) / this.turn.dur;
+        const u = this.turn.u ?? 0;
         const k = this.turn.smooth ? smoothEase(u) : turnEase(u);
         this.pivot.quaternion.setFromAxisAngle(this.turn.axis, this.turn.angle * k);
       }

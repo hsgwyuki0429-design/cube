@@ -455,6 +455,8 @@ function ResultBody({
   };
 
   const b = blocks[blockIdx];
+  // ペアを光らせるのは F2L のブロック（とその前の間）だけ（タイムラインと同じ区切り。OLL・PLL・クロスでは光らせない）
+  const f2lNow = !!b && (b.kind === "phase" ? b.name.startsWith("F2L") : (b.name.split("→")[1] ?? "").startsWith("F2L"));
   const pct = (t: number) => `${(((t - d.from) / span) * 100).toFixed(3)}%`;
   return (
     <>
@@ -465,7 +467,7 @@ function ResultBody({
             exact
             view={view}
             slotFront
-            glow={glow}
+            glow={glow && f2lNow}
             slow={speed}
             setupAlg={r.scramble}
             moves={rmoves}

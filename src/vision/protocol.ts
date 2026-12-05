@@ -17,9 +17,9 @@ export type ToWorker =
   | { type: "config"; config: Partial<PipelineConfig> }
   // seq: 送った順の通し番号（認識を Worker 2 つで交互に処理するとき、追跡はこの順に入れる）
   // bitmap は VideoFrame のこともある（?solveload=vframe: 縮めるのを Worker で。w・h = 縮めた大きさ）
-  | { type: "frame"; id: number; t: number; bitmap: ImageBitmap | VideoFrame; seq?: number; w?: number; h?: number }
+  | { type: "frame"; id: number; t: number; bitmap: ImageBitmap | VideoFrame; seq?: number; w?: number; h?: number; ref?: Uint8Array }
   // 補助の Worker: 認識だけして結果を返す（追跡はしない）
-  | { type: "recognize"; id: number; t: number; bitmap: ImageBitmap | VideoFrame; seq: number; w?: number; h?: number }
+  | { type: "recognize"; id: number; t: number; bitmap: ImageBitmap | VideoFrame; seq: number; w?: number; h?: number; ref?: Uint8Array }
   // 主の Worker へ: 補助の Worker の認識結果（seq の順に追跡に入れる）・補助が処理しなかったフレーム
   | { type: "foreign"; id: number; seq: number; t: number; width: number; height: number; result: RecognizedFrame; procMs: number }
   | { type: "foreign-skip"; seq: number }
@@ -94,6 +94,8 @@ export type FromWorker =
   | { type: "perf"; id: number; perf: import("../app/perfLog").WorkerPerf }
   // 受け取った VideoFrame を描けなかった（そのフレームは frame-skipped も送る。本体は以後 VideoFrame を使わない）
   | { type: "vframe-failed"; message: string }
+  // VideoFrame を描く向きを変えた（時計回りの 90° の数。src/vision/frameTurn.ts）
+  | { type: "vframe-turn"; turn: number }
   | { type: "refine-progress"; id: number; done: number; total: number }
   | { type: "refine-phase"; id: number; phase: "flush" | "decode" | "timing" }
   | { type: "refine-result"; id: number; result: RefineResult }

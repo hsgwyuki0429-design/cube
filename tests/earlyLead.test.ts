@@ -1,6 +1,6 @@
 // インスペクション中に離れて残った最初の手をタイムの端にしない（src/vision/refine.ts の isolatedLead）
 import { beforeAll, describe, expect, it } from "vitest";
-import { STICKERS, designOf } from "../src/aruco/design";
+import { STICKERS, designOf, stickerPipeline } from "../src/aruco/design";
 import { ARUCO_REFS } from "../src/aruco/palette";
 import { type Vec3, applyMoves, inverseMove, parseMoves, solvedState } from "../src/cube/model";
 import { ARUCO_OBSERVER } from "../src/track/observer";
@@ -50,7 +50,7 @@ describe("精密解析（Refiner）: インスペクション中の手でタイ�
     const actualScramble = parseMoves("R U F' D");
     const given = applyMoves(solvedState(), parseMoves("R U F' D L2 B R' D2 F U2"));
     const solve = [...actualScramble].reverse().map(inverseMove);
-    const refiner = new Refiner(cv, { state: Array.from(given), refs: ARUCO_REFS, from: 0, to: Infinity, engine: { observer: ARUCO_OBSERVER, decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5 } }, pipeline: { ...STICKERS } });
+    const refiner = new Refiner(cv, { state: Array.from(given), refs: ARUCO_REFS, from: 0, to: Infinity, engine: { observer: ARUCO_OBSERVER, decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5 } }, pipeline: stickerPipeline(STICKERS) });
     const inspectMs = 1500;
     // リアルタイムの回し始めの判定（最初の手の 0.5 秒前から全部のフレームを解析する: controller の SOLVE_LEAD_MS）
     refiner.setInspectUntil(inspectMs - 500);

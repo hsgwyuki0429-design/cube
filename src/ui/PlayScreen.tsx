@@ -230,6 +230,9 @@ function LiveMoves({ from }: { from: number }) {
   return <MoveStrip labels={moves.map((m, i) => ({ text: moveLabel(m, settings), cls: i === moves.length - 1 ? "latest" : "" }))} empty="回した手がここに出ます" />;
 }
 
+// スクランブル: 今の手の後にふつうの大きさで出す手の数（その先は小さく薄く）
+const SCRAMBLE_NEAR = 3;
+
 function ScrambleGuide() {
   const t = useStore(timerStore, (s) => s);
   // スクランブルの表記はいつも白上・緑前（キューブ固定の手）。持ち方基準の表記の設定には従わない
@@ -253,13 +256,16 @@ function ScrambleGuide() {
           ))}
         </div>
       ) : null}
-      {/* 今回す手とその次だけ出す（全部並べると読みにくい） */}
+      {/* 今回す手を大きく、続く 3 手をふつうに、その先は小さく薄く。回すたびに左へ流れる（回し終えた手は縮んで消える）。
+          key を手の番号にして、同じ要素の大きさ・色を移ろわせる */}
       <div class="move-strip scramble-moves">
-        {t.guide.slice(t.guideDone, t.guideDone + 2).map((m, k) => {
-          const i = t.guideDone + k;
-          const state = k === 0 && !fix?.length ? (t.guideHalf ? "next half" : "next") : "after";
+        {t.guide.slice(Math.max(0, t.guideDone - 1)).map((m, j) => {
+          const i = Math.max(0, t.guideDone - 1) + j;
+          const k = i - t.guideDone;
+          const state = k < 0 ? "gone" : k === 0 ? (fix?.length ? "after" : t.guideHalf ? "next half" : "next") : k <= SCRAMBLE_NEAR ? "after" : "far";
+          const fade = k > SCRAMBLE_NEAR ? { opacity: Math.max(0.12, 0.5 - (k - SCRAMBLE_NEAR - 1) * 0.09) } : undefined;
           return (
-            <span key={i} class={`mv ${state}`} title={state.includes("half") ? "半分（90°）回しました。もう 90°" : undefined}>
+            <span key={i} class={`mv ${state}`} style={fade} title={state.includes("half") ? "半分（90°）回しました。もう 90°" : undefined}>
               {label(m)}
             </span>
           );

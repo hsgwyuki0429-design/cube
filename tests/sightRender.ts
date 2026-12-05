@@ -1,6 +1,6 @@
 // 合成のキューブ（本体と同じ 4 個の配置のステッカー）を本体の認識に通した、1 フレームの見え方（sight.ts の SightFrame）。
 // タイマーの開始・停止を ID で見る判定のテスト（homeView・startDetect・stopDetect）
-import { STICKERS, designOf } from "../src/aruco/design";
+import { STICKERS, designOf, stickerPipeline } from "../src/aruco/design";
 import { type Vec3, parseMoves } from "../src/cube/model";
 import { type SightFrame, sightFrame } from "../src/track/sight";
 import type { CV } from "../src/vision/image";
@@ -14,7 +14,7 @@ export const EYES: Record<string, Vec3> = {
   front: [0, 0, 6], // 正面だけ
 };
 
-const PIPELINE = { ...DEFAULT_PIPELINE, ...STICKERS };
+const PIPELINE = { ...DEFAULT_PIPELINE, ...stickerPipeline(STICKERS) };
 const DESIGN = designOf(STICKERS.arucoDesign);
 
 // moves: 揃った状態から回す手。t: フレームの時刻
