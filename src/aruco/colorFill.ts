@@ -131,6 +131,42 @@ export function skinFraction(img: ImageLike, H: Mat3, cell: number): number {
   return n ? skin / n : 0;
 }
 
+// 指の判定の見間違いを直す案（docs/history.md の「指の判定の見間違いを直すと」）: 肌らしい点（skinLike）のうち、Lab の明るさ L が minL より
+// 暗い点・色味（彩度）が minC より小さい点は数えない。赤・橙・白のステッカーでは、マーカーの黒とステッカーの色が混ざった暗い点が肌の色の範囲に
+// 入り、ID の読めないマスを指と見間違えていた（指の点は L の中央 40〜43・色味 31〜32、赤のマスの肌らしい点は L 26・色味 26、橙は L 23・色味 22）
+export interface FingerRule {
+  minL: number;
+  minC: number;
+}
+export const FINGER_RULES: Record<string, FingerRule> = { L30: { minL: 30, minC: 0 }, L30C20: { minL: 30, minC: 20 } };
+// 認識（src/vision/arucoFrame.ts の ID なし追跡の allow と masked）が使う指の判定。null = 今の skinFraction（既定）
+export const fingerJudge: { rule: FingerRule | null } = { rule: null };
+
+// skinFraction と同じ点（内側 8〜92% を 7×7 点）で、案の決まりで肌らしい点の割合
+export function skinFractionRule(img: ImageLike, H: Mat3, cell: number, rule: FingerRule): number {
+  const r = Math.floor(cell / 3);
+  const c = cell % 3;
+  let n = 0;
+  let skin = 0;
+  for (let i = 0; i < 7; i++)
+    for (let j = 0; j < 7; j++) {
+      const [x, y] = applyH(H, c + 0.08 + (0.84 * (j + 0.5)) / 7, r + 0.08 + (0.84 * (i + 0.5)) / 7);
+      const xi = Math.round(x);
+      const yi = Math.round(y);
+      if (xi < 0 || yi < 0 || xi >= img.width || yi >= img.height) continue;
+      const k = (yi * img.width + xi) * 4;
+      n++;
+      const lab = rgbToLab(img.data[k], img.data[k + 1], img.data[k + 2]);
+      if (skinLike(lab) && lab[0] >= rule.minL && Math.hypot(lab[1], lab[2]) >= rule.minC) skin++;
+    }
+  return n ? skin / n : 0;
+}
+
+// 認識で使う指の判定（fingerJudge の決まり）: マスの中で指らしい点の割合
+export function fingerFraction(img: ImageLike, H: Mat3, cell: number): number {
+  return fingerJudge.rule ? skinFractionRule(img, H, cell, fingerJudge.rule) : skinFraction(img, H, cell);
+}
+
 // rgb をフレームの基準の色に分ける。十分近く、2 番目と差があるときだけ（なければ -1）
 export function classifyByFrame(rgb: [number, number, number], refs: (Chroma | null)[], o: ColorFillOptions = DEFAULT_COLOR_FILL): number {
   if (skinLike(rgbToLab(...rgb))) return -1;

@@ -2,7 +2,7 @@
 // 色を読む代わりにマーカーの ID から色（センターの面）が確定するので、面の格子を探して色を読む代わりに
 // マーカーから面を組み立て（src/aruco/cube.ts）、各セルの色を代表色の Lab にして返す。追跡・スキャン・精密解析は
 // 普通のステッカーと同じ経路（FrameResult）で動く。
-import { fillByColor, frameRefs, ringGeometry, skinFraction } from "../aruco/colorFill";
+import { fillByColor, fingerFraction, frameRefs, ringGeometry } from "../aruco/colorFill";
 import { IdTracker } from "../aruco/idTrack";
 import { type FaceTrace, type FacesResult, type VisibleFace, cellH, readConfidence, reconstructFaces, setFaceTrace, trustedColors, turnMarkers } from "../aruco/cube";
 import { DEFAULT_GRID, type GridRead, colorFits, colorRefsOf, gridReadCell, gridReadFaces, stickerSide } from "../aruco/gridRead";
@@ -594,7 +594,7 @@ export function processAruco(
     let tracker = trackers.get(memory);
     if (!tracker) trackers.set(memory, (tracker = new IdTracker()));
     const bySlot = new Map(r.faces.map((f) => [f.slot, f]));
-    tracker.update(t, r.faces, null, (slot, cell) => skinFraction(img, cellH(bySlot.get(slot)!, cell), cell) > 0.15);
+    tracker.update(t, r.faces, null, (slot, cell) => fingerFraction(img, cellH(bySlot.get(slot)!, cell), cell) > 0.15);
   }
   const before = trace ? new Set(r.faces.flatMap((f) => f.ids.filter((x) => x >= 0))) : null;
   if (scheme === "unique54" && r.faces.length > 1) r = { ...r, faces: dedupeStickers(r.faces) };
@@ -637,7 +637,7 @@ export function processAruco(
       weight: f.conf,
       // 指で隠れている: マーカーが読めず、マスに肌らしい色が多い（手の時刻の判定に使わない。指が横切ってマーカーが読めなくなったのを
       // 層の動き出しと取り違えないように）。マーカーが読めたマスは隠れていない
-      masked: Array.from({ length: 9 }, (_, cell) => (shifts ? !shifts[fi][cell] && skinFraction(img, cellH(f, cell), cell) > FINGER_SKIN : false)),
+      masked: Array.from({ length: 9 }, (_, cell) => (shifts ? !shifts[fi][cell] && fingerFraction(img, cellH(f, cell), cell) > FINGER_SKIN : false)),
       // 1 列・1 枚の面: 色は使うが、外枠は推定なので 3D の傾き（estimatePose）には使わない
       held: !!f.partial,
       ...(f.ids.some((id) => id >= 0) ? { ids: f.ids } : {}),

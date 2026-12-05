@@ -21,8 +21,8 @@
 //   REAL_REF=ファイル（精密解析の結果を書き出す。REAL_REFINE=0 なら読み込んで、ライブの一致だけ測る: ライブを直して何度も測るとき）
 //   REAL_DESIGN=standard（ステッカーのマーカーの配置。書き出した録画は撮ったときの配置: lib/recording.ts の exportLayout）
 //   REAL_PIECES=1（精密解析の解き直しをステッカーの動きの方程式で: RefineInput.pieces。表の AND 版。REAL_PIECES=v1 は最初の版）
-//   REAL_SKIN=L30（指の判定 skinFraction を、見間違いを直した案に置き換える: tests/debug/lib/skinCarry.ts の SKIN_RULES。ライブ・精密解析の両方の
-//   ID なし追跡と masked に効く）・REAL_CARRY=ファイル（ID なし追跡が引き継いだ ID と、ライブの masked の数を書き出す: skinCarry.debug.test.ts）
+//   REAL_SKIN=L30（指の判定を見間違いを直した案に: src/aruco/colorFill.ts の fingerJudge・FINGER_RULES。ライブ・精密解析の両方の
+//   ID なし追跡と masked に効く。REAL_SKIN=base で今の判定）・REAL_CARRY=ファイル（ID なし追跡が引き継いだ ID と、ライブの masked の数を書き出す: skinCarry.debug.test.ts）
 // 設定画面の「録画を書き出す」で書き出した録画（cubevision-rec-….mp4）は、REAL_VIDEO=そのファイル だけで本体と同じ条件になる
 // （止めた後の画面の開発用の「書き出す」でまとめたファイル cubevision-日時-タイム.mp4 も同じ。中の要約を「要約（アプリ）」に出す。
 //   REAL_OUT=ファイル で 1 行の JSON: アプリの結果と同じか・手元の結果。scripts/real-table.mjs が読む）
@@ -39,7 +39,7 @@
 // （手を回している間とその後 300ms は数えない）
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { it, vi } from "vitest";
+import { it } from "vitest";
 import { STICKERS, stickerPipeline, stickersOf } from "../../src/aruco/design";
 import { ARUCO_REFS } from "../../src/aruco/palette";
 import { MOVE_NAMES, VIEW, applyMove, applyMoves, inverseMove, isSolved, parseMoves, solvedState, statesEqual } from "../../src/cube/model";
@@ -56,6 +56,7 @@ import { DEFAULT_MARKER_FIRST } from "../../src/aruco/markerFirst";
 import { MarkerFirstTap } from "./lib/markerFirstTap";
 import { UnreadTap } from "./lib/unreadTap";
 import { CarryTap } from "./lib/skinCarry";
+import { FINGER_RULES, fingerJudge } from "../../src/aruco/colorFill";
 import { type FrameResult, frameReading, processFrame } from "../../src/vision/pipeline";
 import { StillSkipper } from "../../src/vision/motion";
 import { sightFrame } from "../../src/track/sight";
@@ -69,14 +70,6 @@ import { loadTestOpenCv } from "../cv";
 import { writePng } from "./png";
 import { profile, summarize } from "./prof";
 
-// REAL_SKIN=L30 など: 指の判定（skinFraction）を案の判定に置き換える（ID なし追跡の allow と masked の両方。本体は変えない）
-vi.mock(import("../../src/aruco/colorFill"), async (importOriginal) => {
-  const mod = await importOriginal();
-  const { SKIN_RULES, skinFractionRule } = await import("./lib/skinCarry");
-  const rule = process.env.REAL_SKIN ? SKIN_RULES[process.env.REAL_SKIN] : null;
-  if (process.env.REAL_SKIN && !rule) throw new Error(`REAL_SKIN=${process.env.REAL_SKIN} がない（${Object.keys(SKIN_RULES).join("・")}）`);
-  return rule ? { ...mod, skinFraction: (img: Parameters<typeof mod.skinFraction>[0], H: Parameters<typeof mod.skinFraction>[1], cell: number) => skinFractionRule(img, H, cell, rule) } : mod;
-});
 
 // いちばん近い代表色（ARUCO_REFS の番号 = 面）
 function nearestRef(lab: ArrayLike<number>): number {
@@ -313,6 +306,9 @@ it("実際のプレイ動画", async () => {
   const unread = unreadOut ? new UnreadTap(Number(process.env.REAL_SOLVE_FROM ?? -Infinity) * 1000, Infinity, process.env.REAL_UNREAD_CROPS ?? null, process.env.REAL_UNREAD_NAME ?? "", "R", process.env.REAL_UNREAD_ONLY ? process.env.REAL_UNREAD_ONLY.split(",") : null) : null;
   if (unread) Object.assign(idFunnel, { on: true, tag: "", frames: [], tap: unread.tap });
   // REAL_CARRY=ファイル: ID なし追跡が引き継いだ ID（ライブ・精密解析。REAL_SOLVE_FROM より前は記録しない）と、ライブの masked の数
+  // REAL_SKIN=L30 など: 指の判定の案（fingerJudge は認識の部品の中の設定。動画ごとに決める）
+  if (process.env.REAL_SKIN && process.env.REAL_SKIN !== "base" && !FINGER_RULES[process.env.REAL_SKIN]) throw new Error(`REAL_SKIN=${process.env.REAL_SKIN} がない（base・${Object.keys(FINGER_RULES).join("・")}）`);
+  if (process.env.REAL_SKIN) fingerJudge.rule = process.env.REAL_SKIN === "base" ? null : FINGER_RULES[process.env.REAL_SKIN];
   const carryOut = process.env.REAL_CARRY;
   const carry = carryOut ? new CarryTap(() => idFunnel.tag, Number(process.env.REAL_SOLVE_FROM ?? -Infinity) * 1000) : null;
   const uncarry = carry?.install();
