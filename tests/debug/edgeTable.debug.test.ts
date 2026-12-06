@@ -1,7 +1,8 @@
 // タイムの端の棚卸しのまとめ（docs/history.md の「タイムの端」）。realVideo の REAL_EDGES_OUT の行に、正解の端の時刻と記録の状態を足して 1 行ずつ書き出す
 // （表は scripts/bench/edgesum.py）。正解は refinerCompare と同じ（truthOf: PB_TRUTH・PB_BM、RC_TIMES_BM と同じ組み方で手の時刻を PB_BM の原画質の
 // 精密解析から）。正解のない本（実機の書き出し）は正解の列が空。ET_TRUTH_DIR=フォルダ: 書き出しの名前の先頭（cubevision-日時）の .ref.json
-// （scripts/real/cam2-truth.mjs の truth/）があればそれを正解に。
+// （scripts/real/cam2-truth.mjs の truth/）があればそれを正解に。ET_START_FIX=IMG_5047=15082,…: 正解の最初の手の回し始めを置き換える（PB_BM の時刻も
+// 回し始めが決まらず観測の時刻のままだった本。カメラを向いた面の格子の向きを 1 フレームずつ見て決めた: docs/history.md の「タイムの端」）
 //   ET_ROWS=rows.jsonl[,…] ET_OUT=out.jsonl PB_TRUTH=$BENCH/truth PB_BM=$BENCH/bm npx vitest run -c vitest.debug.config.ts tests/debug/edgeTable.debug.test.ts --silent=false
 import { appendFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { it } from "vitest";
@@ -117,7 +118,8 @@ it("タイムの端の棚卸し", () => {
           });
           if (last > 0) tEnd = last;
         }
-        truth = { start: t.moves[0].start, end: t.moves[tEnd - 1].end };
+        const fix = (process.env.ET_START_FIX ?? "").split(",").map((x) => x.split("=")).find(([k]) => k && r.name.startsWith(k));
+        truth = { start: fix ? Number(fix[1]) : t.moves[0].start, end: t.moves[tEnd - 1].end };
         startDiff = !!r.startState && !statesEqual(Uint8Array.from(r.startState), t.start);
         if (r.solved && !startDiff) wrong = wrongByState(r.timed.map((m) => ({ move: m.move, inferred: m.inferred, t: m.start })), t.moves, t.start).wrong;
       }
