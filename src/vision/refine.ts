@@ -60,6 +60,10 @@ export interface RefineInput {
   defer?: boolean;
   // 2 回目の後ろ向きで評価してよい候補の数（src/track/offline.ts の backwardEvals。省けば DEEP_BACK_EVALS。Infinity で前の通り時間だけ）
   deepBackEvals?: number;
+  // 2 回目の探す所（前向き・後ろ向き）の時間の上限（ms。省けば DEEP_MS。Infinity で上限なし）。過ぎたら橋渡し・前向きを補う所へ進む
+  deepMs?: number;
+  // 2 回目の探す所の量の上限（前向きと後ろ向きで評価した候補の数の合計。省けば上限なし。調査用: 時間の上限と比べる）
+  deepSearchEvals?: number;
   // 解き直し（1 回目・2 回目・止めた時刻での解き直し）の打ち切り（src/track/offline.ts の OfflineOptions の backLostMs・bridgeSteps。どちらも量:
   // 動画の時刻・観測の数）
   cap?: { backLostMs?: number; bridgeSteps?: number };
@@ -279,6 +283,9 @@ const DEEP_BACK_EVALS = 1_500_000;
 // （終わりに届かない: タイムの終わりは後ろ向きに追えた手から）で終える。1.5Mbps の IMG_5048 で、2 回目が後ろ向き 60 秒・橋渡し・前向きを補うまで
 // 探して 1 本 133 秒かかり、それでも届かなかった
 const DEEP_AFTER_REJECT_MS = 30000;
+// 2 回目の探す所（前向き・後ろ向き）の時間の上限（Node の ms。iPhone では 2〜3 倍）。過ぎたら、そこまでの後ろ向きでつなぐ・橋渡し・
+// 見えなかった手を足して完成させる（足した手は inferred）。決めるまでは上限なし
+const DEEP_MS = Number.POSITIVE_INFINITY;
 
 export class Refiner {
   readonly engine: TrackerEngine;
@@ -568,7 +575,8 @@ export class Refiner {
       const verdict = this.startVerdict as StartVerdict | null; // 1 回目の解き直しの中で書き換わる
       const rejected = verdict !== null && !verdict.ok;
       this.stats.deep = { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 };
-      const deep = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...base, decoder: { ...base.decoder, ...DEEP_DECODER }, backwardMs: DEEP_BACKWARD_MS, backwardEvals: this.input.deepBackEvals ?? DEEP_BACK_EVALS, tick, stats: this.stats.deep, ...this.searchHook("deep"), ...(rejected ? { deadline: performance.now() + DEEP_AFTER_REJECT_MS } : {}), ...(this.input.deepEvals !== undefined ? { maxEvals: this.input.deepEvals } : {}) });
+      const deepMs = this.input.deepMs ?? DEEP_MS;
+      const deep = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...base, decoder: { ...base.decoder, ...DEEP_DECODER }, backwardMs: DEEP_BACKWARD_MS, backwardEvals: this.input.deepBackEvals ?? DEEP_BACK_EVALS, ...(Number.isFinite(deepMs) ? { searchDeadline: performance.now() + deepMs } : {}), ...(this.input.deepSearchEvals !== undefined ? { searchEvals: this.input.deepSearchEvals } : {}), tick, stats: this.stats.deep, ...this.searchHook("deep"), ...(rejected ? { deadline: performance.now() + DEEP_AFTER_REJECT_MS } : {}), ...(this.input.deepEvals !== undefined ? { maxEvals: this.input.deepEvals } : {}) });
       this.deepTimedOut = !!deep.timedOut;
       this.passes.deep = deep.method;
       this.passes.deepJoinT = joinT(deep);

@@ -630,7 +630,13 @@ it("実際のプレイ動画", async () => {
       for (const m of process.env.REAL_METHODS.split(",")) {
         // thin・thinA・thinF-nodeep など: REAL_THINS='{"A":{…},"F":{…}}' のその名前の設定（なければ REAL_THIN か既定）。-nodeep は 2 回目をしない。
         // -deep20m など: 2 回目を評価した候補 2000 万で打ち切る（RefineInput.deepEvals。m = 100 万）
-        const head = m.replace(/-(eager|prev)$/, "").replace(/-(nodeep|deep\d+(\.\d+)?m)$/, "");
+        // -cap20 など: 2 回目の探す所を 20 秒で打ち切る（RefineInput.deepMs）。-sq3m など: 2 回目の探す所を評価した候補 300 万で（deepSearchEvals）
+        const capS = /-cap(\d+(\.\d+)?)$/.exec(m)?.[1];
+        const sqM = /-sq(\d+(\.\d+)?)m$/.exec(m)?.[1];
+        const head = m
+          .replace(/-(cap\d+(\.\d+)?|sq\d+(\.\d+)?m)$/, "")
+          .replace(/-(eager|prev)$/, "")
+          .replace(/-(nodeep|deep\d+(\.\d+)?m)$/, "");
         const deepM = /-deep(\d+(\.\d+)?)m$/.exec(m)?.[1];
         const deepEvals = deepM ? Number(deepM) * 1e6 : undefined;
         const isThin = head.startsWith("thin");
@@ -644,6 +650,8 @@ it("実際のプレイ動画", async () => {
         (inp as { defer?: boolean }).defer = m.endsWith("-eager") || m.endsWith("-prev") ? false : undefined;
         (inp as { deepBackEvals?: number }).deepBackEvals = m.endsWith("-prev") ? Number.POSITIVE_INFINITY : undefined;
         (inp as { deepEvals?: number }).deepEvals = deepEvals;
+        (inp as { deepMs?: number }).deepMs = capS ? Number(capS) * 1000 : undefined;
+        (inp as { deepSearchEvals?: number }).deepSearchEvals = sqM ? Number(sqM) * 1e6 : undefined;
         (inp as { cap?: unknown }).cap = cap;
         let fwdMs: number | null = null;
         if (!isThin && !inp.pieces && oldFwdMs === null) {
