@@ -102,7 +102,7 @@ function hash01(a: number, b: number, c: number, seed: number): number {
   h = Math.imul(h, 0x7feb352d) >>> 0;
   h ^= h >>> 15;
   h = Math.imul(h, 0x846ca68b) >>> 0;
-  h ^= h >>> 16;
+  h = (h ^ (h >>> 16)) >>> 0; // 符号なしに（符号つきのままだと半分が負で、どの割合でもほぼ全部入れていた）
   return h / 4294967296;
 }
 
