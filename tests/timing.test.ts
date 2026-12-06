@@ -142,6 +142,13 @@ describe("カメラを向いた面を回す手の時刻（faceTurn）", () => {
     expect(tm.end).toBeCloseTo((11 * DT + 12 * DT) / 2, 0);
   });
 
+  it("回す前にキューブ全体が傾いて止まった動きは回し始めにしない（回した後の並びにつながる動きから遡る）", () => {
+    // 2〜3 枚目で全体が 20° 傾いて止まる（並びは回す前のまま。30fps で 1 フレーム 10°）、7〜9 枚目がぶれ、10 枚目から回した後の並び
+    const spin = (i: number) => (i < 2 ? 0 : i === 2 ? -10 : i < 10 ? -20 : -25);
+    const tm = moveTiming(faceOnly({ spin, moving: (i) => i >= 7 && i <= 9, after: (i) => i >= 10 }), { ...m, t0: 2 * DT }, { ...opts, faceTurn: true });
+    expect(tm.start).toBeCloseTo((6 * DT + 7 * DT) / 2, 0);
+  });
+
   it("指で隠れたフレームでは決めない", () => {
     const tm = moveTiming(faceOnly({ masked: (i) => i >= 7 && i <= 9, after: (i) => i >= 10 }), m, { ...opts, faceTurn: true });
     expect(tm.endExact).toBe(false);

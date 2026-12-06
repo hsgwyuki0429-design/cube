@@ -42,7 +42,8 @@ function benchTruth(name: string): Truth | null {
   if (!t) return null;
   let tm = t.moves;
   const bmDir = process.env.PB_BM;
-  if (bmDir && (tm.some((m) => Number.isNaN(m.start)) || tm.every((m) => m.start === m.end))) {
+  // buildTruth の時刻は状態が変わった 1 点（start = end）。1 手だけ違うことがある（truthOf が足した手）ので、半分以上なら組み直す
+  if (bmDir && (tm.some((m) => Number.isNaN(m.start)) || tm.filter((m) => m.start === m.end).length * 2 >= tm.length)) {
     const rf = readdirSync(bmDir).find((f) => f.startsWith(base));
     const ref = JSON.parse(readFileSync(`${bmDir}/${rf}`, "utf8")) as { moves: { move: number; start: number; end: number }[] };
     if (tm.some((m) => Number.isNaN(m.start)) && ref.moves.length === tm.length) tm = tm.map((m, i) => ({ ...m, start: ref.moves[i].start, end: ref.moves[i].end }));
@@ -93,8 +94,14 @@ it("タイムの端の棚卸し", () => {
       let recStart: number | null = null;
       let recEnd: number | null = null;
       if (analysis !== "failed" && r.start !== null && r.end !== null && live) {
-        recStart = r.startUncertain ? Math.min(live.startT, r.start) : r.start;
-        recEnd = r.endUncertain ? Math.max(live.endT, recStart) : r.end;
+        if (r.solved) {
+          recStart = r.startUncertain ? Math.min(live.startT, r.start) : r.start;
+          recEnd = r.endUncertain ? Math.max(live.endT, recStart) : r.end;
+        } else {
+          // 完成しない（timer.ts の analyzeRecordingInner の完成しないとき）
+          recStart = r.timed.length && !r.startUncertain ? r.start : live.startT;
+          recEnd = r.gapped && !r.endUncertain && r.end > recStart ? r.end : live.endT;
+        }
       }
       let truth: { start: number; end: number } | null = null;
       let wrong: number | null = null;
@@ -125,6 +132,8 @@ it("タイムの端の棚卸し", () => {
         n: r.timed.length,
         startUncertain: r.startUncertain,
         endUncertain: r.endUncertain,
+        // 完成しない（timer.ts: 始めが決まれば一部推定）とき、終わりが決まったか（手順の途中で隠れた区間のある答えの終わりだけ）
+        endOpen: r.endUncertain || (analysis !== "failed" && !(r.solved && !startDiff) && !(r.gapped && r.end !== null)),
         startMoveInferred: r.startMoveInferred,
         endMoveInferred: r.endMoveInferred,
         beforeWindow: !!r.raw0 && r.firstObs !== null && (r.raw0.t0 ?? r.raw0.t) <= r.firstObs,

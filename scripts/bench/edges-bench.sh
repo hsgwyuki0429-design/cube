@@ -2,7 +2,7 @@
 # タイムの端の棚卸し（bench-2 の 63 本 + 原画質 7 本）: refiner.sh と同じ条件（本体の今の解き直し・止まったフレームを飛ばす・ライブなし）で、
 # REAL_EDGES_OUT に端ごとの行を（案は VARIANTS）。止めた時刻とリアルタイムの開始・停止は、全フレームのライブ（live.sh の fps 0）を timerEdges に
 # 通した $BENCH/live/edges.jsonl（TE_EDGES_OUT）・stops.jsonl（TE_STOPS_OUT）から。bench-2 の動画は 4 個の配置（REAL_DESIGN=quad-half）
-#   WT=<版の worktree> VARIANTS=base,A bash edges-bench.sh <出力フォルダ>
+#   WT=<版の worktree> VARIANTS=base,A bash edges-bench.sh <出力フォルダ>（ONLY=正規表現 で名前を絞る: 並べて走らせるとき）
 BENCH=${BENCH:-/home/user/bench}; WT=${WT:-.}; OUT=$1; mkdir -p $OUT/log
 export REAL_DESIGN=quad-half
 (cd $WT && git rev-parse --short HEAD) > $OUT/ver
@@ -14,6 +14,7 @@ list() {
 }
 list | while read n q; do
   nm=${n}_${q}
+  [ -n "$ONLY" ] && ! [[ $nm =~ $ONLY ]] && continue
   grep -q "\"name\":\"$nm\"" $OUT/rows.jsonl 2>/dev/null && continue
   if [ $q = orig ]; then v=$(ls $BENCH/videos/${n}.*); long=1280; else v=$BENCH/cropenc/$nm.mp4; long=$(python3 -c "import json;print(max(json.load(open('$v.crop.json'))['size']))"); fi
   case $n in
@@ -42,4 +43,4 @@ for l in open('$BENCH/live/edges.jsonl'):
     npx vitest run -c vitest.debug.config.ts tests/debug/realVideo.debug.test.ts --silent=false > $OUT/log/$nm.log 2>&1)
   echo "$nm $(date +%T)" >> $OUT/progress
 done
-echo alldone >> $OUT/progress
+echo "alldone ${ONLY}" >> $OUT/progress

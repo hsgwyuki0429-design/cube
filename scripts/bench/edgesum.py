@@ -23,7 +23,7 @@ def quality(r):
 GEO = {"front": "カメラを向いた面", "back": "奥の層", "bottom": "下の面", "top": "上の面", "side": "横の面"}
 
 def reason(r, side):
-    if r["analysis"] == "failed" or (side == "end" and not r["solved"] and r["analysis"] != "done"):
+    if r["analysis"] == "failed" or (side == "end" and not r["solved"]):
         return ("完成しない", "")
     e = r["edges"][side]
     if side == "start" and r["beforeWindow"]:
@@ -43,6 +43,10 @@ def reason(r, side):
     else:
         vis = "層は読めた"
     return (GEO[e["side"]], vis)
+
+# 終わりが決まらない: 解析が終わりを決めなかった、か完成しなかった（記録の終わりはリアルタイムの時刻）
+def eo(r):
+    return r.get("endOpen", r["endUncertain"])
 
 def pct(a, q):
     if not a:
@@ -64,21 +68,25 @@ for g in (["real", "real7", "bench"] if opt.get("group", "all") == "all" else [o
         print(f"\n== {g} / {v}: {len(rs)} 本")
         part = [r for r in rs if r["analysis"] == "partial"]
         fail = [r for r in rs if r["analysis"] == "failed"]
-        edges = sum(r["startUncertain"] for r in rs if r["analysis"] != "failed") + sum(r["endUncertain"] for r in rs if r["analysis"] != "failed")
-        print(f"一部推定 {len(part)}・速報値 {len(fail)}・決まらない端 {edges}（始め {sum(r['startUncertain'] for r in rs if r['analysis']!='failed')}・終わり {sum(r['endUncertain'] for r in rs if r['analysis']!='failed')}）・完成 {sum(r['solved'] for r in rs)}・確定の間違い（状態） {sum(r['wrong'] or 0 for r in rs if r['wrong'] is not None)}")
+        ok = [r for r in rs if r["analysis"] != "failed"]
+        ns, ne = sum(r["startUncertain"] for r in ok), sum(eo(r) for r in ok)
+        print(f"一部推定 {len(part)}・速報値 {len(fail)}・決まらない端 {ns + ne}（始め {ns}・終わり {ne}）・完成 {sum(r['solved'] for r in rs)}・確定の間違い（状態） {sum(r['wrong'] or 0 for r in rs if r['wrong'] is not None)}")
         c = collections.Counter()
         for r in rs:
             if r["analysis"] == "failed":
                 continue
             for side in ("start", "end"):
-                if r[side + "Uncertain"]:
+                if (r["startUncertain"] if side == "start" else eo(r)):
                     c[(side, *reason(r, side))] += 1
+        closed = sum(1 for r in part if not r["startUncertain"] and not eo(r))
+        if closed:
+            print(f"  端は決まったが完成しない（隠れた区間のある答え）{closed}")
         for k, n in sorted(c.items(), key=lambda x: (x[0][0], -x[1])):
             print(f"  {'始め' if k[0]=='start' else '終わり'}: {k[1]}{('・' + k[2]) if k[2] else ''} {n}")
         if opt.get("per"):
             for r in rs:
-                if r["startUncertain"] or r["endUncertain"] or r["analysis"] != "done":
-                    print(f"    {r['name']:44s} {r['analysis']:7s} 始 {reason(r,'start') if r['startUncertain'] else '-'} 終 {reason(r,'end') if r['endUncertain'] else '-'}")
+                if r["startUncertain"] or eo(r) or r["analysis"] != "done":
+                    print(f"    {r['name']:44s} {r['analysis']:7s} 始 {reason(r,'start') if r['startUncertain'] else '-'} 終 {reason(r,'end') if eo(r) else '-'}")
         # 案 A を端の手に直接当てた時刻と、今の方法で確かな端の時刻の差（A が決めた端だけ）
         vs = [r["ftStartVsNow"] for r in rs if r["ftStartVsNow"] is not None and not r["startUncertain"]] + [r["ftEndVsNow"] for r in rs if r["ftEndVsNow"] is not None and not r["endUncertain"]]
         if vs:
