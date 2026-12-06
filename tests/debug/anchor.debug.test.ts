@@ -1,6 +1,6 @@
 // 「読めた ID で状態が決まっているか」で危ない区間を見つけられるか（src は変えない。2026-12-05）。
-// 観測ごとに、状態 S に 1 手（と 2 手まで）足した状態のどれもが、その観測の確かな読み（startCheck の stableFrames: 確かな読みのマスが
-// 前後 2 枚ずつ同じフレーム）と食い違うなら、その観測を「錨」とする（ピース方式の verifyPath の錨と同じ考え。姿勢はフレームごとに 24 通りの
+// 観測ごとに、状態 S に 1 手（と 2 手まで）足した状態のどれもが、その観測の確かな読み（既定は 1 枚ごとの startCheck の sureCellsOf。
+// AN_FRAMES=stable で stableFrames: 前後 2 枚ずつ同じフレーム）と食い違うなら、その観測を「錨」とする（ピース方式の verifyPath の錨と同じ考え。姿勢はフレームごとに 24 通りの
 // どれでもよい: 持ち替えで説明できる別の状態は「打ち消せていない」）。錨と錨の間に錨でない観測があれば、その間は「危ない区間」。
 // S は 2 通り:
 //   fwd: 1 回目の前向き（本体の 1 回目と同じ設定）の、その観測の後の一番の仮説（本体で 1 回目の後にすぐ分かる）
@@ -16,7 +16,7 @@ import { type CubeState, VIEW, applyMove, solvedState, statesEqual } from "../..
 import { stickerIds } from "../../src/cube/stickers";
 import { alignment, canonical, canonicalWithIndex } from "../../src/track/pieces/decode";
 import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions } from "../../src/track/offline";
-import { type StableFrame, stableFrames } from "../../src/track/startCheck";
+import { type StableFrame, stableFrames, sureCellsOf } from "../../src/track/startCheck";
 import type { Observation } from "../../src/track/types";
 import { type RawObs, type Reading, truthOf, wrongByState } from "./piecesBench.debug.test";
 
@@ -140,8 +140,12 @@ it("錨（読めた ID で状態が決まっている観測）と危ない区間
       pre.feed(o);
       fwdUs.push(Math.round((performance.now() - t0) * 1000));
     }
-    // 確かな読みのフレームを観測に
-    const sf = stableFrames(rd.readings);
+    // 確かな読みのフレームを観測に。AN_FRAMES=stable: 前後 2 枚ずつ同じ（startCheck）・既定 sure: 1 枚の確かな読みのマス（sureCellsOf。
+    // ソルブ中の速い所は 5 枚続かないので、stable だとほとんどの観測にフレームがない）
+    const sf: StableFrame[] =
+      process.env.AN_FRAMES === "stable"
+        ? stableFrames(rd.readings)
+        : rd.readings.map((r) => ({ t: r.t, cells: [...sureCellsOf(r.faces)] })).filter((fr) => fr.cells.length > 0);
     const byObs: StableFrame[][] = valid.map(() => []);
     let k = -1;
     for (const fr of sf) {
