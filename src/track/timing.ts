@@ -438,20 +438,16 @@ export function faceTurnTiming(frames: LoggedFrame[], m: DecodedMove, opts: Timi
     }
     return a > b ? "pre" : b > a ? "post" : null;
   };
-  // 回し始めを探す所: 回す前の並びで止まって読めた最後のフレーム（t まで）の後、回した後の並びで止まって読めた最初のフレーム P の
-  // 前に続く「はっきり動いている」フレームの始め M。回す前の並びのままキューブ全体を傾けた（画像の中で回した）動きは、その後にまた
-  // 止まるので M にならない（IMG_5047: 回し始めの 300ms 前に全体が 12° 傾いて止まり、それを回し始めにしていた）。
-  // 続きの途中に分からないフレームがあれば決めない
+  // 回し始めを探す所: 回した後の並びで止まって読めた最初のフレーム P より前で、回す前の並びで止まって読めた最後のフレーム（seenPre）の
+  // 後の、はっきり動いている最初のフレーム M。回す前の並びのままキューブ全体を傾けた（画像の中で回した）動きは、その後にまた止まるので
+  // M にならない（IMG_5047: 回し始めの 300ms 前に全体が 12° 傾いて止まり、それを回し始めにしていた）。M と P の間の分からないフレーム
+  // （速く回している間はマーカーが読めず指と区別できない）は構わない: 境（止まっていた最後のフレームと動き出し）は読めるフレームで決める
+  let P = -1;
+  for (let k = from; k <= to && P < 0; k++) if (state(k) === 1 && near(k) === "post" && !moving(k)) P = k;
   let seenPre = -1;
-  for (let k = from; k <= to && frames[k].t <= m.t; k++) if (state(k) === 1 && near(k) === "pre" && !moving(k)) seenPre = k;
+  for (let k = from; k < P; k++) if (state(k) === 1 && near(k) === "pre" && !moving(k)) seenPre = k;
   let M = -1;
-  if (seenPre >= 0) {
-    let P = -1;
-    for (let k = seenPre + 1; k <= to && P < 0; k++) if (state(k) === 1 && near(k) === "post" && !moving(k)) P = k;
-    let k = P - 1;
-    while (k > seenPre && state(k) !== -1 && moving(k)) k--;
-    if (P > 0 && k < P - 1 && state(k) !== -1) M = k + 1;
-  }
+  for (let k = seenPre + 1; seenPre >= 0 && k < P && M < 0; k++) if (moving(k)) M = k;
   // ゆっくり回っている（読めるフレームで、前の読めるフレームから同じ向きに CREEP 以上）
   let dir = 0;
   const creeping = (j: number, k: number) => {
