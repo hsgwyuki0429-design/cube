@@ -914,6 +914,7 @@ it("実際のプレイ動画", async () => {
           passes: refiner.passes,
           fallback: refiner.fallback,
           confirmChecked: refiner.confirmChecked,
+          confirmEdges: refiner.confirmEdges,
           stats: refiner.stats,
           recog: recogStats(),
           cfg: process.env.REAL_REFINE_CFG ?? null,

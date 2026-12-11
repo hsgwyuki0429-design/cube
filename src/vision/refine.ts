@@ -561,8 +561,9 @@ export class Refiner {
   stats: { first: OfflineStats; deep?: OfflineStats } = { first: { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 } };
   // 調査用: 解き直しが終わりまで届かなかったときの答え（"" = 届いた・forward = リアルタイムと同じ前向き・finishDeep = 見えなかった手を足した）
   fallback: "" | "forward" | "finishDeep" = "";
-  // 調査用: confirmCheck で推定にした手の数
+  // 調査用: confirmCheck で推定にした手の数と、印を付けた端の手のうち edgeTiming で時刻が確かにならないもの（端の確かさは今の流れのまま）
   confirmChecked = 0;
+  confirmEdges = { start: false, end: false };
 
   // confirmCheck の fine: 1 回目の前向きの最良と答えの状態が違う観測が続く所の、前後の同じ観測の間（開いた区間 [from, to]）。
   // 回している途中の観測は、その手の前と後のどちらの状態でもよい。1 回目の前向きは進めておいたもの（同じ観測なら）か、ここで通し直す
@@ -877,9 +878,10 @@ export class Refiner {
     for (let i = 0; i < lead0; i++) Object.assign(timed[i], { inferred: true, start: first.start, end: first.start, exact: false });
     const merged = mergeQuickRepeats(timed, undefined, undefined, separateMotions).map((m) => ({ move: m.move, orient: m.orient, start: m.start, end: Math.max(m.start, m.end), exact: m.exact, ...(m.inferred ? { inferred: true } : {}) }));
     // confirmCheck: 時刻・手順は変えず、確定の手に推定の印を付ける（all: 全部・fine: 1 回目の前向きの最良と違う区間にかかる手）。端の手に
-    // 付けたら、その手の層が動き出して止まったのがフレームから分かる（edgeTiming）ときだけ、その端の時刻は確かのまま
-    let checkStart = false;
-    let checkEnd = false;
+    // 付けても、端の時刻の確かさは今の流れのまま（画素の差 refineEnd で確かになった端も確かのまま）。edgeTiming（側面のマスで層の動きを
+    // 見た）だけで決めると、7 本中 5 本で終わりが不確かになった（docs/history.md の「偽の確定の確かめ」）。調べるために、edgeTiming で
+    // 確かにならない端の手に印を付けた数を残す（confirmEdges）
+    this.confirmEdges = { start: false, end: false };
     if (check && merged.length) {
       const spans = check === "fine" ? this.unsupportedSpans(off.startState ?? Uint8Array.from(this.input.state), timed) : null;
       const hit = (a: number, b: number) => !spans || spans.some((x) => a < x.to && b > x.from);
@@ -888,8 +890,8 @@ export class Refiner {
           (m as { inferred?: boolean }).inferred = true;
           this.confirmChecked++;
         }
-      if (first && !first.inferred && !lead0 && hit(first.start, first.end)) checkStart = !edgeTiming(first, "start", timingOf).sure;
-      if (last && !last.inferred && gapEnd === null && hit(last.start, last.end)) checkEnd = !edgeTiming(last, "end", timingOf).sure;
+      if (first && !first.inferred && !lead0 && hit(first.start, first.end)) this.confirmEdges.start = !edgeTiming(first, "start", timingOf).sure;
+      if (last && !last.inferred && gapEnd === null && hit(last.start, last.end)) this.confirmEdges.end = !edgeTiming(last, "end", timingOf).sure;
     }
     return {
       moves: merged,
@@ -906,8 +908,8 @@ export class Refiner {
       decodeStage: stage,
       // 端の手の層が見えず、時刻をフレームから決められなかった（観測の時刻のまま）ときも不確か。見えない層（低く構えて U・B が
       // 写らないなど）の手は、観測の時刻が数百 ms ずれることがある
-      startUncertain: (!!first?.inferred && !startByLayer) || beforeWindow || !first?.exact || rawStartUnsure || checkStart,
-      endUncertain: gapEnd !== null ? !gapEndSure : endUncertain || (!!last && !last.inferred && !last.endExact) || rawEndUnsure || checkEnd,
+      startUncertain: (!!first?.inferred && !startByLayer) || beforeWindow || !first?.exact || rawStartUnsure,
+      endUncertain: gapEnd !== null ? !gapEndSure : endUncertain || (!!last && !last.inferred && !last.endExact) || rawEndUnsure,
       startMoveInferred: !!first?.inferred || (!!merged.length && !!merged[0].inferred && !!check),
       endMoveInferred: !!last?.inferred || (!!merged.length && !!merged[merged.length - 1].inferred && !!check),
       ...(stopCutInfo ? { stopCut: stopCutInfo } : {}),
