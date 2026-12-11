@@ -1,13 +1,11 @@
 // 撮り方の物差し（src/vision/captureMetrics.ts・撮り方の案内 src/app/captureAdvice.ts のしきい値を決める）を、実機の書き出しで場面ごとに出す。
-//   CS_LIVE=ライブの記録（.json.gz）[CS_REC=同じソルブの録画の書き出し]（明るさは録画の画素から）
+//   CS_LIVE=ライブの記録（.json.gz か、まとめた書き出しの .mp4）[CS_REC=同じソルブの録画の書き出し]（明るさは録画の画素から）
 //   npx vitest run -c vitest.debug.config.ts tests/debug/captureStats.debug.test.ts --silent=false
 // 録画だけ（CS_REC。ライブの記録なし）のときは、録画を本体のライブの認識の設定で読んで見え方を作る（遅い）
-import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 import { it } from "vitest";
 import { brightness, viewMetrics } from "../../src/vision/captureMetrics";
 import type { SightFrame } from "../../src/track/sight";
-import { loadExport, readExportFrames } from "./lib/recording";
+import { loadExport, loadLiveLog, readExportFrames } from "./lib/recording";
 import { solveStatsOf } from "../../src/app/captureAdvice";
 
 const med = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : Number.NaN);
@@ -17,7 +15,7 @@ it("撮り方の物差し", async () => {
   const liveFile = process.env.CS_LIVE;
   const recFile = process.env.CS_REC;
   if (!liveFile) return;
-  const live = JSON.parse(gunzipSync(readFileSync(liveFile)).toString());
+  const live = loadLiveLog(liveFile);
   const W = 1280;
   const H = 720;
   const readings: { t: number; sight?: SightFrame; faces: { ids?: number[] }[] }[] = live.log.segments.flatMap((s: { readings: unknown[] }) => s.readings);
