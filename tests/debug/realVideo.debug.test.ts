@@ -7,7 +7,7 @@
 //   REAL_K=4（実機のライブのように、処理している間（Node の処理時間 × K）に来たフレームは捨て、空いたら待っている 3 枚のうち動きのいちばん
 //     小さいものを処理する: vision.worker.ts の pickFrame。省略時は全フレーム）・
 //   REAL_FPS=6（1 秒 6 枚に固定して処理する。処理時間によらないので、設定を比べるときにぶれない）・REAL_LIVE_DEC='{"beamWidth":16}'（ライブのデコーダ）・
-//   REAL_PROFILE=1（ライブが処理したフレームで関数ごとの時間）・
+//   REAL_PROFILE=1（ライブが処理したフレームで関数ごとの時間）・REAL_REFINE_PROFILE=1（読む間の関数ごとの時間。精密解析だけなら REAL_NOLIVE=1）・
 //   REAL_DUMP=1（フレームごとの読み・合わない観測・作り変え）・REAL_REFINE=0（精密解析を省く）・REAL_SAVE=フォルダ（REAL_SAVE_AT 秒の
 //   フレームを PNG で）・REAL_REFINE_CFG='{"arucoColorFill":false}' など（精密解析の認識の設定を上書き）・REAL_LIVE='{"arucoColorFill":true}' など（ライブの認識の設定を上書き）・
 //   REAL_REFINE_GATE=0（精密解析の軽い検査で飛ばさない）・REAL_REFINE_ENGINE='{"decoder":{"priorWeight":0}}' など（精密解析の追跡の設定）
@@ -93,7 +93,7 @@ import { type StatFrame, compareResults, exportLayout, exportPlan, loadExport, r
 import type { SightFrame } from "../../src/track/sight";
 import { loadTestOpenCv } from "../cv";
 import { writePng } from "./png";
-import { profile, summarize } from "./prof";
+import { profile, startProfile, summarize } from "./prof";
 
 // REAL_EDGE_VARIANTS（下の REAL_EDGES_OUT）: 案ごとに Refiner.result を出し直すとき、解き直し（decodeOffline）は同じ引数なら 1 回目の答えを使う
 // （手の時刻の案だけを比べる。解き直しには時間の上限があり、出し直すと答えが変わることがある）
@@ -536,6 +536,8 @@ it("実際のプレイ動画", async () => {
         `# ${(t / 1000).toFixed(3)} ${cached ? `${statesEqual(refAt(t).st, live.view?.state ? Uint8Array.from(live.view.state) : best.state) ? "=" : "≠"}${String(refAt(t).k).padStart(2)} ` : ""}${liveStats.last.padEnd(8)} ${spent.toFixed(0).padStart(3)}ms ${r.faces.map((f) => `${f.slot}:${(f.ids ?? []).map((id) => (id < 0 ? "." : id)).join(",")}`).join(" ")} | ${live.base?.n ?? 0}/${live.view?.n ?? 0} ${live.decoder.status} ${best.obsCost.toFixed(1)} ${live.decoder.bestMoves().map((m) => MOVE_NAMES[m.move]).join(" ")}\n`,
       );
   };
+  // REAL_REFINE_PROFILE=1: 読む間（ライブ・精密解析の認識）の関数ごとの時間（node:inspector。精密解析だけなら REAL_NOLIVE=1）。TOP=関数の数
+  const refineProf = process.env.REAL_REFINE_PROFILE ? await startProfile() : null;
   await readFrames((img, t) => {
     if (process.env.REAL_SAVE && Math.abs(t / 1000 - saveAt) < 0.009) writePng(`${process.env.REAL_SAVE}/frame-${saveAt}.png`, img);
     frames++;
@@ -578,6 +580,10 @@ it("実際のプレイ動画", async () => {
       }
     }
   });
+  if (refineProf) {
+    const { nodes, interval } = await refineProf();
+    process.stdout.write(`${summarize(nodes, interval, Math.max(1, refineFrames), +(process.env.TOP ?? 30))}\n`);
+  }
   // REAL_PROFILE=1: ライブが処理したフレーム（120 枚まで）を、もう一度ライブの認識に通して関数ごとの時間を出す
   if (process.env.REAL_PROFILE && picked.length) {
     const mem = {};
