@@ -33,6 +33,11 @@ export interface PipelineConfig {
   arucoDesign?: string;
   // 回転途中の形状認識で回している層と角度を求め、追跡の手がかりにする（既定 true。src/aruco/turn.ts）
   arucoTurn?: boolean;
+  // 回転途中の形状認識を、層が回っていそうなフレーム（面の格子から外れたマーカーが 2 枚以上か、層を分けた面がある）だけに掛ける。
+  // 値は外れたとみなすずれ（マスの間隔に対する割合）。省略時は全部のフレーム（src/vision/arucoFrame.ts の turnFor）
+  arucoTurnGate?: number;
+  // 回転途中の形状認識の角度を粗く探す刻み（度。省略時 3。大きくすると軽くなる: src/aruco/turn.ts の TurnOptions.step）
+  arucoTurnStep?: number;
   // マーカーが大きく映っていたら、切り出しを半分に縮めて検出する（既定 true。src/vision/arucoFrame.ts）
   arucoShrink?: boolean;
   // ライブ: 検出せずに前のフレームのマーカーを追う（src/aruco/markerTrack.ts。精密解析では使わない）
@@ -103,6 +108,8 @@ export function processFrame(cv: CV, img: PixelSource, t: number, config: Pipeli
     region: config.arucoRegion,
     design: config.arucoDesign,
     turn: config.arucoTurn,
+    turnGate: config.arucoTurnGate,
+    turnStep: config.arucoTurnStep,
     shrink: config.arucoShrink,
     track: config.arucoTrack,
     grid: config.arucoGrid,
