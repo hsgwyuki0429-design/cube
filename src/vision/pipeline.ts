@@ -5,7 +5,7 @@ import type { FaceLayer } from "../aruco/cube";
 import type { Marker } from "../aruco/detect";
 import { processAruco } from "./arucoFrame";
 import type { Lab } from "./color";
-import type { Mat3, Pt } from "./homography";
+import { type Mat3, type Pt, applyH } from "./homography";
 import type { CV, PixelSource } from "./image";
 import type { FrameReading } from "../track/observer";
 import type { SightFace } from "../track/sight";
@@ -51,7 +51,19 @@ export const DEFAULT_PIPELINE: PipelineConfig = { stickers: "unique54" };
 
 // 1 フレームの結果を、追跡エンジン（TrackerEngine.push）に渡す読みにする
 export function frameReading(t: number, r: FrameResult): FrameReading {
-  return { t, faces: r.faces.map((f) => ({ slot: f.slot, labs: f.labs, valid: f.valid, weight: f.weight, spread: f.spread, masked: f.masked, ids: f.ids, shift: f.shift })), turn: r.turn };
+  return { t, faces: r.faces.map((f) => ({ slot: f.slot, labs: f.labs, valid: f.valid, weight: f.weight, spread: f.spread, masked: f.masked, ids: f.ids, shift: f.shift, ...(f.shift ? { spin: gridSpin(f.H) } : {}) })), turn: r.turn };
+}
+
+// 面の格子の画像の中の向き（度。−45〜45: 90° ごとの区別はない）。面の真ん中での列の向きと、行の向きを −90° 回したものの平均
+// （4 倍の角で足すので、格子の当て方が 90° 入れ替わっても続く）。カメラを向いた面を回す手の時刻に使う（src/track/timing.ts の faceTurnTiming）
+export function gridSpin(H: Mat3): number {
+  const c = applyH(H, 1.5, 1.5);
+  const a = applyH(H, 2.5, 1.5);
+  const b = applyH(H, 1.5, 2.5);
+  const ax = Math.atan2(a[1] - c[1], a[0] - c[0]);
+  const by = Math.atan2(b[1] - c[1], b[0] - c[0]) - Math.PI / 2;
+  const deg = (Math.atan2(Math.sin(4 * ax) + Math.sin(4 * by), Math.cos(4 * ax) + Math.cos(4 * by)) * 45) / Math.PI;
+  return Math.round(deg * 10) / 10;
 }
 
 export interface DetectedFace {

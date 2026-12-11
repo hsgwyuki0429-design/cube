@@ -40,16 +40,38 @@
 // （手を回している間とその後 300ms は数えない）
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { it } from "vitest";
+import { it, vi } from "vitest";
+
+// 精密解析の認識の 1 フレームの時間（processFrame だけ。追跡・解き直しは入らない）: Refiner が呼ぶ processFrame を包んで測る
+// （部品を外して測る棚卸し: docs/parts.md。REAL_METHODS の行・REAL_OUT の行の recog に中央・99%・枚数）
+const frameClock = vi.hoisted(() => ({ ms: [] as number[] }));
+vi.mock("../../src/vision/pipeline", async (importOriginal) => {
+  const m = await importOriginal<typeof import("../../src/vision/pipeline")>();
+  return {
+    ...m,
+    processFrame: (...a: Parameters<typeof m.processFrame>) => {
+      const t0 = performance.now();
+      const r = m.processFrame(...a);
+      frameClock.ms.push(performance.now() - t0);
+      return r;
+    },
+  };
+});
+function recogStats(): { n: number; med: number; p99: number } {
+  const v = [...frameClock.ms].sort((a, b) => a - b);
+  const q = (p: number) => (v.length ? +v[Math.min(v.length - 1, Math.floor(p * v.length))].toFixed(2) : 0);
+  return { n: v.length, med: q(0.5), p99: q(0.99) };
+}
 import { STICKERS, stickerPipeline, stickersOf } from "../../src/aruco/design";
 import { ARUCO_REFS } from "../../src/aruco/palette";
-import { MOVE_NAMES, VIEW, applyMove, applyMoves, inverseMove, isSolved, parseMoves, solvedState, statesEqual } from "../../src/cube/model";
+import { MOVE_NAMES, VIEW, applyMove, moveFace, applyMoves, inverseMove, isSolved, parseMoves, solvedState, statesEqual } from "../../src/cube/model";
 import { mostLikelyState } from "../../src/cube/pattern";
 import { PARTNERS, stickerIds } from "../../src/cube/stickers";
 import { MoveDecoder, observationCost } from "../../src/track/decoder";
 import { TrackerEngine } from "../../src/track/engine";
 import { simplifyMoves } from "../../src/track/merge";
-import { layerAtRest } from "../../src/track/timing";
+import { DEFAULT_TIMING, REFINE_TIMING, type TimingOptions, faceTurnTiming, layerAtRest } from "../../src/track/timing";
+import { type EdgeFrame, layerSide, layerSight } from "./lib/edges";
 import { ARUCO_OBSERVER, type FrameReading, LIVE_OBSERVER } from "../../src/track/observer";
 import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, reversedObservations } from "../../src/track/offline";
 import { idFunnel, liveStats } from "../../src/vision/arucoFrame";
@@ -57,6 +79,9 @@ import { DEFAULT_MARKER_FIRST } from "../../src/aruco/markerFirst";
 import { MarkerFirstTap } from "./lib/markerFirstTap";
 import { UnreadTap } from "./lib/unreadTap";
 import { CarryTap } from "./lib/skinCarry";
+import { OracleTap, type OracleTruth } from "./lib/oracleTap";
+import { wrongByState, wrongSure } from "./piecesBench.debug.test";
+import { canonical } from "../../src/track/pieces/decode";
 import { type FrameResult, frameReading, processFrame } from "../../src/vision/pipeline";
 import { StillSkipper } from "../../src/vision/motion";
 import { sightFrame } from "../../src/track/sight";
@@ -69,6 +94,38 @@ import type { SightFrame } from "../../src/track/sight";
 import { loadTestOpenCv } from "../cv";
 import { writePng } from "./png";
 import { profile, summarize } from "./prof";
+
+// REAL_EDGE_VARIANTS（下の REAL_EDGES_OUT）: 案ごとに Refiner.result を出し直すとき、解き直し（decodeOffline）は同じ引数なら 1 回目の答えを使う
+// （手の時刻の案だけを比べる。解き直しには時間の上限があり、出し直すと答えが変わることがある）
+vi.mock("../../src/track/offline", async (importOriginal) => {
+  const m = await importOriginal<typeof import("../../src/track/offline")>();
+  if (!process.env.REAL_EDGE_VARIANTS) return m;
+  const cache = new Map<string, ReturnType<typeof m.decodeOffline>>();
+  const decodeOffline: typeof m.decodeOffline = (obs, start, target, until, opts, fwd) => {
+    const key = JSON.stringify([obs.length, obs[0]?.t, obs[obs.length - 1]?.t, Array.from(start), target ? Array.from(target) : null, until, opts?.decoder ?? null, opts?.backwardMs ?? null, !!opts?.startCheck]);
+    let r = cache.get(key);
+    if (!r) cache.set(key, (r = m.decodeOffline(obs, start, target, until, opts, fwd)));
+    return structuredClone(r);
+  };
+  return { ...m, decodeOffline };
+});
+
+// 手の時刻の案（REAL_EDGE_VARIANTS の名前 → 精密解析の engine.timing）
+// base = この通し方の設定（ふつうの動画は REFINE_TIMING、書き出しは書き出しの設定）。old = カメラを向いた面を見ない（2026-12-11 より前の既定）
+const EDGE_VARIANTS: Record<string, Partial<TimingOptions>> = { old: { faceTurn: false, faceTurnLater: false }, A: { faceTurn: true, faceTurnLater: false }, A2: { faceTurn: true, faceTurnLater: true } };
+// 精密解析の手の時刻の設定（engine.timing に渡す。案ごとに中身を入れ替える）。書き出しは書き出しの設定のまま（REFINE_TIMING より前の書き出しは
+// timing がない = カメラを向いた面を見ない。今の既定で通すなら REAL_EDGE_VARIANTS=A2 か REAL_REFINE_ENGINE='{"timing":{"faceTurn":true,"faceTurnLater":true}}'）
+const refineTiming: Partial<TimingOptions> = {};
+let baseTiming: Partial<TimingOptions> = {};
+const putTiming = (t: Partial<TimingOptions>) => {
+  for (const k of Object.keys(refineTiming)) delete refineTiming[k as keyof TimingOptions];
+  Object.assign(refineTiming, t);
+};
+const setTiming = (t: Partial<TimingOptions>) => {
+  baseTiming = t;
+  putTiming(t);
+  return refineTiming;
+};
 
 // いちばん近い代表色（ARUCO_REFS の番号 = 面）
 function nearestRef(lab: ArrayLike<number>): number {
@@ -288,10 +345,10 @@ it("実際のプレイ動画", async () => {
             ...(process.env.REAL_TO ? { to: to * 1000 } : {}),
             ...pieces,
             ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}),
-            engine: { ...plan.input.engine, ...refineEngine, decoder: { ...plan.input.engine?.decoder, ...refineEngine.decoder } },
+            engine: { ...plan.input.engine, ...refineEngine, decoder: { ...plan.input.engine?.decoder, ...refineEngine.decoder }, timing: setTiming({ ...plan.input.engine?.timing, ...refineEngine.timing }) },
             pipeline: { ...DEFAULT_PIPELINE, ...plan.input.pipeline, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") },
           })
-        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}"), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") } });
+        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...refineEngine, timing: setTiming({ ...REFINE_TIMING, ...refineEngine.timing }), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") } });
   // REAL_RFRAMES=22.1-23.0: 精密解析が精密に処理したフレームの面
   // 精密解析が精密に処理したフレームの読み（ID が読めたマスの数。認識の良し悪し）
   const rstat = { frames: 0, faces: 0, ids: 0, empty: 0 };
@@ -320,6 +377,24 @@ it("実際のプレイ動画", async () => {
   const carryOut = process.env.REAL_CARRY;
   const carry = carryOut ? new CarryTap(() => idFunnel.tag, Number(process.env.REAL_SOLVE_FROM ?? -Infinity) * 1000) : null;
   const uncarry = carry?.install();
+  // REAL_ORACLE=all・only:finger・only:noface+offgrid・rand:0.25・none: 読めないマスに正解の ID を入れる上限（tests/debug/lib/oracleTap.ts。
+  // docs/history.md の「読めないマスに正解の ID を入れたときの上限」）。REAL_ORACLE_TRUTH=正解（buildTruth の truth/*.ref.json か cam2 の正解:
+  // startState・moves の時刻は書き出しの時間軸）・REAL_ORACLE_TAGS=L,R（入れる側: ライブ L・精密解析 R）・REAL_ORACLE_OUT=ファイル（1 行の JSON:
+  // 読めないマスの理由ごとの数・入れた数と、精密解析の結果を正解と比べたもの）。ライブの読みは REAL_READINGS（REAL_NOLIVE=0）→ liveReplay の LIVE_SETS に正解を
+  const oracleTruth = process.env.REAL_ORACLE ? (JSON.parse(readFileSync(process.env.REAL_ORACLE_TRUTH!, "utf8")) as OracleTruth) : null;
+  const oracle = oracleTruth
+    ? new OracleTap(oracleTruth, process.env.REAL_ORACLE!, [oracleTruth.moves[0].start, oracleTruth.moves[oracleTruth.moves.length - 1].end], (process.env.REAL_ORACLE_TAGS ?? "L,R").split(","))
+    : null;
+  if (oracle)
+    Object.assign(idFunnel, {
+      on: true,
+      tag: "",
+      frames: [],
+      tap: (x: Parameters<OracleTap["tap"]>[0]) => {
+        idFunnel.frames.length = 0; // 記録はためない（入れるだけ）
+        oracle.tap(x);
+      },
+    });
   const robs: { t: number; obs: { t: number; faces: { slot: number; ids: number[] }[] }[] }[] = [];
   let robsLen = 0;
   let robsT = Number.NaN;
@@ -392,6 +467,15 @@ it("実際のプレイ動画", async () => {
       const a = performance.now();
       feed.search(stage, e);
       show.ms += performance.now() - a;
+    };
+  }
+  // REAL_EDGES_OUT: 端のまわりの見え方を数えるため、精密に処理したフレームの面（格子・ID・指・ずれ）を残す
+  const edgeFrames: EdgeFrame[] = [];
+  if (refiner && process.env.REAL_EDGES_OUT) {
+    const prev = refiner.onFrame;
+    refiner.onFrame = (t, r) => {
+      prev?.(t, r);
+      edgeFrames.push({ t, faces: r.faces.map((f) => ({ slot: f.slot, H: Array.from(f.H), ids: Array.from(f.ids ?? []), masked: [...f.masked], shift: f.shift ? f.shift.map((x) => (x ? [x[0], x[1]] : null)) : null, ...(f.held ? { held: true } : {}) })) });
     };
   }
   let refineMs = 0;
@@ -560,7 +644,7 @@ it("実際のプレイ動画", async () => {
     // REAL_OBS=ファイル: 精密解析の観測を書き出す（解き直しだけを tests/debug/obsReplay.debug.test.ts で繰り返し測る）
     if (refiner && process.env.REAL_OBS) {
       const arr = (a?: ArrayLike<number>) => (a ? Array.from(a) : undefined);
-      // 解き直しの設定（関数を除く: Refiner.offlineOptions。falseConfirm が同じ設定で解き直す）
+      // 解き直しの設定（関数を除く: Refiner.offlineOptions。oracleWhy・falseConfirm が同じ設定で解き直す）
       const oo = (refiner as unknown as { offlineOptions(): OfflineOptions }).offlineOptions();
       const options = { decoder: oo.decoder, personal: oo.personal, backwardMs: oo.backwardMs, thin: oo.thin };
       writeFileSync(process.env.REAL_OBS, JSON.stringify({ start: Array.from(start), end: end ? Array.from(end) : null, lastT: refiner.lastT, options, obs: refiner.engine.observationLog.map((o) => ({ ...o, faces: o.faces.map((f) => ({ slot: f.slot, cost: arr(f.cost), labels: arr(f.labels), ids: arr(f.ids), idCost: arr(f.idCost) })) })) }));
@@ -570,8 +654,123 @@ it("実際のプレイ動画", async () => {
       console.log(out.join("\n"));
       return;
     }
+    // REAL_METHODS_REUSE=1（REAL_METHODS の最初が old のとき）: 止めた時刻（REAL_METHODS_STOP）をこの結果にも渡し、方法 old の行はこの結果を
+    // そのまま使う（解き直しを 2 回しない。部品の棚卸し: docs/parts.md）
+    const reuse = !!refiner && !!process.env.REAL_METHODS_REUSE && process.env.REAL_METHODS?.split(",")[0] === "old";
+    if (reuse && process.env.REAL_METHODS_STOP) {
+      const s0 = process.env.REAL_METHODS_STOP.split(",").map((x) => Number(x) * 1000);
+      refiner!.setStop({ at: s0[0], until: s0[1] ?? s0[0] });
+    }
+    const mainT0 = performance.now();
     const res = cached ?? refiner!.result(end);
+    const mainMs = Math.round(performance.now() - mainT0);
+    if (oracle && oracleTruth && process.env.REAL_ORACLE_OUT) {
+      const tm = oracleTruth.moves;
+      const want = canonical(tm.map((m) => m.move));
+      const tStart = Uint8Array.from(oracleTruth.startState);
+      const solveMs = Math.round(performance.now() - r0);
+      const row = {
+        name: process.env.REAL_NAME ?? file.split("/").pop(),
+        mode: process.env.REAL_ORACLE,
+        tags: process.env.REAL_ORACLE_TAGS ?? "L,R",
+        stats: Object.fromEntries(["L", "R"].map((k) => [k, oracle.stats(k)])),
+        ...(refiner
+          ? {
+              solved: res.solved,
+              method: res.method,
+              stage: res.decodeStage ?? null,
+              deep: refiner.deepUsed,
+              solveMs,
+              readMs: Math.round(refineMs),
+              refined: refiner.frames,
+              moves: res.moves.length,
+              inferred: res.moves.filter((m) => m.inferred).length,
+              same: res.solved && (!res.startState || statesEqual(Uint8Array.from(res.startState), tStart)) && canonical(res.moves.map((m) => m.move)).join() === want.join(),
+              wrongSure: res.solved ? wrongSure(res.moves, want).wrong : null,
+              wrongByState: res.solved ? wrongByState(res.moves, tm, Uint8Array.from(res.startState ?? oracleTruth.startState)).wrong : null,
+              wrongAt: res.solved ? wrongByState(res.moves.map((m) => ({ ...m, t: m.start })), tm, Uint8Array.from(res.startState ?? oracleTruth.startState)).at : null,
+              answer: res.moves.map((m) => [m.move, Math.round(m.start), Math.round(m.end), m.inferred ? 1 : 0]),
+              start: res.start,
+              end: res.end,
+              startUncertain: res.startUncertain,
+              endUncertain: res.endUncertain,
+              truthStart: tm[0].start,
+              truthEnd: tm[tm.length - 1].end,
+              truthMoves: tm.length,
+            }
+          : {}),
+      };
+      appendFileSync(process.env.REAL_ORACLE_OUT, `${JSON.stringify(row)}\n`);
+      // REAL_ORACLE_LOG=ファイル: 入れたマス（精密解析 R。t・面・マス・ID・理由・risk・move）
+      if (process.env.REAL_ORACLE_LOG) writeFileSync(process.env.REAL_ORACLE_LOG, JSON.stringify({ inj: oracle.log, reads: oracle.reads }));
+    }
     if (refiner && refFile) writeFileSync(refFile, JSON.stringify(res));
+    // REAL_EDGES_OUT=ファイル: タイムの端の棚卸し（docs/history.md の「タイムの端」）。端ごとに、端の手・層の向き・端のまわりの見え方・
+    // リアルタイムの開始と停止の時刻（書き出しの live.startT・endT か REAL_LIVE_EDGES=開始,停止（秒））を 1 行の JSON で足す。
+    // REAL_EDGE_VARIANTS=base,old,A,…: 手の時刻の案（精密解析の engine.timing。EDGE_VARIANTS）ごとに Refiner.result を出し直す（解き直しは同じ答え: 上の vi.mock）。
+    // REAL_EDGE_STOP=at,until（秒）: 止めた時刻（RefineInput.stop。書き出しは書き出しのまま）
+    if (refiner && process.env.REAL_EDGES_OUT) {
+      const es = process.env.REAL_EDGE_STOP?.split(",").map((x) => Number(x) * 1000);
+      if (es) refiner.setStop({ at: es[0], until: es[1] ?? es[0] });
+      const le = process.env.REAL_LIVE_EDGES?.split(",").map((x) => Number(x) * 1000);
+      const live = exp?.analysis.live ? { startT: exp.analysis.live.startT, endT: exp.analysis.live.endT, how: exp.analysis.live.how ?? null } : le ? { startT: le[0], endT: le[1], how: null } : null;
+      const firstObs = refiner.engine.observationLog.find((o) => o.faces.length)?.t ?? null;
+      for (const v of (process.env.REAL_EDGE_VARIANTS ?? "base").split(",")) {
+        putTiming({ ...baseTiming, ...EDGE_VARIANTS[v] });
+        (refiner.engine as unknown as { timingCache: Map<string, unknown> }).timingCache.clear();
+        const r = v === "base" && !es && !process.env.REAL_EDGE_VARIANTS ? res : refiner.result(end);
+        const ms = r.moves;
+        const side = (which: "start" | "end") => {
+          if (!ms.length) return null;
+          const k = which === "start" ? Math.max(0, ms.findIndex((m) => !m.inferred || m.start === r.start)) : ms.length - 1;
+          const m = ms[k];
+          const t = which === "start" ? m.start : m.end;
+          const win: [number, number] = which === "start" ? [t - 250, t + 150] : [t - 150, t + 250];
+          // 案 A をこの手に直接当てた時刻（今の方法で確かな端とのずれを見るため）。観測の時刻 t0・t は、まとめる前の手（raw）の同じ手から
+          const raw = (r.raw ?? []).filter((x) => moveFace(x.move) === moveFace(m.move)).sort((a, b) => Math.abs(a.start - m.start) - Math.abs(b.start - m.start))[0];
+          const ft = raw ? faceTurnTiming(refiner.engine.frames, { move: raw.move, orient: m.orient, t0: raw.t0, t: raw.t }, { ...DEFAULT_TIMING, faceTurn: true }) : null;
+          return { move: MOVE_NAMES[m.move], orient: m.orient, inferred: !!m.inferred, exact: m.exact, start: m.start, end: m.end, t0: raw?.t0 ?? null, t: raw?.t ?? null, ft, ...layerSide(m.move, m.orient), sight: layerSight(edgeFrames, m.move, m.orient, win[0], win[1]) };
+        };
+        const row = {
+          name: process.env.REAL_NAME ?? file.split("/").pop(),
+          variant: v,
+          solved: r.solved,
+          method: r.method,
+          stage: r.decodeStage ?? null,
+          n: ms.length,
+          inferred: r.inferred,
+          moves: ms.map((x) => `${MOVE_NAMES[x.move]}${x.inferred ? "?" : ""}`).join(" "),
+          timed: ms.map((x) => ({ move: x.move, start: Math.round(x.start), end: Math.round(x.end), ...(x.inferred ? { inferred: true } : {}) })),
+          startState: r.startState ?? null,
+          start: r.start,
+          end: r.end,
+          gapped: !!r.gapped,
+          startUncertain: r.startUncertain,
+          endUncertain: r.endUncertain,
+          startMoveInferred: r.startMoveInferred,
+          endMoveInferred: r.endMoveInferred,
+          edgeInfo: { ...refiner.edgeInfo },
+          stopCut: r.stopCut ?? null,
+          endApproxMs: r.endApproxMs ?? null,
+          firstObs,
+          live,
+          stop: es ?? (exp?.analysis.input.stop ? [exp.analysis.input.stop.at, exp.analysis.input.stop.until] : null),
+          raw0: r.raw?.[0] ?? null,
+          rawN: r.raw?.[r.raw.length - 1] ?? null,
+          edges: { start: side("start"), end: side("end") },
+          app: exp?.analysis.result ? { start: exp.analysis.result.start, end: exp.analysis.result.end, startUncertain: exp.analysis.result.startUncertain, endUncertain: exp.analysis.result.endUncertain, solved: exp.analysis.result.solved, analysis: exp.solve?.analysis ?? null } : null,
+        };
+        appendFileSync(process.env.REAL_EDGES_OUT, `${JSON.stringify(row)}\n`);
+        out.push(`端（${v}）: 開始 ${r.start === null ? "-" : (r.start / 1000).toFixed(3)}${r.startUncertain ? "（不確か）" : ""}・終了 ${r.end === null ? "-" : (r.end / 1000).toFixed(3)}${r.endUncertain ? "（不確か）" : ""}・${row.edges.start?.side ?? "-"}/${row.edges.end?.side ?? "-"}`);
+      }
+      putTiming(baseTiming);
+      // REAL_EDGE_FRAMES=ファイル: 端（出した答えの最初・最後の手）の前後 800ms のフレームの面（格子 H・ID・指・ずれ）
+      if (process.env.REAL_EDGE_FRAMES && res.moves.length) {
+        const a = res.moves[0].start;
+        const b = res.moves[res.moves.length - 1].end;
+        writeFileSync(process.env.REAL_EDGE_FRAMES, JSON.stringify({ start: a, end: b, first: res.moves[0], last: res.moves[res.moves.length - 1], frames: edgeFrames.filter((f) => Math.abs(f.t - a) < 800 || Math.abs(f.t - b) < 800) }));
+      }
+    }
     // 書き出した録画: 録画の設定と、本体の結果との比べ
     if (exp) {
       const a = exp.analysis;
@@ -590,7 +789,7 @@ it("実際のプレイ動画", async () => {
         const diff = compareResults(a.result, res);
         // REAL_OUT=ファイル: 1 行の JSON（アプリの結果と同じか・手元の結果。scripts/real-table.mjs が読む）
         // 時間（Node）: 認識（精密解析に渡したフレームの処理）・解き直し（result）。段は 1 回目・深い解き直し（decodeStage）
-        if (process.env.REAL_OUT) appendFileSync(process.env.REAL_OUT, `${JSON.stringify({ file, sameAsApp: sameAsApp ? diff.length === 0 : null, diff, solved: res.solved, method: res.method, moves: res.moves.length, inferred: res.moves.filter((m) => m.inferred).length, start: res.start, end: res.end, stage: res.decodeStage ?? null, appStage: a.result.decodeStage ?? null, readMs: Math.round(refineMs), solveMs: Math.round(performance.now() - r0), refined: refiner.frames, appRefined: a.result.decodeInfo?.refined ?? null })}\n`);
+        if (process.env.REAL_OUT) appendFileSync(process.env.REAL_OUT, `${JSON.stringify({ file, sameAsApp: sameAsApp ? diff.length === 0 : null, diff, solved: res.solved, method: res.method, moves: res.moves.length, inferred: res.moves.filter((m) => m.inferred).length, start: res.start, end: res.end, stage: res.decodeStage ?? null, appStage: a.result.decodeStage ?? null, readMs: Math.round(refineMs), solveMs: Math.round(performance.now() - r0), refined: refiner.frames, appRefined: a.result.decodeInfo?.refined ?? null, recog: recogStats(), cfg: process.env.REAL_REFINE_CFG ?? null, deepUsed: refiner.deepUsed, appSolved: a.result.solved, appInferred: a.result.moves.filter((m) => m.inferred).length })}\n`);
         out.push(sameAsApp ? `アプリの結果と同じ: ${diff.length ? "いいえ" : "はい"}` : `アプリの結果との違い（条件を変えたので参考）: ${diff.length ? "" : "なし"}`);
         for (const d of diff) out.push(`  ${d}`);
         if (process.env.REAL_EXPECT_SAME && diff.length) {
@@ -633,7 +832,13 @@ it("実際のプレイ動画", async () => {
       for (const m of process.env.REAL_METHODS.split(",")) {
         // thin・thinA・thinF-nodeep など: REAL_THINS='{"A":{…},"F":{…}}' のその名前の設定（なければ REAL_THIN か既定）。-nodeep は 2 回目をしない。
         // -deep20m など: 2 回目を評価した候補 2000 万で打ち切る（RefineInput.deepEvals。m = 100 万）
-        const head = m.replace(/-(eager|prev)$/, "").replace(/-(nodeep|deep\d+(\.\d+)?m)$/, "");
+        // -cap20 など: 2 回目の探す所を 20 秒で打ち切る（RefineInput.deepMs）。-sq3m など: 2 回目の探す所を評価した候補 300 万で（deepSearchEvals）
+        const capS = /-cap(\d+(\.\d+)?)$/.exec(m)?.[1];
+        const sqM = /-sq(\d+(\.\d+)?)m$/.exec(m)?.[1];
+        const head = m
+          .replace(/-(cap\d+(\.\d+)?|sq\d+(\.\d+)?m)$/, "")
+          .replace(/-(eager|prev)$/, "")
+          .replace(/-(nodeep|deep\d+(\.\d+)?m)$/, "");
         const deepM = /-deep(\d+(\.\d+)?)m$/.exec(m)?.[1];
         const deepEvals = deepM ? Number(deepM) * 1e6 : undefined;
         const isThin = head.startsWith("thin");
@@ -647,6 +852,8 @@ it("実際のプレイ動画", async () => {
         (inp as { defer?: boolean }).defer = m.endsWith("-eager") || m.endsWith("-prev") ? false : undefined;
         (inp as { deepBackEvals?: number }).deepBackEvals = m.endsWith("-prev") ? Number.POSITIVE_INFINITY : undefined;
         (inp as { deepEvals?: number }).deepEvals = deepEvals;
+        (inp as { deepMs?: number }).deepMs = capS ? Number(capS) * 1000 : undefined;
+        (inp as { deepSearchEvals?: number }).deepSearchEvals = sqM ? Number(sqM) * 1e6 : undefined;
         (inp as { cap?: unknown }).cap = cap;
         let fwdMs: number | null = null;
         if (!isThin && !inp.pieces && oldFwdMs === null) {
@@ -664,7 +871,8 @@ it("実際のプレイ動画", async () => {
           rf.forward = pre;
         } else rf.forward = baseForward;
         const t0 = performance.now();
-        const r = refiner.result(end);
+        const reused = reuse && m === "old";
+        const r = reused ? res : refiner.result(end);
         const e = refiner.edgeInfo;
         const row = {
           name: process.env.REAL_NAME ?? file,
@@ -681,7 +889,7 @@ it("実際のプレイ動画", async () => {
           endMoveInferred: r.endMoveInferred,
           oldStartUncertain: r.startUncertain || e.startByLayer,
           oldEndUncertain: r.endUncertain || (e.endByLayer && !e.endByLooks),
-          ms: Math.round(performance.now() - t0),
+          ms: reused ? mainMs : Math.round(performance.now() - t0),
           piecesMs: Math.round(refiner.piecesMs),
           // まとめ（tests/debug/refinerCompare.debug.test.ts）の材料: 時刻つきの手・始まりの状態・打ち切り・完成の補い
           timed: r.moves.map((x) => ({ move: x.move, start: x.start, end: x.end, ...(x.inferred ? { inferred: true } : {}) })),
@@ -702,6 +910,8 @@ it("実際のプレイ動画", async () => {
           passes: refiner.passes,
           fallback: refiner.fallback,
           stats: refiner.stats,
+          recog: recogStats(),
+          cfg: process.env.REAL_REFINE_CFG ?? null,
         };
         appendFileSync(process.env.REAL_METHODS_OUT, JSON.stringify(row) + "\n");
       }

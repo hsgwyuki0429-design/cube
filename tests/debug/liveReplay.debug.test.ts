@@ -14,6 +14,7 @@
 //     （src/app/startDetect.ts。読みの始まりがインスペクションの始まり）で始めたと決めたフレームから有効にする。LIVE_OLD=1 で使わない
 //     （向きを別に追う版: 2026-11-22 の #113）・LIVE_OLD=2 でさらに向きも追わない（その前）。LIVE_PIECES='{"rate":4}' で設定を上書き・
 //     LIVE_SWITCH=0 で始めから有効
+//   LIVE_OUT=ファイル: 1 本 1 行の JSON で足す（遅れごとの一致など）。精密解析の結果の代わりに正解（buildTruth の truth/*.ref.json）を渡してもよい
 import { readFileSync } from "node:fs";
 import { it } from "vitest";
 import { ARUCO_REFS } from "../../src/aruco/palette";
@@ -26,7 +27,7 @@ import type { SightFrame } from "../../src/track/sight";
 import { slotsPlausible } from "../../src/track/slotCheck";
 import { LIVE_TRACKED_ORIENT, OrientTracker } from "../../src/track/orient";
 import { eqsOfFace, liveFrame } from "../../src/track/liveState";
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { LiveShow, seenMoves } from "../../src/ui/liveShow";
 import { StartDetector } from "../../src/app/startDetect";
 import { SimScene, type SimTurn } from "../liveShowSim";
@@ -396,6 +397,9 @@ it("書き出したライブの読みの追跡", () => {
     let same = 0;
     while (same < moves.length && same < res.moves.length && moves[same].move === res.moves[same].move) same++;
     if (funnelDir) writeFileSync(`${funnelDir}/${rd.replace(/\.json$/, "")}.live.json`, JSON.stringify({ switched, frames: funnel }));
+    // LIVE_OUT=ファイル: 1 本 1 行の JSON（遅れごとの一致・手順が同じか・見失い。tests/debug/oracleBound.debug.test.ts が読む）
+    if (process.env.LIVE_OUT)
+      appendFileSync(process.env.LIVE_OUT, `${JSON.stringify({ set, match: Object.fromEntries(LAGS.map((lag, k) => [lag, acc[k].same / Math.max(1, acc[k].counted)])), sameMoves: got === truth, head: same, lost: long.length, lostSec: long.reduce((a, b) => a + b, 0) / 1000, snaps })}\n`);
     lines.push(
       `${rd.padEnd(13)} 一致 ${LAGS.map((lag, k) => `${lag}ms ${((acc[k].same / Math.max(1, acc[k].counted)) * 100).toFixed(1).padStart(5)}%`).join("・")} | 手順 ${got === truth ? "同じ" : `頭から ${same}/${res.moves.length} 手`}・見失い 0.5 秒以上 ${long.length} 回 計 ${(long.reduce((a, b) => a + b, 0) / 1000).toFixed(1)} 秒 最長 ${(Math.max(0, ...runs) / 1000).toFixed(1)} 秒・作り変え ${snaps}${engine.recoveries ? `・復帰 ${engine.recoveries}/${engine.recoverTries}（最大 ${engine.recoverMax.toFixed(0)}ms）` : ""}・${engine.decoder.status}${dropped ? `・捨てた ${dropped}` : ""}${engine.live ? `・推定 ${(switched / 1000).toFixed(2)}s から（深く ${engine.live.stats.deep}・復帰 ${engine.live.stats.recovered}/${engine.live.stats.recoverTries}・見失い ${engine.live.stats.lost}・まとめた ${engine.live.stats.merged}・仮説 最大 ${engine.live.stats.maxHyps}・ms ${Object.entries(engine.live.stats.ms).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(" ")}・engine ${JSON.stringify(engine.liveMs, (_k, v) => (typeof v === "number" ? Math.round(v) : v))}・2ms 超 ${Object.entries(engine.live.stats.over).map(([k, v]) => `${k} ${v}`).join(" ")}）` : ""}${engine.orient ? `・向き 突き合わせ ${engine.orient.matched}/${engine.orient.faces}` : ""} | 追跡 ${(ms / readings.length).toFixed(2)}ms/フレーム・観測 ${obs}・評価 ${(evals / Math.max(1, obs)).toFixed(0)}/観測`,
     );

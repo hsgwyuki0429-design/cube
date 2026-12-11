@@ -15,6 +15,7 @@ export interface FaceReading {
   alts?: { labs: Lab[]; valid: boolean[] }[]; // 窓の位置が曖昧なとき、ずらした格子での読み
   ids?: number[]; // 9（マスごとに違う ArUco ステッカーの ID = 揃った状態での facelet 番号。-1 = 読めない）
   shift?: ([number, number] | null)[]; // 9（読んだマーカーの本体の格子からのずれ。開始・終了時刻の判定に使う）
+  spin?: number; // 面の格子の画像の中の向き（度、−45〜45。src/vision/pipeline.ts の gridSpin。開始・終了時刻の判定に使う）
 }
 
 export interface FrameReading {
