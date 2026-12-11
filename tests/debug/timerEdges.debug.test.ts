@@ -35,6 +35,7 @@ interface Edge {
   decided: number | null; // 決めたフレームの時刻
   at: number | null; // 開始・停止の時刻
   note?: string;
+  liveEnd?: number;
 }
 
 // 判定の組: 開始は前・今、停止は「前（追跡 + 色）」「今（ID + 照らした追跡）」と、追跡に頼らない経路だけのもの
@@ -57,7 +58,7 @@ class Stopper {
     this.newS.reset();
   }
   // 止めると決めたら止める時刻と経路
-  push(t: number, sight: SightFrame | undefined, looks: boolean | undefined, u: TrackUpdate | null, status: string | undefined): { at: number; how: string; stop?: { at: number; until: number } } | null {
+  push(t: number, sight: SightFrame | undefined, looks: boolean | undefined, u: TrackUpdate | null, status: string | undefined): { at: number; how: string; stop?: { at: number; until: number }; liveEnd?: number } | null {
     const k = this.kind;
     const lastEnd = (x: TrackUpdate) => (x.moves.length ? x.moves[x.moves.length - 1].t : t);
     if (k === "old" || k === "oldLook") {
@@ -69,7 +70,8 @@ class Stopper {
     const a = this.newS.frame(t, sight);
     if (a !== null) return { at: a, how: "ID", stop: { at: a, until: t } };
     // stop: 本体のタイマーが精密解析に渡す止めた時刻（timer.ts の finish: 追跡で止めたらその観測の時刻）
-    if (k === "neu" && u?.solved && this.newS.trackedSolved(u.observation.t)) return { at: lastEnd(u), how: "追跡", stop: { at: u.observation.t, until: u.observation.t } };
+    // liveEnd: 本体の記録の止めた時刻（timer.ts の finish の endT: 追跡で止めたら最後の手の回し終わり。TE_EDGES_OUT に出す）
+    if (k === "neu" && u?.solved && this.newS.trackedSolved(u.observation.t)) return { at: lastEnd(u), how: "追跡", stop: { at: u.observation.t, until: u.observation.t }, liveEnd: u.timings?.[u.timings.length - 1]?.end ?? lastEnd(u) };
     return null;
   }
 }
@@ -136,7 +138,7 @@ it("タイマーの開始・停止（前の判定と今の判定）", () => {
         const st = start[x.start];
         if (st.decided !== null && r.t > st.decided && x.edge.decided === null) {
           const e = x.s.push(r.t, sight, looks, u, status);
-          if (e) x.edge = { decided: r.t, at: e.at, note: e.how };
+          if (e) x.edge = { decided: r.t, at: e.at, note: e.how, ...(e.liveEnd !== undefined ? { liveEnd: e.liveEnd } : {}) };
           // TE_STOPS_OUT=ファイル: 今の判定で止めた時刻を 1 行ずつ（realVideo の REAL_STOP に渡す）
           if (e && x.kind === "neu" && e.stop && process.env.TE_STOPS_OUT) appendFileSync(process.env.TE_STOPS_OUT, `${JSON.stringify({ name: set.name, fps: set.fps, how: e.how, ...e.stop })}\n`);
         }
@@ -169,6 +171,12 @@ it("タイマーの開始・停止（前の判定と今の判定）", () => {
       line.push(`${x.label}: ${startPart}停止 ${f(ed)}（時刻 ${f(e.at === null ? null : e.at - truthEnd)}${e.note ? `・${e.note}` : ""}） 間違い ${x.wrong}${dump && x.wrongAt.length ? `（${x.wrongAt.slice(0, 6).join(" ")}）` : ""}`);
     }
     rows.push(line.join(" | "));
+    // TE_EDGES_OUT=ファイル: 今の判定のリアルタイムの開始・停止の時刻（本体の記録の startT・endT と同じ決め方）を 1 行ずつ（タイムの端の棚卸し:
+    // realVideo の REAL_LIVE_EDGES に渡す）
+    if (process.env.TE_EDGES_OUT) {
+      const e = stops.find((x) => x.kind === "neu")!.edge;
+      appendFileSync(process.env.TE_EDGES_OUT, `${JSON.stringify({ name: set.name, fps: set.fps, startT: start.neu.at, startDecided: start.neu.decided, endT: e.liveEnd ?? e.at, stopDecided: e.decided, how: e.note ?? null, truthStart, truthEnd })}\n`);
+    }
   }
   const med = (a: number[]) => (a.length ? [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] : NaN);
   const max = (a: number[]) => (a.length ? Math.max(...a) : NaN);

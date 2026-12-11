@@ -18,6 +18,7 @@ import { FrameRecorder, type RecorderInfo, type Recording } from "../vision/reco
 import type { VideoFileInfo } from "../vision/videoFile";
 import { RefineClient, VisionClient } from "../vision/visionClient";
 import { ARUCO_OBSERVER, LIVE_OBSERVER } from "../track/observer";
+import { REFINE_TIMING } from "../track/timing";
 import { ARUCO_NAMES, ARUCO_REFS } from "../aruco/palette";
 import { type Settings, facingOf, settingsStore } from "./settings";
 import { STICKERS, stickerPipeline } from "../aruco/design";
@@ -345,6 +346,7 @@ class Controller {
       decoder: searchOptions(s),
       observer: observerOptions(s),
       personal: personalSequences(loadSolves()),
+      timing: REFINE_TIMING,
     };
   }
 
