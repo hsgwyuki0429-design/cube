@@ -136,16 +136,31 @@ function placeStickers(ctx: Ctx, use: (i: number) => boolean, axis: number, th: 
   const c = Math.cos(th);
   const s = Math.sin(th);
   const rot = (v: V): Vec3 => (!th ? (v as Vec3) : axis === 0 ? [v[0], c * v[1] - s * v[2], s * v[1] + c * v[2]] : axis === 1 ? [c * v[0] + s * v[2], v[1], -s * v[0] + c * v[2]] : [c * v[0] - s * v[1], s * v[0] + c * v[1], v[2]]);
+  // ctx.project・ctx.facing と同じ計算を同じ順で（配列を作らない。回転途中の形の仮説ごとに 54 マス × 射影を繰り返すので）
+  const R = ctx.pose.R;
+  const t = ctx.pose.t;
+  const { cx, cy, focal } = ctx;
   const out: Placed[] = [];
   for (let i = 0; i < 54; i++) {
     if (!use(i)) continue;
     const st = STICKERS[i];
     const n = rot(st.normal);
-    if (ctx.facing(rot(st.pos), n) <= 0.02) continue;
+    const q = rot(st.pos);
+    const p0 = R[0] * q[0] + R[1] * q[1] + R[2] * q[2] + t[0];
+    const p1 = R[3] * q[0] + R[4] * q[1] + R[5] * q[2] + t[1];
+    const p2 = R[6] * q[0] + R[7] * q[1] + R[8] * q[2] + t[2];
+    const r0 = R[0] * n[0] + R[1] * n[1] + R[2] * n[2];
+    const r1 = R[3] * n[0] + R[4] * n[1] + R[5] * n[2];
+    const r2 = R[6] * n[0] + R[7] * n[1] + R[8] * n[2];
+    if (-(r0 * p0 + r1 * p1 + r2 * p2) / (Math.hypot(p0, p1, p2) || 1) <= 0.02) continue;
     const ps: Pt[] = [];
     for (const pt of pts[i]) {
-      const p = ctx.project(rot(pt));
-      if (p) ps.push(p);
+      const v = rot(pt);
+      const z = R[6] * v[0] + R[7] * v[1] + R[8] * v[2] + t[2];
+      if (z >= -0.1) continue;
+      const x = R[0] * v[0] + R[1] * v[1] + R[2] * v[2] + t[0];
+      const y = R[3] * v[0] + R[4] * v[1] + R[5] * v[2] + t[1];
+      ps.push([cx + (focal * x) / -z, cy - (focal * y) / -z]);
     }
     if (ps.length) out.push({ i, n, pts: ps });
   }
@@ -157,19 +172,28 @@ const cubeNormal = (ctx: Ctx, x: Obs): Vec3 | null => (x.n ? rotateT(ctx.pose.R,
 
 // 先に求めたマスのうち、マーカー x（法線 n はキューブの座標）に最も合うマスとずれ（マスの間隔に対する割合）
 function nearestIn(ctx: Ctx, placed: Placed[], x: Obs, n: Vec3 | null, o: TurnOptions): { s: number; d: number } {
-  let bd = Infinity;
+  // 2 乗のずれで比べ、いちばん近い点だけ Math.hypot で（比べる回数が多いので）
+  let b2 = Infinity;
   let bs = -1;
+  let bx = 0;
+  let by = 0;
+  const cx = x.c[0];
+  const cy = x.c[1];
   for (const p of placed) {
     if (n && dot(n, p.n) < o.normalTol) continue;
     for (const q of p.pts) {
-      const d = Math.hypot(q[0] - x.c[0], q[1] - x.c[1]) / ctx.pitch;
-      if (d < bd) {
-        bd = d;
+      const dx = q[0] - cx;
+      const dy = q[1] - cy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < b2) {
+        b2 = d2;
         bs = p.i;
+        bx = dx;
+        by = dy;
       }
     }
   }
-  return { s: bs, d: bd };
+  return { s: bs, d: bs < 0 ? Infinity : Math.hypot(bx, by) / ctx.pitch };
 }
 
 // マーカー x と 54 マスそれぞれ（回していない位置）のずれ（向きが合わない・見えないマスは Infinity）
@@ -187,6 +211,9 @@ function distances(ctx: Ctx, placed: Placed[], x: Obs, n: Vec3 | null, o: TurnOp
 interface Ctx {
   pose: Pose;
   pitch: number;
+  cx: number;
+  cy: number;
+  focal: number;
   project: (q: V) => Pt | null;
   facing: (q: V, n: V) => number;
 }
@@ -207,7 +234,7 @@ function context(pose: Pose, size: { width: number; height: number }, focal: num
     const p = rotate(pose.R, q).map((v, i) => v + pose.t[i]);
     return -dot(rotate(pose.R, n), p) / (Math.hypot(p[0], p[1], p[2]) || 1);
   };
-  return { pose, pitch, project, facing };
+  return { pose, pitch, cx: size.width / 2, cy: size.height / 2, focal, project, facing };
 }
 
 // 本体の姿勢の候補: 面ごとの姿勢と全部の面の姿勢のうち、マスの位置・向きに合うマーカーがいちばん多いもの。
@@ -245,15 +272,31 @@ export function recognizeTurn(markers: Marker[], faces: VisibleFace[], size: { w
   if (obs.filter((_, k) => Math.min(...still[k]) >= o.gain).length < 2) return { pose: ctx.pose, turn: null, placed: placeAll(ctx, obs, null, o), unexplained: rest };
   // 層 × 角度の仮説。moving: 回るマス（外側の 1 層、または残りの 2 層 = 姿勢を求めた方が回している層だったとき）。
   // すべてのマーカーを「回っていないマス」か「回ったマス」のどちらかで説明できるか（片方だけで照らすと、R の層と R・M の 2 層が同じ点になる）
+  // 層ごと（軸・側・どちらが回ったか）に、回るマスと、各マーカーのいちばん近い回らないマスのずれは角度によらないので先に求める
+  const fixed = new Map<number, { use: (i: number) => boolean; ds: number[] }>();
+  const fixedOf = (axis: number, layer: number, block: boolean) => {
+    const key = axis * 4 + (layer > 0 ? 2 : 0) + (block ? 1 : 0);
+    let f = fixed.get(key);
+    if (!f) {
+      const moving = Array.from({ length: 54 }, (_, i) => (block ? STICKERS[i].pos[axis] * layer <= 0.1 : STICKERS[i].pos[axis] * layer >= 0.9));
+      const ds = obs.map((_, k) => {
+        let d = Infinity;
+        for (let i = 0; i < 54; i++) if (!moving[i] && still[k][i] < d) d = still[k][i];
+        return d;
+      });
+      f = { use: (i: number) => moving[i], ds };
+      fixed.set(key, f);
+    }
+    return f;
+  };
   const score = (axis: number, layer: number, block: boolean, th: number) => {
-    const use = (i: number) => (block ? STICKERS[i].pos[axis] * layer <= 0.1 : STICKERS[i].pos[axis] * layer >= 0.9);
+    const { use, ds: dss } = fixedOf(axis, layer, block);
     const moved = placeStickers(ctx, use, axis, th, o);
     let cost = 0;
     let n = 0;
     let err = 0;
     obs.forEach((x, k) => {
-      let ds = Infinity;
-      for (let i = 0; i < 54; i++) if (!use(i) && still[k][i] < ds) ds = still[k][i];
+      const ds = dss[k];
       const dm = nearestIn(ctx, moved, x, normals[k], o).d;
       if (dm < o.matchTol && dm < ds - o.gain) {
         n++;
