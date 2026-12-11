@@ -183,7 +183,7 @@ R と R' が見分けられない場面で効きます。露光中に層が大�
 | `npm run e2e` | E2E（要 `npm run build`。`E2E_VIEW=top/corner/front` `E2E_TPS` `E2E_SEEDS` `E2E_MODE=timer`） |
 | `npm run typecheck` | 型チェック |
 | `npm run build` | 本番ビルド（`dist/`。静的ホスティングにそのまま置けます） |
-| `ARUCO_VIDEO=… node scripts/aruco-e2e.mjs` | ArUco の画面の E2E（要 `npm run build`。`docs/aruco-phase0.md`） |
+| `ARUCO_VIDEO=… node scripts/aruco-e2e.mjs` | ArUco の画面の E2E（要 `npm run build`。`docs/archive/aruco-phase0.md`） |
 | `VIDEO_FREE=… VIDEO_TIMER=… node scripts/video-e2e.mjs` | スロー動画の解析の E2E（要 `npm run build`。合成動画の作り方はファイルの先頭） |
 | `node scripts/aruco-stickers.mjs` | ArUco ステッカーの A4 印刷用 PDF を作る（`docs/stickers/`） |
 
