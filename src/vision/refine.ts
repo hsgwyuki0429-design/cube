@@ -268,7 +268,7 @@ const BACKWARD_MS = 30000;
 // 解き直す（観測は残っているのでフレームは処理し直さない）。録画の画質の実物のソルブで、1 回目は 6 手を推定でつなぐ・終わりを補うだけ
 // だったものが、どちらも推定 0 手で完成までつながった（88 手は正解と同じ）。4 手まででも候補 64 では前向きが見失って悪くなる。
 // Node で 15〜25 秒かかるので、1 回目でつながったときは使わない
-const DEEP_DECODER = { beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity };
+export const DEEP_DECODER = { beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity };
 const DEEP_BACKWARD_MS = 60000;
 // 2 回目の後ろ向きは、評価した候補がこれだけになっても前後がつながらなければやめて橋渡しへ（時間の DEEP_BACKWARD_MS と先に来た方）。
 // つながる本は 2 回目の後ろ向きが 0.3〜1.3M でつないでいた（実機 001936 が 1.34M でいちばん多い。1.0M ではつながらず推定 6 手の橋渡しになる）。
@@ -546,6 +546,8 @@ export class Refiner {
   passes: { first: string; firstJoinT: number | null; deep?: string; deepJoinT?: number | null } = { first: "", firstJoinT: null };
   // 調査用: 1 回目・2 回目の段ごとの時間と仕事の量（評価した候補・橋渡しで調べた観測）
   stats: { first: OfflineStats; deep?: OfflineStats } = { first: { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 } };
+  // 調査用: 解き直しが終わりまで届かなかったときの答え（"" = 届いた・forward = リアルタイムと同じ前向き・finishDeep = 見えなかった手を足した）
+  fallback: "" | "forward" | "finishDeep" = "";
   result(target: CubeState | null = solvedState(), onPhase?: (phase: "decode" | "timing") => void): RefineResult {
     const dec = this.engine.decoder;
     const tick = onPhase ? () => onPhase("decode") : undefined;
@@ -591,14 +593,17 @@ export class Refiner {
     let moves = off.moves;
     let solved = target ? off.reachedEnd && isSolved(target) : isSolved(dec.best().state);
     let forced = off.method === "forward-finish" ? off.moves.filter((m) => m.inferred && m.t === this.lastT).length : 0;
+    this.fallback = "";
     if (!off.reachedEnd) {
       // 再構成で終わりに届かなければ、リアルタイムと同じ前向きの結果に戻す
+      this.fallback = "forward";
       moves = dec.bestMoves();
       solved = isSolved(dec.best().state);
       forced = 0;
       if (target && !statesEqual(dec.best().state, target)) {
         const fixed = finishDeep(dec, target, this.lastT, tick);
         if (fixed) {
+          this.fallback = "finishDeep";
           forced = fixed.filter((m) => m.inferred && m.t === this.lastT).length;
           moves = fixed;
           solved = isSolved(target);

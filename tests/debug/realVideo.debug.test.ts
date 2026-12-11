@@ -560,7 +560,10 @@ it("実際のプレイ動画", async () => {
     // REAL_OBS=ファイル: 精密解析の観測を書き出す（解き直しだけを tests/debug/obsReplay.debug.test.ts で繰り返し測る）
     if (refiner && process.env.REAL_OBS) {
       const arr = (a?: ArrayLike<number>) => (a ? Array.from(a) : undefined);
-      writeFileSync(process.env.REAL_OBS, JSON.stringify({ start: Array.from(start), end: end ? Array.from(end) : null, lastT: refiner.lastT, obs: refiner.engine.observationLog.map((o) => ({ ...o, faces: o.faces.map((f) => ({ slot: f.slot, cost: arr(f.cost), labels: arr(f.labels), ids: arr(f.ids), idCost: arr(f.idCost) })) })) }));
+      // 解き直しの設定（関数を除く: Refiner.offlineOptions。falseConfirm が同じ設定で解き直す）
+      const oo = (refiner as unknown as { offlineOptions(): OfflineOptions }).offlineOptions();
+      const options = { decoder: oo.decoder, personal: oo.personal, backwardMs: oo.backwardMs, thin: oo.thin };
+      writeFileSync(process.env.REAL_OBS, JSON.stringify({ start: Array.from(start), end: end ? Array.from(end) : null, lastT: refiner.lastT, options, obs: refiner.engine.observationLog.map((o) => ({ ...o, faces: o.faces.map((f) => ({ slot: f.slot, cost: arr(f.cost), labels: arr(f.labels), ids: arr(f.ids), idCost: arr(f.idCost) })) })) }));
     }
     // REAL_OBS_ONLY=1: 観測と読みを書き出したら、解き直しはしない（解き直しは obsReplay で繰り返す）
     if (process.env.REAL_OBS_ONLY) {
@@ -695,6 +698,7 @@ it("実際のプレイ動画", async () => {
           cap: cap ?? null,
           deepEvals: deepEvals ?? null,
           passes: refiner.passes,
+          fallback: refiner.fallback,
           stats: refiner.stats,
         };
         appendFileSync(process.env.REAL_METHODS_OUT, JSON.stringify(row) + "\n");
