@@ -33,7 +33,7 @@
 //   段階（クロス・F2L・最後の層）と形（遅れ・1 手違い・最後の層の向きだけ・ほか）・映る面・直接読めた ID がどちらに合うかで分ける。=2 で手の並べ方も
 //   （docs/history.md の「ライブの手順と見えている面」）
 // LM_FIX=1|2: 表示の手当ての模擬（3D が読みと 2 枚以上食い違うフレームが LM_FIX_N（既定 2）枚続いたら、1〜2 手足して読みに合う状態が 1 つに
-//   決まればそれを出す。LM_FIX_COLOR=1 で ID ではなく色で比べる）。本体は変えていない
+//   決まればそれを出す。LM_FIX_COLOR=1 で ID ではなく色で比べる）。LM_LIVEFIX=1 は本体の手当て（src/ui/liveFix.ts・?livefix=1）を 3D の模擬に通す（LM_LIVEFIX_BUSY=ms で FIX_BUSY_MS を変える）
 // LM_OUT=ファイル（1 本 1 行の JSON）・LM_DUMP=1（外れの続いた区間 300ms 以上を 1 行ずつ）・LM_TRACE=秒,秒（その間のフレームごとの推定の様子）
 import { appendFileSync, readFileSync } from "node:fs";
 import { it } from "vitest";
@@ -50,6 +50,7 @@ import { slotsPlausible } from "../../src/track/slotCheck";
 import type { RefineResult } from "../../src/vision/refine";
 import { StartDetector } from "../../src/app/startDetect";
 import { LiveShow, seenMoves } from "../../src/ui/liveShow";
+import { LiveFix } from "../../src/ui/liveFix";
 import { SimScene } from "../liveShowSim";
 import { crossFaceOf } from "../../src/cube/analysis";
 import { LiveGauge, STAGES, stageOf, truthStageTimes } from "./lib/liveGauge";
@@ -442,6 +443,7 @@ it("ライブの外れの内訳", () => {
     const gauge = process.env.LM_GAUGE ? new LiveGauge(crossF) : null;
     // LM_SEQ=1: 画面の「回した手」を精密解析の答えと並べて比べる（lib/liveSeq.ts）
     const seq = process.env.LM_SEQ ? new LiveSeq() : null;
+    const liveFix = process.env.LM_LIVEFIX ? new LiveFix() : null; // 本体の表示の手当て（src/ui/liveFix.ts。?livefix=1）
     const fixOn = !!process.env.LM_FIX;
     const fixDepth = Number(process.env.LM_FIX || 0);
     const fixN = Number(process.env.LM_FIX_N || 2);
@@ -521,8 +523,9 @@ it("ライブの外れの内訳", () => {
       if (u && seq) seq.push(r.t, u.moves, u.confirmed);
       sim.advance(r.t);
       const uu = u ?? (show.held ? lastU : null);
-      if (uu)
-        show.apply(sim, {
+      if (uu) {
+        const doApply = () =>
+          show.apply(sim, {
           epoch: 1,
           setupMoves: [],
           moves: uu.moves.map((m) => m.move),
@@ -531,7 +534,11 @@ it("ライブの外れの内訳", () => {
           base: uu.base ?? { n: 0, at: 0, state: st0 },
           view: uu.view,
         });
+        if (liveFix) liveFix.wrap(sim, doApply);
+        else doApply();
+      }
       sim.advance(r.t);
+      if (liveFix) liveFix.frame(sim, raw[i].sight?.faces, r.t, process.env.LM_LIVEFIX_BUSY ? Number(process.env.LM_LIVEFIX_BUSY) : undefined);
       // LM_FIX=1|2: 表示の手当ての試し（本体は変えていない）。3D の状態が直接読めた ID と 2 枚以上食い違うフレームが LM_FIX_N 枚続いたら、
       // 3D の状態に 1 手（2 なら 2 手まで）足して読みと食い違わなくなる状態が 1 つに決まれば、3D が次に変わるまでそれを出す
       let disp: Uint8Array = sim.state;
@@ -1048,6 +1055,7 @@ it("ライブの外れの内訳", () => {
         `手順: 本当 ${q.truth} 手（見えていた ${q.nVis}）・ライブ ${q.live} 手（開始前 ${q.before}）・合う ${q.match}（見えていた手 ${q.matchVis}/${q.nVis}）・量違い ${q.amount}・抜け ${q.missing}（見えていた手 ${q.missingVis}）・余分 ${q.extra}・出るまで 中央 ${q.lagMed}ms・書き換え ${q.rewrites}・量の更新 ${q.amountUpdates}`,
       );
       if (process.env.LM_SEQ === "2") console.log(`  ${q.ops}`);
+      if (liveFix) console.log(`本体の表示の手当て: ${liveFix.count} 回`);
       if (fixOn) console.log(`表示の手当て: ${fixCount} 回（決まらず ${fixAmb}）`);
       console.log(`手順の段階ごと: ${JSON.stringify(q.byPhase)}`);
       console.log(`3D の段階と外れ方（秒）: ${Object.entries(seqMiss).map(([k, v]) => `${k} ${(v / 1000).toFixed(2)}`).join("・")}`);
@@ -1055,7 +1063,7 @@ it("ライブの外れの内訳", () => {
     if (process.env.LM_OUT)
       appendFileSync(
         process.env.LM_OUT,
-        `${JSON.stringify({ name, oracle, old: !!process.env.LM_OLD, counted: T.counted, track: T.ok / Math.max(1, T.counted), shown3d: D.ok / Math.max(1, D.counted), cls, clsD, flags, tags, tagAll, truthShow, check, agree, placeTally, priorTally, oneEvents, estEvents, sure2, views, gain, gainT, gainModes: [...gainModes], gainAdded, oneRuns: { n: longOne.length, total: longOne.reduce((a, b) => a + b, 0), max: Math.max(0, ...oneRuns) }, longRuns: longSum, frameT, pieces: process.env.LM_PIECES ?? "", engineOver: process.env.LM_ENGINE ?? "", mix: { ...engine.mixStats, switches: engine.mixSwitches }, resync: engine.live?.stats.resync ?? null, calib: { ok: calibOk, n: centerObs.length }, inferred: tr.moves.filter((m) => m.inferred).length, moves: tr.moves.length, gauge: gaugeSum, seq: seqSum ? { ...seqSum, lags: undefined, miss: seqMiss, cam: seqCam, read: seqRead, fix: fixOn ? { n: fixCount, amb: fixAmb } : null } : null })}\n`,
+        `${JSON.stringify({ name, oracle, old: !!process.env.LM_OLD, counted: T.counted, track: T.ok / Math.max(1, T.counted), shown3d: D.ok / Math.max(1, D.counted), cls, clsD, flags, tags, tagAll, truthShow, check, agree, placeTally, priorTally, oneEvents, estEvents, sure2, views, gain, gainT, gainModes: [...gainModes], gainAdded, oneRuns: { n: longOne.length, total: longOne.reduce((a, b) => a + b, 0), max: Math.max(0, ...oneRuns) }, longRuns: longSum, frameT, pieces: process.env.LM_PIECES ?? "", engineOver: process.env.LM_ENGINE ?? "", mix: { ...engine.mixStats, switches: engine.mixSwitches }, resync: engine.live?.stats.resync ?? null, calib: { ok: calibOk, n: centerObs.length }, inferred: tr.moves.filter((m) => m.inferred).length, moves: tr.moves.length, gauge: gaugeSum, seq: seqSum ? { ...seqSum, lags: undefined, miss: seqMiss, cam: seqCam, read: seqRead, fix: fixOn ? { n: fixCount, amb: fixAmb } : liveFix ? { n: liveFix.count } : null } : null })}\n`,
       );
   }
 }, 3600000);
