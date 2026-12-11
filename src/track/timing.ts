@@ -46,6 +46,9 @@ export interface TimingOptions {
   faceGapMs?: number; // 止まったフレームと動いているフレームの間がこれより長ければ決めない（既定 50ms）
   faceCreepDeg?: number; // 回り始め・回り終わりの、ゆっくり回っているとみなす 1 フレーム（17ms）の向きの変化（既定 1.2°）
   faceTurnMs?: number; // 動き出しから回した後の並びで読めるまでがこれより長ければ決めない（既定 90° 200ms・180° 320ms）
+  // 案 A2（faceTurn と一緒に）: 側面から決まった回し始めより、回す面が止まって回す前の並びで読めた所が後なら、面の方を使う（側面のマスは
+  // キューブ全体を動かしただけでも動く: 実機 202148 で回し始めを 217ms 早く確定していた）
+  faceTurnLater?: boolean;
 }
 
 // onsetWindowMs: ArUco の面の色は代表色なので、層が回り始めても ID が読めている（格子に追従する・ID なし追跡と色で補う）間は前の見え方の
@@ -343,9 +346,9 @@ export function moveTiming(frames: LoggedFrame[], m: DecodedMove, opts: TimingOp
     }
   }
   // 案 A: 側面から決まらなかった端を、回す面そのもので（カメラを向いた面）
-  if (opts.faceTurn && (!moved || !endExact)) {
+  if (opts.faceTurn && (!moved || !endExact || opts.faceTurnLater)) {
     const ft = faceTurnTiming(frames, m, opts);
-    if (!moved && ft.start !== null) {
+    if (ft.start !== null && (!moved || (opts.faceTurnLater && ft.start > start))) {
       start = ft.start;
       exact = true;
       moved = true;

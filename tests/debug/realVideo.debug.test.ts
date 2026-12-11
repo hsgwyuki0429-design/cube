@@ -87,7 +87,7 @@ vi.mock("../../src/track/offline", async (importOriginal) => {
 });
 
 // 手の時刻の案（REAL_EDGE_VARIANTS の名前 → DEFAULT_TIMING に重ねる設定）
-const EDGE_VARIANTS: Record<string, Partial<typeof DEFAULT_TIMING>> = { A: { faceTurn: true } };
+const EDGE_VARIANTS: Record<string, Partial<typeof DEFAULT_TIMING>> = { A: { faceTurn: true }, A2: { faceTurn: true, faceTurnLater: true } };
 
 // いちばん近い代表色（ARUCO_REFS の番号 = 面）
 function nearestRef(lab: ArrayLike<number>): number {
