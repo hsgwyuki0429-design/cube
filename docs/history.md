@@ -66,6 +66,7 @@
 - マーカーを先に読む: 精密解析に入れる（2026-12-04。M3。**見送り: 既定にしない。コードは main に入れていない**）
 - タイムの端: 決まらない端の棚卸しと、カメラを向いた面の手（2026-12-11。`src/track/timing.ts` の `faceTurnTiming`・`REFINE_TIMING`。**精密解析の既定を A2 にした**。ライブは今のまま）
 - 部品の棚卸し: 認識の部品を 1 つずつ外して測った（2026-12-05〜11。`docs/parts.md`・`scripts/bench/parts-ablation/`）
+- 軽い回転途中の形（2026-12-11。答えを変えずに速くして既定に。合図 `arucoTurnGate`・粗い刻み `arucoTurnStep` は既定オフ）
 - 読めないマスに正解の ID を入れたときの上限（2026-12-06。**4 本・暫定**。`tests/debug/lib/oracleTap.ts`・`scripts/real/oracle-bound.mjs`）
 - ライブの外れの内訳（2026-12-11。ライブ 4。`tests/debug/liveMiss.debug.test.ts`）
 - 1 面だけの見分け（2026-12-11。ライブ 4 の続き。`LiveStateOptions.rotBits`・`?liverot=1`。既定はオフ）
