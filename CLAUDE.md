@@ -455,7 +455,7 @@ history の「ステッカーの動きの方程式による解き直し」「表
   `decodeBench`（書き出した観測で解き直しを比べる。正解づくりの `buildTruth`・確認役 `tests/debug/lib/exact.ts`）・`betweenMoves`（手と手の間の状態が読めたか）・
   `liveLog`・`piecesBench`（`PB_TIMELINE`）・`refinerCompare`（`REAL_METHODS`・`REAL_METHODS_STOP`）・`islandBound`・`idFunnel`（`REAL_FUNNEL`・`LIVE_FUNNEL`。
   正解は `buildTruth`）・`markerFirst`・`markerFirst2`・`oracleBound`（`tests/debug/lib/oracleTap.ts`・`scripts/real/oracle-bound.mjs`）・`edgeTable`
-  （`REAL_EDGES_OUT`・`REAL_EDGE_VARIANTS` → `scripts/bench/edgesum.py`・`edges-real.sh`・`edges-bench.sh`）・`liveMiss`
+  （`REAL_EDGES_OUT`・`REAL_EDGE_VARIANTS` → `scripts/bench/edgesum.py`・`edges-real.sh`・`edges-bench.sh`）・`liveMiss`・fps 別の比べ（`scripts/fps/`: `REAL_REFINE_FPS`・`REAL_CAPTURE_FPS`・`seqBench` の `FPS`）
 
 ---
 
