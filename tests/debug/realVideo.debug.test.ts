@@ -44,6 +44,7 @@ import { it, vi } from "vitest";
 
 // 精密解析の認識の 1 フレームの時間（processFrame だけ。追跡・解き直しは入らない）: Refiner が呼ぶ processFrame を包んで測る
 // （部品を外して測る棚卸し: docs/parts.md。REAL_METHODS の行・REAL_OUT の行の recog に中央・99%・枚数）
+// REAL_TURN_PROBE=0.1,0.2（REAL_TURN_PROBE_OUT=ファイル）: arucoTurnGate のしきい値ごとに、回転途中の形を掛けるフレームと見落とすフレーム
 const frameClock = vi.hoisted(() => ({ ms: [] as number[] }));
 vi.mock("../../src/vision/pipeline", async (importOriginal) => {
   const m = await importOriginal<typeof import("../../src/vision/pipeline")>();
@@ -74,7 +75,7 @@ import { DEFAULT_TIMING, REFINE_TIMING, type TimingOptions, faceTurnTiming, laye
 import { type EdgeFrame, layerSide, layerSight } from "./lib/edges";
 import { ARUCO_OBSERVER, type FrameReading, LIVE_OBSERVER } from "../../src/track/observer";
 import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, reversedObservations } from "../../src/track/offline";
-import { idFunnel, liveStats } from "../../src/vision/arucoFrame";
+import { idFunnel, liveStats, turnGateProbe } from "../../src/vision/arucoFrame";
 import { DEFAULT_MARKER_FIRST } from "../../src/aruco/markerFirst";
 import { MarkerFirstTap } from "./lib/markerFirstTap";
 import { UnreadTap } from "./lib/unreadTap";
@@ -538,6 +539,12 @@ it("実際のプレイ動画", async () => {
   };
   // REAL_REFINE_PROFILE=1: 読む間（ライブ・精密解析の認識）の関数ごとの時間（node:inspector。精密解析だけなら REAL_NOLIVE=1）。TOP=関数の数
   const refineProf = process.env.REAL_REFINE_PROFILE ? await startProfile() : null;
+  // REAL_TURN_PROBE=0.1,0.2: 回転途中の形を全部のフレームに掛けたまま（結果は変わらない）、arucoTurnGate のしきい値ごとに掛けるフレームと
+  // 回している層を見落とすフレームを数える（src/vision/arucoFrame.ts の turnGateProbe）。REAL_TURN_PROBE_OUT=ファイル に 1 行の JSON
+  if (process.env.REAL_TURN_PROBE) {
+    const tols = process.env.REAL_TURN_PROBE.split(",").map(Number);
+    Object.assign(turnGateProbe, { on: true, tols, frames: 0, found: 0, passed: tols.map(() => 0), missed: tols.map(() => 0), gateMs: 0 });
+  }
   await readFrames((img, t) => {
     if (process.env.REAL_SAVE && Math.abs(t / 1000 - saveAt) < 0.009) writePng(`${process.env.REAL_SAVE}/frame-${saveAt}.png`, img);
     frames++;
@@ -580,6 +587,12 @@ it("実際のプレイ動画", async () => {
       }
     }
   });
+  if (turnGateProbe.on) {
+    const p = { name: process.env.REAL_NAME ?? null, frames: turnGateProbe.frames, found: turnGateProbe.found, gateMs: +(turnGateProbe.gateMs / Math.max(1, turnGateProbe.frames)).toFixed(4), tols: turnGateProbe.tols.map((tol, k) => ({ tol, passed: turnGateProbe.passed[k], missed: turnGateProbe.missed[k] })) };
+    process.stdout.write(`回転途中の形の合図: ${JSON.stringify(p)}\n`);
+    if (process.env.REAL_TURN_PROBE_OUT) appendFileSync(process.env.REAL_TURN_PROBE_OUT, `${JSON.stringify(p)}\n`);
+    turnGateProbe.on = false;
+  }
   if (refineProf) {
     const { nodes, interval } = await refineProf();
     process.stdout.write(`${summarize(nodes, interval, Math.max(1, refineFrames), +(process.env.TOP ?? 30))}\n`);
