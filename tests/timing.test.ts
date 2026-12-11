@@ -159,6 +159,28 @@ describe("カメラを向いた面を回す手の時刻（faceTurn）", () => {
     expect(half.moved && half.endExact).toBe(true);
   });
 
+  it("A2: 側面のマスがキューブ全体の揺れで早く動いても、回す面が止まって回す前の並びで読めた後の動き出しを使う", () => {
+    // 上の面（スロット 0）の手前の行（F の層の側面）が 3〜4 枚目で揺れて 5〜6 枚目は写らない。正面は 6 枚目まで回す前の並びで止まり、7〜9 枚目がぶれ
+    const fr = faceOnly({ moving: (i) => i >= 7 && i <= 9, after: (i) => i >= 10 });
+    for (const [i, f] of fr.entries()) {
+      if (i >= 5 && i <= 9) continue;
+      const shake = i === 3 || i === 4;
+      f.faces.push({
+        slot: 0,
+        labs: Array.from({ length: 9 }, () => [...ARUCO_REFS[0]] as Lab),
+        valid: new Array(9).fill(true),
+        spread: new Array(9).fill(0),
+        masked: new Array(9).fill(false),
+        shift: Array.from({ length: 9 }, (_, c) => (shake && c >= 6 ? [0.3 * (i - 2), 0.3] : [0, 0]) as [number, number]),
+        ids: Array.from({ length: 9 }, (_, c) => c + (c >= 6 && i >= 10 ? 100 : 0)),
+      });
+    }
+    const side = moveTiming(fr, m, { ...opts, faceTurn: true });
+    expect(side.moved && side.start < 4 * DT).toBe(true);
+    const later = moveTiming(fr, m, { ...opts, faceTurn: true, faceTurnLater: true });
+    expect(later.start).toBeCloseTo((6 * DT + 7 * DT) / 2, 0);
+  });
+
   it("指で隠れたフレームでは決めない", () => {
     const tm = moveTiming(faceOnly({ masked: (i) => i >= 7 && i <= 9, after: (i) => i >= 10 }), m, { ...opts, faceTurn: true });
     expect(tm.endExact).toBe(false);
