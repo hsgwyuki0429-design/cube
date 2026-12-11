@@ -260,6 +260,14 @@ it("偽の確定の出どころを分ける", () => {
       if (w && sureSet.has(q)) sig.wideSure++;
     });
     Object.assign(line0, { confirmed, sig, joinT, how });
+    // FC_SERIES=1: 観測ごとの前向き・後ろ向きの最良の矛盾（合図の決め方を python で試す）と、答えの手（[回し始め, 回し終わり, 推定, 状態で間違い, まとめた形で間違い]）
+    if (process.env.FC_SERIES) {
+      const r1 = (x: Snap) => (x ? Math.round(x.obsCost * 10) / 10 : null);
+      Object.assign(line0, {
+        series: { t: obs.map((o) => Math.round(o.t)), f: F.map(r1), b: B.map(r1) },
+        ans: ms.map((m, q) => [Math.round(m.start), Math.round(m.end), m.inferred ? 1 : 0, wrongState.has(q) ? 1 : 0, sureSet.has(q) ? 1 : 0]),
+      });
+    }
     appendFileSync(process.env.FC_OUT ?? "/dev/null", `${JSON.stringify(line0)}\n`);
     console.log(`  前向き・後ろ向きの跡 ${traceMs}ms（後ろ向き 評価 ${bEvals}・届いた観測 ${B.filter((x) => x).length}/${obs.length}）`);
   }
