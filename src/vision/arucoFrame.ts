@@ -513,7 +513,8 @@ export const liveStats = { tracked: 0, gridded: 0, partial: 0, detected: 0, last
 // opts.region: 直前のフレームのマーカーの周りだけで検出する（本体のライブと精密解析。既定 false）、
 // opts.design: ステッカーの中のマーカーの配置（src/aruco/design.ts の key。既定は今の配置 standard）、
 // opts.turn: 回転途中の形状認識で、回している層と回し始めからの角度を出す（既定 true。src/aruco/turn.ts）、
-// opts.turnGate: 回転途中の形状認識を、層が回っていそうなフレームだけに掛ける（turnLikely のずれのしきい値。省略時は全部のフレーム）
+// opts.turnGate: 回転途中の形状認識を、層が回っていそうなフレームだけに掛ける（looseMarkers のずれのしきい値。省略時は全部のフレーム）、
+// opts.turnStep: 回転途中の形状認識の角度を粗く探す刻み（度。省略時 3）
 export function processAruco(
   cv: CV,
   img: PixelSource,
@@ -521,7 +522,7 @@ export function processAruco(
   memory: object,
   scheme: StickerScheme = "aruco54",
   thorough = false,
-  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; turnGate?: number; shrink?: boolean; track?: boolean; grid?: boolean; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean } = {},
+  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; turnGate?: number; turnStep?: number; shrink?: boolean; track?: boolean; grid?: boolean; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean } = {},
   detected?: Marker[], // 別の Worker で検出したマーカー（精密解析の並列化。detectWithHint）
 ): FrameResult {
   const design = designOf(opts.design ?? STANDARD_DESIGN.key);
@@ -571,7 +572,7 @@ export function processAruco(
   } else if (r.faces.length) slotMemory.set(memory, { t, faces: r.faces.filter((f) => !f.partial).map((f) => ({ slot: f.slot, spot: spotOf(f) })) });
   if (r.faces.length) tilts.set(memory, { t, tilt: r.tilt });
   // 回転途中の形: 回している層が見えたら、その層が通る面の外側の 1 列を層の格子で置き、面から外れた層のマーカーもその列に入れる
-  const tr = opts.turn === false || !r.faces.length ? null : turnFor(markers, r.faces, img, t, memory, design, opts.turnGate);
+  const tr = opts.turn === false || !r.faces.length ? null : turnFor(markers, r.faces, img, t, memory, design, opts.turnGate, opts.turnStep);
   if (tr?.turn && tr.pose) applyTurnLayers(r.faces, tr, img, markers, scheme);
   // ライブは読み直さない: 1 フレームの 3 割（合成の 30fps で 64 → 38ms）を使うのに、手順の正確さは変わらず（読めなかったマスは
   // 色で補う・ID なし追跡・次のフレームで埋まる）、処理が追いつかない端末ではその分フレームを捨てて見落とした
@@ -717,16 +718,16 @@ const VIRTUAL_SIDE = 0.84; // マーカーの辺 / ステッカーの辺（今�
 // どの面の格子でもマーカーの置き場所から gate（マスの間隔に対する割合）以上ずれたマーカーが 2 枚以上（回転途中の形の中の「回していない
 // マスより合いそうなマーカーが 2 枚なければ回している層はない」を、姿勢の代わりに面の格子で）。掛けないフレームは「回している層なし」
 const NO_TURN: TurnResult = { pose: null, turn: null, placed: [], unexplained: 0 };
-function turnFor(markers: Marker[], faces: VisibleFace[], img: PixelSource, t: number, memory: object, design: StickerDesign, gate: number | undefined): TurnResult {
+function turnFor(markers: Marker[], faces: VisibleFace[], img: PixelSource, t: number, memory: object, design: StickerDesign, gate: number | undefined, step: number | undefined): TurnResult {
   const probe = turnGateProbe.on;
-  if (gate === undefined && !probe) return recognizeTurnFor(markers, faces, img, t, memory, design);
-  const ms = turnMarkers(markers, design);
+  if (gate === undefined && !probe) return recognizeTurnFor(markers, faces, img, t, memory, design, step);
+  const ms = markers;
   const t0 = probe ? performance.now() : 0;
   const loose = looseMarkers(ms, faces, design);
   if (probe) {
     turnGateProbe.gateMs += performance.now() - t0;
     turnGateProbe.frames++;
-    const tr = recognizeTurnFor(markers, faces, img, t, memory, design);
+    const tr = recognizeTurnFor(markers, faces, img, t, memory, design, step);
     if (tr.turn) turnGateProbe.found++;
     turnGateProbe.tols.forEach((tol, k) => {
       const pass = loose.layer || loose.dists.filter((d) => d >= tol).length >= 2;
@@ -736,7 +737,7 @@ function turnFor(markers: Marker[], faces: VisibleFace[], img: PixelSource, t: n
     return tr;
   }
   if (!loose.layer && loose.dists.filter((d) => d >= gate!).length < 2) return NO_TURN;
-  return recognizeTurnFor(markers, faces, img, t, memory, design);
+  return recognizeTurnFor(markers, faces, img, t, memory, design, step);
 }
 // 調査用（realVideo の REAL_TURN_PROBE）: 全部のフレームで回転途中の形を掛けたまま、しきい値ごとに掛けるフレームと、掛けずに回している層を見落とすフレームを数える
 export const turnGateProbe = { on: false, tols: [] as number[], frames: 0, found: 0, passed: [] as number[], missed: [] as number[], gateMs: 0 };
@@ -769,10 +770,10 @@ function looseMarkers(markers: Marker[], faces: VisibleFace[], design: StickerDe
 }
 
 // 回転途中の形状認識: 回している層と角度を求める（本体の姿勢は前のフレームのものも候補に入れる）
-function recognizeTurnFor(markers: Marker[], faces: VisibleFace[], img: PixelSource, t: number, memory: object, design: StickerDesign): TurnResult {
+function recognizeTurnFor(markers: Marker[], faces: VisibleFace[], img: PixelSource, t: number, memory: object, design: StickerDesign, step?: number): TurnResult {
   const st = turnStates.get(memory) ?? { pose: null, poseT: -Infinity, track: null, snap: null };
   turnStates.set(memory, st);
-  const tr = recognizeTurn(markers, faces, img, st.pose && t - st.poseT < POSE_MS && t > st.poseT ? st.pose : null, { ...DEFAULT_TURN, design });
+  const tr = recognizeTurn(markers, faces, img, st.pose && t - st.poseT < POSE_MS && t > st.poseT ? st.pose : null, { ...DEFAULT_TURN, design, ...(step ? { step } : {}) });
   if (tr.pose) {
     st.pose = tr.pose;
     st.poseT = t;

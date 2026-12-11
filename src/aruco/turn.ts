@@ -118,6 +118,7 @@ export interface TurnOptions {
   minGain: number; // 回しているとしたときのずれの合計が、回していないとしたときよりこれだけ小さいこと
   anchorTol: number; // 本体の姿勢を選ぶとき、マスに合うとみなすずれ（正しい姿勢ではずれが小さいので、bodyTol より厳しく）
   pairTol: number; // 回している層に合ったマーカーが 2 枚だけのとき、ずれの平均がこれ以下であること
+  step?: number; // 角度を粗く探す刻み（度。既定 3）。細かくは前後 1 刻みを 0.5° ごと（軽い版: PipelineConfig.arucoTurnStep）
 }
 
 export const DEFAULT_TURN: TurnOptions = { design: STANDARD_DESIGN, bodyTol: 0.25, matchTol: 0.35, gain: 0.1, normalTol: 0.75, minAngle: (6 * Math.PI) / 180, minGain: 0.3, anchorTol: 0.12, pairTol: 0.06 };
@@ -308,7 +309,9 @@ export function recognizeTurn(markers: Marker[], faces: VisibleFace[], size: { w
   };
   type Best = { axis: number; layer: number; block: boolean; th: number; cost: number; n: number; err: number };
   let best: Best | null = null;
-  const STEP = (3 * Math.PI) / 180;
+  const step = o.step ?? 3;
+  const STEP = (step * Math.PI) / 180;
+  const FINE = STEP / Math.round(step / 0.5); // 既定（3°）は STEP / 6 と同じ
   for (let axis = 0; axis < 3; axis++)
       for (const layer of [-1, 1])
         for (const block of [false, true])
@@ -323,7 +326,7 @@ export function recognizeTurn(markers: Marker[], faces: VisibleFace[], size: { w
   if (best) {
     // 細かく（0.5°）
     const b0 = best;
-    for (let th = b0.th - STEP; th <= b0.th + STEP; th += STEP / 6) {
+    for (let th = b0.th - STEP; th <= b0.th + STEP; th += FINE) {
       if (Math.abs(th) < o.minAngle || Math.abs(th) > Math.PI / 4) continue;
       const s = score(b0.axis, b0.layer, b0.block, th);
       if (s.n >= best.n && s.cost < best.cost) best = { ...b0, th, ...s };
