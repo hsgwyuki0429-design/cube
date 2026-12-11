@@ -126,6 +126,11 @@ export const SOLVE_LOAD = parseSolveLoad(typeof location === "undefined" ? "" : 
 
 // ?livepieces=0: ソルブ中のライブの状態の推定を使わない（今までの追跡のまま。比べるとき）
 const LIVE_PIECES = typeof location === "undefined" || new URLSearchParams(location.search).get("livepieces") !== "0";
+// ?liveresync=1: 推定の中の作り変え（案 1: LiveStateOptions.resyncN）・?livemix=1: 今までの追跡を裏で並べて読みによく合う方を出す（案 2:
+// EngineOptions.piecesMix）。どちらも比べるとき（docs/history.md の「ライブの外れの内訳」）
+const LIVE_Q = typeof location === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search);
+const LIVE_RESYNC = LIVE_Q.get("liveresync") === "1";
+const LIVE_MIX = LIVE_Q.get("livemix") === "1";
 // ?unslotted=1: 面の割り当てで捨てたフレームの面も、スロットなしの見え方としてソルブ中の推定に渡す（試し。既定では渡さない:
 // 35 通りの 3D の一致は 76.7 → 77.2% だが、停止の判定が 35 通り中 2 通りで 50〜100ms 動いた。docs/history.md の「読めた ID はどこで捨てられているか」）
 const UNSLOTTED = typeof location !== "undefined" && new URLSearchParams(location.search).get("unslotted") === "1";
@@ -326,7 +331,8 @@ class Controller {
       // 見失ったら、見失う前の確かな状態から後で読めたステッカーが全部合う手順を探して戻る（src/track/recover.ts）
       recover: true,
       // ソルブ中は状態を表の AND で推定する（setLivePieces。false の間もセンターの向きを見ておく）
-      ...(LIVE_PIECES ? { pieces: this.piecesLive } : {}),
+      ...(LIVE_PIECES ? { pieces: this.piecesLive && LIVE_RESYNC ? { resyncN: 3 } : this.piecesLive } : {}),
+      ...(LIVE_PIECES && LIVE_MIX ? { piecesMix: true } : {}),
     };
   }
 

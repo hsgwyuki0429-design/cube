@@ -97,7 +97,8 @@ it("タイマーの開始・停止（前の判定と今の判定）", () => {
     if (first < 0) throw new Error(`${set.name}: インスペクションの後に手がない`);
     const truthStart = ref.moves[first].start;
     const truthEnd = ref.moves[ref.moves.length - 1].end;
-    const engine = new TrackerEngine(target, ARUCO_REFS, liveEngineOptions());
+    // TE_ENGINE='{"piecesMix":true}'・TE_PIECES='{"resyncN":3}'（案 2・案 1: docs/history.md の「ライブの外れの内訳」）
+    const engine = new TrackerEngine(target, ARUCO_REFS, { ...liveEngineOptions(), ...JSON.parse(process.env.TE_ENGINE || "{}") });
     const readyMoves = 0; // 追跡はインスペクションの始まりから
     const oldStart = new OldStartDetector();
     oldStart.reset(0);
@@ -126,7 +127,7 @@ it("タイマーの開始・停止（前の判定と今の判定）", () => {
         newStart.frame(r.t, sight, target);
         if (u) {
           const at = newStart.push(u, readyMoves);
-          if (at !== null && !OLD) engine.setOptions({ pieces: true });
+          if (at !== null && !OLD) engine.setOptions({ pieces: process.env.TE_PIECES ? JSON.parse(process.env.TE_PIECES) : true });
           if (at !== null) start.neu = { decided: r.t, at, note: (u.timings ?? []).slice(readyMoves).map((x, i) => `${u.moves[readyMoves + i]?.move}${x?.moved ? "m" : ""}${x?.exact ? `@${((x.start - r.t) / 1000).toFixed(2)}` : `~${(((u.moves[readyMoves + i]?.t0 ?? r.t) - r.t) / 1000).toFixed(2)}`}`).join(" ") };
         }
       }
