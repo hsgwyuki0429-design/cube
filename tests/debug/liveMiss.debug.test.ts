@@ -27,7 +27,8 @@
 // LM_GAIN_ORACLE=center|centerR|rdet|held|selfC|selfCR（正解の隣の面・センターを読みに足した上限: tests/debug/lib/faceGain.ts）。どちらも LM_SETS の
 //   3 つ目に realVideo の REAL_FUNNEL（精密解析の毎フレームの検出）を渡す: LM_SETS="名前.live.json:名前.ref.json:名前.funnel.json"
 //   （docs/history.md の「写っているのに使えていない面」）
-// LM_GAUGE=1: 対戦向けの物差し（映る面・到達段階・ピース・節目の遅れ: lib/liveGauge.ts。=2 で段階の変わり目も）
+// LM_GAUGE=1: 対戦向けの物差し（映る面・到達段階・ピース・節目の遅れ: lib/liveGauge.ts。=2 で段階の変わり目も）。
+//   LM_PROGRESS='{"oll":0.3}'（段階を見たマスで確かめる: lib/progress.ts の ProgressOptions）
 // LM_OUT=ファイル（1 本 1 行の JSON）・LM_DUMP=1（外れの続いた区間 300ms 以上を 1 行ずつ）・LM_TRACE=秒,秒（その間のフレームごとの推定の様子）
 import { appendFileSync, readFileSync } from "node:fs";
 import { it } from "vitest";
@@ -47,6 +48,7 @@ import { LiveShow, seenMoves } from "../../src/ui/liveShow";
 import { SimScene } from "../liveShowSim";
 import { crossFaceOf } from "../../src/cube/analysis";
 import { LiveGauge, STAGES, stageOf, truthStageTimes } from "./lib/liveGauge";
+import { ProgressTracker } from "./lib/progress";
 import { liveEngineOptions } from "./liveReplay.debug.test";
 import { SLOT_FACE2, centerFaceOf, inLayer, locOf, neighborFace } from "./lib/faceGain";
 const OPP = [3, 4, 5, 0, 1, 2];
@@ -409,6 +411,11 @@ it("ライブの外れの内訳", () => {
     const crossF = crossFaceOf(st0, tr.moves.map((m) => m.move));
     const gauge = process.env.LM_GAUGE ? new LiveGauge(crossF) : null;
     let lastPose = -1;
+    // LM_PROGRESS='{"oll":0.3}' など: 段階を見たマスで確かめる（lib/progress.ts）。3D の向きは本体と同じく frameOrient を 2 フレーム続いてから
+    const progress = process.env.LM_PROGRESS ? new ProgressTracker(crossF, JSON.parse(process.env.LM_PROGRESS)) : null;
+    let dispO = -1;
+    let pendO = -1;
+    let pendN = 0;
     const truthReached: number[] = [];
     tr.S.forEach((s, j) => truthReached.push(Math.max(j ? truthReached[j - 1] : 0, stageOf(s, crossF))));
     const cls: Record<string, number> = {}; // 追跡の物差しの外れ
@@ -463,6 +470,18 @@ it("ライブの外れの内訳", () => {
       sim.advance(r.t);
       if (r.faces.some((f) => f.valid.some(Boolean))) lastFaceT = r.t;
       if (pose[i] >= 0) lastPose = pose[i];
+      if (progress && r.faces.length) {
+        const labels = engine.labelsOf(r);
+        const o = engine.frameOrient(r, labels);
+        if (dispO < 0 || o === dispO) dispO = o;
+        else {
+          pendN = o === pendO ? pendN + 1 : 1;
+          pendO = o;
+          if (pendN >= 2) dispO = o;
+        }
+        progress.see(r.t, dispO, r.faces.map((f, k) => ({ slot: f.slot, labels: labels[k] })));
+      }
+      const pStage = progress ? progress.stage(r.t, sim.state) : undefined;
       const key = `${engine.base?.n ?? 0}/${engine.view?.n ?? 0}`;
       if (key !== snapKey) {
         if (snapKey) lastSnapT = r.t;
@@ -494,6 +513,7 @@ it("ライブの外れの内訳", () => {
           camSlots: pose[i] >= 0 ? (raw[i].sight ? raw[i].sight!.faces.filter((f) => !f.held).map((f) => f.slot) : raw[i].faces.map((f) => f.slot)) : [],
           truth: cand.map((j) => tr.S[j]),
           truthReached: cand.map((j) => truthReached[j]),
+          stage: pStage,
           solving: switched >= 0,
         });
       if (!oracle && !tOk && pose[i] >= 0 && raw[i].sight) {

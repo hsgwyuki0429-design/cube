@@ -8,20 +8,11 @@
 //   節目の遅れ = 本当の状態が段階 k に初めて届いた時刻から、3D の到達段階が k 以上になった時刻まで
 //   ピース = 揃った位置・向きにあるピース（20 個のうち）の数の差が 2 以内
 // 一致の決まりは liveReplay と同じ（時刻 t の 3D が、t − 300ms〜t の本当の状態のどれかと合えばよい）。
-import { crossDone, ollDone } from "../../../src/cube/analysis";
-import { slotDone, slotsFor } from "../../../src/cube/f2l";
-import { type CubeState, VIEW, isSolved } from "../../../src/cube/model";
+import { type CubeState, VIEW } from "../../../src/cube/model";
+import { STAGES, stageOf } from "./progress";
 import { CORNER_FACELETS, EDGE_FACELETS } from "../../../src/cube/pattern";
 
-export const STAGES = ["クロス前", "クロス", "F2L 1", "F2L 2", "F2L 3", "F2L 済", "OLL 済", "完成"];
-
-export function stageOf(s: CubeState, c: number): number {
-  if (isSolved(s)) return 7;
-  if (c < 0 || !crossDone(s, c)) return 0;
-  const k = slotsFor(c).filter((sl) => slotDone(s, c, sl)).length;
-  if (k < 4) return 1 + k;
-  return ollDone(s, c) ? 6 : 5;
-}
+export { STAGES, stageOf };
 
 const PIECES = [...EDGE_FACELETS, ...CORNER_FACELETS];
 export function solvedPieces(s: CubeState): number {
@@ -45,6 +36,7 @@ export interface GaugeFrame {
   camSlots: number[]; // カメラに映っている面のスロット
   truth: CubeState[]; // t − 300ms〜t の本当の状態（候補）
   truthReached: number[]; // その候補までの本当の到達段階（段階の最大）
+  stage?: number; // 3D の段階を外から渡す（tests/debug/lib/progress.ts の ProgressTracker）。ないときは 3D の状態から
   solving: boolean; // 推定（ソルブ中）か
 }
 
@@ -67,7 +59,7 @@ export class LiveGauge {
     const { dt } = g;
     this.add("all", dt);
     // 段階・ピース
-    const st = stageOf(g.shown, this.cross);
+    const st = g.stage ?? stageOf(g.shown, this.cross);
     if (st !== this.hold.st) this.hold = { st, since: g.t };
     if (g.t - this.hold.since >= HOLD_MS && st > this.reached) this.reached = st;
     for (let k = 0; k <= this.reached; k++) if (this.stageFirst[k] === Infinity) this.stageFirst[k] = g.t;
