@@ -27,6 +27,7 @@
 // LM_GAIN_ORACLE=center|centerR|rdet|held|selfC|selfCR（正解の隣の面・センターを読みに足した上限: tests/debug/lib/faceGain.ts）。どちらも LM_SETS の
 //   3 つ目に realVideo の REAL_FUNNEL（精密解析の毎フレームの検出）を渡す: LM_SETS="名前.live.json:名前.ref.json:名前.funnel.json"
 //   （docs/history.md の「写っているのに使えていない面」）
+// LM_GAUGE=1: 対戦向けの物差し（映る面・到達段階・ピース・節目の遅れ: lib/liveGauge.ts。=2 で段階の変わり目も）
 // LM_OUT=ファイル（1 本 1 行の JSON）・LM_DUMP=1（外れの続いた区間 300ms 以上を 1 行ずつ）・LM_TRACE=秒,秒（その間のフレームごとの推定の様子）
 import { appendFileSync, readFileSync } from "node:fs";
 import { it } from "vitest";
@@ -44,6 +45,8 @@ import type { RefineResult } from "../../src/vision/refine";
 import { StartDetector } from "../../src/app/startDetect";
 import { LiveShow, seenMoves } from "../../src/ui/liveShow";
 import { SimScene } from "../liveShowSim";
+import { crossFaceOf } from "../../src/cube/analysis";
+import { LiveGauge, STAGES, stageOf, truthStageTimes } from "./lib/liveGauge";
 import { liveEngineOptions } from "./liveReplay.debug.test";
 import { SLOT_FACE2, centerFaceOf, inLayer, locOf, neighborFace } from "./lib/faceGain";
 const OPP = [3, 4, 5, 0, 1, 2];
@@ -402,6 +405,12 @@ it("ライブの外れの内訳", () => {
     const oneRuns: number[] = []; // 2 面以上の読みのない間（1 面・面なし）の続いた長さ
     let oneRun: { a: number; b: number } | null = null; // 推定の追跡の外れの時間を、2 面以上の置き方の決まった読みで分ける // [正しい, 違う, 置いていない]（直接読めたマスの数）
     const D = { counted: 0, ok: 0 };
+    // LM_GAUGE=1: 対戦向けの物差し（映る面・手前の 3 面・段階・ピース・節目の遅れ。lib/liveGauge.ts）
+    const crossF = crossFaceOf(st0, tr.moves.map((m) => m.move));
+    const gauge = process.env.LM_GAUGE ? new LiveGauge(crossF) : null;
+    let lastPose = -1;
+    const truthReached: number[] = [];
+    tr.S.forEach((s, j) => truthReached.push(Math.max(j ? truthReached[j - 1] : 0, stageOf(s, crossF))));
     const cls: Record<string, number> = {}; // 追跡の物差しの外れ
     const clsD: Record<string, number> = {}; // 3D の物差しの外れ
     const flags: Record<string, number> = {}; // 追跡の外れの重なり（それぞれ当てはまる時間）
@@ -453,6 +462,7 @@ it("ライブの外れの内訳", () => {
         });
       sim.advance(r.t);
       if (r.faces.some((f) => f.valid.some(Boolean))) lastFaceT = r.t;
+      if (pose[i] >= 0) lastPose = pose[i];
       const key = `${engine.base?.n ?? 0}/${engine.view?.n ?? 0}`;
       if (key !== snapKey) {
         if (snapKey) lastSnapT = r.t;
@@ -475,6 +485,17 @@ it("ライブの外れの内訳", () => {
       if (tOk) T.ok += dt;
       if (dOk) D.ok += dt;
       if (!tOk && dOk) dOnlyOk += dt;
+      if (gauge)
+        gauge.frame({
+          t: r.t,
+          dt,
+          shown: sim.state,
+          truePose: lastPose,
+          camSlots: pose[i] >= 0 ? (raw[i].sight ? raw[i].sight!.faces.filter((f) => !f.held).map((f) => f.slot) : raw[i].faces.map((f) => f.slot)) : [],
+          truth: cand.map((j) => tr.S[j]),
+          truthReached: cand.map((j) => truthReached[j]),
+          solving: switched >= 0,
+        });
       if (!oracle && !tOk && pose[i] >= 0 && raw[i].sight) {
         // 追跡が出した状態と直接読めた ID（同じ姿勢で）
         const sp = stickerIds(shown);
@@ -832,10 +853,17 @@ it("ライブの外れの内訳", () => {
           truthShow[`${seen ? "回す" : "塗る"}${delay}`] = pct(acc.ok, acc.n);
         }
     if (process.env.LM_TRUTHSHOW) console.log(`正解の手を 3D に: ${Object.entries(truthShow).map(([k, v]) => `${k}ms ${v}`).join("・")}`);
+    const gaugeSum = gauge ? gauge.summary(truthStageTimes(tr.S, tr.moves.map((m) => m.end), crossF)) : null;
+    if (gaugeSum) {
+      const ds = gaugeSum.delays.map((d, k) => (d === null ? null : `${STAGES[k]} ${(d / 1000).toFixed(2)}s`)).filter(Boolean);
+      console.log(`対戦向けの物差し（3D。%）: 全部 ${gaugeSum.full}・映る面 ${gaugeSum.cam}（全部の外れの間 ${gaugeSum.camWhenMiss}・状態のまま ${gaugeSum.camState}・マス ${gaugeSum.camCells}。面の映る時間 ${gaugeSum.camShare}）・正面 ${gaugeSum.eyeF}・手前の 3 面 ${gaugeSum.eye3}・到達段階 ${gaugeSum.reached}（±1 ${gaugeSum.reached1}・先走り ${gaugeSum.ahead}）・その時点の段階 ${gaugeSum.stage}（±1 ${gaugeSum.stage1}）・ピースの差 2 以内 ${gaugeSum.pieces2}（平均の差 ${gaugeSum.pieceDiff}）・クロスの面 ${crossF}`);
+      console.log(`節目の遅れ（本当に届いた → 3D が届いた）: ${ds.join("・")}`);
+      if (process.env.LM_GAUGE === "2") console.log(gauge!.changes.join("\n"));
+    }
     if (process.env.LM_OUT)
       appendFileSync(
         process.env.LM_OUT,
-        `${JSON.stringify({ name, oracle, old: !!process.env.LM_OLD, counted: T.counted, track: T.ok / Math.max(1, T.counted), shown3d: D.ok / Math.max(1, D.counted), cls, clsD, flags, tags, tagAll, truthShow, check, agree, placeTally, priorTally, oneEvents, estEvents, sure2, views, gain, gainT, gainModes: [...gainModes], gainAdded, oneRuns: { n: longOne.length, total: longOne.reduce((a, b) => a + b, 0), max: Math.max(0, ...oneRuns) }, longRuns: longSum, frameT, pieces: process.env.LM_PIECES ?? "", engineOver: process.env.LM_ENGINE ?? "", mix: { ...engine.mixStats, switches: engine.mixSwitches }, resync: engine.live?.stats.resync ?? null, calib: { ok: calibOk, n: centerObs.length }, inferred: tr.moves.filter((m) => m.inferred).length, moves: tr.moves.length })}\n`,
+        `${JSON.stringify({ name, oracle, old: !!process.env.LM_OLD, counted: T.counted, track: T.ok / Math.max(1, T.counted), shown3d: D.ok / Math.max(1, D.counted), cls, clsD, flags, tags, tagAll, truthShow, check, agree, placeTally, priorTally, oneEvents, estEvents, sure2, views, gain, gainT, gainModes: [...gainModes], gainAdded, oneRuns: { n: longOne.length, total: longOne.reduce((a, b) => a + b, 0), max: Math.max(0, ...oneRuns) }, longRuns: longSum, frameT, pieces: process.env.LM_PIECES ?? "", engineOver: process.env.LM_ENGINE ?? "", mix: { ...engine.mixStats, switches: engine.mixSwitches }, resync: engine.live?.stats.resync ?? null, calib: { ok: calibOk, n: centerObs.length }, inferred: tr.moves.filter((m) => m.inferred).length, moves: tr.moves.length, gauge: gaugeSum })}\n`,
       );
   }
 }, 3600000);
