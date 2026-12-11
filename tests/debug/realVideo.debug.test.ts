@@ -49,7 +49,7 @@ import { PARTNERS, stickerIds } from "../../src/cube/stickers";
 import { MoveDecoder, observationCost } from "../../src/track/decoder";
 import { TrackerEngine } from "../../src/track/engine";
 import { simplifyMoves } from "../../src/track/merge";
-import { DEFAULT_TIMING, faceTurnTiming, layerAtRest } from "../../src/track/timing";
+import { DEFAULT_TIMING, REFINE_TIMING, type TimingOptions, faceTurnTiming, layerAtRest } from "../../src/track/timing";
 import { type EdgeFrame, layerSide, layerSight } from "./lib/edges";
 import { ARUCO_OBSERVER, type FrameReading, LIVE_OBSERVER } from "../../src/track/observer";
 import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, reversedObservations } from "../../src/track/offline";
@@ -86,8 +86,22 @@ vi.mock("../../src/track/offline", async (importOriginal) => {
   return { ...m, decodeOffline };
 });
 
-// 手の時刻の案（REAL_EDGE_VARIANTS の名前 → DEFAULT_TIMING に重ねる設定）
-const EDGE_VARIANTS: Record<string, Partial<typeof DEFAULT_TIMING>> = { A: { faceTurn: true }, A2: { faceTurn: true, faceTurnLater: true } };
+// 手の時刻の案（REAL_EDGE_VARIANTS の名前 → 精密解析の engine.timing）
+// base = この通し方の設定（ふつうの動画は REFINE_TIMING、書き出しは書き出しの設定）。old = カメラを向いた面を見ない（2026-12-11 より前の既定）
+const EDGE_VARIANTS: Record<string, Partial<TimingOptions>> = { old: { faceTurn: false, faceTurnLater: false }, A: { faceTurn: true, faceTurnLater: false }, A2: { faceTurn: true, faceTurnLater: true } };
+// 精密解析の手の時刻の設定（engine.timing に渡す。案ごとに中身を入れ替える）。書き出しは書き出しの設定のまま（REFINE_TIMING より前の書き出しは
+// timing がない = カメラを向いた面を見ない。今の既定で通すなら REAL_EDGE_VARIANTS=A2 か REAL_REFINE_ENGINE='{"timing":{"faceTurn":true,"faceTurnLater":true}}'）
+const refineTiming: Partial<TimingOptions> = {};
+let baseTiming: Partial<TimingOptions> = {};
+const putTiming = (t: Partial<TimingOptions>) => {
+  for (const k of Object.keys(refineTiming)) delete refineTiming[k as keyof TimingOptions];
+  Object.assign(refineTiming, t);
+};
+const setTiming = (t: Partial<TimingOptions>) => {
+  baseTiming = t;
+  putTiming(t);
+  return refineTiming;
+};
 
 // いちばん近い代表色（ARUCO_REFS の番号 = 面）
 function nearestRef(lab: ArrayLike<number>): number {
@@ -307,10 +321,10 @@ it("実際のプレイ動画", async () => {
             ...(process.env.REAL_TO ? { to: to * 1000 } : {}),
             ...pieces,
             ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}),
-            engine: { ...plan.input.engine, ...refineEngine, decoder: { ...plan.input.engine?.decoder, ...refineEngine.decoder } },
+            engine: { ...plan.input.engine, ...refineEngine, decoder: { ...plan.input.engine?.decoder, ...refineEngine.decoder }, timing: setTiming({ ...plan.input.engine?.timing, ...refineEngine.timing }) },
             pipeline: { ...DEFAULT_PIPELINE, ...plan.input.pipeline, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") },
           })
-        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}"), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") } });
+        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...refineEngine, timing: setTiming({ ...REFINE_TIMING, ...refineEngine.timing }), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") } });
   // REAL_RFRAMES=22.1-23.0: 精密解析が精密に処理したフレームの面
   // 精密解析が精密に処理したフレームの読み（ID が読めたマスの数。認識の良し悪し）
   const rstat = { frames: 0, faces: 0, ids: 0, empty: 0 };
@@ -599,7 +613,7 @@ it("実際のプレイ動画", async () => {
     if (refiner && refFile) writeFileSync(refFile, JSON.stringify(res));
     // REAL_EDGES_OUT=ファイル: タイムの端の棚卸し（docs/history.md の「タイムの端」）。端ごとに、端の手・層の向き・端のまわりの見え方・
     // リアルタイムの開始と停止の時刻（書き出しの live.startT・endT か REAL_LIVE_EDGES=開始,停止（秒））を 1 行の JSON で足す。
-    // REAL_EDGE_VARIANTS=base,A,…: 手の時刻の案（DEFAULT_TIMING の設定。EDGE_VARIANTS）ごとに Refiner.result を出し直す（解き直しは同じ答え: 上の vi.mock）。
+    // REAL_EDGE_VARIANTS=base,old,A,…: 手の時刻の案（精密解析の engine.timing。EDGE_VARIANTS）ごとに Refiner.result を出し直す（解き直しは同じ答え: 上の vi.mock）。
     // REAL_EDGE_STOP=at,until（秒）: 止めた時刻（RefineInput.stop。書き出しは書き出しのまま）
     if (refiner && process.env.REAL_EDGES_OUT) {
       const es = process.env.REAL_EDGE_STOP?.split(",").map((x) => Number(x) * 1000);
@@ -607,9 +621,8 @@ it("実際のプレイ動画", async () => {
       const le = process.env.REAL_LIVE_EDGES?.split(",").map((x) => Number(x) * 1000);
       const live = exp?.analysis.live ? { startT: exp.analysis.live.startT, endT: exp.analysis.live.endT, how: exp.analysis.live.how ?? null } : le ? { startT: le[0], endT: le[1], how: null } : null;
       const firstObs = refiner.engine.observationLog.find((o) => o.faces.length)?.t ?? null;
-      const saved = { ...DEFAULT_TIMING };
       for (const v of (process.env.REAL_EDGE_VARIANTS ?? "base").split(",")) {
-        Object.assign(DEFAULT_TIMING, saved, EDGE_VARIANTS[v] ?? {});
+        putTiming({ ...baseTiming, ...EDGE_VARIANTS[v] });
         (refiner.engine as unknown as { timingCache: Map<string, unknown> }).timingCache.clear();
         const r = v === "base" && !es && !process.env.REAL_EDGE_VARIANTS ? res : refiner.result(end);
         const ms = r.moves;
@@ -621,7 +634,7 @@ it("実際のプレイ動画", async () => {
           const win: [number, number] = which === "start" ? [t - 250, t + 150] : [t - 150, t + 250];
           // 案 A をこの手に直接当てた時刻（今の方法で確かな端とのずれを見るため）。観測の時刻 t0・t は、まとめる前の手（raw）の同じ手から
           const raw = (r.raw ?? []).filter((x) => moveFace(x.move) === moveFace(m.move)).sort((a, b) => Math.abs(a.start - m.start) - Math.abs(b.start - m.start))[0];
-          const ft = raw ? faceTurnTiming(refiner.engine.frames, { move: raw.move, orient: m.orient, t0: raw.t0, t: raw.t }, { ...saved, faceTurn: true }) : null;
+          const ft = raw ? faceTurnTiming(refiner.engine.frames, { move: raw.move, orient: m.orient, t0: raw.t0, t: raw.t }, { ...DEFAULT_TIMING, faceTurn: true }) : null;
           return { move: MOVE_NAMES[m.move], orient: m.orient, inferred: !!m.inferred, exact: m.exact, start: m.start, end: m.end, t0: raw?.t0 ?? null, t: raw?.t ?? null, ft, ...layerSide(m.move, m.orient), sight: layerSight(edgeFrames, m.move, m.orient, win[0], win[1]) };
         };
         const row = {
@@ -656,7 +669,7 @@ it("実際のプレイ動画", async () => {
         appendFileSync(process.env.REAL_EDGES_OUT, `${JSON.stringify(row)}\n`);
         out.push(`端（${v}）: 開始 ${r.start === null ? "-" : (r.start / 1000).toFixed(3)}${r.startUncertain ? "（不確か）" : ""}・終了 ${r.end === null ? "-" : (r.end / 1000).toFixed(3)}${r.endUncertain ? "（不確か）" : ""}・${row.edges.start?.side ?? "-"}/${row.edges.end?.side ?? "-"}`);
       }
-      Object.assign(DEFAULT_TIMING, saved);
+      putTiming(baseTiming);
       // REAL_EDGE_FRAMES=ファイル: 端（出した答えの最初・最後の手）の前後 800ms のフレームの面（格子 H・ID・指・ずれ）
       if (process.env.REAL_EDGE_FRAMES && res.moves.length) {
         const a = res.moves[0].start;

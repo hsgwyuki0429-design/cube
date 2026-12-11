@@ -9,7 +9,7 @@ import { type DecoderOptions, type Hypothesis, type HypothesisOrigin, MoveDecode
 import { movePrior } from "./prior";
 import { snapToObservation } from "./snap";
 import { FaceObserver, type FrameReading, type ObserverOptions } from "./observer";
-import { DEFAULT_TIMING, type LoggedFrame, type MoveTiming, moveTiming } from "./timing";
+import { DEFAULT_TIMING, type LoggedFrame, type MoveTiming, type TimingOptions, moveTiming } from "./timing";
 import { OrientTracker, type OrientOptions } from "./orient";
 import type { SightFrame } from "./sight";
 import { LiveState, type LiveStateOptions, liveFrame, warmLiveTables } from "./liveState";
@@ -40,6 +40,8 @@ export interface EngineOptions {
   // センターの向きを表の AND で推定する（観測器・デコーダ・作り変え・復帰は止める）。無効にすると、その時点の状態と手順をデコーダに戻す。
   // controller はタイマーの計測中だけ有効にする（スクランブル中・インスペクション・開始と停止の判定は今までの追跡のまま）
   pieces?: boolean | Partial<LiveStateOptions>;
+  // 手の時刻の設定（DEFAULT_TIMING に重ねる。精密解析は REFINE_TIMING）
+  timing?: Partial<TimingOptions>;
 }
 
 
@@ -194,6 +196,7 @@ export class TrackerEngine {
     this.keepObservations = !!options.keepObservations;
     this.maxObservations = options.maxObservations ?? Infinity;
     this.repeatMs = options.repeatMs ?? 250;
+    this.timingOpts = options.timing ?? {};
     this.snapToView = !!options.snapToView;
     this.recoverOpts = options.recover ? (options.recover === true ? {} : options.recover) : null;
     if (options.personal?.length && this.decoder.prior) this.decoder.prior = movePrior(options.personal);
@@ -630,13 +633,14 @@ export class TrackerEngine {
   // snapshot は観測のたびに全部の手の時刻を出すので、手が増えるほど毎回の計算が増えていた（実物のソルブ 79 手のライブを全フレームで
   // 追跡 1.0 → 0.7ms/フレーム）
   private timingCache = new Map<string, MoveTiming>();
+  private timingOpts: Partial<TimingOptions>;
   timing(m: DecodedMove): MoveTiming | null {
     if (!this.frames.length || (m.t0 ?? m.t) < this.frames[0].t) return null;
     const settled = this.frames[this.frames.length - 1].t - m.t > TIMING_FINAL_MS;
     const key = settled ? `${m.move}:${m.t0}:${m.t}:${m.orient}:${m.inferred ? 1 : 0}` : "";
     const hit = settled ? this.timingCache.get(key) : undefined;
     if (hit) return hit;
-    const tm = moveTiming(this.frames, m, { ...DEFAULT_TIMING, refs: this.colors.refs });
+    const tm = moveTiming(this.frames, m, { ...DEFAULT_TIMING, ...this.timingOpts, refs: this.colors.refs });
     if (settled) {
       if (this.timingCache.size > 4000) this.timingCache.clear();
       this.timingCache.set(key, tm);

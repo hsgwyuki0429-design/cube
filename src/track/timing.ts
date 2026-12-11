@@ -54,6 +54,9 @@ export interface TimingOptions {
 // onsetWindowMs: ArUco の面の色は代表色なので、層が回り始めても ID が読めている（格子に追従する・ID なし追跡と色で補う）間は前の見え方の
 // ままで、t0 が回し終わり近くになる。回転の長さ（遅い手で 300ms ほど）より長く遡る（止まっていたフレームを見つけたらそこで止める）
 export const DEFAULT_TIMING: TimingOptions = { restSpread: 22, onsetDelta: 9, searchMs: 450, endAfterMs: 200, onsetWindowMs: 350, shiftDelta: 0.18 };
+// 精密解析の手の時刻（controller.engineOptions → EngineOptions.timing）: カメラを向いた面の手は面そのものの回り方でも決める（案 A2）。
+// ライブは使わない（開始の判定・3D で層を回して見せるのは MoveTiming.moved を見るが、ライブでは測っていない）。docs/history.md の「タイムの端」
+export const REFINE_TIMING: Partial<TimingOptions> = { faceTurn: true, faceTurnLater: true };
 
 type Shift = [number, number] | null | undefined;
 // 比べるフレームが離れている（精密解析の軽い検査で間を飛ばした）ほど、キューブ全体の動きで見え方が変わり、格子からのずれも揺れる
