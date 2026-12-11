@@ -718,6 +718,11 @@ const VIRTUAL_SIDE = 0.84; // マーカーの辺 / ステッカーの辺（今�
 // どの面の格子でもマーカーの置き場所から gate（マスの間隔に対する割合）以上ずれたマーカーが 2 枚以上（回転途中の形の中の「回していない
 // マスより合いそうなマーカーが 2 枚なければ回している層はない」を、姿勢の代わりに面の格子で）。掛けないフレームは「回している層なし」
 const NO_TURN: TurnResult = { pose: null, turn: null, placed: [], unexplained: 0 };
+function turnState(memory: object) {
+  let st = turnStates.get(memory);
+  if (!st) turnStates.set(memory, (st = { pose: null, poseT: -Infinity, track: null, snap: null }));
+  return st;
+}
 function turnFor(markers: Marker[], faces: VisibleFace[], img: PixelSource, t: number, memory: object, design: StickerDesign, gate: number | undefined, step: number | undefined): TurnResult {
   const probe = turnGateProbe.on;
   if (gate === undefined && !probe) return recognizeTurnFor(markers, faces, img, t, memory, design, step);
@@ -771,8 +776,7 @@ function looseMarkers(markers: Marker[], faces: VisibleFace[], design: StickerDe
 
 // 回転途中の形状認識: 回している層と角度を求める（本体の姿勢は前のフレームのものも候補に入れる）
 function recognizeTurnFor(markers: Marker[], faces: VisibleFace[], img: PixelSource, t: number, memory: object, design: StickerDesign, step?: number): TurnResult {
-  const st = turnStates.get(memory) ?? { pose: null, poseT: -Infinity, track: null, snap: null };
-  turnStates.set(memory, st);
+  const st = turnState(memory);
   const tr = recognizeTurn(markers, faces, img, st.pose && t - st.poseT < POSE_MS && t > st.poseT ? st.pose : null, { ...DEFAULT_TURN, design, ...(step ? { step } : {}) });
   if (tr.pose) {
     st.pose = tr.pose;
@@ -821,7 +825,7 @@ function applyTurnLayers(faces: VisibleFace[], tr: TurnResult, size: { width: nu
 // 回している層と角度を前のフレームとつなぐ（同じ層が回り続けていれば、回し始めからの角度を足していく）。
 // 回している層が見えたフレームだけ、そのつながりを返す
 function turnSnapshot(tr: TurnResult, t: number, memory: object): TurnSnapshot | undefined {
-  const st = turnStates.get(memory)!;
+  const st = turnState(memory);
   const prev = st.track;
   st.track = unwrapTurn(st.track, tr.turn, t, TURN_GAP_MS);
   if (!tr.turn || !st.track) return undefined;
