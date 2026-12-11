@@ -22,17 +22,18 @@ for r in rows:
     if r["method"] not in methods:
         methods.append(r["method"])
 
-print("方法 | 本 | 完成 | 正解あり | 確定の間違い まとめた形 | 状態 | 直った | 推定になった正しい手 | 推定にした手 | done | 一部推定 | 速報値 | 端が old と違う")
+print("方法 | 本 | 完成 | 正解と比べた本 | 確定の間違い まとめた形 | 状態 | 直った | 推定になった正しい手 | 確定で正しい手 | 推定にした手 | done | 一部推定 | 速報値 | 端が old と違う")
 for m in methods:
     rs = [by[n][m] for n in by if m in by[n]]
-    t = [r for r in rs if r.get("truth")]
+    # 正解と比べられるのは完成した本だけ（完成しなかった本の間違いは -1）
+    t = [r for r in rs if r.get("truth") and r["solved"] and r["sure"] >= 0]
     a = defaultdict(int)
     for r in rs:
         a[r["analysis"]] += 1
     diff = sum(1 for r in rs if not r.get("edgesSame", True))
     print(
         f"{m} | {len(rs)} | {sum(r['solved'] for r in rs)} | {len(t)} | {sum(r['sure'] for r in t)} | {sum(r['state'] for r in t)}"
-        f" | {sum(r.get('fixed', 0) for r in t)} | {sum(r.get('demoted', 0) for r in t)} | {sum(r.get('confirmChecked', 0) for r in rs)}"
+        f" | {sum(r.get('fixed', 0) for r in t)} | {sum(r.get('demoted', 0) for r in t)} | {sum(r.get('okConfirmed', 0) for r in t)} | {sum(r.get('confirmChecked', 0) for r in rs)}"
         f" | {a['done']} | {a['partial']} | {a['failed']} | {diff}"
     )
 
