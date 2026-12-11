@@ -49,6 +49,12 @@ export interface OfflineOptions {
   // 後ろ向きで評価してよい候補の数（MoveDecoder.totalExpanded）。超えたら backwardMs と同じく後ろ向きをそこでやめて、つなぐ・橋渡しへ進む
   // （maxEvals と違って打ち切った答えにはしない）。計算機の速さによらない
   backwardEvals?: number;
+  // 探す所（前向きをここで進めるならその分と後ろ向き）の時間の上限（performance.now() の時刻）。過ぎたら後ろ向きはそこでやめて、つなぐ・
+  // 橋渡し・前向きを補う所へ進む（deadline と違って橋渡し・補う所は続ける）。前向きの途中で過ぎたら、前向きの結果（終わりに届かない）を
+  // 返す（timedOut）。深い 2 回目（refine.ts の DEEP_MS）で使う
+  searchDeadline?: number;
+  // searchDeadline の量の版: 前向き（ここで進める分）と後ろ向きで評価した候補の数の合計。計算機の速さによらない
+  searchEvals?: number;
 }
 
 // 読みが薄い区間だけ、候補の数（beamWidth）と 3 手より深く探す仮説の数（deepHyps）を広げる。前向きは時刻の順、後ろ向きは逆の順に、
@@ -81,6 +87,7 @@ export interface OfflineStats {
   fwdEvals?: number; // 評価した候補の数（前向きはここで進めた分だけ）
   backEvals?: number;
   bridgeSteps?: number; // 橋渡しで調べた観測の数
+  searchCut?: "fwd" | "back"; // 探す所の上限（searchDeadline・searchEvals）で前向き・後ろ向きをやめた
 }
 
 // 探索の 1 歩: 前向き（f）・後ろ向き（b）がその観測（時刻 t）まで進んだときの仮説。meetT: つないだ所（見つかっていれば、その観測の時刻）。
@@ -237,6 +244,8 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   let bwd: MoveDecoder | null = null;
   // 時間・量の上限を過ぎたか
   const over = () => (options.deadline !== undefined && performance.now() > options.deadline) || (options.maxEvals !== undefined && fwdEvals + (bwd?.totalExpanded ?? 0) > options.maxEvals);
+  // 探す所の上限（searchDeadline・searchEvals）を過ぎたか
+  const searchOver = () => (options.searchDeadline !== undefined && performance.now() > options.searchDeadline) || (options.searchEvals !== undefined && fwdEvals + (bwd?.totalExpanded ?? 0) > options.searchEvals);
   if (pre?.covers(valid, start, options)) {
     fwd = pre.fwd;
     F = pre.F;
@@ -246,8 +255,11 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
       p.feed(o);
       fwdEvals = p.fwd.totalExpanded;
       options.onSearch?.({ dir: "f", t: o.t, hyps: p.F[p.F.length - 1].hyps });
-      if (over()) {
-        if (st) st.fwdEvals = fwdEvals;
+      if (over() || searchOver()) {
+        if (st) {
+          st.fwdEvals = fwdEvals;
+          if (!over()) st.searchCut = "fwd";
+        }
         return { moves: p.fwd.bestMoves(), method: "forward", meetAt: -1, cost: p.fwd.costOffset, reachedEnd: false, timedOut: true };
       }
     }
@@ -278,6 +290,10 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     options.tick?.();
     if (performance.now() > backDeadline || over() || (options.backwardEvals !== undefined && bwd.totalExpanded > options.backwardEvals)) {
       cut = over();
+      break;
+    }
+    if (searchOver()) {
+      if (st) st.searchCut = "back";
       break;
     }
     if (options.thin && options.thin.backward !== false) bwd.setOptions(thinAt(options, rev, j, true, bwd.hypotheses()));

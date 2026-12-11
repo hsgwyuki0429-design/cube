@@ -319,7 +319,7 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
   止まったフレームは飛ばす（`StillSkipper`・`Refiner.gate`）。途中結果はライブに反映しない
 - **解き直し**（`decodeOffline`）: スクランブル後から前向き（観測ごとに進めておく `OfflineForward`）、完成から後ろ向きにビームサーチして、
   同じ観測で同じ状態・姿勢になる所でつなぐ（meet）。だめなら隠れた区間を橋渡し（bridge、10 秒まで）。後ろ向きは見失ったら打ち切り
-  （`STOP_MARGIN`）、30 秒まで（`BACKWARD_MS`）。つながらなければ 2 回目に深く解き直す（`DEEP_DECODER`。1 回目の橋渡し・前向きを補う所は 2 回目の後に回し、2 回目が推定なしでつながれば省く: `defer`。2 回目の後ろ向きは 60 秒か評価した候補 150 万の先に来た方まで: `DEEP_BACK_EVALS`。1 回目の読みが薄い区間だけ候補を広げる `RefineInput.thin`・`?thin=1` は
+  （`STOP_MARGIN`）、30 秒まで（`BACKWARD_MS`）。つながらなければ 2 回目に深く解き直す（`DEEP_DECODER`。1 回目の橋渡し・前向きを補う所は 2 回目の後に回し、2 回目が推定なしでつながれば省く: `defer`。2 回目の後ろ向きは 60 秒か評価した候補 150 万の先に来た方まで: `DEEP_BACK_EVALS`。2 回目の探す所の時間の上限 `DEEP_MS`（`searchDeadline`）は既定でなし: どの上限でも実機 001936 の完成を失った。`?deepms=30` で試せる。1 回目の読みが薄い区間だけ候補を広げる `RefineInput.thin`・`?thin=1` は
   試すときだけ: 2 回目は減るが前向きが約 3 倍で止めた後の最大は下がらない。`docs/history.md` の「深い解き直しを待たないために」）。それでも届かなければ
   見えなかった手を足してつなぐ（`finishDeep`。足した手は inferred）
 - **後ろ向きだけの答え**（`backward`: 渡された始まりの状態と違う状態に着いた = スクランブルを間違えて回した）は、回し始める前（その答えの
@@ -548,7 +548,7 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
   `refinerCompare`（本体の流れ `Refiner.result` を方法ごとに: `realVideo` の `REAL_METHODS`・`REAL_METHODS_STOP` の行から、記録の状態・端の時刻まで）・`islandBound`（島に分けて解く案の上限。`docs/history.md`）・`idFunnel`（直接読めた ID が認識・観測器・ライブの推定の各段でいくつ残り、捨てた中の
   何割が正しかったか）・`markerFirst`（面が組めないフレームに読めたマーカーと直前の面までの時間、組み立てで捨てたマーカー、姿勢から見て
   見えているはずなのに読めていないマス: 「マーカーを先に読む」の伸びしろ。`docs/history.md`）・`markerFirst2`（前の姿勢でマーカーをマスに当てて読む部品 `src/aruco/markerFirst.ts` を面を使わずに動かし、姿勢・当てたマス・増えた ID の正しさ・
-  読めないマスの理由・時間: 「マーカーを先に読む」の試作の上限。`docs/history.md`）
+  読めないマスの理由・時間: 「マーカーを先に読む」の試作の上限。`docs/history.md`）・`oracleBound`（読めないマスに正解の ID を入れたときの精密解析・ライブの上限: `tests/debug/lib/oracleTap.ts`・`scripts/real/oracle-bound.mjs`。`docs/history.md`）
 
 ---
 

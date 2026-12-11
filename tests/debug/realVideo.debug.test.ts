@@ -78,6 +78,9 @@ import { DEFAULT_MARKER_FIRST } from "../../src/aruco/markerFirst";
 import { MarkerFirstTap } from "./lib/markerFirstTap";
 import { UnreadTap } from "./lib/unreadTap";
 import { CarryTap } from "./lib/skinCarry";
+import { OracleTap, type OracleTruth } from "./lib/oracleTap";
+import { wrongByState, wrongSure } from "./piecesBench.debug.test";
+import { canonical } from "../../src/track/pieces/decode";
 import { type FrameResult, frameReading, processFrame } from "../../src/vision/pipeline";
 import { StillSkipper } from "../../src/vision/motion";
 import { sightFrame } from "../../src/track/sight";
@@ -341,6 +344,24 @@ it("実際のプレイ動画", async () => {
   const carryOut = process.env.REAL_CARRY;
   const carry = carryOut ? new CarryTap(() => idFunnel.tag, Number(process.env.REAL_SOLVE_FROM ?? -Infinity) * 1000) : null;
   const uncarry = carry?.install();
+  // REAL_ORACLE=all・only:finger・only:noface+offgrid・rand:0.25・none: 読めないマスに正解の ID を入れる上限（tests/debug/lib/oracleTap.ts。
+  // docs/history.md の「読めないマスに正解の ID を入れたときの上限」）。REAL_ORACLE_TRUTH=正解（buildTruth の truth/*.ref.json か cam2 の正解:
+  // startState・moves の時刻は書き出しの時間軸）・REAL_ORACLE_TAGS=L,R（入れる側: ライブ L・精密解析 R）・REAL_ORACLE_OUT=ファイル（1 行の JSON:
+  // 読めないマスの理由ごとの数・入れた数と、精密解析の結果を正解と比べたもの）。ライブの読みは REAL_READINGS（REAL_NOLIVE=0）→ liveReplay の LIVE_SETS に正解を
+  const oracleTruth = process.env.REAL_ORACLE ? (JSON.parse(readFileSync(process.env.REAL_ORACLE_TRUTH!, "utf8")) as OracleTruth) : null;
+  const oracle = oracleTruth
+    ? new OracleTap(oracleTruth, process.env.REAL_ORACLE!, [oracleTruth.moves[0].start, oracleTruth.moves[oracleTruth.moves.length - 1].end], (process.env.REAL_ORACLE_TAGS ?? "L,R").split(","))
+    : null;
+  if (oracle)
+    Object.assign(idFunnel, {
+      on: true,
+      tag: "",
+      frames: [],
+      tap: (x: Parameters<OracleTap["tap"]>[0]) => {
+        idFunnel.frames.length = 0; // 記録はためない（入れるだけ）
+        oracle.tap(x);
+      },
+    });
   const robs: { t: number; obs: { t: number; faces: { slot: number; ids: number[] }[] }[] }[] = [];
   let robsLen = 0;
   let robsT = Number.NaN;
@@ -581,7 +602,10 @@ it("実際のプレイ動画", async () => {
     // REAL_OBS=ファイル: 精密解析の観測を書き出す（解き直しだけを tests/debug/obsReplay.debug.test.ts で繰り返し測る）
     if (refiner && process.env.REAL_OBS) {
       const arr = (a?: ArrayLike<number>) => (a ? Array.from(a) : undefined);
-      writeFileSync(process.env.REAL_OBS, JSON.stringify({ start: Array.from(start), end: end ? Array.from(end) : null, lastT: refiner.lastT, obs: refiner.engine.observationLog.map((o) => ({ ...o, faces: o.faces.map((f) => ({ slot: f.slot, cost: arr(f.cost), labels: arr(f.labels), ids: arr(f.ids), idCost: arr(f.idCost) })) })) }));
+      // 解き直しの設定（関数を除く: Refiner.offlineOptions。oracleWhy が同じ設定で解き直す）
+      const oo = (refiner as unknown as { offlineOptions(): OfflineOptions }).offlineOptions();
+      const options = { decoder: oo.decoder, personal: oo.personal, backwardMs: oo.backwardMs, thin: oo.thin };
+      writeFileSync(process.env.REAL_OBS, JSON.stringify({ start: Array.from(start), end: end ? Array.from(end) : null, lastT: refiner.lastT, options, obs: refiner.engine.observationLog.map((o) => ({ ...o, faces: o.faces.map((f) => ({ slot: f.slot, cost: arr(f.cost), labels: arr(f.labels), ids: arr(f.ids), idCost: arr(f.idCost) })) })) }));
     }
     // REAL_OBS_ONLY=1: 観測と読みを書き出したら、解き直しはしない（解き直しは obsReplay で繰り返す）
     if (process.env.REAL_OBS_ONLY) {
@@ -598,6 +622,46 @@ it("実際のプレイ動画", async () => {
     const mainT0 = performance.now();
     const res = cached ?? refiner!.result(end);
     const mainMs = Math.round(performance.now() - mainT0);
+    if (oracle && oracleTruth && process.env.REAL_ORACLE_OUT) {
+      const tm = oracleTruth.moves;
+      const want = canonical(tm.map((m) => m.move));
+      const tStart = Uint8Array.from(oracleTruth.startState);
+      const solveMs = Math.round(performance.now() - r0);
+      const row = {
+        name: process.env.REAL_NAME ?? file.split("/").pop(),
+        mode: process.env.REAL_ORACLE,
+        tags: process.env.REAL_ORACLE_TAGS ?? "L,R",
+        stats: Object.fromEntries(["L", "R"].map((k) => [k, oracle.stats(k)])),
+        ...(refiner
+          ? {
+              solved: res.solved,
+              method: res.method,
+              stage: res.decodeStage ?? null,
+              deep: refiner.deepUsed,
+              solveMs,
+              readMs: Math.round(refineMs),
+              refined: refiner.frames,
+              moves: res.moves.length,
+              inferred: res.moves.filter((m) => m.inferred).length,
+              same: res.solved && (!res.startState || statesEqual(Uint8Array.from(res.startState), tStart)) && canonical(res.moves.map((m) => m.move)).join() === want.join(),
+              wrongSure: res.solved ? wrongSure(res.moves, want).wrong : null,
+              wrongByState: res.solved ? wrongByState(res.moves, tm, Uint8Array.from(res.startState ?? oracleTruth.startState)).wrong : null,
+              wrongAt: res.solved ? wrongByState(res.moves.map((m) => ({ ...m, t: m.start })), tm, Uint8Array.from(res.startState ?? oracleTruth.startState)).at : null,
+              answer: res.moves.map((m) => [m.move, Math.round(m.start), Math.round(m.end), m.inferred ? 1 : 0]),
+              start: res.start,
+              end: res.end,
+              startUncertain: res.startUncertain,
+              endUncertain: res.endUncertain,
+              truthStart: tm[0].start,
+              truthEnd: tm[tm.length - 1].end,
+              truthMoves: tm.length,
+            }
+          : {}),
+      };
+      appendFileSync(process.env.REAL_ORACLE_OUT, `${JSON.stringify(row)}\n`);
+      // REAL_ORACLE_LOG=ファイル: 入れたマス（精密解析 R。t・面・マス・ID・理由・risk・move）
+      if (process.env.REAL_ORACLE_LOG) writeFileSync(process.env.REAL_ORACLE_LOG, JSON.stringify({ inj: oracle.log, reads: oracle.reads }));
+    }
     if (refiner && refFile) writeFileSync(refFile, JSON.stringify(res));
     // 書き出した録画: 録画の設定と、本体の結果との比べ
     if (exp) {
@@ -660,7 +724,13 @@ it("実際のプレイ動画", async () => {
       for (const m of process.env.REAL_METHODS.split(",")) {
         // thin・thinA・thinF-nodeep など: REAL_THINS='{"A":{…},"F":{…}}' のその名前の設定（なければ REAL_THIN か既定）。-nodeep は 2 回目をしない。
         // -deep20m など: 2 回目を評価した候補 2000 万で打ち切る（RefineInput.deepEvals。m = 100 万）
-        const head = m.replace(/-(eager|prev)$/, "").replace(/-(nodeep|deep\d+(\.\d+)?m)$/, "");
+        // -cap20 など: 2 回目の探す所を 20 秒で打ち切る（RefineInput.deepMs）。-sq3m など: 2 回目の探す所を評価した候補 300 万で（deepSearchEvals）
+        const capS = /-cap(\d+(\.\d+)?)$/.exec(m)?.[1];
+        const sqM = /-sq(\d+(\.\d+)?)m$/.exec(m)?.[1];
+        const head = m
+          .replace(/-(cap\d+(\.\d+)?|sq\d+(\.\d+)?m)$/, "")
+          .replace(/-(eager|prev)$/, "")
+          .replace(/-(nodeep|deep\d+(\.\d+)?m)$/, "");
         const deepM = /-deep(\d+(\.\d+)?)m$/.exec(m)?.[1];
         const deepEvals = deepM ? Number(deepM) * 1e6 : undefined;
         const isThin = head.startsWith("thin");
@@ -674,6 +744,8 @@ it("実際のプレイ動画", async () => {
         (inp as { defer?: boolean }).defer = m.endsWith("-eager") || m.endsWith("-prev") ? false : undefined;
         (inp as { deepBackEvals?: number }).deepBackEvals = m.endsWith("-prev") ? Number.POSITIVE_INFINITY : undefined;
         (inp as { deepEvals?: number }).deepEvals = deepEvals;
+        (inp as { deepMs?: number }).deepMs = capS ? Number(capS) * 1000 : undefined;
+        (inp as { deepSearchEvals?: number }).deepSearchEvals = sqM ? Number(sqM) * 1e6 : undefined;
         (inp as { cap?: unknown }).cap = cap;
         let fwdMs: number | null = null;
         if (!isThin && !inp.pieces && oldFwdMs === null) {
