@@ -58,6 +58,10 @@ export interface RefineInput {
   // false: 1 回目がつながらなかったとき、2 回目の前に 1 回目の橋渡し・前向きを補う所まで進める（前の順番。比べるため）。省けば、2 回目を
   // 先にして、2 回目が推定なしでつながれば 1 回目の続きは省く（答えは同じ: どちらにしても 2 回目を使う）
   defer?: boolean;
+  // 1 回目の meet 以外の答え（1 回目の bridge・2 回目の答え）の確定の手を確かめる（調査用。省けば今まで通り: docs/history.md の
+  // 「偽の確定はどこから出るか」）。all: その答えの確定の手を全部推定にする・fine: 1 回目の前向きの最良と同じ状態を通らない区間の確定の手だけを
+  // 推定にする
+  confirmCheck?: "all" | "fine";
   // 2 回目の後ろ向きで評価してよい候補の数（src/track/offline.ts の backwardEvals。省けば DEEP_BACK_EVALS。Infinity で前の通り時間だけ）
   deepBackEvals?: number;
   // 2 回目の探す所（前向き・後ろ向き）の時間の上限（ms。省けば DEEP_MS。Infinity で上限なし）。過ぎたら橋渡し・前向きを補う所へ進む
@@ -557,6 +561,43 @@ export class Refiner {
   stats: { first: OfflineStats; deep?: OfflineStats } = { first: { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 } };
   // 調査用: 解き直しが終わりまで届かなかったときの答え（"" = 届いた・forward = リアルタイムと同じ前向き・finishDeep = 見えなかった手を足した）
   fallback: "" | "forward" | "finishDeep" = "";
+  // 調査用: confirmCheck で推定にした手の数
+  confirmChecked = 0;
+
+  // confirmCheck の fine: 答えの手ごとに、前後の「1 回目の前向きの最良と答えの状態が同じ観測」の間に、同じでない観測がなければ確定のまま（true）。
+  // 回している途中の観測は、その手の前と後のどちらの状態でもよい。1 回目の前向きは進めておいたもの（同じ観測なら）か、ここで通し直す
+  private alongForward(off: OfflineResult): boolean[] {
+    const valid = this.engine.observationLog.filter((o) => o.faces.length);
+    const start = Uint8Array.from(this.input.state);
+    let pre = this.forward;
+    if (!pre?.covers(valid, start, this.offlineOptions())) {
+      pre = new OfflineForward(start, this.offlineOptions());
+      for (const o of valid) pre.feed(o);
+    }
+    const ms = off.moves;
+    const S: CubeState[] = [off.startState ?? start];
+    for (const m of ms) S.push(applyMove(S[S.length - 1], m.move));
+    const agree = valid.map((o, k) => {
+      const best = pre!.F[k]?.hyps[0];
+      if (!best) return false;
+      let i0 = 0;
+      while (i0 < ms.length && ms[i0].t <= o.t) i0++;
+      let i1 = i0;
+      while (i1 < ms.length && (ms[i1].t0 ?? ms[i1].t) < o.t) i1++;
+      for (let i = i0; i <= i1; i++) if (statesEqual(S[i], best.state)) return true;
+      return false;
+    });
+    return ms.map((m) => {
+      const ts = m.t0 ?? m.t;
+      let a = -1;
+      for (let k = 0; k < valid.length && valid[k].t <= ts; k++) if (agree[k]) a = k;
+      let b = -1;
+      for (let k = valid.length - 1; k >= 0 && valid[k].t >= m.t; k--) if (agree[k]) b = k;
+      if (a < 0 || b < 0) return false;
+      for (let k = a + 1; k < b; k++) if (!agree[k]) return false;
+      return true;
+    });
+  }
   result(target: CubeState | null = solvedState(), onPhase?: (phase: "decode" | "timing") => void): RefineResult {
     const dec = this.engine.decoder;
     const tick = onPhase ? () => onPhase("decode") : undefined;
@@ -599,6 +640,15 @@ export class Refiner {
       if (!cutOff && deep.reachedEnd && (!off.reachedEnd || guessed(deep) < guessed(off) || (guessed(deep) === guessed(off) && deep.method === "meet"))) off = deep;
       this.deepUsed = off === deep;
       stage = off === deep ? "deep" : "deep-tried";
+    }
+    // 1 回目の meet 以外の答え（1 回目の bridge・2 回目）の確定の手を確かめる（RefineInput.confirmCheck。省けば今まで通り）
+    this.confirmChecked = 0;
+    const check = this.input.confirmCheck;
+    if (check && !pieces && off.reachedEnd && (stage === "deep" || off.method === "bridge")) {
+      const keep = check === "fine" ? this.alongForward(off) : null;
+      const moves2 = off.moves.map((m, i) => (m.inferred || keep?.[i] ? m : { ...m, inferred: true }));
+      this.confirmChecked = moves2.filter((m, i) => m.inferred && !off.moves[i].inferred).length;
+      off = { ...off, moves: moves2 };
     }
     let moves = off.moves;
     let solved = target ? off.reachedEnd && isSolved(target) : isSolved(dec.best().state);

@@ -835,7 +835,10 @@ it("実際のプレイ動画", async () => {
         // -cap20 など: 2 回目の探す所を 20 秒で打ち切る（RefineInput.deepMs）。-sq3m など: 2 回目の探す所を評価した候補 300 万で（deepSearchEvals）
         const capS = /-cap(\d+(\.\d+)?)$/.exec(m)?.[1];
         const sqM = /-sq(\d+(\.\d+)?)m$/.exec(m)?.[1];
+        // -ccall・-ccfine: 1 回目の meet 以外の答えの確定の手を確かめる（RefineInput.confirmCheck）
+        const cc = /-cc(all|fine)$/.exec(m)?.[1] as "all" | "fine" | undefined;
         const head = m
+          .replace(/-cc(all|fine)$/, "")
           .replace(/-(cap\d+(\.\d+)?|sq\d+(\.\d+)?m)$/, "")
           .replace(/-(eager|prev)$/, "")
           .replace(/-(nodeep|deep\d+(\.\d+)?m)$/, "");
@@ -847,6 +850,7 @@ it("実際のプレイ動画", async () => {
         inp.pieces = head === "old" || isThin || cap ? false : (head as "v1" | "and");
         (inp as { thin?: unknown }).thin = isThin ? (JSON.parse(process.env.REAL_THINS ?? "{}")[tkey] ?? JSON.parse(process.env.REAL_THIN ?? "true")) : undefined;
         (inp as { deep?: boolean }).deep = m.endsWith("-nodeep") ? false : undefined;
+        (inp as { confirmCheck?: string }).confirmCheck = cc;
         // -eager: 1 回目の橋渡しを 2 回目の前に（RefineInput.defer: false。前の順番）
         // -prev: 前の流れ（1 回目の橋渡しを先に・2 回目の後ろ向きは時間だけ）
         (inp as { defer?: boolean }).defer = m.endsWith("-eager") || m.endsWith("-prev") ? false : undefined;
@@ -909,6 +913,7 @@ it("実際のプレイ動画", async () => {
           deepEvals: deepEvals ?? null,
           passes: refiner.passes,
           fallback: refiner.fallback,
+          confirmChecked: refiner.confirmChecked,
           stats: refiner.stats,
           recog: recogStats(),
           cfg: process.env.REAL_REFINE_CFG ?? null,

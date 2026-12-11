@@ -46,12 +46,12 @@ type Row = {
   stop: number[] | null;
   stopUsed?: number[] | null;
 };
-type Truth = { start: CubeState; moves: { move: number; start: number; end: number; inferred?: boolean }[] };
+export type Truth = { start: CubeState; moves: { move: number; start: number; end: number; inferred?: boolean }[] };
 
 const skey = (s: ArrayLike<number>) => String.fromCharCode(...Array.from(s));
 
 // 正解の手順の途中の状態（半回転の途中・反対の面の 2 手の入れ替えも: piecesBench の wrongByState と同じ）→ 位置
-function truthIndex(t: Truth): Map<string, number[]> {
+export function truthIndex(t: Truth): Map<string, number[]> {
   const idx = new Map<string, number[]>();
   const put = (x: CubeState, i: number) => {
     const k = skey(x);
@@ -75,7 +75,7 @@ function truthIndex(t: Truth): Map<string, number[]> {
 }
 
 // 状態で照らした確定の間違い（wrongByState と同じ判定で、手の番号を返す）
-function wrongByStateIdx(ms: Timed[], start: CubeState, idx: Map<string, number[]>): number[] {
+export function wrongByStateIdx(ms: Timed[], start: CubeState, idx: Map<string, number[]>): number[] {
   let s: CubeState = start;
   const out: number[] = [];
   ms.forEach((m, i) => {
@@ -88,7 +88,7 @@ function wrongByStateIdx(ms: Timed[], start: CubeState, idx: Map<string, number[
   return out;
 }
 
-function loadTruth(name: string, rdStart: number[]): Truth | null {
+export function loadTruth(name: string, rdStart: number[]): Truth | null {
   const dir = process.env.FC_TRUTH;
   if (dir) {
     const f = readdirSync(dir).find((x) => /^\d+\.json$/.test(x) && name.includes(x.slice(0, -5)));
