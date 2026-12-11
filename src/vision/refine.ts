@@ -564,18 +564,17 @@ export class Refiner {
   // 調査用: confirmCheck で推定にした手の数
   confirmChecked = 0;
 
-  // confirmCheck の fine: 答えの手ごとに、前後の「1 回目の前向きの最良と答えの状態が同じ観測」の間に、同じでない観測がなければ確定のまま（true）。
+  // confirmCheck の fine: 1 回目の前向きの最良と答えの状態が違う観測が続く所の、前後の同じ観測の間（開いた区間 [from, to]）。
   // 回している途中の観測は、その手の前と後のどちらの状態でもよい。1 回目の前向きは進めておいたもの（同じ観測なら）か、ここで通し直す
-  private alongForward(off: OfflineResult): boolean[] {
+  private unsupportedSpans(start: CubeState, ms: readonly DecodedMove[]): { from: number; to: number }[] {
     const valid = this.engine.observationLog.filter((o) => o.faces.length);
-    const start = Uint8Array.from(this.input.state);
+    const s0 = Uint8Array.from(this.input.state);
     let pre = this.forward;
-    if (!pre?.covers(valid, start, this.offlineOptions())) {
-      pre = new OfflineForward(start, this.offlineOptions());
+    if (!pre?.covers(valid, s0, this.offlineOptions())) {
+      pre = new OfflineForward(s0, this.offlineOptions());
       for (const o of valid) pre.feed(o);
     }
-    const ms = off.moves;
-    const S: CubeState[] = [off.startState ?? start];
+    const S: CubeState[] = [start];
     for (const m of ms) S.push(applyMove(S[S.length - 1], m.move));
     const agree = valid.map((o, k) => {
       const best = pre!.F[k]?.hyps[0];
@@ -587,16 +586,15 @@ export class Refiner {
       for (let i = i0; i <= i1; i++) if (statesEqual(S[i], best.state)) return true;
       return false;
     });
-    return ms.map((m) => {
-      const ts = m.t0 ?? m.t;
-      let a = -1;
-      for (let k = 0; k < valid.length && valid[k].t <= ts; k++) if (agree[k]) a = k;
-      let b = -1;
-      for (let k = valid.length - 1; k >= 0 && valid[k].t >= m.t; k--) if (agree[k]) b = k;
-      if (a < 0 || b < 0) return false;
-      for (let k = a + 1; k < b; k++) if (!agree[k]) return false;
-      return true;
-    });
+    const spans: { from: number; to: number }[] = [];
+    for (let k = 0; k < valid.length; k++) {
+      if (agree[k]) continue;
+      let l = k;
+      while (l + 1 < valid.length && !agree[l + 1]) l++;
+      spans.push({ from: k > 0 ? valid[k - 1].t : Number.NEGATIVE_INFINITY, to: l + 1 < valid.length ? valid[l + 1].t : Number.POSITIVE_INFINITY });
+      k = l;
+    }
+    return spans;
   }
   result(target: CubeState | null = solvedState(), onPhase?: (phase: "decode" | "timing") => void): RefineResult {
     const dec = this.engine.decoder;
@@ -641,15 +639,11 @@ export class Refiner {
       this.deepUsed = off === deep;
       stage = off === deep ? "deep" : "deep-tried";
     }
-    // 1 回目の meet 以外の答え（1 回目の bridge・2 回目）の確定の手を確かめる（RefineInput.confirmCheck。省けば今まで通り）
+    // 1 回目の meet 以外の答え（1 回目の bridge・2 回目）の確定の手を確かめる（RefineInput.confirmCheck。省けば今まで通り）。印を付けるのは
+    // 手順・時刻・まとめ方が決まった後（下）: inferred は「見えなかった手」として端の時刻の決め方・まとめ方にも効くので、前に付けると
+    // 時刻と手順が変わる（全部を推定にすると、終わりを「完成が見え始めたフレーム」で決め直して始まりの近くになった）
     this.confirmChecked = 0;
-    const check = this.input.confirmCheck;
-    if (check && !pieces && off.reachedEnd && (stage === "deep" || off.method === "bridge")) {
-      const keep = check === "fine" ? this.alongForward(off) : null;
-      const moves2 = off.moves.map((m, i) => (m.inferred || keep?.[i] ? m : { ...m, inferred: true }));
-      this.confirmChecked = moves2.filter((m, i) => m.inferred && !off.moves[i].inferred).length;
-      off = { ...off, moves: moves2 };
-    }
+    const check = this.input.confirmCheck && !pieces && off.reachedEnd && (stage === "deep" || off.method === "bridge") ? this.input.confirmCheck : undefined;
     let moves = off.moves;
     let solved = target ? off.reachedEnd && isSolved(target) : isSolved(dec.best().state);
     let forced = off.method === "forward-finish" ? off.moves.filter((m) => m.inferred && m.t === this.lastT).length : 0;
@@ -882,6 +876,21 @@ export class Refiner {
     this.edgeInfo = { startByLayer, endByLayer, endByLooks };
     for (let i = 0; i < lead0; i++) Object.assign(timed[i], { inferred: true, start: first.start, end: first.start, exact: false });
     const merged = mergeQuickRepeats(timed, undefined, undefined, separateMotions).map((m) => ({ move: m.move, orient: m.orient, start: m.start, end: Math.max(m.start, m.end), exact: m.exact, ...(m.inferred ? { inferred: true } : {}) }));
+    // confirmCheck: 時刻・手順は変えず、確定の手に推定の印を付ける（all: 全部・fine: 1 回目の前向きの最良と違う区間にかかる手）。端の手に
+    // 付けたら、その手の層が動き出して止まったのがフレームから分かる（edgeTiming）ときだけ、その端の時刻は確かのまま
+    let checkStart = false;
+    let checkEnd = false;
+    if (check && merged.length) {
+      const spans = check === "fine" ? this.unsupportedSpans(off.startState ?? Uint8Array.from(this.input.state), timed) : null;
+      const hit = (a: number, b: number) => !spans || spans.some((x) => a < x.to && b > x.from);
+      for (const m of merged)
+        if (!m.inferred && hit(m.start, m.end)) {
+          (m as { inferred?: boolean }).inferred = true;
+          this.confirmChecked++;
+        }
+      if (first && !first.inferred && !lead0 && hit(first.start, first.end)) checkStart = !edgeTiming(first, "start", timingOf).sure;
+      if (last && !last.inferred && gapEnd === null && hit(last.start, last.end)) checkEnd = !edgeTiming(last, "end", timingOf).sure;
+    }
     return {
       moves: merged,
       solved,
@@ -897,10 +906,10 @@ export class Refiner {
       decodeStage: stage,
       // 端の手の層が見えず、時刻をフレームから決められなかった（観測の時刻のまま）ときも不確か。見えない層（低く構えて U・B が
       // 写らないなど）の手は、観測の時刻が数百 ms ずれることがある
-      startUncertain: (!!first?.inferred && !startByLayer) || beforeWindow || !first?.exact || rawStartUnsure,
-      endUncertain: gapEnd !== null ? !gapEndSure : endUncertain || (!!last && !last.inferred && !last.endExact) || rawEndUnsure,
-      startMoveInferred: !!first?.inferred,
-      endMoveInferred: !!last?.inferred,
+      startUncertain: (!!first?.inferred && !startByLayer) || beforeWindow || !first?.exact || rawStartUnsure || checkStart,
+      endUncertain: gapEnd !== null ? !gapEndSure : endUncertain || (!!last && !last.inferred && !last.endExact) || rawEndUnsure || checkEnd,
+      startMoveInferred: !!first?.inferred || (!!merged.length && !!merged[0].inferred && !!check),
+      endMoveInferred: !!last?.inferred || (!!merged.length && !!merged[merged.length - 1].inferred && !!check),
       ...(stopCutInfo ? { stopCut: stopCutInfo } : {}),
       ...(endApproxMs !== undefined ? { endApproxMs } : {}),
       raw: timed.map((m) => ({ move: m.move, t0: m.t0, t: m.t, start: m.start, end: m.end, inferred: m.inferred })),

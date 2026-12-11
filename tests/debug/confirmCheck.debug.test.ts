@@ -2,8 +2,8 @@
 // （docs/history.md の「偽の確定の確かめ」）。材料は realVideo の REAL_METHODS=old,old-ccall,old-ccfine の行（refiner.sh か書き出しの realVideo）。
 //   CC_ROWS=rows.jsonl（いくつでも: カンマ区切り）[CC_OUT=行.jsonl] PB_TRUTH=… PB_BM=…（bench-2）か FC_TRUTH=フォルダ（実機の書き出し）
 //   npx vitest run -c vitest.debug.config.ts tests/debug/confirmCheck.debug.test.ts --silent=false
-// 本ごと・方法ごとに: 完成・確定の間違い（まとめた形 / 状態で照らす）・推定・old から推定になった手（そのうち old で状態で照らして間違い = 直った、
-// 正しい = 推定になった正しい手）・記録の状態（done / 一部推定 / 速報値: refinerCompare と同じ決め方）・両端の時刻と、old との違い
+// 本ごと・方法ごとに: 完成・確定の間違い（まとめた形 / 状態で照らす）・推定・直った間違い（状態で照らす間違いの減り）・推定になった正しい手
+// （old の確定で正しい手 − この方法の確定で正しい手）・記録の状態（done / 一部推定 / 速報値: refinerCompare と同じ決め方）・両端の時刻と、old との違い
 import { appendFileSync, readFileSync } from "node:fs";
 import { it } from "vitest";
 import { solvedState, statesEqual } from "../../src/cube/model";
@@ -62,6 +62,11 @@ it("偽の確定の確かめ（confirmCheck）を並べる", () => {
       let demoted = 0;
       let newInf = 0;
       const sameMoves = r.timed.length === base.timed.length && r.timed.every((m, i) => m.move === base.timed[i].move);
+      // 確定で正しい手（状態で照らして）の数。推定にすると、層の動きを見た往復（separateMotions）がまとまって手順が短くなることがあるので、
+      // 手の番号ではなく数で比べる: 推定になった正しい手 = old の確定で正しい手 − この方法の確定で正しい手、直った = 状態で照らす間違いの減り
+      let okConfirmed = -1;
+      let baseOk = -1;
+      let baseState = -1;
       if (truth && solved) {
         const ms = r.timed;
         const c = canonicalWithIndex(ms.map((m) => m.move));
@@ -72,16 +77,14 @@ it("偽の確定の確かめ（confirmCheck）を並べる", () => {
         sure = c.filter((x, i) => map[i] < 0 && x.idx.every((q) => !ms[q].inferred)).length;
         const tIdx = truthIndex(truth);
         state = wrongByStateIdx(ms, truth.start, tIdx).length;
-        // old から推定になった手: old で状態で照らして間違いだった手（直った）と正しかった手
-        if (sameMoves) {
-          const baseWrong = new Set(wrongByStateIdx(base.timed, truth.start, tIdx));
-          r.timed.forEach((m, i) => {
-            if (!m.inferred || base.timed[i].inferred) return;
-            newInf++;
-            if (baseWrong.has(i)) fixed++;
-            else demoted++;
-          });
-        }
+        okConfirmed = ms.filter((m) => !m.inferred).length - state;
+        baseState = wrongByStateIdx(base.timed, truth.start, tIdx).length;
+        baseOk = base.timed.filter((m) => !m.inferred).length - baseState;
+        fixed = baseState - state;
+        demoted = baseOk - okConfirmed;
+      }
+      if (sameMoves) newInf = r.timed.filter((m, i) => m.inferred && !base.timed[i].inferred).length;
+      {
       }
       const out = {
         name,
@@ -94,6 +97,9 @@ it("偽の確定の確かめ（confirmCheck）を並べる", () => {
         state,
         inferred: r.inferred,
         newInf,
+        moves: r.timed.length,
+        confirmed: r.timed.filter((m) => !m.inferred).length,
+        okConfirmed,
         fixed,
         demoted,
         sameMoves,
@@ -110,7 +116,7 @@ it("偽の確定の確かめ（confirmCheck）を並べる", () => {
       };
       if (process.env.CC_OUT) appendFileSync(process.env.CC_OUT, `${JSON.stringify(out)}\n`);
       lines.push(
-        `${name.padEnd(26)} ${r.method.padEnd(11)} ${(r.stage === "deep" ? "2 回目 " : "") + r.used} ${solved ? "完成" : "未完"} 間違い ${sure}/${state} 推定 ${r.inferred}（新しく ${newInf}: 直った ${fixed}・正しい手 ${demoted}${sameMoves ? "" : "・手順が違う"}） ${out.analysis} 端 ${out.start}〜${out.end}${r.startUncertain ? " 始め不確か" : ""}${r.endUncertain ? " 終わり不確か" : ""}${out.startMoveInferred ? " 始めの手は推定" : ""}${out.endMoveInferred ? " 終わりの手は推定" : ""}${out.edgesSame ? "" : " ← 端が old と違う"} ${(r.ms / 1000).toFixed(1)}秒`,
+        `${name.padEnd(26)} ${r.method.padEnd(11)} ${(r.stage === "deep" ? "2 回目 " : "") + r.used} ${solved ? "完成" : "未完"} 間違い ${sure}/${state} 手 ${r.timed.length}・推定 ${r.inferred}（直った ${fixed}・推定になった正しい手 ${demoted}${sameMoves ? "" : "・まとまって手順が変わった"}） ${out.analysis} 端 ${out.start}〜${out.end}${r.startUncertain ? " 始め不確か" : ""}${r.endUncertain ? " 終わり不確か" : ""}${out.startMoveInferred ? " 始めの手は推定" : ""}${out.endMoveInferred ? " 終わりの手は推定" : ""}${out.edgesSame ? "" : " ← 端が old と違う"} ${(r.ms / 1000).toFixed(1)}秒`,
       );
     }
   }
