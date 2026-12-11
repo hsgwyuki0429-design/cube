@@ -289,7 +289,11 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 - **見失いからの復帰**（`recover.ts`。ライブだけ）: 最後によく合っていた仮説（錨。作り変えた仮説は全ステッカーを見直してから）から、
   読めたステッカーが全部合う 8 手までの手順を前後から探してつなぐ
 - **手の時刻**（`timing.ts`）: 回した層の**側面**のマーカーの位置のずれ（`cellShifts`）で動き出し・止まりを決める。読めないセル（指）は
-  使わない。タイムの両端は `src/vision/fineTiming.ts` で画素レベルに詰める
+  使わない。タイムの両端は `src/vision/fineTiming.ts` で画素レベルに詰める。**精密解析だけ**、カメラを向いた面を回す手は面そのものの回り方でも
+  決める（`faceTurnTiming`・`REFINE_TIMING` = `faceTurn`・`faceTurnLater`。`controller.engineOptions` → `EngineOptions.timing`）: 面のマーカーが 5 枚以上
+  読めて格子の向き（`FaceReading.spin`）が止まったフレームと、ぶれ・向きが変わったフレームの境。回す前の並びで止まった最後のフレームの後の動き出しから、
+  回した後の並びで止まった最初のフレームまで（1 手の長さ以内）。側面から決まらなかった端と、側面の回し始めより面の回し始めが後のとき（側面のマスは
+  キューブ全体を動かしても動く）に使う。ライブは使わない（開始の判定・3D の回して見せる決まりに効くが測っていない）: `docs/history.md` の「タイムの端」
 - **回転途中の形の手がかり**（`Observation.turns`・`turnHint`）: 量が合わなければ `turnCost`、軸がなければ `turnAxisCost` を足すだけ
 - 結果を整える `simplifyMoves`（`merge.ts`）: 同じ面の手をまとめ、打ち消し合えば除く。ただし層が止まったのをフレームで見た無駄な動きは
   残す（`separateMotions`）。**`RefineResult.raw` もまとめた後**なので、正解として使うときは途中の状態が読みと合わないことに注意
@@ -548,7 +552,7 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
   `refinerCompare`（本体の流れ `Refiner.result` を方法ごとに: `realVideo` の `REAL_METHODS`・`REAL_METHODS_STOP` の行から、記録の状態・端の時刻まで）・`islandBound`（島に分けて解く案の上限。`docs/history.md`）・`idFunnel`（直接読めた ID が認識・観測器・ライブの推定の各段でいくつ残り、捨てた中の
   何割が正しかったか）・`markerFirst`（面が組めないフレームに読めたマーカーと直前の面までの時間、組み立てで捨てたマーカー、姿勢から見て
   見えているはずなのに読めていないマス: 「マーカーを先に読む」の伸びしろ。`docs/history.md`）・`markerFirst2`（前の姿勢でマーカーをマスに当てて読む部品 `src/aruco/markerFirst.ts` を面を使わずに動かし、姿勢・当てたマス・増えた ID の正しさ・
-  読めないマスの理由・時間: 「マーカーを先に読む」の試作の上限。`docs/history.md`）
+  読めないマスの理由・時間: 「マーカーを先に読む」の試作の上限。`docs/history.md`）・`edgeTable`（タイムの端の棚卸し: realVideo の `REAL_EDGES_OUT`・`REAL_EDGE_VARIANTS` → 決まらない端の理由と正解・リアルタイムとの誤差。表は `scripts/bench/edgesum.py`、まとめて回すのは `scripts/bench/edges-real.sh`・`edges-bench.sh`）
 
 ---
 
