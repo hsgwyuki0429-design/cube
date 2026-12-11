@@ -163,6 +163,9 @@ export interface OfflineResult {
   timedOut?: boolean; // 時間・量の上限（deadline・maxEvals）で打ち切った（後ろ向きを途中でやめてつないだ meet にも付く）
   // OfflineOptions.defer で橋渡しの前に返したとき: 続き（橋渡し・前向きを補う・届かない）を実行して、defer なしと同じ結果を返す
   resume?: () => OfflineResult;
+  // 前後がつながらなかった（meet・backward 以外）とき: 後ろ向きが見失った所（終わりから見て、一番の候補の矛盾 LOST_COST 以上が 3 観測続いた
+  // 最初の所の、いちばん後の観測の番号。見失わなければ -1）と、観測 k の時点の前向きの一番の候補（難所だけ深く解き直す: Refiner の localDeep）
+  backLost?: { k: number; forwardAt: (k: number) => Hypothesis | undefined };
 }
 
 interface Snapshot {
@@ -174,7 +177,7 @@ const NO_SNAPSHOT: Snapshot = { hyps: [], offset: Infinity }; // 後ろ向きを
 // （観測 10 個分ほどの見失い。1 マスの矛盾 1.5・見失った観測は 3 以上）
 const STOP_MARGIN = 30;
 
-function listOf(h: Hypothesis): DecodedMove[] {
+export function listOf(h: Hypothesis): DecodedMove[] {
   const out: DecodedMove[] = [];
   for (let n = h.tail; n; n = n.prev) out.push({ move: n.move, t0: n.t0, t: n.t, orient: n.orient, ...(n.inferred ? { inferred: true } : {}) });
   return out.reverse();
@@ -348,6 +351,9 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   // 始めた）。前向きは最初から合わず、どこでもつながらないが、完成から後ろ向きにたどった手順はソルブの全部になっている。
   // 見失い（矛盾 LOST_COST 以上の観測が 4 つ続く）がどこにもないこと
   const lostAt = (k: number) => (B[k].hyps[0]?.obsCost ?? Infinity) >= LOST_COST;
+  let backLostK = -1;
+  for (let k = valid.length - 1; k >= 2 && backLostK < 0; k--) if (lostAt(k) && lostAt(k - 1) && lostAt(k - 2)) backLostK = k;
+  const backLost = { k: backLostK, forwardAt: (k: number) => F[k]?.hyps[0] };
   let lostRun = false;
   for (let k = 0; k + 3 < valid.length && !lostRun; k++) lostRun = lostAt(k) && lostAt(k + 1) && lostAt(k + 2) && lostAt(k + 3);
   // 画質が悪いと、後ろ向きが途中で別の道に入ったまま最初の観測まで着き、違う始まりの状態を返すことがある（1.5Mbps の実物のソルブ 2 本で、
@@ -365,17 +371,17 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     options.onSearch?.({ dir: "bridge" });
     const bridged = options.bridge === false || late() ? null : bridge(F, B, valid, options.tick, options.deadline, options.bridgeSteps, st);
     lap("bridgeMs");
-    if (bridged) return bridged;
+    if (bridged) return { ...bridged, backLost };
     // それでもつながらない: 前向きの結果を、終わりの状態にたどり着くよう補う
     options.onSearch?.({ dir: "finish" });
     const fixed = late() ? null : finishDeep(fwd, endState, lastT, options.tick);
     lap("finishMs");
-    if (fixed) return { moves: fixed, method: "forward-finish", meetAt: -1, cost: fwd.costOffset, reachedEnd: true };
+    if (fixed) return { moves: fixed, method: "forward-finish", meetAt: -1, cost: fwd.costOffset, reachedEnd: true, backLost };
     // 届かない: 後ろ向きが終わりから続けて追えていた所までの手順を付ける（タイムの終わりは決められる）
     let kT = valid.length;
     while (kT > 0 && !lostAt(kT - 1)) kT--;
     const tb = kT < valid.length ? B[kT].hyps[0] : undefined;
-    return { ...forwardBest(), ...(tb ? { tail: backMoves(tb) } : {}), ...(late() ? { timedOut: true } : {}) };
+    return { ...forwardBest(), ...(tb ? { tail: backMoves(tb) } : {}), ...(late() ? { timedOut: true } : {}), backLost };
   };
   if (options.defer) {
     let done: OfflineResult | null = null;
@@ -386,7 +392,7 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
       }
       return done;
     };
-    return { ...forwardBest(), reachedEnd: false, resume };
+    return { ...forwardBest(), reachedEnd: false, resume, backLost };
   }
   return fallback();
 }

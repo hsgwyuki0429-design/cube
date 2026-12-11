@@ -110,7 +110,8 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 // ?thin=1: 1 回目の解き直しで、読みが薄い区間だけ候補を広げる（RefineInput.thin。比べるとき。既定は使わない）
 // ?deepms=30: 2 回目（深い解き直し）の探す所を 30 秒で打ち切り、橋渡し・見えなかった手を足して完成させる（RefineInput.deepMs。比べるとき。
 // 既定は上限なし: どの上限でも実機 001936 の完成を失った。docs/history.md の「2 回目に時間の上限」）
-function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs"> {
+// ?localdeep=1: 2 回目を、1 回目の後ろ向きが見失った所の 2 秒前から後ろだけにする（RefineInput.localDeep。比べるとき。?localdeep=3000 なら 3 秒前）
+function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "localDeep"> {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   const v = q?.get("refinepool") ?? null;
   const p = q?.get("pieces");
@@ -119,6 +120,7 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
     ...(p === "1" || p === "and" ? { pieces: "and" as const } : p === "v1" ? { pieces: "v1" as const } : {}),
     ...(q?.get("thin") === "1" ? { thin: true } : {}),
     ...(/^\d+(\.\d+)?$/.test(q?.get("deepms") ?? "") ? { deepMs: Number(q!.get("deepms")) * 1000 } : {}),
+    ...(q?.get("localdeep") === "1" ? { localDeep: true } : /^\d+$/.test(q?.get("localdeep") ?? "") ? { localDeep: Number(q!.get("localdeep")) } : {}),
   };
 }
 

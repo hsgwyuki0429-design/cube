@@ -848,10 +848,14 @@ it("実際のプレイ動画", async () => {
       // REAL_CAPS='{"bl1":{"backLostMs":1000},…}': 解き直しの打ち切り（RefineInput.cap）の名前。方法の名前の先頭に使う（bl1・bl1-deep5 など）
       const caps = JSON.parse(process.env.REAL_CAPS ?? "{}") as Record<string, { backLostMs?: number; bridgeSteps?: number }>;
       let oldFwdMs: number | null = null; // 今の前向き（thin でない方法で共通）を観測から通し直した時間
-      for (const m of process.env.REAL_METHODS.split(",")) {
+      for (const method of process.env.REAL_METHODS.split(",")) {
+        let m = method;
         // thin・thinA・thinF-nodeep など: REAL_THINS='{"A":{…},"F":{…}}' のその名前の設定（なければ REAL_THIN か既定）。-nodeep は 2 回目をしない。
         // -deep20m など: 2 回目を評価した候補 2000 万で打ち切る（RefineInput.deepEvals。m = 100 万）
         // -cap20 など: 2 回目の探す所を 20 秒で打ち切る（RefineInput.deepMs）。-sq3m など: 2 回目の探す所を評価した候補 300 万で（deepSearchEvals）
+        // -local・-local1000 など（最後に）: 2 回目を難所だけに（RefineInput.localDeep。数は見失った所の何 ms 前から）
+        const localM = /-local(\d*)$/.exec(m);
+        m = m.replace(/-local\d*$/, "");
         const capS = /-cap(\d+(\.\d+)?)$/.exec(m)?.[1];
         const sqM = /-sq(\d+(\.\d+)?)m$/.exec(m)?.[1];
         const head = m
@@ -874,6 +878,7 @@ it("実際のプレイ動画", async () => {
         (inp as { deepMs?: number }).deepMs = capS ? Number(capS) * 1000 : undefined;
         (inp as { deepSearchEvals?: number }).deepSearchEvals = sqM ? Number(sqM) * 1e6 : undefined;
         (inp as { cap?: unknown }).cap = cap;
+        (inp as { localDeep?: boolean | number }).localDeep = localM ? (localM[1] ? Number(localM[1]) : true) : undefined;
         let fwdMs: number | null = null;
         if (!isThin && !inp.pieces && oldFwdMs === null) {
           const f0 = performance.now();
@@ -895,7 +900,7 @@ it("実際のプレイ動画", async () => {
         const e = refiner.edgeInfo;
         const row = {
           name: process.env.REAL_NAME ?? file,
-          method: m,
+          method,
           used: r.method,
           solved: r.solved,
           moves: r.moves.map((x) => `${MOVE_NAMES[x.move]}${x.inferred ? "?" : ""}`).join(" "),

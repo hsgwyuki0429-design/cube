@@ -4,7 +4,7 @@
 import { type CubeState, OPPOSITE, applyMove, isSolved, moveFace, solvedState, statesEqual } from "../cube/model";
 import { type EngineOptions, TrackerEngine } from "../track/engine";
 import { mergeQuickRepeats, separateMotions, simplifyMoves } from "../track/merge";
-import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type OfflineStats, type SearchStep, THIN_OFFLINE, type ThinOptions, decodeOffline, finishDeep } from "../track/offline";
+import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type OfflineStats, type SearchStep, THIN_OFFLINE, type ThinOptions, decodeOffline, finishDeep, listOf } from "../track/offline";
 import type { SearchStage, ShowRef } from "./showProtocol";
 import { type DecodeOptions as PiecesDecodeOptions, decodePieces } from "../track/pieces/decode";
 import { type SolveOptions as PiecesSolveOptions, solvePieces } from "../track/pieces/solve";
@@ -64,6 +64,10 @@ export interface RefineInput {
   deepMs?: number;
   // 2 回目の探す所の量の上限（前向きと後ろ向きで評価した候補の数の合計。省けば上限なし。調査用: 時間の上限と比べる）
   deepSearchEvals?: number;
+  // 2 回目を難所だけにする（既定オフ: URL の ?localdeep=1。数ならその ms、true は LOCAL_DEEP_BACK_MS）: 1 回目の後ろ向きが見失った所
+  // （OfflineResult.backLost）のこれだけ前の観測から後ろだけを、その時点の 1 回目の前向きの一番の候補の状態から深く解き直し、前半は 1 回目の
+  // 前向きの手順にする。見失った所がない・終わりに届かなければ全体の 2 回目に戻す（docs/history.md の「難所だけ深く解き直す」）
+  localDeep?: boolean | number;
   // 解き直し（1 回目・2 回目・止めた時刻での解き直し）の打ち切り（src/track/offline.ts の OfflineOptions の backLostMs・bridgeSteps。どちらも量:
   // 動画の時刻・観測の数）
   cap?: { backLostMs?: number; bridgeSteps?: number };
@@ -288,6 +292,8 @@ const DEEP_AFTER_REJECT_MS = 30000;
 // （2 回目の前向きだけで Node 50〜57 秒）。30 秒なら失うのはその 1 本で、2 回目に入る 17 本の止めた後の最大 113 → 58 秒（docs/history.md の
 // 「2 回目に時間の上限」）。比べるときは URL の ?deepms=30（controller.ts）
 const DEEP_MS = Number.POSITIVE_INFINITY;
+// 難所だけ深く解き直す（RefineInput.localDeep）とき、後ろ向きが見失った所のこれだけ前から（後ろ向きは本当の難所より 4〜7 秒手前で気づく）
+const LOCAL_DEEP_BACK_MS = 2000;
 
 export class Refiner {
   readonly engine: TrackerEngine;
@@ -545,6 +551,25 @@ export class Refiner {
     return { moves, method: "meet", meetAt: -1, cost: r.cost, reachedEnd: true };
   }
 
+  // 難所だけ深く解き直す（RefineInput.localDeep）: 1 回目の後ろ向きが見失った所の backMs 前の観測から後ろだけを、その時点の 1 回目の前向きの
+  // 一番の候補の状態から深く解き直す。前半はその候補の手順。見失った所がなければ null
+  private localDeep(first: OfflineResult, target: CubeState, opts: () => OfflineOptions, backMs: number): OfflineResult | null {
+    const lost = first.backLost;
+    if (!lost || lost.k < 0) return null;
+    const log = this.engine.observationLog;
+    const valid = log.filter((o) => o.faces.length);
+    let k0 = lost.k;
+    while (k0 > 0 && valid[k0].t > valid[lost.k].t - backMs) k0--;
+    const h = lost.forwardAt(k0);
+    if (!h) return null;
+    const t0 = valid[k0].t;
+    this.passes.localFromT = t0;
+    const sub = log.filter((o) => o.t > t0);
+    // 始まりの状態は前向きの候補のもの: 後ろ向きだけの答え（違う始まりの状態）は認めない
+    const loc = decodeOffline(sub, Uint8Array.from(h.state), target, this.lastT, { ...opts(), startCheck: () => false });
+    return { ...loc, moves: [...listOf(h), ...loc.moves], meetAt: loc.meetAt >= 0 ? loc.meetAt + k0 + 1 : -1 };
+  }
+
   // target: 最後の状態が分かっていれば（タイマーなら完成）、それにたどり着く仮説を選ぶ
   // onPhase: 段階を知らせる（解き直しの後に "timing"。落ちたときにどこで落ちたかを残すため: src/app/crashGuard.ts）。解き直しの間も
   // "decode" をときどき（呼ぶ側で間引く）: 本体は知らせが届かないと止まったとみなしてやり直す（controller.endAnalysis の STALL_MS）
@@ -552,7 +577,8 @@ export class Refiner {
   stopTried = ""; // 調査用: 止めた時刻での打ち切りを試した結果（"" = 試さない・prefix・decode・decode-rejected: 理由）
   deepTimedOut = false; // 調査用: 2 回目が時間の上限で打ち切られた
   // 調査用: 1 回目・2 回目の解き直しの結果の形と、つないだ観測の時刻（meet: つないだ観測・bridge: 隠れた区間の始まり）
-  passes: { first: string; firstJoinT: number | null; deep?: string; deepJoinT?: number | null } = { first: "", firstJoinT: null };
+  // local: 難所だけの 2 回目（localDeep）の結果の形（unreached = 終わりに届かず全体の 2 回目へ・none = 見失った所がなく全体へ）・始めた観測の時刻
+  passes: { first: string; firstJoinT: number | null; deep?: string; deepJoinT?: number | null; local?: string; localFromT?: number } = { first: "", firstJoinT: null };
   // 調査用: 1 回目・2 回目の段ごとの時間と仕事の量（評価した候補・橋渡しで調べた観測）
   stats: { first: OfflineStats; deep?: OfflineStats } = { first: { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 } };
   result(target: CubeState | null = solvedState(), onPhase?: (phase: "decode" | "timing") => void): RefineResult {
@@ -578,7 +604,10 @@ export class Refiner {
       const rejected = verdict !== null && !verdict.ok;
       this.stats.deep = { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 };
       const deepMs = this.input.deepMs ?? DEEP_MS;
-      const deep = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...base, decoder: { ...base.decoder, ...DEEP_DECODER }, backwardMs: DEEP_BACKWARD_MS, backwardEvals: this.input.deepBackEvals ?? DEEP_BACK_EVALS, ...(Number.isFinite(deepMs) ? { searchDeadline: performance.now() + deepMs } : {}), ...(this.input.deepSearchEvals !== undefined ? { searchEvals: this.input.deepSearchEvals } : {}), tick, stats: this.stats.deep, ...this.searchHook("deep"), ...(rejected ? { deadline: performance.now() + DEEP_AFTER_REJECT_MS } : {}), ...(this.input.deepEvals !== undefined ? { maxEvals: this.input.deepEvals } : {}) });
+      const deepOpts = (): OfflineOptions => ({ ...base, decoder: { ...base.decoder, ...DEEP_DECODER }, backwardMs: DEEP_BACKWARD_MS, backwardEvals: this.input.deepBackEvals ?? DEEP_BACK_EVALS, ...(Number.isFinite(deepMs) ? { searchDeadline: performance.now() + deepMs } : {}), ...(this.input.deepSearchEvals !== undefined ? { searchEvals: this.input.deepSearchEvals } : {}), tick, stats: this.stats.deep, ...this.searchHook("deep"), ...(rejected ? { deadline: performance.now() + DEEP_AFTER_REJECT_MS } : {}), ...(this.input.deepEvals !== undefined ? { maxEvals: this.input.deepEvals } : {}) });
+      const local = this.input.localDeep ? this.localDeep(off, target, deepOpts, typeof this.input.localDeep === "number" ? this.input.localDeep : LOCAL_DEEP_BACK_MS) : null;
+      this.passes.local = local ? (local.reachedEnd ? local.method : "unreached") : this.input.localDeep ? "none" : undefined;
+      const deep = local?.reachedEnd ? local : decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, deepOpts());
       this.deepTimedOut = !!deep.timedOut;
       this.passes.deep = deep.method;
       this.passes.deepJoinT = joinT(deep);
