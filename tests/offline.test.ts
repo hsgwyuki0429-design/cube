@@ -118,6 +118,26 @@ describe("offline reconstruction (forward + backward meet)", () => {
     expect(d.resume!()).toBe(b);
   });
 
+  // 深い 2 回目の探す所の上限（searchEvals・searchDeadline）: 後ろ向きを途中でやめても、橋渡し・前向きを補う所で完成させる
+  it("探す所の上限で後ろ向きをやめても、橋渡しで完成までつなぐ", () => {
+    const s = hiddenStretch(20, 20, 6, 10);
+    const opts = { ...DEFAULT_OFFLINE, decoder: { ...DEFAULT_OFFLINE.decoder, beamWidth: 64, maxMovesPerStep: 3, deepHyps: Number.POSITIVE_INFINITY } };
+    const full: OfflineStats = { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 };
+    decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...opts, stats: full });
+    const st: OfflineStats = { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 };
+    const cut = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...opts, searchEvals: (full.fwdEvals ?? 0) + Math.floor((full.backEvals ?? 0) / 2), stats: st });
+    expect(st.searchCut).toBe("back");
+    expect(st.backEvals ?? 0).toBeLessThan(full.backEvals ?? 0);
+    expect(cut.reachedEnd).toBe(true);
+    expect(cut.timedOut).toBeUndefined();
+    // 前向きの途中で過ぎたら、前向きの結果（終わりに届かない）を返す
+    const st2: OfflineStats = { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 };
+    const early = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...opts, searchEvals: 10, stats: st2 });
+    expect(st2.searchCut).toBe("fwd");
+    expect(early.reachedEnd).toBe(false);
+    expect(early.timedOut).toBe(true);
+  });
+
   // 観測の多い長いソルブで長く隠れて、つなげない: 橋渡しの表を全観測ぶん持っていた間は数 GB 使って落ちた（iPhone でタブごと）。
   // いまは表を直近の分だけ持ち、時間の上限で打ち切る
   it("gives up bridging a long hidden stretch without blowing up memory", () => {
