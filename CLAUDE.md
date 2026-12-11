@@ -548,7 +548,7 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
   `refinerCompare`（本体の流れ `Refiner.result` を方法ごとに: `realVideo` の `REAL_METHODS`・`REAL_METHODS_STOP` の行から、記録の状態・端の時刻まで）・`islandBound`（島に分けて解く案の上限。`docs/history.md`）・`idFunnel`（直接読めた ID が認識・観測器・ライブの推定の各段でいくつ残り、捨てた中の
   何割が正しかったか）・`markerFirst`（面が組めないフレームに読めたマーカーと直前の面までの時間、組み立てで捨てたマーカー、姿勢から見て
   見えているはずなのに読めていないマス: 「マーカーを先に読む」の伸びしろ。`docs/history.md`）・`markerFirst2`（前の姿勢でマーカーをマスに当てて読む部品 `src/aruco/markerFirst.ts` を面を使わずに動かし、姿勢・当てたマス・増えた ID の正しさ・
-  読めないマスの理由・時間: 「マーカーを先に読む」の試作の上限。`docs/history.md`）
+  読めないマスの理由・時間: 「マーカーを先に読む」の試作の上限。`docs/history.md`）・`oracleBound`（読めないマスに正解の ID を入れたときの精密解析・ライブの上限: `tests/debug/lib/oracleTap.ts`・`scripts/real/oracle-bound.mjs`。`docs/history.md`）
 
 ---
 
