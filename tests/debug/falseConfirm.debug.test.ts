@@ -159,10 +159,13 @@ it("偽の確定の出どころを分ける", () => {
     const sureSet = new Set(sure.flat());
     const state = wrongByStateIdx(ms, truth.start, tIdx).map((i) => [i]);
     const items = [...sure.map((idx) => ({ measure: "sure", idx })), ...state.map((idx) => ({ measure: "state", idx }))];
-    const line0 = { ...base, video: true, sure: sure.length, state: state.length, moves: ms.length, inferred: ms.filter((m) => m.inferred).length };
-    appendFileSync(process.env.FC_OUT ?? "/dev/null", `${JSON.stringify(line0)}\n`);
+    const line0: Record<string, unknown> = { ...base, video: true, sure: sure.length, state: state.length, moves: ms.length, inferred: ms.filter((m) => m.inferred).length };
     console.log(`${row.name}: ${row.stage === "deep" ? "2 回目 " : ""}${row.used}${row.fallback ? `（${row.fallback}）` : ""}・確定の間違い まとめた形 ${sure.length}・状態 ${state.length}`);
-    if (!items.length) continue;
+    // FC_ALL=1: 間違いのない本も前向き・後ろ向きを通し、確定の手のうち「手を出した側の探索が見失っていた」手を数える（確かめの費用）
+    if (!items.length && !process.env.FC_ALL) {
+      appendFileSync(process.env.FC_OUT ?? "/dev/null", `${JSON.stringify(line0)}\n`);
+      continue;
+    }
     // 観測と、答えを出した段の前向き・後ろ向き
     const obs: Observation[] = raw.obs
       .map((o) => ({
@@ -232,6 +235,32 @@ it("偽の確定の出どころを分ける", () => {
       };
       appendFileSync(process.env.FC_OUT ?? "/dev/null", `${JSON.stringify(out)}\n`);
     }
+    // 確定の手ごとの合図: 手を出した側（つないだ所より前 = 前向き、後 = 後ろ向き、またぐ・つないでいない = 両方）の探索が見失っていたか
+    const wrongState = new Set(state.flat());
+    const own = (q: number, w: number) => {
+      const a = ms[q].start;
+      const b = ms[q].end;
+      const side = joinT === null ? "" : b <= joinT ? "head" : a >= joinT ? "tail" : "join";
+      const f = lostIn(F, a - w, b + w);
+      const bk = lostIn(B, a - w, b + w);
+      return side === "head" ? f : side === "tail" ? bk : f || bk;
+    };
+    const sig = { near: 0, wide: 0, nearWrong: 0, wideWrong: 0, nearSure: 0, wideSure: 0 };
+    let confirmed = 0;
+    ms.forEach((m, q) => {
+      if (m.inferred) return;
+      confirmed++;
+      const n = own(q, NEAR);
+      const w = own(q, WIDE);
+      if (n) sig.near++;
+      if (w) sig.wide++;
+      if (n && wrongState.has(q)) sig.nearWrong++;
+      if (w && wrongState.has(q)) sig.wideWrong++;
+      if (n && sureSet.has(q)) sig.nearSure++;
+      if (w && sureSet.has(q)) sig.wideSure++;
+    });
+    Object.assign(line0, { confirmed, sig, joinT, how });
+    appendFileSync(process.env.FC_OUT ?? "/dev/null", `${JSON.stringify(line0)}\n`);
     console.log(`  前向き・後ろ向きの跡 ${traceMs}ms（後ろ向き 評価 ${bEvals}・届いた観測 ${B.filter((x) => x).length}/${obs.length}）`);
   }
 }, 36000000);
