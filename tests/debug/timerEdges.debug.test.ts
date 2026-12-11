@@ -4,6 +4,9 @@
 // （本体ではスクランブルの状態に着いたときにインスペクションになる）。
 //   TE_DIR=~/rv TE_SETS="4970:15:0,5046:15:10.10"（名前:fps:インスペクションの始まり（秒）。read-名前-fps.json・ref-名前.json）
 //   TE_DUMP=1（開始・停止を決めたときの様子）・TE_MIN=10・TE_HOLD=200（今の停止の枚数・続く長さ）
+//   TE_TRACE=1（本当の回し終わりの 800ms 前〜1 秒後のフレームごとの見え方と追跡）・TE_ONE=400（1 面の見え方の追跡の揃いを待つ: ?stopone）・
+//   TE_FULL・TE_BREAK・TE_BREAKN（揃いが落ち着いたフレーム settledAt の決まり: ?stopsettle。TE_EDGES_OUT の settle）
+//   実機の書き出しを、アプリが実際に処理したフレームで: node scripts/real/app-readings.mjs 書き出しのフォルダ 出力 → TE_DIR=出力 TE_SETS=（出た行）
 // 出すもの（1 本ごと・合計）:
 //   開始: 決めた時刻 − 本当の回し始め（遅れ。負 = 回す前に始めた: 間違って始まった）、開始の時刻の誤差
 //   停止: 決めた時刻 − 本当の回し終わり（遅れ。負 = 間違って止まった）、止まらなかった。間違って止める判定の回数は、本当の最初の手を
@@ -14,6 +17,7 @@ import { ARUCO_REFS } from "../../src/aruco/palette";
 import { type CubeState, applyMove } from "../../src/cube/model";
 import { StartDetector } from "../../src/app/startDetect";
 import { StopDetector } from "../../src/app/stopDetect";
+import { solvedView } from "../../src/track/homeView";
 import { TrackerEngine, type TrackUpdate } from "../../src/track/engine";
 import type { FrameReading } from "../../src/track/observer";
 import type { SightFrame } from "../../src/track/sight";
@@ -36,6 +40,7 @@ interface Edge {
   at: number | null; // 開始・停止の時刻
   note?: string;
   liveEnd?: number;
+  settle?: number | null; // 揃いが落ち着いたフレーム（StopDetector.settledAt）
 }
 
 // 判定の組: 開始は前・今、停止は「前（追跡 + 色）」「今（ID + 照らした追跡）」と、追跡に頼らない経路だけのもの
@@ -51,15 +56,17 @@ const TOL_START = 50;
 
 class Stopper {
   private oldS = new OldStopDetector();
-  private newS = new StopDetector({ min: Number(process.env.TE_MIN) || undefined, holdMs: process.env.TE_HOLD ? Number(process.env.TE_HOLD) : undefined });
+  private newS = new StopDetector({ min: Number(process.env.TE_MIN) || undefined, holdMs: process.env.TE_HOLD ? Number(process.env.TE_HOLD) : undefined, full: Number(process.env.TE_FULL) || undefined, breakReads: Number(process.env.TE_BREAK) || undefined, breakFrames: Number(process.env.TE_BREAKN) || undefined, oneFaceMs: Number(process.env.TE_ONE) || undefined });
   constructor(readonly kind: StopKind) {}
   reset(): void {
     this.oldS.reset();
     this.newS.reset();
   }
   // 止めると決めたら止める時刻と経路
-  push(t: number, sight: SightFrame | undefined, looks: boolean | undefined, u: TrackUpdate | null, status: string | undefined): { at: number; how: string; stop?: { at: number; until: number }; liveEnd?: number } | null {
+  private track: TrackUpdate | null = null; // 最後の追跡の更新（本体の controller.store の track）
+  push(t: number, sight: SightFrame | undefined, looks: boolean | undefined, u: TrackUpdate | null, status: string | undefined): { at: number; how: string; stop?: { at: number; until: number }; liveEnd?: number; settle?: number | null } | null {
     const k = this.kind;
+    if (u) this.track = u;
     const lastEnd = (x: TrackUpdate) => (x.moves.length ? x.moves[x.moves.length - 1].t : t);
     if (k === "old" || k === "oldLook") {
       const a = this.oldS.frame(t, looks, status);
@@ -68,10 +75,14 @@ class Stopper {
       return null;
     }
     const a = this.newS.frame(t, sight);
-    if (a !== null) return { at: a, how: "ID", stop: { at: a, until: t } };
+    if (a !== null) return { at: a, how: "ID", stop: { at: a, until: t }, settle: this.newS.settledAt() };
+    // 本体と同じ順（timer.ts）: 追跡の更新で揃っていなければ、1 面の見え方で待っていた揃いをやめる。待っていた揃いはフレームの見え方で止める
+    if (k === "neu" && u && !u.solved) this.newS.trackedUnsolved();
+    const cur = this.track;
+    if (k === "neu" && cur && this.newS.trackedReady()) return { at: lastEnd(cur), how: "追跡（1 面で待った）", stop: { at: t, until: t }, liveEnd: cur.timings?.[cur.timings.length - 1]?.end ?? lastEnd(cur), settle: this.newS.settledAt() };
     // stop: 本体のタイマーが精密解析に渡す止めた時刻（timer.ts の finish: 追跡で止めたらその観測の時刻）
     // liveEnd: 本体の記録の止めた時刻（timer.ts の finish の endT: 追跡で止めたら最後の手の回し終わり。TE_EDGES_OUT に出す）
-    if (k === "neu" && u?.solved && this.newS.trackedSolved(u.observation.t)) return { at: lastEnd(u), how: "追跡", stop: { at: u.observation.t, until: u.observation.t }, liveEnd: u.timings?.[u.timings.length - 1]?.end ?? lastEnd(u) };
+    if (k === "neu" && u?.solved && this.newS.trackedSolved(u.observation.t)) return { at: lastEnd(u), how: "追跡", stop: { at: u.observation.t, until: u.observation.t }, liveEnd: u.timings?.[u.timings.length - 1]?.end ?? lastEnd(u), settle: this.newS.settledAt() };
     return null;
   }
 }
@@ -133,12 +144,19 @@ it("タイマーの開始・停止（前の判定と今の判定）", () => {
           if (at !== null) start.neu = { decided: r.t, at, note: (u.timings ?? []).slice(readyMoves).map((x, i) => `${u.moves[readyMoves + i]?.move}${x?.moved ? "m" : ""}${x?.exact ? `@${((x.start - r.t) / 1000).toFixed(2)}` : `~${(((u.moves[readyMoves + i]?.t0 ?? r.t) - r.t) / 1000).toFixed(2)}`}`).join(" ") };
         }
       }
+      // TE_TRACE=1: 本当の回し終わりの 800ms 前〜1 秒後のフレームごとの見え方と追跡（停止の時刻のずれを調べる）
+      if (process.env.TE_TRACE && r.t >= truthEnd - 800 && r.t <= truthEnd + 1000) {
+        const v = sight?.faces.length ? solvedView(sight) : null;
+        const tm = last?.timings?.[last.timings.length - 1];
+        const lm = last?.moves[last.moves.length - 1];
+        console.log(`  ${set.name} ${((r.t - truthEnd) / 1000).toFixed(3)} 面${sight?.faces.length ?? 0}${dropped ? "×" : ""} ${v ? `${v.ok ? "揃" : "違"} home ${v.home}/${v.faces}面 read ${v.read}${v.placed ? ` [${v.placed.map((p) => `${"URFDLB"[p.face]}${p.r}:${p.n}`).join(" ")}]` : ""}` : "-"}${u ? ` 観測 ${((u.observation.t - truthEnd) / 1000).toFixed(3)} solved ${u.solved ? 1 : 0} 手 ${last!.moves.length} 最後 ${lm?.move}@${(((lm?.t ?? 0) - truthEnd) / 1000).toFixed(3)} 時刻 ${tm ? `${((tm.start - truthEnd) / 1000).toFixed(3)}〜${((tm.end - truthEnd) / 1000).toFixed(3)} ${tm.exact ? "e" : ""}${tm.endExact ? "E" : ""}${tm.moved ? "m" : ""}` : "-"}` : ""}`);
+      }
       // ---- 停止（それぞれの開始の後）と、間違って止める判定（本当の最初の手の回し終わりの 100ms 後から、最後の手の回し終わりの 100ms 前まで）----
       for (const x of stops) {
         const st = start[x.start];
         if (st.decided !== null && r.t > st.decided && x.edge.decided === null) {
           const e = x.s.push(r.t, sight, looks, u, status);
-          if (e) x.edge = { decided: r.t, at: e.at, note: e.how, ...(e.liveEnd !== undefined ? { liveEnd: e.liveEnd } : {}) };
+          if (e) x.edge = { decided: r.t, at: e.at, note: e.how, ...(e.liveEnd !== undefined ? { liveEnd: e.liveEnd } : {}), settle: e.settle ?? null };
           // TE_STOPS_OUT=ファイル: 今の判定で止めた時刻を 1 行ずつ（realVideo の REAL_STOP に渡す）
           if (e && x.kind === "neu" && e.stop && process.env.TE_STOPS_OUT) appendFileSync(process.env.TE_STOPS_OUT, `${JSON.stringify({ name: set.name, fps: set.fps, how: e.how, ...e.stop })}\n`);
         }
@@ -175,7 +193,7 @@ it("タイマーの開始・停止（前の判定と今の判定）", () => {
     // realVideo の REAL_LIVE_EDGES に渡す）
     if (process.env.TE_EDGES_OUT) {
       const e = stops.find((x) => x.kind === "neu")!.edge;
-      appendFileSync(process.env.TE_EDGES_OUT, `${JSON.stringify({ name: set.name, fps: set.fps, startT: start.neu.at, startDecided: start.neu.decided, endT: e.liveEnd ?? e.at, stopDecided: e.decided, how: e.note ?? null, truthStart, truthEnd })}\n`);
+      appendFileSync(process.env.TE_EDGES_OUT, `${JSON.stringify({ name: set.name, fps: set.fps, startT: start.neu.at, startDecided: start.neu.decided, endT: e.liveEnd ?? e.at, settle: e.settle ?? null, stopDecided: e.decided, how: e.note ?? null, truthStart, truthEnd })}\n`);
     }
   }
   const med = (a: number[]) => (a.length ? [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] : NaN);

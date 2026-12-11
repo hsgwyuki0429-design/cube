@@ -25,6 +25,9 @@ export interface SolvedView {
   home: number; // 接し方で確かめられた面のまとまり（いちばん大きいもの）の、揃ったときの場所にいるステッカーの数
   faces: number; // そのまとまりの面の数
   read: number; // 使った読みの数（全部の面）
+  // ok のとき、読みのある面ごとの面（センター）・置き方（格子に対して何度回っているか。-1 = センターだけで決まらない）・読みの数・ステッカーの上が画像の上で向く角度（ラジアン。外枠がなければ null）
+  // （止めた時刻を揃いが落ち着いたフレームに寄せる: src/app/stopDetect.ts の settledAt）
+  placed?: { face: number; r: number; n: number; up: number | null }[];
 }
 
 interface Read {
@@ -64,6 +67,24 @@ function homePlacement(reads: Read[]): { face: number; r: number } | null {
     if (x.rot >= 0 && x.rot !== r) return null;
   }
   return face >= 0 ? { face, r } : null;
+}
+
+// 揃いの置き方 r の面で、ステッカーの上（マーカーの上辺）が画像の上で向く角度。格子の上 = 外枠の下の辺の中点 → 上の辺の中点、
+// 格子の右 = 左の辺の中点 → 右の辺の中点。r = 1 は格子の右を向く（sight.ts の rot と同じ）
+function upAngle(f: SightFace, r: number): number | null {
+  const q = f.quad;
+  if (r < 0 || f.held || q?.length !== 8) return null;
+  const ux = (q[0] + q[2] - q[4] - q[6]) / 2;
+  const uy = (q[1] + q[3] - q[5] - q[7]) / 2;
+  const rx = (q[2] + q[4] - q[0] - q[6]) / 2;
+  const ry = (q[3] + q[5] - q[1] - q[7]) / 2;
+  const v = [
+    [ux, uy],
+    [rx, ry],
+    [-ux, -uy],
+    [-rx, -ry],
+  ][r];
+  return Math.atan2(v[1], v[0]);
 }
 
 export function solvedView(sight: SightFrame, opts: HomeOptions = {}): SolvedView {
@@ -132,7 +153,7 @@ export function solvedView(sight: SightFrame, opts: HomeOptions = {}): SolvedVie
       faces = members.length;
     }
   }
-  return { ok: true, home, faces, read };
+  return { ok: true, home, faces, read, placed: places.map((p, i) => ({ face: p.face, r: p.r, n: counts[i], up: upAngle(fs[i], p.r) })) };
 }
 
 export interface ChangedView {
