@@ -62,7 +62,7 @@ function recogStats(): { n: number; med: number; p99: number } {
   const q = (p: number) => (v.length ? +v[Math.min(v.length - 1, Math.floor(p * v.length))].toFixed(2) : 0);
   return { n: v.length, med: q(0.5), p99: q(0.99) };
 }
-import { STICKERS, stickerPipeline, stickersOf } from "../../src/aruco/design";
+import { STICKERS, stickerPipelineOf } from "../../src/aruco/design";
 import { ARUCO_REFS } from "../../src/aruco/palette";
 import { MOVE_NAMES, VIEW, applyMove, moveFace, applyMoves, inverseMove, isSolved, parseMoves, solvedState, statesEqual } from "../../src/cube/model";
 import { mostLikelyState } from "../../src/cube/pattern";
@@ -246,7 +246,7 @@ it("実際のプレイ動画", async () => {
   };
   // ステッカーのマーカーの配置: 書き出しはそれを撮った配置（exportLayout）、ほかは REAL_DESIGN=standard など（既定は本体の既定）
   const layout = exp ? exportLayout(exp) : (process.env.REAL_DESIGN ?? STICKERS.arucoDesign);
-  const stickerCfg = stickerPipeline(stickersOf(layout));
+  const stickerCfg = stickerPipelineOf(layout); // 4 個の配置の書き出し・動画は止める（c0d7c79 の版で測る）
   if (layout !== STICKERS.arucoDesign) process.stdout.write(`# ステッカーの配置 ${layout}\n`);
   // 本体のライブの認識（controller.liveConfig）。REAL_LIVE='{"arucoGrid":false}' などで上書き
   const liveCfg = { ...stickerCfg, arucoRegion: true, arucoTrack: true, arucoTurn: false, arucoGrid: true, arucoColorFill: false, ...JSON.parse(process.env.REAL_LIVE ?? "{}") };

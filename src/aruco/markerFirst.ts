@@ -1,7 +1,7 @@
 // マーカーを先に読む（docs/roadmap.md の「認識: マーカーを先に読む」の M2。試作で、本体にはつないでいない）。
 // 面を組み立てずに、読めたマーカー 1 個 1 個と前のフレームの姿勢から今の姿勢を出し、見えているはずのマスにグリッドを引いて読む:
 //   1. 前の姿勢（呼ぶ側が渡す。面の組めたフレームの姿勢か、この部品が前のフレームで出した姿勢）でマスを画像に写す
-//   2. 読めたマーカーを、写したマーカーの置き場所（4 個の配置はステッカーの中の 4 か所）のいちばん近いものに当てる。キューブの状態は
+//   2. 読めたマーカーを、写したマーカーの置き場所（ステッカーごとに 1 か所）のいちばん近いものに当てる。キューブの状態は
 //      使わない。確かめ（外す）: 近さ（置き場所の間隔の 35% 以内）・マスの種類（角・辺・真ん中）・向き（ID の示す面の真ん中がマス (1, 1)
 //      になる: codes.ts の centerOffset）・センター（ID で面が決まるので、格子の面ごとに 1 か所: 分かっている面のセンターと食い違わない）
 //   3. 当てたマーカーの 4 隅で姿勢を当てはめ直す（pose.ts の refinePosePoints。前の姿勢に弱く引き戻す）。重みを外れの大きさで下げて
@@ -188,7 +188,6 @@ export function markerFirst(
   o: MarkerFirstOptions = DEFAULT_MARKER_FIRST,
 ): MarkerFirstResult {
   const spots = spotsOf(design, S);
-  const quad = design.at.length > 1;
   const decoded = markers.map((m) => decode(scheme, m.id));
 
   // 姿勢 p で写した置き場所の中心（向いていない面は null）
@@ -213,7 +212,7 @@ export function markerFirst(
   };
   // 前の姿勢からの動き（画像の上の平行移動）: マーカーごとに、マスの種類と向きの合う置き場所までのずれを候補にし、いちばん多くの
   // マーカーが合うずれ（置き場所の間隔の 35% 以内）。前の姿勢でいちばん近い置き場所に当てると、フレームの間に 10〜40px 動いたときに
-  // 隣の置き場所（4 個の配置はステッカーの中の隣）に当たる
+  // 隣の置き場所に当たる
   const shiftOf = (p: CamPose): Pt => {
     const proj = projectSpots(p);
     const cands: { i: number; d: Pt; tol: number }[] = [];
@@ -239,7 +238,7 @@ export function markerFirst(
           if (pc.some((c) => !c)) continue;
           if (!orientOk(dec.sticker, sp.cell, turnOf(m, pc as Pt[], d))) continue;
         }
-        cands.push({ i, d, tol: (quad ? 0.5 * S : 1) * o.gate * (reach / 2.1) });
+        cands.push({ i, d, tol: o.gate * (reach / 2.1) });
       }
     });
     let best: Pt = [0, 0];
@@ -311,7 +310,7 @@ export function markerFirst(
       if (pc.some((c) => !c)) return;
       const k = turnOf(m, pc as Pt[], shift);
       const px = pitchOf(sp.slot, sp.cell);
-      hits.push({ i, spot: sp, k, dist: Math.sqrt(bd), spacing: quad ? px * S * 0.5 : px, cellPx: px });
+      hits.push({ i, spot: sp, k, dist: Math.sqrt(bd), spacing: px, cellPx: px });
     });
     return hits;
   };

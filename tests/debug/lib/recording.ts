@@ -39,7 +39,7 @@ export interface ExportMeta {
     solveLoad?: string; // URL の ?solveload=
   };
   solve?: { timeMs: number; edges?: unknown; analysis?: string; refineMethod?: string; moves?: unknown[]; stickers?: string };
-  stickers?: string; // ステッカーのマーカーの配置（2026-11-28 から。なければ精密解析の入力の pipeline.arucoDesign、それもなければ quad-half）
+  stickers?: string; // ステッカーのマーカーの配置（2026-11-28 から。なければ精密解析の入力の pipeline.arucoDesign、それもなければ quad-half: 消した 4 個）
   perf?: import("../../../src/app/perfLog").PerfRow[]; // 1 秒ごとの処理の様子（2026-11-27 から）
   rests?: import("../../../src/app/liveRest").RestSpan[]; // 止めた後にライブが休んだ区間
   summary?: SolveSummary; // 開発用の「書き出す」（まとめたファイル: src/ui/bundleExport.ts）の最後のソルブの様子
@@ -374,7 +374,8 @@ export function readStats(range: [number, number], timesMs: number[], frames: St
   };
 }
 
-// 書き出しを撮ったときのステッカーのマーカーの配置（?stickers=）。古い書き出しは精密解析の入力の pipeline から、それもなければ既定
+// 書き出しを撮ったときのステッカーのマーカーの配置。古い書き出しは精密解析の入力の pipeline から、それもなければ前の既定の 4 個
+// （quad-half。2026-12-11 に消したので、それで読もうとすると designOf が止める: c0d7c79 の版で測る）
 export function exportLayout(meta: { stickers?: string; analysis?: { input?: { pipeline?: { arucoDesign?: string } } } }): string {
   return meta.stickers ?? meta.analysis?.input?.pipeline?.arucoDesign ?? "quad-half";
 }

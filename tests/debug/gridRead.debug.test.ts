@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { it } from "vitest";
 import { cellH } from "../../src/aruco/cube";
-import { designOf } from "../../src/aruco/design";
+import { designOf, stickerPipeline } from "../../src/aruco/design";
 import { gridReadCell } from "../../src/aruco/gridRead";
 import { processFrame } from "../../src/vision/pipeline";
 import { loadTestOpenCv } from "../cv";
@@ -23,7 +23,7 @@ it("格子で読む", async () => {
   const dir = process.env.CACHE!;
   const [from, to] = (process.env.SEEDS ?? "1-5").split("-").map(Number);
   const speed = process.env.SPEED ?? "normal";
-  const design = designOf("quad-half");
+  const design = designOf("standard");
   let agree = 0;
   let bad = 0;
   let miss = 0;
@@ -41,7 +41,7 @@ it("格子で読む", async () => {
     const memory = {};
     for (let i = 0; i < files.length; i += Number(process.env.STEP ?? 2)) {
       const img = { data: new Uint8ClampedArray(gunzipSync(readFileSync(`${dir}/${files[i].f}`))), width: view.w, height: view.h };
-      const res = processFrame(cv as never, img, files[i].t, { stickers: "unique54", arucoDesign: "quad-half", arucoThorough: true, arucoRegion: true, arucoReread: 0, arucoColorFill: false, arucoIdTrack: false }, memory);
+      const res = processFrame(cv as never, img, files[i].t, { ...stickerPipeline(), arucoThorough: true, arucoRegion: true, arucoReread: 0, arucoColorFill: false, arucoIdTrack: false }, memory);
       for (const f of res.faces) {
         if (f.held || !f.marker) continue;
         const S = f.marker / 0.84;

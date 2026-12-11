@@ -62,8 +62,7 @@ const STICKERS: { pos: Vec3; normal: Vec3 }[] = Array.from({ length: 54 }, (_, i
 
 // ステッカーの辺（マスの間隔 = 1）: 16mm のステッカーを 19mm 間隔で貼ったとき
 const STICKER_SIDE = 0.84;
-// 各マスの中のマーカーの中心（ステッカーの中のマーカーの配置ごと）。4 個の配置は 1 枚のマーカーがどの位置のものか分からないので、
-// 4 つの位置のどれかに合えばよい（4 つの位置は 90° ごとに回しても同じなので、貼った向きによらない）
+// 各マスの中のマーカーの中心（ステッカーの中のマーカーの配置ごと。1 枚に 1 個）
 const markerPoints = new Map<string, Vec3[][]>();
 function pointsOf(design: StickerDesign): Vec3[][] {
   let pts = markerPoints.get(design.key);

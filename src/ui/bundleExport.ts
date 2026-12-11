@@ -93,14 +93,14 @@ export function summaryOf(cap: SolveRecording, live = cap.bundle?.live): SolveSu
   });
 }
 
-// ファイル名: ソルブの日時（端末の時刻）・タイム・配置（quad = 4 個・std = 1 個）
+// ファイル名: ソルブの日時（端末の時刻）・タイム・配置（std = 1 個。前は 4 個の quad もあった）
 export function bundleName(date: number, timeMs: number | undefined, penalty?: string, analysis?: string, stickers: string = STICKERS.arucoDesign): string {
   const d = new Date(date);
   const p2 = (n: number) => String(n).padStart(2, "0");
   const stamp = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
   const time = penalty === "DNF" ? "DNF" : timeMs !== undefined && Number.isFinite(timeMs) ? `${(timeMs / 1000).toFixed(2)}s` : "time";
   const tag = analysis === "partial" ? "-partial" : analysis === "failed" ? "-failed" : "";
-  const lay = stickers === "standard" ? "std" : "quad";
+  const lay = stickers === "standard" ? "std" : stickers;
   return `cubevision-${stamp}-${time}-${lay}${tag}.mp4`;
 }
 

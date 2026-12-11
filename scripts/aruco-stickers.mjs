@@ -28,18 +28,10 @@ export const STICKER_MM = 16;
 
 // マーカーの配置の候補（src/aruco/design.ts の DESIGNS と同じ。tests/aruco.test.ts で照合）
 const CENTER = [[0.5, 0.5]];
-const QUAD = [
-  [0.25, 0.25],
-  [0.75, 0.25],
-  [0.25, 0.75],
-  [0.75, 0.75],
-];
 const BASE = [
   { key: "standard", label: "現状（1 個・幅 1）", side: 0.84, at: CENTER },
   { key: "half", label: "1 個・幅 1/2", side: 0.42, at: CENTER },
   { key: "third", label: "1 個・幅 1/3", side: 0.28, at: CENTER },
-  { key: "quad-half", label: "4 個・幅 1/2", side: 0.4, at: QUAD },
-  { key: "quad-third", label: "4 個・幅 1/3", side: 0.28, at: QUAD },
 ];
 export const DESIGNS = [...BASE.map((d) => ({ ...d, ink: "black" })), ...BASE.map((d) => ({ ...d, key: `${d.key}-shade`, label: `${d.label}・濃い同色`, ink: "shade" }))];
 export const SHADE = 0.35;
