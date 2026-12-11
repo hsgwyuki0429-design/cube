@@ -17,7 +17,7 @@ interface ReadingLike {
 export interface SummaryInput {
   solveId?: string;
   timeMs?: number; // 記録のタイム
-  stickers?: string; // 撮ったときのステッカーのマーカーの配置（Solve.stickers: quad-half = 4 個・standard = 1 個）
+  stickers?: string; // 撮ったときのステッカーのマーカーの配置（Solve.stickers: standard = 1 個。2026-12-11 より前は 4 個の quad-half も）
   analysis?: string; // 記録の Solve.analysis（done・partial・failed・pending）
   waitMs?: number; // 止めてから解析の結果が出るまで
   result?: { solved: boolean; moves: { inferred?: boolean }[]; method?: string; decodeStage?: string } | null;
@@ -37,7 +37,7 @@ export interface SolveSummary {
   version: number;
   solveId?: string;
   timeMs?: number;
-  stickers?: string; // quad-half（4 個）・standard（1 個）
+  stickers?: string; // standard（1 個）。前の書き出しは quad-half（4 個）も
   analysis: string; // done・partial・failed・pending・error・none
   waitMs?: number;
   solved?: boolean;
@@ -145,7 +145,7 @@ export function summarizeSolve(x: SummaryInput): SolveSummary {
 
 const ANALYSIS: Record<string, string> = { done: "確定", partial: "一部推定", failed: "速報値", pending: "解析中", error: "解析の失敗", none: "解析なし" };
 const STAGE: Record<string, string> = { first: "1 回目", "deep-tried": "深い解き直しもした・1 回目", deep: "深い解き直し", pieces: "ピース方式" };
-export const LAYOUT_NAME: Record<string, string> = { "quad-half": "4 個", standard: "1 個" };
+export const LAYOUT_NAME: Record<string, string> = { "quad-half": "4 個", standard: "1 個" }; // 前の記録の 4 個も名前で出す
 const WHY: Record<string, string> = { result: "解析の結果", error: "解析の失敗", next: "次のソルブ", guard: "保険の 180 秒", replay: "リザルトの再生を止めた" };
 const f1 = (x: number | undefined) => (x === undefined || !Number.isFinite(x) ? "-" : x.toFixed(1));
 

@@ -25,7 +25,7 @@ export interface VisibleFace {
   outline: Pt[]; // 3×3 の外枠（画像座標、左上から時計回り）
   H: Mat3; // 面の座標（x = 列・y = 行、0〜3）→ 画像。本体の認識の DetectedFace（rot = 0）と同じ
   partial?: boolean; // 1 列（1×3・1×2）か 1 枚だけの面（外枠は推定。3D の傾きの計算には使わない）
-  marker?: number; // マーカー（今の配置の 1 個。4 個の配置は仮想のマーカー）の辺（マスの間隔 = 1）
+  marker?: number; // マーカー（今の配置の 1 個。ほかの大きさの配置は仮想のマーカー）の辺（マスの間隔 = 1）
   // 回している途中の層（外側の 1 列か 1 行）: その列のマスは本体（残りの 2 列）の格子 H からずれているので、別の格子で置く。
   // 隠れて読めなかったマスも、その列にあれば層の格子で置く（ほかに決め手がなければ、同じ列のマスと一緒に動いたと考える）
   layer?: FaceLayer;
@@ -333,91 +333,30 @@ const STANDARD_SQUARE: Pt[] = [
 ];
 
 // マーカーを、今の配置ならステッカーのどこにあったか（仮想のマーカー）に直す。面の組み立ては今の配置の大きさ・格子の間隔で考える。
-// 1 枚に複数のマーカーがある配置（4 個。同じステッカーのマーカーは同じ ID・同じ向き・同じ大きさで 2×2 に並ぶ）は、
-// 同じステッカーのマーカー（54 種類は同じ ID）をまとめ、並びから各マーカーがステッカーのどの位置のものかを決めて、全部の角から
-// ステッカーの仮想のマーカーを 1 つ作る。決まらない（1 枚だけ・縦か横に並んだ 2 枚だけ）ときは、ありうる位置ごとの仮説を返す。
-// 同じ ID でも向きや並びが合わないマーカー（読み違い）は別に扱う。src: 同じステッカーの仮説で共有する印、weight: まとめたマーカーの数
-interface StickerHyp extends Coded {
-  src: Marker;
-  weight: number;
-  resolved: boolean; // 位置が 1 つに決まった
-}
-function virtualMarkers(coded: Coded[], design: StickerDesign, o: FaceOptions): StickerHyp[] {
-  if (design === STANDARD_DESIGN) return coded.map((m) => ({ ...m, src: m, weight: 1, resolved: true }));
-  const cols = [...new Set(design.at.map((p) => p[0]))].sort((a, b) => a - b);
-  const rows = [...new Set(design.at.map((p) => p[1]))].sort((a, b) => a - b);
-  const sx = cols.length > 1 ? (cols[1] - cols[0]) / design.side : 1; // 並びの間隔（マーカーの辺 = 1）
-  const sy = rows.length > 1 ? (rows[1] - rows[0]) / design.side : 1;
-  const out: StickerHyp[] = [];
-  const groups = new Map<number, Coded[]>();
-  coded.forEach((m, k) => {
-    const key = m.dec.sticker >= 0 ? m.dec.sticker : -1 - k; // ステッカーの決まらない符号（12 種類）は 1 枚ずつ
-    groups.set(key, [...(groups.get(key) ?? []), m]);
-  });
-  for (const ms of groups.values()) {
-    let left = [...ms].sort((a, b) => b.fit - a.fit || b.side - a.side);
-    while (left.length) {
-      const m0 = left[0];
-      const H0 = fitHomography(UNIT, cornersOf(m0));
-      if (!H0) {
-        left = left.slice(1);
-        continue;
-      }
-      const Hi = invertH(H0);
-      // m0 の座標で、同じ向き・2×2 の並びの位置にあるもの
-      const members: { m: Coded; kx: number; ky: number }[] = [{ m: m0, kx: 0, ky: 0 }];
-      for (const n of left.slice(1)) {
-        const c = inFrame(Hi, n, o);
-        if (!c || c.rot !== 0) continue;
-        const kx = Math.round(c.du / sx);
-        const ky = Math.round(c.dv / sy);
-        if (Math.abs(kx) > cols.length - 1 || Math.abs(ky) > rows.length - 1) continue;
-        if (Math.hypot(c.du - kx * sx, c.dv - ky * sy) > 0.35) continue;
-        if (members.some((x) => x.kx === kx && x.ky === ky)) continue;
-        members.push({ m: n, kx, ky });
-      }
-      left = left.filter((m) => !members.some((x) => x.m === m));
-      const src = m0 as Marker;
-      const hyps: StickerHyp[] = [];
-      // m0 の位置（列 i0・行 j0）の候補: どのマーカーの位置も並びの中に収まるもの
-      for (let i0 = 0; i0 < cols.length; i0++)
-        for (let j0 = 0; j0 < rows.length; j0++) {
-          const pos = members.map((x) => [i0 + x.kx, j0 + x.ky]);
-          if (pos.some(([i, j]) => i < 0 || j < 0 || i >= cols.length || j >= rows.length)) continue;
-          if (!pos.every(([i, j]) => design.at.some((p) => p[0] === cols[i] && p[1] === rows[j]))) continue;
-          // 全部のマーカーの角（ステッカーの座標）から、ステッカーの平面の射影変換
-          const from: Pt[] = [];
-          const to: Pt[] = [];
-          members.forEach((x, k) => {
-            const [qx, qy] = [cols[pos[k][0]], rows[pos[k][1]]];
-            const sq: Pt[] = [
-              [qx - design.side / 2, qy - design.side / 2],
-              [qx + design.side / 2, qy - design.side / 2],
-              [qx + design.side / 2, qy + design.side / 2],
-              [qx - design.side / 2, qy + design.side / 2],
-            ];
-            sq.forEach((p, c) => {
-              from.push(p);
-              to.push([x.m.corners[c * 2], x.m.corners[c * 2 + 1]]);
-            });
-          });
-          const Hs = fitHomography(from, to);
-          if (!Hs) continue;
-          const corners = STANDARD_SQUARE.flatMap(([x, y]) => applyH(Hs, x, y));
-          const side = (members.reduce((sum, x) => sum + x.m.side, 0) / members.length) * (STANDARD_DESIGN.side / design.side);
-          hyps.push({ ...m0, corners, side, fit: Math.max(...members.map((x) => x.m.fit)), src, weight: members.length, resolved: false });
-        }
-      for (const h of hyps) h.resolved = hyps.length === 1;
-      out.push(...hyps);
-    }
+// 1 枚に 1 個なので、マーカーの角からステッカーの平面の射影変換を作り、今の配置（standard）の大きさのマーカーにする（比べる用の half・third）。
+function virtualMarkers(coded: Coded[], design: StickerDesign): Coded[] {
+  if (design === STANDARD_DESIGN) return coded;
+  const [qx, qy] = design.at[0];
+  const h = design.side / 2;
+  const sq: Pt[] = [
+    [qx - h, qy - h],
+    [qx + h, qy - h],
+    [qx + h, qy + h],
+    [qx - h, qy + h],
+  ];
+  const out: Coded[] = [];
+  for (const m of coded) {
+    const Hs = fitHomography(sq, cornersOf(m));
+    if (!Hs) continue;
+    const corners = STANDARD_SQUARE.flatMap(([x, y]) => applyH(Hs, x, y));
+    out.push({ ...m, corners, side: m.side * (STANDARD_DESIGN.side / design.side) });
   }
   return out;
 }
 
-// design: ステッカーの中のマーカーの配置（src/aruco/design.ts）。4 個の配置は、1 枚のマーカーがステッカーのどの位置のものかを、
-// 同じ面のほかのマーカーと格子が合うかで決める（決まらない面は作らない）
+// design: ステッカーの中のマーカーの配置（src/aruco/design.ts。1 枚に 1 個）
 // 調査用（tests/debug/idFunnel.debug.test.ts）: 組み立てで捨てたステッカーの ID と理由。null なら何もしない（本体では使わない）
-//   color: 写った色が ID と合わない・quad: 4 個の配置で位置が決まらない（同点）・noface: 面にならない（広がりがない 1 列など）・
+//   color: 写った色が ID と合わない・noface: 面にならない（広がりがない 1 列など）・
 //   cell: 同じマスのほかの ID に負けた・格子の外・partial: 1 列・1 枚の面しかない・noslot: 面の向きでスロットに割り当たらない・
 //   layout: 真ん中が決まらない・vote: 真ん中の票が食い違う。tilt: 正面の候補がカメラの軸から 62° より傾いていて正面を作らなかった
 export interface FaceTrace {
@@ -438,7 +377,6 @@ export function reconstructFaces(
   frontAlways = false,
   design: StickerDesign = STANDARD_DESIGN,
 ): FacesResult {
-  const multi = design.at.length > 1;
   // ステッカーの ID のみ・写った色が ID の色と合うもの。54 種類の符号で同じ ID が 2 つあれば大きい方（1 枚に 1 個の配置）
   const coded: Coded[] = [];
   const byId = new Map<number, Coded>();
@@ -450,7 +388,7 @@ export function reconstructFaces(
     const dec = decode(scheme, m.id);
     if (!dec || (!colorConsistent(scheme, m.id, m.rgb) && !supported.has(m))) continue;
     const c: Coded = { ...m, dec };
-    if (dec.sticker < 0 || multi) {
+    if (dec.sticker < 0) {
       coded.push(c);
       continue;
     }
@@ -474,81 +412,25 @@ export function reconstructFaces(
     for (const [id, why] of tr.tent) if (!seen.has(id)) reasons.set(id, why);
     faceTrace({ reasons, tilt: tr.tilt });
   };
-  // 位置の決まったステッカーを基準に選ぶ（同じ大きさなら大きい方）
-  let pool: StickerHyp[] = virtualMarkers(coded, design, o).sort((a, b) => Number(b.resolved) - Number(a.resolved) || b.side - a.side);
-  const srcOf = (m: Marker) => (m as StickerHyp).src ?? m;
-  const weightOf = (m: Marker) => (m as StickerHyp).weight ?? 1;
+  // 大きいステッカーを基準に選ぶ
+  let pool: Coded[] = virtualMarkers(coded, design).sort((a, b) => b.side - a.side);
   const faces: NonNullable<ReturnType<typeof toFace>>[] = [];
   while (pool.length) {
     const ref = pool[0];
-    let g: Group | null;
-    let used: Set<Marker>;
-    if (!multi) {
-      g = gatherGroup(ref, pool, o);
-      used = new Set(g ? [...g.cells.values()].map((c) => c.m) : [ref]);
-      used.add(ref);
-    } else {
-      // 基準のマーカーの位置の仮説ごとに格子を作り、いちばんよく説明するものを選ぶ。ステッカーの間の隙間は狭いので、4 個のマーカーは
-      // 面の上にほぼ等間隔に並び、ステッカー半分ずらした格子にも形の上では合う。決め手は ID: 正しい格子では 1 つのマスに入るマーカーは
-      // どれも同じステッカー（同じ ID）、ずれた格子では隣のステッカーのマーカーと混ざる。マスごとに、いちばん多い ID の元のマーカーの数から
-      // ほかの ID の数を引いたものの合計で比べる。同じだけ説明する別の仮説があれば、どこが面か決められないので面にしない
-      const cands: { g: Group; n: number; res: number; major: Map<string, number> }[] = [];
-      for (const r of pool.filter((h) => h.src === ref.src)) {
-        const gr = gatherGroup(r, pool, o);
-        if (!gr) continue;
-        // マスごと・ID ごとの、格子に合ったステッカーのマーカーの数（同じステッカーの仮説は 1 度だけ数える）
-        const byKey = new Map<string, Map<number, Map<Marker, number>>>();
-        for (const a of gr.accepted) {
-          const id = (a.m as Coded).dec.sticker >= 0 ? (a.m as Coded).dec.sticker : -1 - (a.m as Coded).dec.face;
-          const ids = byKey.get(a.key) ?? new Map<number, Map<Marker, number>>();
-          ids.set(id, (ids.get(id) ?? new Map()).set(srcOf(a.m), weightOf(a.m)));
-          byKey.set(a.key, ids);
-        }
-        let n = 0;
-        const major = new Map<string, number>();
-        const count = (xs: Map<Marker, number>) => [...xs.values()].reduce((a, b) => a + b, 0);
-        for (const [key, ids] of byKey) {
-          const ranked = [...ids.entries()].sort((a, b) => count(b[1]) - count(a[1]));
-          n += count(ranked[0][1]) - ranked.slice(1).reduce((sum, x) => sum + count(x[1]), 0);
-          major.set(key, ranked[0][0]);
-        }
-        cands.push({ g: gr, n, res: gr.accepted.reduce((sum, a) => sum + a.res, 0) / Math.max(1, gr.accepted.length), major });
-      }
-      cands.sort((a, b) => b.n - a.n || a.res - b.res);
-      const best = cands[0];
-      const tied = !best || best.n <= 0 || (cands.length > 1 && cands[1].n === best.n && cands[1].res < best.res + 0.05);
-      g = tied ? null : best.g;
-      // 使ったマーカー: 格子に合ったステッカーの仮説すべてと、同じステッカー（54 種類は ID が同じ）のマーカー
-      const srcs = new Set<Marker>([ref.src]);
-      const ids = new Set<number>();
-      for (const a of best?.g.accepted ?? []) {
-        srcs.add(srcOf(a.m));
-        if ((a.m as Coded).dec.sticker >= 0) ids.add((a.m as Coded).dec.sticker);
-      }
-      used = new Set(pool.filter((h) => srcs.has(srcOf(h)) || (h.dec.sticker >= 0 && ids.has(h.dec.sticker))));
-      // マスの読みは、そのマスでいちばん多い ID のマーカーのうち格子にいちばん合うもの。確からしさは同じ ID の読みでいちばん確かなもの
-      if (g) {
-        const idOf = (m: Marker) => ((m as Coded).dec.sticker >= 0 ? (m as Coded).dec.sticker : -1 - (m as Coded).dec.face);
-        for (const [key, cell] of g.cells) {
-          const same = g.accepted.filter((a) => a.key === key && idOf(a.m) === best.major.get(key));
-          if (!same.length) continue;
-          const top = same.reduce((a, b) => (b.res < a.res ? b : a));
-          const fit = Math.max(...same.map((a) => a.m.fit));
-          g.cells.set(key, { ...cell, m: { ...top.m, fit } as Coded });
-        }
-      }
-    }
+    const g = gatherGroup(ref, pool, o);
+    const used = new Set<Marker>(g ? [...g.cells.values()].map((c) => c.m) : [ref]);
+    used.add(ref);
     pool = pool.filter((m) => !used.has(m));
     const usedIds = tr ? new Set([...used].map((h) => (h as Coded).dec.sticker).filter((x) => x >= 0)) : null;
     if (!g) {
-      if (tr) for (const id of usedIds!) if (!tr.tent.has(id)) tr.tent.set(id, multi ? "quad" : "noface");
+      if (tr) for (const id of usedIds!) if (!tr.tent.has(id)) tr.tent.set(id, "noface");
       continue;
     }
     const face = toFace(g, size);
     if (face) faces.push(face);
     if (tr) {
       const inCells = new Set([...g.cells.values()].map((c) => (c.m as Coded).dec.sticker).filter((x) => x >= 0));
-      for (const id of usedIds!) if (!tr.tent.has(id) || tr.tent.get(id) === "quad") tr.tent.set(id, !face ? "noface" : inCells.has(id) ? "?" : "cell");
+      for (const id of usedIds!) if (!tr.tent.has(id)) tr.tent.set(id, !face ? "noface" : inCells.has(id) ? "?" : "cell");
       if (face) tr.of.set(face, inCells);
     }
   }
@@ -852,18 +734,6 @@ function centerVote(c: { m: Marker; rot: number; i: number; j: number }): [numbe
   return [c.i + v[0], c.j + v[1]];
 }
 
-// 回転途中の形状認識に渡すマーカー: 4 個の配置は、同じ ID（同じステッカー）のうち読みのいちばん確かな 1 枚だけ
-// （同じステッカーのマーカーは同じことしか分からず、数が 4 倍になると重い）
-export function turnMarkers(markers: Marker[], design: StickerDesign): Marker[] {
-  if (design.at.length < 2) return markers;
-  const best = new Map<number, Marker>();
-  for (const m of markers) {
-    const p = best.get(m.id);
-    if (!p || m.fit > p.fit) best.set(m.id, m);
-  }
-  return [...best.values()];
-}
-
 // ---- 観測と復号 ----
 
 export interface CubeFrame {
@@ -1045,7 +915,7 @@ export function facesOverTime(frames: { t: number; markers: Marker[] }[], size: 
   return frames.map((f) => {
     const r = reconstructFaces(f.markers, size, tilt, scheme, undefined, false, design);
     tilt = r.tilt;
-    const tr = recognizeTurn(turnMarkers(f.markers, design), r.faces, size, pose, { ...DEFAULT_TURN, design });
+    const tr = recognizeTurn(f.markers, r.faces, size, pose, { ...DEFAULT_TURN, design });
     if (tr.pose) pose = tr.pose;
     track = unwrapTurn(track, tr.turn, f.t);
     const turn = tr.turn && track ? { slot: tr.turn.slot, angle: tr.turn.angle, total: track.total, ids: tr.placed.filter((p) => p.layer).map((p) => p.id) } : null;

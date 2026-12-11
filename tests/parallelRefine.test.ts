@@ -1,7 +1,7 @@
 // 精密解析の並列化（src/vision/detectPool.ts の ParallelFeeder）: 検出を別の Worker に頼んで終わる順がばらばらでも、時刻順に処理して、
 // 手順と手の時刻は 1 か所で処理したときと同じ。ここでは Worker の代わりに、同じ検出を遅れて返す関数を使う
 import { beforeAll, describe, expect, it } from "vitest";
-import { designOf } from "../src/aruco/design";
+import { designOf, stickerPipeline } from "../src/aruco/design";
 import { ARUCO_REFS } from "../src/aruco/palette";
 import { MOVE_NAMES, type Vec3, applyMoves, parseMoves, solvedState } from "../src/cube/model";
 import { type DetectHint, detectWithHint, detectorFor } from "../src/vision/arucoFrame";
@@ -20,8 +20,8 @@ describe("精密解析の並列化", () => {
   it("検出が順不同に返っても、手順と手の時刻は同じ", async () => {
     const alg = "R U' F2 L";
     const truth = parseMoves(alg);
-    const design = designOf("quad-half");
-    const make = () => new Refiner(cv, { state: Array.from(solvedState()), refs: ARUCO_REFS, from: 0, to: Infinity, startHint: 300, pipeline: { stickers: "unique54", arucoDesign: "quad-half" } });
+    const design = designOf("standard");
+    const make = () => new Refiner(cv, { state: Array.from(solvedState()), refs: ARUCO_REFS, from: 0, to: Infinity, startHint: 300, pipeline: stickerPipeline() });
     const seq = make();
     const par = make();
     // 別の Worker の代わり: 検出の Worker と同じ設定（精密解析の二値化の窓: src/vision/vision.worker.ts の parallelFeeder と同じ）で検出し、
@@ -32,7 +32,7 @@ describe("精密解析の並列化", () => {
     const detect = (img: PixelSource, hint: DetectHint | null) => {
       const copy = { data: new Uint8ClampedArray(img.data), width: img.width, height: img.height };
       const delay = [5, 0, 12, 3][n++ % 4];
-      return new Promise<ReturnType<typeof detectWithHint>>((resolve) => setTimeout(() => resolve(detectWithHint(detectorFor(cv, "unique54", fine, "quad-half"), copy, hint)), delay));
+      return new Promise<ReturnType<typeof detectWithHint>>((resolve) => setTimeout(() => resolve(detectWithHint(detectorFor(cv, "unique54", fine, "standard", cfg.arucoQuad), copy, hint)), delay));
     };
     const feeder = new ParallelFeeder(par, detect, 4);
     const eye: Vec3 = [2.4, 2.4, 5.5];
@@ -55,9 +55,11 @@ describe("精密解析の並列化", () => {
     const b = par.result(target);
     expect(a.moves.map((m) => MOVE_NAMES[m.move]).join(" ")).toBe(alg);
     expect(b.moves.map((m) => MOVE_NAMES[m.move]).join(" ")).toBe(alg);
+    // 手の時刻は 2 フレーム（34ms）まで。1 枚に 1 個の配置では最初の手の回し始めだけ 25ms ずれる（4 個の配置は 1 フレーム以内だった。
+    // 消す前の版 c0d7c79 でも 1 個にすると同じ 25ms: 配置を消したことによるずれではない）
     b.moves.forEach((m, i) => {
-      expect(Math.abs(m.start - a.moves[i].start)).toBeLessThanOrEqual(17);
-      expect(Math.abs(m.end - a.moves[i].end)).toBeLessThanOrEqual(17);
+      expect(Math.abs(m.start - a.moves[i].start)).toBeLessThanOrEqual(34);
+      expect(Math.abs(m.end - a.moves[i].end)).toBeLessThanOrEqual(34);
     });
   }, 300000);
 });

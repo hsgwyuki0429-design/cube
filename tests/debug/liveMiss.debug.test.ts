@@ -23,6 +23,12 @@
 //   LM_TRUTHSHOW=1: 正解の手を、回し終わり + 遅れ（0・150・300ms）に届いた手として 3D の見せ方に渡す（見た手として回す・塗り替えの 2 通り）
 // LM_PIECES='{"resyncN":3}'（推定の設定: 案 1）・LM_ENGINE='{"piecesMix":true}'（追跡の設定に足す: 案 2）
 // LM_OLD=1: ソルブ中の推定に切り替えない（今までの追跡のまま。liveReplay の LIVE_OLD=1）
+// LM_GAIN=1（写っているのに使えていない面: 置き方の決まらないフレームを、どの読みにカメラを向いた面の層の外のステッカーがあるかで分ける）・
+// LM_GAIN_ORACLE=center|centerR|rdet|held|selfC|selfCR（正解の隣の面・センターを読みに足した上限: tests/debug/lib/faceGain.ts）。どちらも LM_SETS の
+//   3 つ目に realVideo の REAL_FUNNEL（精密解析の毎フレームの検出）を渡す: LM_SETS="名前.live.json:名前.ref.json:名前.funnel.json"
+//   （docs/history.md の「写っているのに使えていない面」）
+// LM_GAUGE=1: 対戦向けの物差し（映る面・到達段階・ピース・節目の遅れ: lib/liveGauge.ts。=2 で段階の変わり目も）。
+//   LM_PROGRESS='{"oll":0.3}'（段階を見たマスで確かめる: lib/progress.ts の ProgressOptions）
 // LM_OUT=ファイル（1 本 1 行の JSON）・LM_DUMP=1（外れの続いた区間 300ms 以上を 1 行ずつ）・LM_TRACE=秒,秒（その間のフレームごとの推定の様子）
 import { appendFileSync, readFileSync } from "node:fs";
 import { it } from "vitest";
@@ -40,7 +46,12 @@ import type { RefineResult } from "../../src/vision/refine";
 import { StartDetector } from "../../src/app/startDetect";
 import { LiveShow, seenMoves } from "../../src/ui/liveShow";
 import { SimScene } from "../liveShowSim";
+import { crossFaceOf } from "../../src/cube/analysis";
+import { LiveGauge, STAGES, stageOf, truthStageTimes } from "./lib/liveGauge";
+import { ProgressTracker } from "./lib/progress";
 import { liveEngineOptions } from "./liveReplay.debug.test";
+import { SLOT_FACE2, centerFaceOf, inLayer, locOf, neighborFace } from "./lib/faceGain";
+const OPP = [3, 4, 5, 0, 1, 2];
 
 const LAG = 300;
 type Reading = FrameReading & { sight?: SightFrame; unslotted?: SightFrame };
@@ -183,7 +194,10 @@ it("ライブの外れの内訳", () => {
   const oracle = process.env.LM_ORACLE ?? "";
   const modes = new Set(oracle === "faces" ? ["wrong", "direct", "fill", "held"] : oracle === "every" ? ["wrong", "direct", "fill", "held", "noface"] : oracle.split(",").filter(Boolean));
   for (const set of sets) {
-    const [rd, rf] = set.split(":");
+    const [rd, rf, rfun] = set.split(":");
+    // 3 つ目: realVideo の REAL_FUNNEL（精密解析の毎フレームの検出 R。LM_GAIN・LM_GAIN_ORACLE で使う）
+    const rdet = new Map<number, number[]>();
+    if (rfun) for (const f of (JSON.parse(readFileSync(`${dir}/${rfun}`, "utf8")) as { frames: { tag: string; t: number; det: number[][] }[] }).frames) if (f.tag === "R") rdet.set(f.t, f.det.map((d) => d[0]));
     const { start, readings: raw } = JSON.parse(readFileSync(`${dir}/${rd}`, "utf8")) as { start: number[]; readings: Reading[] };
     const res = JSON.parse(readFileSync(`${dir}/${rf}`, "utf8")) as RefineResult;
     const st0 = Uint8Array.from(start);
@@ -267,6 +281,89 @@ it("ライブの外れの内訳", () => {
       });
     }
 
+    // LM_GAIN_ORACLE: 置き方の決まらないフレーム（センター 1 つの面があり、2 面で置き方が決まらない）に、正解の隣の面を足す
+    //   center = 隣の面のセンターだけ（置き方が決まったら）・centerR = 精密解析の検出に隣のセンターがあったフレームだけ・
+    //   rdet = 精密解析の検出にあった隣の面のステッカー（その面の今の読みも正解にして 1 つにまとめる）・held = ライブの 1 列の面のステッカーを隣の面として
+    const gainModes = new Set((process.env.LM_GAIN_ORACLE ?? "").split(",").filter(Boolean));
+    const gainAdded = { frames: 0, faces: 0, ids: 0, self: 0 };
+    if (gainModes.size) {
+      const g0 = tr.moves[0]?.start ?? Infinity;
+      const g1 = tr.moves[tr.moves.length - 1]?.end ?? -Infinity;
+      readings = readings.map((r0, i) => {
+        let r = r0;
+        const o = pose[i];
+        if (!r.sight || o < 0 || r.t < g0 || r.t > g1) return r;
+        const lf0 = liveFrame(r.sight);
+        if (lf0.groups.some((g) => g.mode === 0 && g.faces.filter((f) => !f.held).length >= 2)) return r;
+        // selfC = センターの読めていない面（直接読んだマスが一番多い面）に正解のセンターを入れる・selfCR = 精密解析の検出にそのセンターがあったときだけ
+        if ((gainModes.has("selfC") || gainModes.has("selfCR")) && !centerFaceOf(r.sight.faces)) {
+          let big: SightFace | null = null;
+          let bn = 0;
+          for (const f of r.sight.faces) {
+            const n = f.ids.filter((x, c) => x >= 0 && f.rot[c] >= 0).length;
+            if (!f.held && f.quad?.length === 8 && n > bn) [big, bn] = [f, n];
+          }
+          const face = big ? SLOT_FACE2[(o * 6 + big.slot) * 2] : -1;
+          const det0 = new Set(rdet.get(r.t) ?? []);
+          if (big && face >= 0 && (gainModes.has("selfC") || det0.has(face * 9 + 4))) {
+            const j0 = stateAt(tr, r.t);
+            const rr = SLOT_FACE2[(o * 6 + big.slot) * 2 + 1];
+            const ids = [...big.ids];
+            const rot = [...big.rot];
+            ids[4] = face * 9 + 4;
+            rot[4] = (((((calib.phi0[face] + calib.sign * tr.turns[j0][face]) % 4) + 4) % 4) + rr) & 3;
+            const nf = { ...big, ids, rot };
+            r = { ...r, sight: { ...r.sight, faces: r.sight.faces.map((f) => (f === big ? nf : f)) } };
+            gainAdded.self++;
+          }
+        }
+        const main = centerFaceOf(r.sight!.faces);
+        if (!main) return r;
+        const mainFace = SLOT_FACE2[(o * 6 + main.slot) * 2];
+        if (mainFace < 0 || Math.floor(main.ids[4] / 9) !== mainFace) return r;
+        const j = stateAt(tr, r.t);
+        const P = tr.P[j];
+        const det = new Set(rdet.get(r.t) ?? []);
+        const sgt = r.sight!;
+        const heldIds = new Set(sgt.faces.filter((f) => f.held).flatMap((f) => f.ids.filter((x, c) => x >= 0 && f.rot[c] >= 0)));
+        let faces = sgt.faces;
+        let added = 0;
+        for (let k = 0; k < 4; k++) {
+          const probe = neighborFace(main, o, k, P, tr.turns[j], calib, null);
+          if (!probe) continue;
+          const nb = probe.nb;
+          const nbCenter = nb * 9 + 4;
+          // 今の読みでこの面にある（センターなしの面・接した面）ステッカー
+          const liveOn = faces.filter((f) => f !== main && !f.held && SLOT_FACE2[(o * 6 + f.slot) * 2] === nb);
+          const liveIds = new Set(liveOn.flatMap((f) => f.ids.filter((x, c) => x >= 0 && f.rot[c] >= 0)));
+          let want: ((p: number) => boolean) | null = null;
+          if (gainModes.has("center")) want = (p) => p % 9 === 4 || liveIds.has(P[p]);
+          if (gainModes.has("centerR") && det.has(nbCenter)) want = (p) => p % 9 === 4 || liveIds.has(P[p]);
+          if (gainModes.has("rdet")) {
+            const w0 = want;
+            want = (p) => (w0 ? w0(p) : false) || det.has(P[p]) || liveIds.has(P[p]);
+          }
+          if (gainModes.has("held")) {
+            const w1 = want;
+            want = (p) => (w1 ? w1(p) : false) || heldIds.has(P[p]) || liveIds.has(P[p]);
+          }
+          if (!want) continue;
+          const nf = neighborFace(main, o, k, P, tr.turns[j], calib, want);
+          if (!nf) continue;
+          // 足すのは今の読みにない ID があるときだけ
+          const fresh = nf.face.ids.filter((x) => x >= 0 && !liveIds.has(x)).length;
+          if (!fresh) continue;
+          faces = [...faces.filter((f) => !liveOn.includes(f)), nf.face];
+          added++;
+          gainAdded.ids += fresh;
+        }
+        if (!added) return r;
+        gainAdded.frames++;
+        gainAdded.faces += added;
+        return { ...r, sight: { ...sgt, faces } };
+      });
+    }
+
     const engine = new TrackerEngine(st0, ARUCO_REFS, { ...liveEngineOptions(), ...JSON.parse(process.env.LM_ENGINE || "{}") });
     const solveMs: number[] = []; // 推定に切り替えた後の追跡の 1 フレームの時間
     const starter = new StartDetector();
@@ -293,9 +390,34 @@ it("ライブの外れの内訳", () => {
     const estSeen: ({ t: number; r: number } | null)[] = new Array(6).fill(null); // センター 1 つの面の、続きの既定と仮説の選んだ置き方（時間）
     const sure2: Record<string, number> = {};
     const viewStat: Record<string, { t: number; miss3d: number; missT: number; edge: number[]; cos: number[]; cy: number[]; cx: number[]; out: number; n: number }> = {};
+    const gainOn = !!process.env.LM_GAIN;
+    const gain: Record<string, { t: number; miss3d: number; turning: number }> = {};
+    let gainT = 0;
+    const rTimes = [...rdet.keys()].sort((a, b) => a - b);
+    const nearestR = (t: number) => {
+      let lo = 0;
+      let hi = rTimes.length - 1;
+      while (lo < hi) {
+        const m = (lo + hi) >> 1;
+        if (rTimes[m] < t) lo = m + 1;
+        else hi = m;
+      }
+      return Math.abs((rTimes[lo] ?? Infinity) - t) <= 20 ? rTimes[lo] : -1;
+    };
     const oneRuns: number[] = []; // 2 面以上の読みのない間（1 面・面なし）の続いた長さ
     let oneRun: { a: number; b: number } | null = null; // 推定の追跡の外れの時間を、2 面以上の置き方の決まった読みで分ける // [正しい, 違う, 置いていない]（直接読めたマスの数）
     const D = { counted: 0, ok: 0 };
+    // LM_GAUGE=1: 対戦向けの物差し（映る面・手前の 3 面・段階・ピース・節目の遅れ。lib/liveGauge.ts）
+    const crossF = crossFaceOf(st0, tr.moves.map((m) => m.move));
+    const gauge = process.env.LM_GAUGE ? new LiveGauge(crossF) : null;
+    let lastPose = -1;
+    // LM_PROGRESS='{"oll":0.3}' など: 段階を見たマスで確かめる（lib/progress.ts）。3D の向きは本体と同じく frameOrient を 2 フレーム続いてから
+    const progress = process.env.LM_PROGRESS ? new ProgressTracker(crossF, JSON.parse(process.env.LM_PROGRESS)) : null;
+    let dispO = -1;
+    let pendO = -1;
+    let pendN = 0;
+    const truthReached: number[] = [];
+    tr.S.forEach((s, j) => truthReached.push(Math.max(j ? truthReached[j - 1] : 0, stageOf(s, crossF))));
     const cls: Record<string, number> = {}; // 追跡の物差しの外れ
     const clsD: Record<string, number> = {}; // 3D の物差しの外れ
     const flags: Record<string, number> = {}; // 追跡の外れの重なり（それぞれ当てはまる時間）
@@ -347,6 +469,19 @@ it("ライブの外れの内訳", () => {
         });
       sim.advance(r.t);
       if (r.faces.some((f) => f.valid.some(Boolean))) lastFaceT = r.t;
+      if (pose[i] >= 0) lastPose = pose[i];
+      if (progress && r.faces.length) {
+        const labels = engine.labelsOf(r);
+        const o = engine.frameOrient(r, labels);
+        if (dispO < 0 || o === dispO) dispO = o;
+        else {
+          pendN = o === pendO ? pendN + 1 : 1;
+          pendO = o;
+          if (pendN >= 2) dispO = o;
+        }
+        progress.see(r.t, dispO, r.faces.map((f, k) => ({ slot: f.slot, labels: labels[k] })));
+      }
+      const pStage = progress ? progress.stage(r.t, sim.state) : undefined;
       const key = `${engine.base?.n ?? 0}/${engine.view?.n ?? 0}`;
       if (key !== snapKey) {
         if (snapKey) lastSnapT = r.t;
@@ -369,6 +504,18 @@ it("ライブの外れの内訳", () => {
       if (tOk) T.ok += dt;
       if (dOk) D.ok += dt;
       if (!tOk && dOk) dOnlyOk += dt;
+      if (gauge)
+        gauge.frame({
+          t: r.t,
+          dt,
+          shown: sim.state,
+          truePose: lastPose,
+          camSlots: pose[i] >= 0 ? (raw[i].sight ? raw[i].sight!.faces.filter((f) => !f.held).map((f) => f.slot) : raw[i].faces.map((f) => f.slot)) : [],
+          truth: cand.map((j) => tr.S[j]),
+          truthReached: cand.map((j) => truthReached[j]),
+          stage: pStage,
+          solving: switched >= 0,
+        });
       if (!oracle && !tOk && pose[i] >= 0 && raw[i].sight) {
         // 追跡が出した状態と直接読めた ID（同じ姿勢で）
         const sp = stickerIds(shown);
@@ -527,6 +674,53 @@ it("ライブの外れの内訳", () => {
             console.log(`  TRACE ${(r.t / 1000).toFixed(3)} ${vk} 3D ${dOk ? "合" : "外"} 正解 ${stateAt(tr, r.t)}/${tr.moves.length} 仮説 ${lv.hyps.length} 揃い ${solvedNow ? 1 : 0} | ${mv}`);
           }
         }
+        if (gainOn && switched >= 0) {
+          // 写っているのに使えていない面: 置き方が決まらないフレームを、どの読みに「カメラを向いた面 F の層の外」のステッカーがあるかで分ける
+          const rw = raw[i];
+          const j = stateAt(tr, r.t);
+          const loc = locOf(tr.P[j]);
+          const turning = tr.moves.some((m) => m.start - 50 <= r.t && m.end + 50 >= r.t);
+          const lf2 = rw.sight?.faces.length ? liveFrame(rw.sight) : null;
+          const sure = !!lf2?.groups.some((g) => g.mode === 0 && g.faces.filter((f) => !f.held).length >= 2);
+          const main = rw.sight ? centerFaceOf(rw.sight.faces) : null;
+          let F = main ? Math.floor(main.ids[4] / 9) : -1;
+          let o = pose[i];
+          const det = rdet.get(r.t) ?? rdet.get(nearestR(r.t)) ?? [];
+          if (o < 0 && det.length) o = -1;
+          if (F < 0 && o >= 0) F = SLOT_FACE2[(o * 6 + 2) * 2];
+          // F が分からない（ライブの読みがない）ときは、精密解析の検出のうち一番多く読めた面を F にする
+          if (F < 0 && det.length) {
+            const cnt = [0, 0, 0, 0, 0, 0];
+            for (const id of det) if (loc[id] >= 0) cnt[Math.floor(loc[id] / 9)]++;
+            const mx = Math.max(...cnt);
+            if (mx >= 3) F = cnt.indexOf(mx);
+          }
+          const outF = (id: number) => F >= 0 && loc[id] >= 0 && !inLayer(loc[id], F);
+          const adjC = (id: number) => F >= 0 && id % 9 === 4 && Math.floor(id / 9) !== F && Math.floor(id / 9) !== OPP[F];
+          const liveAll = (rw.sight?.faces ?? []).flatMap((f) => f.ids.filter((x, c) => x >= 0 && f.rot[c] >= 0));
+          const grpIds = (rw.sight?.faces ?? []).filter((f) => !f.held && f !== main).flatMap((f) => f.ids.filter((x, c) => x >= 0 && f.rot[c] >= 0));
+          const heldIds = (rw.sight?.faces ?? []).filter((f) => f.held).flatMap((f) => f.ids.filter((x, c) => x >= 0 && f.rot[c] >= 0));
+          const unsl = (rw.unslotted?.faces ?? []).flatMap((f) => f.ids.filter((x, c) => x >= 0 && f.rot[c] >= 0));
+          const liveSet = new Set(liveAll);
+          const detNew = det.filter((x) => !liveSet.has(x));
+          const nOut = (xs: number[]) => xs.filter(outF).length;
+          let kind: string;
+          if (sure) kind = "0 置き方が決まる（2 面）";
+          else if (!main && !liveAll.length) kind = det.length >= 3 ? (nOut(det) >= 2 ? "6a 面なし: 検出に F の層の外 2 枚以上" : "6b 面なし: 検出は F の層だけ") : det.length ? "6c 面なし: 検出 1〜2 枚" : "6d 面なし: 検出もない";
+          else if (!main) kind = "5 センターのある面がない";
+          else if (detNew.some(adjC)) kind = "1 検出に隣のセンター（読みにない）";
+          else if (nOut(grpIds) >= 1) kind = nOut(grpIds) >= 2 ? "2a 隣の面に層の外 2 枚以上（推定に入っている）" : "2b 隣の面に層の外 1 枚（推定に入っている）";
+          else if (nOut(heldIds) >= 1) kind = "3 1 列の面に層の外（捨てている）";
+          else if (nOut(unsl) >= 1) kind = "3u スロットなしの面に層の外（捨てている）";
+          else if (nOut(detNew) >= 1) kind = nOut(detNew) >= 2 ? "4a 検出だけに層の外 2 枚以上" : "4b 検出だけに層の外 1 枚";
+          else if (grpIds.length + heldIds.length + detNew.length) kind = "5a 隣は F の層だけ（見分けに使えない）";
+          else kind = "5b F の面だけ";
+          const gs = (gain[kind] ??= { t: 0, miss3d: 0, turning: 0 });
+          gs.t += dt;
+          if (!dOk) gs.miss3d += dt;
+          if (turning) gs.turning += dt;
+          gainT += dt;
+        }
         const vs = (viewStat[vk] ??= { t: 0, miss3d: 0, missT: 0, edge: [], cos: [], cy: [], cx: [], out: 0, n: 0 });
         vs.t += dt;
         if (!dOk) vs.miss3d += dt;
@@ -630,6 +824,14 @@ it("ライブの外れの内訳", () => {
         .map(([k, v]) => `${k} ${pct(v.t, T.counted)}（3D の外れ ${pct(v.miss3d, v.t)}・辺 ${v.edge.toFixed(0)}px・縮み ${v.cos.toFixed(2)}・上下 ${v.cy.toFixed(2)}・左右 ${v.cx.toFixed(2)}・端 ${(v.out * 100).toFixed(0)}%）`)
         .join("・")}`,
     );
+    if (gainOn)
+      console.log(
+        `使えていない面（ソルブ中 ${sec(gainT)}。時間の割合・その間の 3D の外れ・回している途中の割合）: ${Object.entries(gain)
+          .sort()
+          .map(([k, v]) => `${k} ${pct(v.t, gainT)}（外れ ${pct(v.miss3d, v.t)}・回す ${pct(v.turning, v.t)}）`)
+          .join("・")}`,
+      );
+    if (gainModes.size) console.log(`足した隣の面（${[...gainModes].join(",")}）: ${gainAdded.frames} フレーム・${gainAdded.faces} 面・${gainAdded.ids} 枚・センターを入れた ${gainAdded.self} フレーム`);
     const longOne = oneRuns.filter((x) => x >= 500);
     console.log(`2 面以上の読みのない間: 0.5 秒以上 ${longOne.length} 回・計 ${sec(longOne.reduce((a, b) => a + b, 0))}・最長 ${sec(Math.max(0, ...oneRuns))}`);
     console.log(`3D の外れの 0.5 秒以上の区間: ${longSum.n} 回・計 ${sec(longSum.total)}・最長 ${sec(longSum.max)}`);
@@ -671,10 +873,17 @@ it("ライブの外れの内訳", () => {
           truthShow[`${seen ? "回す" : "塗る"}${delay}`] = pct(acc.ok, acc.n);
         }
     if (process.env.LM_TRUTHSHOW) console.log(`正解の手を 3D に: ${Object.entries(truthShow).map(([k, v]) => `${k}ms ${v}`).join("・")}`);
+    const gaugeSum = gauge ? gauge.summary(truthStageTimes(tr.S, tr.moves.map((m) => m.end), crossF)) : null;
+    if (gaugeSum) {
+      const ds = gaugeSum.delays.map((d, k) => (d === null ? null : `${STAGES[k]} ${(d / 1000).toFixed(2)}s`)).filter(Boolean);
+      console.log(`対戦向けの物差し（3D。%）: 全部 ${gaugeSum.full}・映る面 ${gaugeSum.cam}（全部の外れの間 ${gaugeSum.camWhenMiss}・状態のまま ${gaugeSum.camState}・マス ${gaugeSum.camCells}。面の映る時間 ${gaugeSum.camShare}）・正面 ${gaugeSum.eyeF}・手前の 3 面 ${gaugeSum.eye3}・到達段階 ${gaugeSum.reached}（±1 ${gaugeSum.reached1}・先走り ${gaugeSum.ahead}）・その時点の段階 ${gaugeSum.stage}（±1 ${gaugeSum.stage1}）・ピースの差 2 以内 ${gaugeSum.pieces2}（平均の差 ${gaugeSum.pieceDiff}）・クロスの面 ${crossF}`);
+      console.log(`節目の遅れ（本当に届いた → 3D が届いた）: ${ds.join("・")}`);
+      if (process.env.LM_GAUGE === "2") console.log(gauge!.changes.join("\n"));
+    }
     if (process.env.LM_OUT)
       appendFileSync(
         process.env.LM_OUT,
-        `${JSON.stringify({ name, oracle, old: !!process.env.LM_OLD, counted: T.counted, track: T.ok / Math.max(1, T.counted), shown3d: D.ok / Math.max(1, D.counted), cls, clsD, flags, tags, tagAll, truthShow, check, agree, placeTally, priorTally, oneEvents, estEvents, sure2, views, oneRuns: { n: longOne.length, total: longOne.reduce((a, b) => a + b, 0), max: Math.max(0, ...oneRuns) }, longRuns: longSum, frameT, pieces: process.env.LM_PIECES ?? "", engineOver: process.env.LM_ENGINE ?? "", mix: { ...engine.mixStats, switches: engine.mixSwitches }, resync: engine.live?.stats.resync ?? null, calib: { ok: calibOk, n: centerObs.length }, inferred: tr.moves.filter((m) => m.inferred).length, moves: tr.moves.length })}\n`,
+        `${JSON.stringify({ name, oracle, old: !!process.env.LM_OLD, counted: T.counted, track: T.ok / Math.max(1, T.counted), shown3d: D.ok / Math.max(1, D.counted), cls, clsD, flags, tags, tagAll, truthShow, check, agree, placeTally, priorTally, oneEvents, estEvents, sure2, views, gain, gainT, gainModes: [...gainModes], gainAdded, oneRuns: { n: longOne.length, total: longOne.reduce((a, b) => a + b, 0), max: Math.max(0, ...oneRuns) }, longRuns: longSum, frameT, pieces: process.env.LM_PIECES ?? "", engineOver: process.env.LM_ENGINE ?? "", mix: { ...engine.mixStats, switches: engine.mixSwitches }, resync: engine.live?.stats.resync ?? null, calib: { ok: calibOk, n: centerObs.length }, inferred: tr.moves.filter((m) => m.inferred).length, moves: tr.moves.length, gauge: gaugeSum })}\n`,
       );
   }
 }, 3600000);

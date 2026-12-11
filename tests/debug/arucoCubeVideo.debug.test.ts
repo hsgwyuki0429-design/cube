@@ -2,7 +2,7 @@
 //   ARUCO_VIDEO=out.mp4 [ARUCO_ALG="R U R' U'"] [ARUCO_SCHEME=aruco54] npx vitest run -c vitest.debug.config.ts tests/debug/arucoCubeVideo.debug.test.ts
 //   ARUCO_START="スクランブル": 揃った状態からこれを回した状態から始める（タイマーの動画の E2E: scripts/video-e2e.mjs）
 //   ARUCO_FILE_FPS=30: ファイルの時刻をこの fps にする（スロー再生用に書き出された動画。撮影は 240fps のまま）
-//   ARUCO_DESIGN=quad-half: ステッカーの中のマーカーの配置（本体のアプリは quad-half だけ。既定 standard）
+//   ARUCO_DESIGN=half: ステッカーの中のマーカーの配置（本体のアプリは standard だけ。既定 standard）
 import { spawn } from "node:child_process";
 import { it } from "vitest";
 import type { StickerScheme } from "../../src/aruco/codes";

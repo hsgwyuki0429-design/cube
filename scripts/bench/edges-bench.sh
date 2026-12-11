@@ -1,7 +1,7 @@
 #!/bin/bash
 # タイムの端の棚卸し（bench-2 の 63 本 + 原画質 7 本）: refiner.sh と同じ条件（本体の今の解き直し・止まったフレームを飛ばす・ライブなし）で、
 # REAL_EDGES_OUT に端ごとの行を（案は VARIANTS）。止めた時刻とリアルタイムの開始・停止は、全フレームのライブ（live.sh の fps 0）を timerEdges に
-# 通した $BENCH/live/edges.jsonl（TE_EDGES_OUT）・stops.jsonl（TE_STOPS_OUT）から。bench-2 の動画は 4 個の配置（REAL_DESIGN=quad-half）
+# 通した $BENCH/live/edges.jsonl（TE_EDGES_OUT）・stops.jsonl（TE_STOPS_OUT）から。bench-2 の動画は 4 個の配置（REAL_DESIGN=quad-half）。4 個の配置は 2026-12-11 に消したので、c0d7c79 の版の worktree で走らせる
 #   WT=<版の worktree> VARIANTS=base,A bash edges-bench.sh <出力フォルダ>（ONLY=正規表現 で名前を絞る: 並べて走らせるとき）
 BENCH=${BENCH:-/home/user/bench}; WT=${WT:-.}; OUT=$1; mkdir -p $OUT/log
 export REAL_DESIGN=quad-half

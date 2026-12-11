@@ -102,7 +102,7 @@ export function ArucoPage() {
     framesRef.current = [];
     setRunConfigs(configs);
     setRunMode(mode);
-    // キューブモードは本体と同じステッカーだけ（54 種類・4 個・幅 1/2）。テストモードはシートの符号を選ぶ
+    // キューブモードは本体と同じステッカーだけ（54 種類・1 枚に 1 個）。テストモードはシートの符号を選ぶ
     const runWith: StickerScheme = mode === "cube" ? STICKERS.stickers : scheme;
     setRunScheme(runWith);
     setCube(null);

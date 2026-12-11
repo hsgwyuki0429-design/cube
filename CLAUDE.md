@@ -25,13 +25,13 @@
 **認識は ArUco マーカー専用。** マーカーの ID から色（センターの面）が決まるので、揃ったキューブならスキャンなしで始められる。
 普通の色のステッカー・ステッカーレス・手の検出（MediaPipe）は削除した。
 
-- **ステッカーは既定で 1 個の配置**（`STICKERS`・`src/aruco/design.ts`。2026-12-05 に 4 個から変えた →「実機で 4 個と 1×1 を比べる」）: 自作 3×3 の
+- **ステッカーは 1 枚に 1 個の配置だけ**（`STICKERS`・`src/aruco/design.ts`）: 自作 3×3 の
   54 種類 `unique54`（ID = facelet 番号で向きも決めて貼る。1 枚の ID と向きから面の真ん中が分かる `centerOffset`）を 1 枚に大きく 1 個（`standard`）。
   印刷用 PDF は `docs/stickers/cubevision_unique54_designs.pdf` の 2 ページ目 16mm（`node scripts/aruco-stickers.mjs designs`）。1 個はぶれ・遠さ・圧縮に
   強く、指がかかるとそのマスは読めない。デモ・E2E の合成キューブもこれを描く
-- **4 個の配置**（`quad-half`。幅 1/2 で 2×2 に同じ ID・同じ向き。PDF の 5 ページ目）は設定の「ステッカー」か `?stickers=quad-half` で選ぶ。指に強く、
-  ぶれ・遠さに弱い。**前から使っていた端末（設定か記録が残っている）で配置を選んでいなければ 4 個のまま**（`LEGACY_LAYOUT`・`savedLayoutOf`。更新した人の配置を黙って変えない）
-- 認識の部品（`src/aruco/`）はほかの符号（`aruco12`・`aruco`）と配置も扱える（`PipelineConfig.stickers`・`arucoDesign`。テスト・比較用）
+- **4 個の配置（`quad-half`）は消した**（2026-12-11 →「4 個の配置を消した」）。設定・`?stickers=` もない。知らない配置の名前は `designOf` が止める。
+  4 個で撮った材料（bench-2・`test-videos-1`・`Testvideo2`・実機の `-quad` の書き出し・cam2 の正解）は**消す前の版 `c0d7c79` の worktree で測る**
+- 認識の部品（`src/aruco/`）はほかの符号（`aruco12`・`aruco`）と 1 個の大きさ違い（`half`・`third`）も扱える（`PipelineConfig.stickers`・`arucoDesign`・`stickerPipelineOf`。テスト・比較用）
 - **検出は専用の検出器**（`src/aruco/quadDetect.ts`。二値化は WASM SIMD `src/aruco/threshWasm.ts`、同じ結果の JS もある）。認識の Worker は
   OpenCV を読み込まない。OpenCV.js は ArUco の画面のテストモード・ほかの符号と配置・比較用（`arucoQuad: false`）だけ
 - **3D キューブ**は three.js で直接描く（`src/ui/cubeScene.ts` 1 つ: ライブ `LiveCube3D.tsx`・リプレイと X クロス `ReplayCube.tsx`・動画の解析
@@ -104,7 +104,7 @@ src/vision Vision             ← 映像 → マーカー → 見えている面
 - 重い計測は `tests/debug/*.debug.test.ts`（`npx vitest run -c vitest.debug.config.ts …`）。使い方は各ファイルの先頭
 - **実機の書き出しは 1 つのファイル**（`src/ui/bundleExport.ts`）: `?debug` か設定の「開発用の書き出し」がオンなら、止めた後の画面に「書き出す」と最後の
   ソルブの要約（`src/app/solveSummary.ts`・`src/ui/DevExport.tsx`）を出す。押せるのは精密解析が終わってから。ファイルは今の録画の MP4
-  （`cubevision-日時-タイム-配置.mp4`: `quad`・`std`）に、そのソルブを通し直せる分のライブの記録（`LiveLog.toJSON(from)`。gzip した JSON を uuid ボックス
+  （`cubevision-日時-タイム-std.mp4`）に、そのソルブを通し直せる分のライブの記録（`LiveLog.toJSON(from)`。gzip した JSON を uuid ボックス
   `LIVE_LOG_UUID`）と、メタデータに要約（`summary`）・組の印（`pair`）を入れたもの。材料は解析が終わったときに作る（押したらすぐ共有シート）。
   手元の道具はこの 1 つをそのまま読む: `REAL_VIDEO=`・`LIVE_LOG=`（`LIVE_LOG_REC` を省ける）・`FPS_REC=`・`RS_FILES=`。まとめて表にするのは
   `node scripts/real-table.mjs フォルダ [--group stickers]`（`tests/debug/lib/layoutTable.ts`）。E2E は `E2E_MODE=timer E2E_BUNDLE=フォルダ E2E_EXPORT_CHECK=1`
@@ -196,8 +196,7 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 `memory`（フレームの間で引き継ぐもの）は映像ごとに 1 つ。
 
 - **検出**: 明るさは max(R, G, B)。直前のフレームのマーカーの周りだけで検出する（`arucoRegion`）。二値化の窓は 3 通り（減らすと崩れる）
-- **面の組み立て**（`reconstructFaces`、`src/aruco/cube.ts`）: マーカーの ID と向きから面の真ん中を決め、3×3 の格子を当てる。4 個の配置は同じ ID の
-  マーカーをステッカーにまとめ、2 枚以上で位置が決まる（`virtualMarkers`。1 枚だけならマスごとの ID の揃い方で選ぶ）。1 列・1 枚の面も使う（`partial`）。
+- **面の組み立て**（`reconstructFaces`、`src/aruco/cube.ts`）: マーカーの ID と向きから面の真ん中を決め、3×3 の格子を当てる。1 列・1 枚の面も使う（`partial`）。
   正面は、いちばんカメラを向いた面でも 62° より傾いていれば作らない（`FRONT_MIN_Z`）
 - **回している途中の層は別の格子**（`splitLayer`・`applyTurnLayers`）。同じステッカーは 1 か所だけ（`dedupeStickers`）
 - **格子で読む**（`src/aruco/gridRead.ts`、`arucoGrid`）: 面の格子からマーカーの位置を決めて明暗を直接読む
@@ -209,17 +208,12 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 - 読めた ID が各段でどれだけ残ったかは `tests/debug/idFunnel.debug.test.ts`（調査用の `idFunnel`・`setFaceTrace` は本体では使わない）
 - 読み直し（`src/aruco/reread.ts`、`arucoReread`）はライブ・精密解析とも使わない
 
-**配置の切り替え**（設定の `Settings.stickerLayout`、または `?stickers=quad-half`・`?stickers=standard`。既定は `standard`）:
-- `STICKERS` は起動したときに決まる（`stickersAtStart`: URL → 設定 → 既定。設定に配置がない前からの端末は `quad-half`: `SAVED_LAYOUT`）。設定の画面で
-  変えたら保存して `?stickers=` を外して読み込み直す（解析中のソルブがあれば確かめてから）。Worker は受け取った `PipelineConfig.arucoDesign` を使う
-- `stickerPipeline`（1 個の配置も専用の検出: `arucoQuad: true`。`arucoQuad` を省いたときの既定 `usesQuad` は変えないので、配置だけ指定したテストは
-  今まで通り OpenCV）→ `controller.pipelineConfig` を通るので、ライブ・精密解析・スキャン・開始と停止・動画ファイルの解析が同じ配置
-- デモの合成キューブも `STICKERS` を描く（E2E の既定は 1 個・4 個は `E2E_QUERY='&stickers=quad-half'`。偽のカメラの動画の道具の既定は 4 個のまま、
-  1 個は `FAKE_DESIGN=standard`）。記録の `Solve.stickers`・書き出しの `stickers` に残し、`realVideo` は書き出しの配置に従う（`exportLayout`。ふつうの動画は `REAL_DESIGN=`）
+**配置**: `stickerPipeline()`（専用の検出: `arucoQuad: true`。`arucoQuad` を省いたときは OpenCV なので、配置だけ指定したテストは OpenCV）→
+`controller.pipelineConfig` を通るので、ライブ・精密解析・スキャン・開始と停止・動画ファイルの解析・デモの合成キューブが同じ配置。記録の `Solve.stickers`・
+書き出しの `stickers` に残し、`realVideo` は書き出しの配置に従う（`exportLayout`。ふつうの動画は `REAL_DESIGN=`。どちらも 4 個なら止まる）
 - **1 個の配置の決まり**: 格子で読むときの明るい所はマーカーの外の色の縁（ステッカーの 0.42〜0.5）の真ん中を回る点。明るさの基準は符号の明るいマス
-  （上から 1/4）と比べて明るい方、色は符号の明るいマス（`Marker.rgb` と同じ）。ライブで読めたとみなす数は 4 枚（`gridMin`。4 個は 8 個: `TRACK_MIN`）。
-  枠の欠けたマーカーを隣の同じ ID で救う決まり（`weak`）は使わない（捨てる）。指で隠れたマーカーはそのマスごと読めない。`virtualMarkers` は 4 個だけ。
-  `cellShifts`・`ringGeometry`・`turnMarkers` は配置の `at` から決まる
+  （上から 1/4）と比べて明るい方、色は符号の明るいマス（`Marker.rgb` と同じ）。ライブで読めたとみなす数は 4 枚（`GRID_MIN`）。
+  枠の欠けたマーカー（`weak`）は捨てる。指で隠れたマーカーはそのマスごと読めない。`cellShifts`・`ringGeometry` は配置の `at` から決まる
 
 **ライブの認識は面の格子で追う**（`liveMarkers`）: 最近見えていた面の格子の各マスで、位置を少し合わせてマーカーの明暗を直接読み、検出を省く。検出するのは、
 面の割り当てが変わった・面が 250ms 戻らない（`MISSING_MS`）・正面が 500ms たって 3 枚以上（`GRID_REDETECT_*`）とき。正面がないだけ（回している・指）なら
@@ -365,7 +359,8 @@ history の「ステッカーの動きの方程式による解き直し」「表
     面の札は「直接読めたマス / 9」。止めた後にライブが休んでいる間・結果が 400ms 届かないときは消す。先読みはしない（→「読み取りの図」）
   - **撮り方の案内**（`src/app/captureAdvice.ts`・`captureGuide.ts`）: 近づける・明るく・真ん中に・低く・横から・離す を、上の点の下に短い文 1 行で
     （映像には描かない）。一度に 1 つ、直ったら消す、出しすぎない。インスペクション・ソルブ中は出さない。ソルブの後は、ソルブ中に面が組めなかった
-    割合が多ければ「もう少し明るく（近づける）と…」。見え方の計算は 250ms に 1 回。しきい値は `docs/history.md` の「ライブ 2.5」、設定で消せる。
+    割合が多ければ「もう少し明るく（近づける）と…」。直近 3 回のソルブで 1 面だけの面の傾きが偏っていれば、次のソルブの前に「カメラをもう少し低く・上から」
+    （`adviceFromSolves`）。見え方の計算は 250ms に 1 回。しきい値は `docs/history.md` の「ライブ 2.5」、設定で消せる。
     確かめは `scripts/advice-e2e.mjs`（偽のカメラで場面ごと）
   - **止めた後の画面**（`StoppedScreen.tsx`。タイマーの done の間）: カメラの映像を隠し（カメラは止めない。ライブの 3D も外さずに隠す）、
     真ん中にキューブを出して精密解析の待ちを見せ場にする。「次のソルブ」で映像に戻す。段は 3 つ: (1) 録画を読む = 精密解析の Worker が
@@ -404,7 +399,7 @@ history の「ステッカーの動きの方程式による解き直し」「表
 - **データ**（`DataScreen.tsx`・`charts.tsx`）。履歴（とプレイの直近のタイム）を押すと、ソルブの後と同じ**リザルト画面**（`SolveScreen.tsx`。
   上の戻る（縦持ちは左・横持ちは右）と下の「戻る」。次のソルブ・開発用の書き出しは出さず、ライブの認識は休ませない）。記録の詳しい画面（`SolveDetail.tsx`）はやめた（2026-12-04）
 - **解析**（`AnalyzeScreen.tsx`）は下のバーから外した。開発用に `#aruco`・`aruco.html`・`store` の `screen: "analyze"` から開く
-- **設定**（`SettingsPage.tsx`）はカメラ（使うカメラ・貼ったステッカーの配置）・表示・タイマーの好みだけ。性能に関わる値（鏡像・持ち方基準の向き・解像度・fps・精密解析・
+- **設定**（`SettingsPage.tsx`）はカメラ（使うカメラ）・表示・タイマーの好みだけ。性能に関わる値（鏡像・持ち方基準の向き・解像度・fps・精密解析・
   認識の調整）は選ばせず既定の値で動かす（`src/app/settings.ts` の `FIXED`）。鏡像と表記の向きはカメラの向きから自動（`facingOf`）
 
 ---
@@ -423,6 +418,9 @@ history の「ステッカーの動きの方程式による解き直し」「表
 - 追跡を触ったら実物の動画を通す（下）
 
 **実物の動画**（リポジトリに入れない。GitHub のリリース: `https://github.com/<owner>/cube/releases/download/<tag>/<file>`）
+
+下の `test-videos-1`・`Testvideo2`・`-quad` の書き出しは **4 個の配置で撮った**ので、消す前の版 `c0d7c79` でだけ通る。1 個の材料は `-std` の 8 本だけ
+（新しいベンチ bench-3 を 1 個で撮る計画: roadmap）。
 
 | 動画 | リリース | 中身 | 本体のタイマーと同じ条件 |
 |---|---|---|---|
@@ -448,7 +446,7 @@ history の「ステッカーの動きの方程式による解き直し」「表
   `E2E_MODE=timer E2E_BUNDLE=フォルダ E2E_EXPORT_CHECK=1`・`E2E_EXPORT=フォルダ`（録画だけ）
 - **ライブの良し悪し**は「3D に出した状態が本当の状態（精密解析の手順と時刻）と同じだった時間の割合」（遅れ 300ms まで）。追跡だけ・解き直しだけを直すときは
   認識の結果を書き出して再生する: `REAL_READINGS=` → `liveReplay.debug.test.ts`、`REAL_OBS=` → `obsReplay.debug.test.ts`。3D の見せ方は `liveReplay` の `LIVE_ANIM=1`、E2E は「3D:」の行
-- **解き直しの方式を比べるときは同じ材料で**（→「ベンチの材料 bench-2」・`scripts/bench/README.md`。材料は作り直して sha256 で確かめる）。x264 は既定だと
+- **解き直しの方式を比べるときは同じ材料で**（→「ベンチの材料 bench-2」・`scripts/bench/README.md`。材料は作り直して sha256 で確かめる。bench-2 は 4 個なので `c0d7c79` で）。x264 は既定だと
   毎回違う動画になる（`-threads 1` なら同じ）
 - fps は `REAL_FPS=6・10・15・20` と全フレームで比べる。**1 本・1 つの fps だけで設定を選ばない**（1 本ごとに ±10〜20 ポイント動く）。処理時間で捨てる `REAL_K` はぶれる
 - **精密解析の追跡の設定は本体と同じにすること**（`controller.engineOptions` の `ARUCO_OBSERVER`）

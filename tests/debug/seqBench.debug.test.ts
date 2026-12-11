@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { it } from "vitest";
-import { STICKERS, designOf, stickerPipeline, stickersOf } from "../../src/aruco/design";
+import { STICKERS, designOf, stickerPipelineOf } from "../../src/aruco/design";
 import { ARUCO_REFS } from "../../src/aruco/palette";
 import { MOVE_NAMES, type Vec3, applyMoves, parseMoves, solvedState, statesEqual } from "../../src/cube/model";
 import { TrackerEngine } from "../../src/track/engine";
@@ -24,11 +24,11 @@ import { applyMoveStickers, renderArucoCube, solvedStickers } from "../arucoCube
 import type { Finger } from "../render";
 
 // DESIGN=standard など: マーカーの配置（src/aruco/design.ts）・SCHEME=aruco54 など: 符号（4×4 の 54 種類）。マーカーの形式の比較用。
-// DESIGN だけなら本体の ?stickers= と同じ設定（stickerPipeline: 1 個の配置も専用の検出）。QUAD=0 で OpenCV の検出
+// DESIGN だけなら本体と同じ設定（専用の検出）。QUAD=0 で OpenCV の検出
 // VIEW=small: どの手順もキューブを小さく写す視点（1280×720・正面のマスの間隔 約 31px。実機で遠くから撮ったとき）
 const BENCH_STICKERS: PipelineConfig = process.env.SCHEME
   ? { stickers: process.env.SCHEME as PipelineConfig["stickers"], arucoDesign: process.env.DESIGN ?? STICKERS.arucoDesign }
-  : { ...stickerPipeline(stickersOf(process.env.DESIGN ?? STICKERS.arucoDesign)), ...(process.env.QUAD === "0" ? { arucoQuad: false } : {}) };
+  : { ...stickerPipelineOf(process.env.DESIGN ?? STICKERS.arucoDesign), ...(process.env.QUAD === "0" ? { arucoQuad: false } : {}) };
 const LIVE_BASE: PipelineConfig = { ...BENCH_STICKERS, arucoRegion: true, arucoTrack: true }; // src/app/controller.ts の pipelineConfig と同じ（精密解析にも使う）
 const LIVE_ONLY: Partial<PipelineConfig> = { arucoTurn: false }; // ライブだけ（controller.liveConfig）
 // decoder: 追跡のデコーダの設定（認識の設定ではない）

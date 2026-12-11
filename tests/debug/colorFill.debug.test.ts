@@ -1,7 +1,7 @@
 // 色による補完（src/aruco/colorFill.ts）の効果: 同じ場面（指・ぶれ・遠さ。tests/arucoScenes.ts）を、補完なし・ありで認識し、
 // 見えているマスのうち色が分かったマス（正しい・誤り）を数える。マスの位置は、組み立てた面の格子のマスの中心が入る正解の外枠で照らす。
 //   npx vitest run -c vitest.debug.config.ts tests/debug/colorFill.debug.test.ts --silent=false
-//   N=場面の数（距離ごと、既定 20）・DESIGNS=standard,quad-half・FINGER=r,g,b（指の色。既定は肌らしい色。実物では暖かい照明で
+//   N=場面の数（距離ごと、既定 20）・DESIGNS=standard,half・FINGER=r,g,b（指の色。既定は肌らしい色。実物では暖かい照明で
 //   肌らしい色の範囲から外れた指が橙・赤・黄に読まれた: 例 FINGER=235,150,105）
 import { it } from "vitest";
 import { DESIGNS } from "../../src/aruco/design";
@@ -15,7 +15,7 @@ import { loadTestOpenCv } from "../cv";
 it("色による補完の効果", async () => {
   const cv = await loadTestOpenCv();
   const scenes = makeScenes(Number(process.env.N ?? 20));
-  const keys = (process.env.DESIGNS ?? "standard,quad-half").split(",");
+  const keys = (process.env.DESIGNS ?? "standard,half").split(",");
   const finger = process.env.FINGER ? (process.env.FINGER.split(",").map(Number) as [number, number, number]) : undefined;
   for (const design of DESIGNS.filter((d) => keys.includes(d.key))) {
     const rows: Record<string, { n: number; base: number; fill: number; wrongBase: number; wrongFill: number }> = {};

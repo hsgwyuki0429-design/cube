@@ -4,7 +4,7 @@
 // 普通のステッカーと同じ経路（FrameResult）で動く。
 import { fillByColor, frameRefs, ringGeometry, skinFraction } from "../aruco/colorFill";
 import { IdTracker } from "../aruco/idTrack";
-import { type FaceTrace, type FacesResult, type VisibleFace, cellH, readConfidence, reconstructFaces, setFaceTrace, trustedColors, turnMarkers } from "../aruco/cube";
+import { type FaceTrace, type FacesResult, type VisibleFace, cellH, readConfidence, reconstructFaces, setFaceTrace, trustedColors } from "../aruco/cube";
 import { DEFAULT_GRID, type GridRead, colorFits, colorRefsOf, gridReadCell, gridReadFaces, stickerSide } from "../aruco/gridRead";
 import { DEFAULT_TURN, type TurnResult, type TurnTrack, layerCells, projectedFace, recognizeTurn, unwrapTurn } from "../aruco/turn";
 import type { TurnSnapshot } from "../track/types";
@@ -71,9 +71,8 @@ const GRID_REDETECT_MS = 500;
 const GRID_REDETECT_FRAMES = 3;
 const GRID_REGION_MS = 1000;
 const TRACK_MIN = 8;
-// 格子で読めたとみなすマーカーの数（配置ごと）: 4 個の配置は 1 枚に 4 個読めるので TRACK_MIN（ステッカー 2〜4 枚）、1 個の配置は 1 枚に
-// 1 個なので同じくらいのステッカーの数（4 枚）
-const gridMin = (design: StickerDesign) => (design.at.length > 1 ? TRACK_MIN : 4);
+// 格子で読めたとみなすマーカーの数（1 枚に 1 個なのでステッカー 4 枚）
+const GRID_MIN = 4;
 const TRACK_MIN_FIT = 0.85; // 追ったマーカーの明暗が符号どおりの割合（検出と同じ: src/aruco/detect.ts の MIN_FIT）
 
 type Box = { t: number; x0: number; y0: number; x1: number; y1: number; side: number; small: number };
@@ -133,14 +132,14 @@ export function detectHint(memory: object, img: { width: number; height: number 
 }
 
 // 検出器（精密解析の設定）。別の Worker で検出だけするとき
-// quad: 専用の検出（src/aruco/quadDetect.ts。OpenCV を使わない）の設定。省略時は、3×3 の符号を 4 個並べる配置（本体のステッカー）なら
-// 専用の検出、ほかは OpenCV。false で OpenCV（比較用）。専用の検出のときは cv がなくてもよい（認識の Worker は OpenCV を読み込まない）
-export function usesQuad(scheme: StickerScheme, designKey: string, quad?: Partial<QuadOptions> | boolean): boolean {
-  return quad === undefined ? markerSize(scheme) === 3 && designOf(designKey).at.length === 4 : !!quad;
+// quad: 専用の検出（src/aruco/quadDetect.ts。OpenCV を使わない）の設定。省略か false なら OpenCV（テスト・比較用。本体は
+// stickerPipeline の arucoQuad: true）。専用の検出のときは cv がなくてもよい（認識の Worker は OpenCV を読み込まない）
+export function usesQuad(quad?: Partial<QuadOptions> | boolean): boolean {
+  return !!quad;
 }
 export function detectorFor(cv: CV, scheme: StickerScheme, thorough: boolean, designKey: string, quadOpt?: Partial<QuadOptions> | boolean): MarkerDetector {
   const design = designOf(designKey);
-  const quad: Partial<QuadOptions> | false = usesQuad(scheme, designKey, quadOpt) ? { sibling: 0.5 / design.side, ...(typeof quadOpt === "object" ? quadOpt : {}) } : false;
+  const quad: Partial<QuadOptions> | false = usesQuad(quadOpt) ? { ...(typeof quadOpt === "object" ? quadOpt : {}) } : false;
   if (!quad && !cv) throw new Error("この符号・配置の検出には OpenCV が要ります（読み込んでいません）");
   const qk = quad ? JSON.stringify(quad) : "";
   if (!bench || bench.cv !== cv || bench.scheme !== scheme || bench.thorough !== thorough || bench.design !== design || bench.quad !== qk) {
@@ -413,7 +412,7 @@ function liveMarkers(
   const fresh = !!st && [...st.known.values()].some((k) => k.t === st.t);
   if (canTrack && grid && fresh) {
     const { markers, offsets } = readKnown(st, img, t, scheme, design);
-    if (markers.length >= gridMin(design)) {
+    if (markers.length >= GRID_MIN) {
       let faces = build(markers);
       // 戻らない面: その面のあった範囲だけ検出する。面の割り当てが変わった（正面が読めず、残りの面が正面とみなされた）ときはすぐ、
       // ほかは MISSING_MS より長く戻らなければ（同じ面は MISSING_MS ごとに 1 回まで）。正面がないだけ（回している・指で隠れた）なら
@@ -422,7 +421,7 @@ function liveMarkers(
       const lost = [...st.known].filter(([slot, k]) => (urgent ? t - k.tried > 0 : t - k.t > MISSING_MS && t - k.tried > MISSING_MS) && !faces.faces.some((f) => f.slot === slot && !f.partial));
       if (lost.length) {
         // 外れた面の範囲をまとめて 1 回だけ検出する（面ごとに検出すると、重なった範囲を何度も二値化していた）
-        // 広げる量はステッカーの辺の 0.6 ほど（4 個の配置のマーカーの辺 × 1.5。1 個の配置はマーカーが大きいので割り戻す）
+        // 広げる量はステッカーの辺の 0.6 ほど（辺 0.4 のマーカーの辺 × 1.5。大きいマーカーは割り戻す）
         const pad = Math.max(...markers.map((m) => m.side)) * 1.5 * Math.min(1, 0.4 / design.side);
         const x0 = Math.max(0, Math.floor(Math.min(...lost.map(([, k]) => k.box.x)) - pad));
         const y0 = Math.max(0, Math.floor(Math.min(...lost.map(([, k]) => k.box.y)) - pad));
@@ -464,7 +463,7 @@ function liveMarkers(
 // on のときだけ記録する（tag はライブ・精密解析を分ける名前）。det: 面を組み立てる前に読めたステッカー（ID・画像の中心・マーカーの辺）、
 // drop: 組み立てで捨てた ID と理由（src/aruco/cube.ts の FaceTrace）、frame: このフレームの面を全部捨てた理由（slotJump・正面なし（tilt = 62°）)、
 // dedupe: 同じステッカーを 1 か所にするときに捨てた ID、faces: 出した面（ID・マスの中心）。
-// detN: det の各ステッカーのマーカーの数（4 個の配置は 1 枚に 4 個まで）、faces の H: 面の格子（姿勢を出す: tests/debug/markerFirst.debug.test.ts）
+// detN: det の各ステッカーのマーカーの数（1 枚に 1 個）、faces の H: 面の格子（姿勢を出す: tests/debug/markerFirst.debug.test.ts）
 export interface FunnelFrame {
   tag: string;
   t: number;
@@ -513,7 +512,9 @@ export const liveStats = { tracked: 0, gridded: 0, partial: 0, detected: 0, last
 // opts.idTrack: ID が読めなかったマスに直前のフレームのステッカーを引き継ぐ（既定 true。src/aruco/idTrack.ts）、
 // opts.region: 直前のフレームのマーカーの周りだけで検出する（本体のライブと精密解析。既定 false）、
 // opts.design: ステッカーの中のマーカーの配置（src/aruco/design.ts の key。既定は今の配置 standard）、
-// opts.turn: 回転途中の形状認識で、回している層と回し始めからの角度を出す（既定 true。src/aruco/turn.ts）
+// opts.turn: 回転途中の形状認識で、回している層と回し始めからの角度を出す（既定 true。src/aruco/turn.ts）、
+// opts.turnGate: 回転途中の形状認識を、層が回っていそうなフレームだけに掛ける（looseMarkers のずれのしきい値。省略時は全部のフレーム）、
+// opts.turnStep: 回転途中の形状認識の角度を粗く探す刻み（度。省略時 3）
 export function processAruco(
   cv: CV,
   img: PixelSource,
@@ -521,7 +522,7 @@ export function processAruco(
   memory: object,
   scheme: StickerScheme = "aruco54",
   thorough = false,
-  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; shrink?: boolean; track?: boolean; grid?: boolean; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean } = {},
+  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; turnGate?: number; turnStep?: number; shrink?: boolean; track?: boolean; grid?: boolean; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean } = {},
   detected?: Marker[], // 別の Worker で検出したマーカー（精密解析の並列化。detectWithHint）
 ): FrameResult {
   const design = designOf(opts.design ?? STANDARD_DESIGN.key);
@@ -571,7 +572,7 @@ export function processAruco(
   } else if (r.faces.length) slotMemory.set(memory, { t, faces: r.faces.filter((f) => !f.partial).map((f) => ({ slot: f.slot, spot: spotOf(f) })) });
   if (r.faces.length) tilts.set(memory, { t, tilt: r.tilt });
   // 回転途中の形: 回している層が見えたら、その層が通る面の外側の 1 列を層の格子で置き、面から外れた層のマーカーもその列に入れる
-  const tr = opts.turn === false || !r.faces.length ? null : recognizeTurnFor(markers, r.faces, img, t, memory, design);
+  const tr = opts.turn === false || !r.faces.length ? null : turnFor(markers, r.faces, img, t, memory, design, opts.turnGate, opts.turnStep);
   if (tr?.turn && tr.pose) applyTurnLayers(r.faces, tr, img, markers, scheme);
   // ライブは読み直さない: 1 フレームの 3 割（合成の 30fps で 64 → 38ms）を使うのに、手順の正確さは変わらず（読めなかったマスは
   // 色で補う・ID なし追跡・次のフレームで埋まる）、処理が追いつかない端末ではその分フレームを捨てて見落とした
@@ -710,13 +711,73 @@ function cellShifts(f: VisibleFace, markers: Marker[], design: StickerDesign): (
   return out;
 }
 const FINGER_SKIN = 0.15; // 肌らしい色の点の割合がこれを超えたら指で隠れている（ID なし追跡と同じ）
-const VIRTUAL_SIDE = 0.84; // マーカーの辺 / ステッカーの辺（今の配置。4 個の配置の仮想のマーカーも同じ: src/aruco/cube.ts の virtualMarkers）
+const VIRTUAL_SIDE = 0.84; // マーカーの辺 / ステッカーの辺（今の配置）
+
+// 回転途中の形状認識を、層が回っていそうなフレームだけに掛ける（opts.turnGate。精密解析の 1 フレームの時間の約半分が回転途中の形だった:
+// docs/history.md の「軽い回転途中の形」）。合図は面の格子だけで求める（姿勢を求めない）: 面の組み立てで層を分けた面がある（f.layer）か、
+// どの面の格子でもマーカーの置き場所から gate（マスの間隔に対する割合）以上ずれたマーカーが 2 枚以上（回転途中の形の中の「回していない
+// マスより合いそうなマーカーが 2 枚なければ回している層はない」を、姿勢の代わりに面の格子で）。掛けないフレームは「回している層なし」
+const NO_TURN: TurnResult = { pose: null, turn: null, placed: [], unexplained: 0 };
+function turnState(memory: object) {
+  let st = turnStates.get(memory);
+  if (!st) turnStates.set(memory, (st = { pose: null, poseT: -Infinity, track: null, snap: null }));
+  return st;
+}
+function turnFor(markers: Marker[], faces: VisibleFace[], img: PixelSource, t: number, memory: object, design: StickerDesign, gate: number | undefined, step: number | undefined): TurnResult {
+  const probe = turnGateProbe.on;
+  if (gate === undefined && !probe) return recognizeTurnFor(markers, faces, img, t, memory, design, step);
+  const ms = markers;
+  const t0 = probe ? performance.now() : 0;
+  const loose = looseMarkers(ms, faces, design);
+  if (probe) {
+    turnGateProbe.gateMs += performance.now() - t0;
+    turnGateProbe.frames++;
+    const tr = recognizeTurnFor(markers, faces, img, t, memory, design, step);
+    if (tr.turn) turnGateProbe.found++;
+    turnGateProbe.tols.forEach((tol, k) => {
+      const pass = loose.layer || loose.dists.filter((d) => d >= tol).length >= 2;
+      if (pass) turnGateProbe.passed[k]++;
+      else if (tr.turn) turnGateProbe.missed[k]++;
+    });
+    return tr;
+  }
+  if (!loose.layer && loose.dists.filter((d) => d >= gate!).length < 2) return NO_TURN;
+  return recognizeTurnFor(markers, faces, img, t, memory, design, step);
+}
+// 調査用（realVideo の REAL_TURN_PROBE）: 全部のフレームで回転途中の形を掛けたまま、しきい値ごとに掛けるフレームと、掛けずに回している層を見落とすフレームを数える
+export const turnGateProbe = { on: false, tols: [] as number[], frames: 0, found: 0, passed: [] as number[], missed: [] as number[], gateMs: 0 };
+
+// マーカーごとの、面の格子のマーカーの置き場所からのいちばん小さいずれ（面の座標 = マスの間隔 1。どの面の範囲にもなければ Infinity）
+function looseMarkers(markers: Marker[], faces: VisibleFace[], design: StickerDesign): { layer: boolean; dists: number[] } {
+  if (faces.some((f) => f.layer)) return { layer: true, dists: [] };
+  const invs = faces.map((f) => invertH(f.H));
+  const dists = markers.map((m) => {
+    const [mx, my] = cornerCenter(m.corners);
+    let best = Infinity;
+    for (const inv of invs) {
+      const [u, v] = applyH(inv, mx, my);
+      if (!(u > -0.5 && u < 3.5 && v > -0.5 && v < 3.5)) continue;
+      const col = Math.min(2, Math.max(0, Math.floor(u)));
+      const row = Math.min(2, Math.max(0, Math.floor(v)));
+      for (let r = Math.max(0, row - 1); r <= Math.min(2, row + 1); r++)
+        for (let c = Math.max(0, col - 1); c <= Math.min(2, col + 1); c++)
+          for (const [ax, ay] of design.at) {
+            // マーカーの中心の置き場所（src/aruco/turn.ts の pointsOf と同じ。ステッカーの辺 = VIRTUAL_SIDE）
+            const du = u - (c + 0.5 + (ax - 0.5) * VIRTUAL_SIDE);
+            const dv = v - (r + 0.5 + (ay - 0.5) * VIRTUAL_SIDE);
+            const d = du * du + dv * dv;
+            if (d < best) best = d;
+          }
+    }
+    return Math.sqrt(best);
+  });
+  return { layer: false, dists };
+}
 
 // 回転途中の形状認識: 回している層と角度を求める（本体の姿勢は前のフレームのものも候補に入れる）
-function recognizeTurnFor(markers: Marker[], faces: VisibleFace[], img: PixelSource, t: number, memory: object, design: StickerDesign): TurnResult {
-  const st = turnStates.get(memory) ?? { pose: null, poseT: -Infinity, track: null, snap: null };
-  turnStates.set(memory, st);
-  const tr = recognizeTurn(turnMarkers(markers, design), faces, img, st.pose && t - st.poseT < POSE_MS && t > st.poseT ? st.pose : null, { ...DEFAULT_TURN, design });
+function recognizeTurnFor(markers: Marker[], faces: VisibleFace[], img: PixelSource, t: number, memory: object, design: StickerDesign, step?: number): TurnResult {
+  const st = turnState(memory);
+  const tr = recognizeTurn(markers, faces, img, st.pose && t - st.poseT < POSE_MS && t > st.poseT ? st.pose : null, { ...DEFAULT_TURN, design, ...(step ? { step } : {}) });
   if (tr.pose) {
     st.pose = tr.pose;
     st.poseT = t;
@@ -764,7 +825,7 @@ function applyTurnLayers(faces: VisibleFace[], tr: TurnResult, size: { width: nu
 // 回している層と角度を前のフレームとつなぐ（同じ層が回り続けていれば、回し始めからの角度を足していく）。
 // 回している層が見えたフレームだけ、そのつながりを返す
 function turnSnapshot(tr: TurnResult, t: number, memory: object): TurnSnapshot | undefined {
-  const st = turnStates.get(memory)!;
+  const st = turnState(memory);
   const prev = st.track;
   st.track = unwrapTurn(st.track, tr.turn, t, TURN_GAP_MS);
   if (!tr.turn || !st.track) return undefined;

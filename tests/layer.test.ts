@@ -22,12 +22,12 @@ describe("回している途中の層", () => {
   const frame = (move?: string, fraction = 0) =>
     processAruco(
       cv,
-      renderArucoCube(cv, { width: 1280, height: 720, stickers: st, orient: 0, eye, noise: 2, seed: 3, scheme: "unique54", design: designOf("quad-half"), turn: move ? { move: parseMoves(move)[0], fraction } : undefined }),
+      renderArucoCube(cv, { width: 1280, height: 720, stickers: st, orient: 0, eye, noise: 2, seed: 3, scheme: "unique54", design: designOf("standard"), turn: move ? { move: parseMoves(move)[0], fraction } : undefined }),
       0,
       {},
       "unique54",
       false,
-      { design: "quad-half" },
+      { design: "standard", quad: true },
     );
 
   it("止まっているときは分けない", () => {

@@ -52,7 +52,7 @@ export class DetectPool {
           };
         }),
       );
-      w.postMessage({ type: "init", opencv: !usesQuad(settings.scheme, settings.design, settings.quad) } satisfies ToWorker);
+      w.postMessage({ type: "init", opencv: !usesQuad(settings.quad) } satisfies ToWorker);
       this.workers.push(w);
       this.busy.push(0);
     }

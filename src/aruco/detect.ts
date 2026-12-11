@@ -71,7 +71,7 @@ export const TUNED_PARAMS: Partial<ArucoParams> = {
 const WINDOWS3: Partial<ArucoParams> = { adaptiveThreshWinSizeStep: 5, adaptiveThreshWinSizeMax: 23 };
 const SCHEME_PARAMS: Record<StickerScheme, Partial<ArucoParams>> = { aruco54: {}, aruco12: WINDOWS3, unique54: WINDOWS3 };
 export const THOROUGH_PARAMS: Partial<ArucoParams> = { adaptiveThreshWinSizeStep: 5, adaptiveThreshWinSizeMax: 33 };
-// 4 個・幅 1/2 の配置（マーカーが小さい）の窓。合成の 60 場面（tests/debug/arucoEval.debug.test.ts の A）で、ライブ 3〜23（5 回）→ 5〜15（3 回）、
+// マーカーが小さい配置（比べる用の half・third）の窓。数字は前の 4 個・幅 1/2 の配置で測った。合成の 60 場面（tests/debug/arucoEval.debug.test.ts の A）で、ライブ 3〜23（5 回）→ 5〜15（3 回）、
 // 精密解析 3〜33（7 回）→ 5〜20（4 回）にしても色が正しく分かるマスは同じ（ライブ 64.2 → 64.3%・精密解析 64.9 → 65.1%、誤りは 0.7 → 0.3%）。
 // 1 フレームは 1280×960 でライブ 135 → 106ms
 // 真ん中の窓 10 を抜いて 5 と 15 の 2 回にすると、実物の動画（マーカーの辺 19〜31 画素）で検出は 16.0 → 10.7ms、読めるステッカーは
@@ -201,7 +201,7 @@ export class ArucoBench {
   ) {
     this.dict = makeDictionary(cv, scheme);
     this.cells = markerSize(scheme) + 2;
-    // 小さいマーカー（4 個の配置）は、二値化の窓を 5 から 5 刻みに（窓 3 は雑音の輪郭が多く遅い・大きい窓は要らない）
+    // 小さいマーカー（half・third）は、二値化の窓を 5 から 5 刻みに（窓 3 は雑音の輪郭が多く遅い・大きい窓は要らない）
     const small = design.side < 0.5;
     this.params = configs.map((c) => ({ ...SCHEME_PARAMS[scheme], ...c.params, ...(small ? (c.params === THOROUGH_PARAMS ? SMALL_THOROUGH : SMALL_WINDOWS) : {}) }));
     this.detectors = this.params.map((params) => {

@@ -66,7 +66,7 @@ const STANDARD_RING = ringGeometry(STANDARD_DESIGN, 3);
 const SIDE_POINTS = [0.2, 0.35, 0.5, 0.65, 0.8];
 
 // マス cell（面の座標 x = 列・y = 行、H: → 画像。marker: 仮想のマーカーの辺、マスの間隔 = 1）の色を、枠のすぐ外側の点から分ける。
-// マーカーの辺ごと（4 個の配置は 4 個 × 4 辺）に、使える点の色の中央値をフレームの色に分け、2 辺以上が同じ色で、ほかの色の辺の
+// マーカーの辺ごとに、使える点の色の中央値をフレームの色に分け、2 辺以上が同じ色で、ほかの色の辺の
 // 2 倍以上あるときだけ（なければ -1）。指がかかった辺は点が使えないか、指の色に分かれて数で負ける
 export function ringClass(img: ImageLike, H: Mat3, cell: number, marker: number, refs: (Chroma | null)[], ring: RingGeometry = STANDARD_RING, o: ColorFillOptions = DEFAULT_COLOR_FILL): number {
   const cx = (cell % 3) + 0.5;
