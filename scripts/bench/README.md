@@ -96,3 +96,14 @@
 - 本体の流れ（`Refiner.result`）: `METHODS=old,old-nodeep,thinA,thinF,thinF-nodeep THINS='{"A":{…},"F":{…}}' WT=… bash refiner.sh <出力>`（前向きだけ広げる Ff は
   `METHODS=thinFf,thinFf-nodeep THINS='{"Ff":{…,"backward":false}}'`）
   （`-nodeep` は 2 回目を省く: `RefineInput.deep: false`）→ `refinerCompare`（上と同じ）→ `python3 thinsum.py <出力>/rc.jsonl old,old-nodeep,thinA,thinF,thinF-nodeep`
+
+## 軽い回転途中の形（2026-12-11。`src/aruco/turn.ts`・`arucoTurnGate`・`arucoTurnStep`）
+
+- 材料: 実機の書き出し `real-2026-12`（1×1 の 8 本・4 個の 5 本: `scripts/real/fetch.sh`）と、上の「既定の切り替えの判断」と同じ bench-2 の画面全体 1280
+  （`cropenc/`。4 個の配置なので `REAL_DESIGN=quad-half`。始まりの状態 `start/`・止めた時刻 `rv/stops.jsonl`・正解 `truth/`・`bm/`）
+- 1 本ずつ: `bash turnlight.sh <ラベル> <worktree> '<REAL_REFINE_CFG の JSON>' R:<書き出し> B:<動画>:<5000|2500>:<0|1|2> …`（`TL=出力の親`。済んだ本は飛ばす。
+  実機は `realVideo` の `REAL_VIDEO` だけ（アプリと同じか・段・認識の時間 `recog`）、bench は `REAL_METHODS=old`・`REAL_METHODS_REUSE=1` のあと `refinerCompare`）
+- 全部を本ごとに版・設定を続けて: `OLD=元の版の worktree NEW=測る版の worktree bash turnlight-full.sh`（4 通り × 55 本で 5 時間ほど）
+- 集計: `python3 turnlightsum.py <TL> f-old f-exact f-gate05 f-step6`（実機・bench の行と、ラベルごとの合計）
+- 関数ごとの時間: `realVideo` の `REAL_REFINE_PROFILE=1 REAL_NOLIVE=1`（読む間だけ node:inspector で取る。`TOP=関数の数`）。
+  合図の見落とし: `REAL_TURN_PROBE=0.05,0.1,0.2 REAL_TURN_PROBE_OUT=probe.jsonl`（回転途中の形はいつも掛けて、合図のしきい値ごとに、形が見つかったのに掛けなかったフレームを数える）
