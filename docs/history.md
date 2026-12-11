@@ -13,6 +13,71 @@
 
 ---
 
+## 目次（全部は読まない。節名で検索する。節を足したらここにも 1 行足す）
+
+キューブ状態モデルの仕様は CLAUDE.md にだけ書く（ここにあった同じ写しは 2026-12-11 に消した）。
+
+- 現在の状態
+- アーキテクチャ原則
+- 認識の要点（`src/vision/arucoFrame.ts`・`src/aruco`）
+- 専用の検出（`src/aruco/quadDetect.ts`）
+- ライブの速さと正確さ
+- 画面（`src/ui`）
+- GAN タイマー（`src/app/ganTimer.ts`）
+- マーカーの形式・解像度の比較（2026-11）
+- 配置の比べ直し: 1 個（standard）と 4 個（quad-half）（2026-11-28）
+- スキャン（`src/scan`）
+- 追跡の要点（`src/track`）
+- タイマーと精密解析（`src/app/timer.ts`・`src/vision/refine.ts`・`src/track/offline.ts`）
+- ピースの時刻表による解き直し（お蔵入り → 2026-11-20 に削除 → 同じ日に作り直した: 次の節）
+- ステッカーの動きの方程式による解き直し（2026-11-20。`src/track/pieces`・`RefineInput.pieces`）
+- 表の AND 版（2026-11-21。`src/track/pieces/solve.ts`・`tables.ts`。`RefineInput.pieces` = true・"and"）
+- 伝搬版（2026-11-21。入れなかった: ブランチ `claude/permutation-table-cross-interval-olqbe8`・PR #103 に残した）
+- ベンチの材料 bench-2（2026-11-21。解き直しを比べる基準）
+- インスペクション中の手をタイムの端にしない（2026-11-21。`isolatedLead`・`clampEarlyStart`）
+- 後ろ向きだけの答えの確かめ（2026-11-21。`src/track/startCheck.ts`・`decodeOffline` の `startCheck`）
+- 録画の切り出しの前に: 効果の上限（精密解析 1a、2026-11-21）
+- 録画の切り出しを比べる（精密解析 1b、2026-11-22）
+- 実機の録画を書き出して比べる道具（精密解析 1c の前に、2026-11-22）
+- 1 つにまとめた書き出し（2026-11-28。`src/ui/bundleExport.ts`・`src/app/solveSummary.ts`・`scripts/real-table.mjs`）
+- 実機（iPhone）の録画とライブの記録を比べた（2026-11-27。精密解析 1c・4 とライブの次の作業の判断の材料）
+- 島に分けて解く案の上限（精密解析 3 の前、2026-11-27。見送った）
+- 精密解析 4: 既定をピース方式に切り替えるかの判断（2026-11-28。見送り）
+- ライブ 2.5: ソルブ中に fps が落ちる原因・ライブの記録の通し直し・撮り方の案内（2026-11-27）
+- 深い解き直しを待たないために: 読みが薄い区間だけ候補を広げる（2026-12-04。`src/track/offline.ts` の `thin`・`RefineInput.thin`）
+- 止めた後の待ちを短くする: 2 回目の前に 1 回目の橋渡しをしない・2 回目の後ろ向きを量でも切る（2026-12-05。`src/track/offline.ts` の `defer`・`backwardEvals`、`src/vision/refine.ts` の `DEEP_BACK_EVALS`）
+- 実機の材料 real-2026-12 と 2 台目のカメラの正解（2026-12-04。`scripts/real/`・`tests/debug/cam2Scan.debug.test.ts`・`cam2Truth.debug.test.ts`）
+- 実機で 4 個と 1×1 を比べる（2026-12-05。real-2026-12 の 16 本。**既定を 1 個（`standard`）にした**）
+- 読み取りの図を今の方式に合わせる（2026-11-28。`src/ui/CameraView.tsx`・`src/ui/readings.ts`）
+- リザルト画面をタイムライン中心にする（2026-11-29。`src/ui/ResultScreen.tsx`・`src/ui/resultDraw.ts`・`src/cube/solveStats.ts`）
+- 止めた後の画面: 精密解析の待ちを見せ場にする（2026-11-28。`src/ui/StoppedScreen.tsx`・`src/vision/showFeed.ts`）
+- タイマーの開始と停止を ID で見る（2026-11-21。`src/track/homeView.ts`・`src/app/startDetect.ts`・`src/app/stopDetect.ts`）
+- 止めた後の手は数えない（2026-11-21。`src/track/stopCut.ts`・`RefineInput.stop`）
+- 層が動いたのを見た手だけ 3D で回して見せる（2026-11-22。ライブ 1.5。`src/ui/liveShow.ts`）
+- 向きを手とは別に追う（2026-11-22。ライブ 2 の前半。`src/track/orient.ts`・デコーダの `trackedOrient`）
+- ソルブ中のライブの状態を表の AND で推定する（2026-11-27。ライブ 2 の後半。`src/track/liveState.ts`・`EngineOptions.pieces`）
+- ソルブ中に 3D が一度外れると戻らない件（2026-11-28。ライブ 2 の続き。`src/track/liveState.ts` の `fixRun`・`fixChain`・`deduce`）
+- 読めた ID はどこで捨てられているか（2026-11-29。`tests/debug/idFunnel.debug.test.ts`・`src/vision/arucoFrame.ts` の `idFunnel`）
+- マーカーを先に読む: 伸びしろ（2026-12-04。M1。`tests/debug/markerFirst.debug.test.ts`・`src/vision/arucoFrame.ts` の `idFunnel`）
+- マーカーを先に読む: 試作の上限（2026-12-04。M2。`src/aruco/markerFirst.ts`・`tests/debug/markerFirst2.debug.test.ts`）
+- 読めないマスを別の読み方で読む（2026-12-04。指の判定・明るさの取り方・向きのあるシャープ。`tests/debug/lib/gridReadAlt.ts`・`tests/debug/unreadCells.debug.test.ts`）
+- 指の判定の見間違いを直すと（2026-12-05。精密解析だけ測って**やめる**。既定は今のまま。案の切り替えは main に入れていない）
+- マーカーを先に読む: 精密解析に入れる（2026-12-04。M3。**見送り: 既定にしない。コードは main に入れていない**）
+- タイムの端: 決まらない端の棚卸しと、カメラを向いた面の手（2026-12-11。`src/track/timing.ts` の `faceTurnTiming`・`REFINE_TIMING`。**精密解析の既定を A2 にした**。ライブは今のまま）
+- 部品の棚卸し: 認識の部品を 1 つずつ外して測った（2026-12-05〜11。`docs/parts.md`・`scripts/bench/parts-ablation/`）
+- 読めないマスに正解の ID を入れたときの上限（2026-12-06。**4 本・暫定**。`tests/debug/lib/oracleTap.ts`・`scripts/real/oracle-bound.mjs`）
+- ライブの外れの内訳（2026-12-11。ライブ 4。`tests/debug/liveMiss.debug.test.ts`）
+- 1 面だけの見分け（2026-12-11。ライブ 4 の続き。`LiveStateOptions.rotBits`・`?liverot=1`。既定はオフ）
+- 止めた瞬間のタイムのずれと 1 面での早すぎる停止（2026-12-11。`src/app/stopDetect.ts` の `settledAt`・`oneFaceMs`。`?stopsettle=1`・`?stopone=1`。既定はオフ）
+- 練習の数字（2026-11-28。`src/cube/solveStats.ts`。画面に出したのは 2026-11-29 のリザルト画面: 下の「リザルト画面をタイムライン中心にする」）
+- VideoFrame の向き（2026-12-05。`src/vision/frameTurn.ts`）
+- 3D の傾き（`src/vision/pose.ts`）
+- 技術スタック
+- 実機テスト
+- CLAUDE.md から移した理由と数字（2026-12-11 の文書の整理）
+
+---
+
 ## 現在の状態
 
 スキャン → 追跡 → 3D 再現 → タイマー → 履歴 まで一通り動く。**ライブは見えているキューブに従う**: 3D は見えているキューブと同じ色の
@@ -230,75 +295,6 @@ cubing.js のソルバーは自前の Worker を起動する。メインのバ�
   （ライブが 1 秒 10 枚前後しか処理できないと、間の状態の半分ほどを見ないまま次の手に進む）。見えないのはほとんどが D（・B）の手の前後
   （下の段は低く写り、指で隠れる。`IMG_4972` では D の手に関わらない間の状態は 14/14、D の手の前後は 49/61）。ライブの読みと精密解析の読みの差はほぼない
 - 認識・追跡を触ったら `npm test` と `npm run build && npm run e2e`（タイマーは `E2E_MODE=timer`）を回す
-
----
-
-## キューブ状態モデル仕様（この通りに実装済み。変えないこと）
-
-facelet の直接置換テーブルを手書きすると必ず間違える。**3D座標モデルで実装する**（`src/cube/model.ts`）。
-
-### 状態の表現
-
-54 枚のステッカー色（`Uint8Array`）。センターは動かない（フェイスターンのみ）ので、**色 = そのセンターの面番号**。
-どんな配色のキューブでも同じ扱いになる。facelet 番号は `face * 9 + row * 3 + col`（face は U R F D L B の順）。
-中層回しはセンター基準では両側の面を回したのと同じになる。
-
-### 面の法線
-
-| 面 | 法線 |
-|---|---|
-| U | [0, 1, 0] |
-| R | [1, 0, 0] |
-| F | [0, 0, 1] |
-| D | [0,-1, 0] |
-| L | [-1,0, 0] |
-| B | [0, 0,-1] |
-
-### 回転（時計回り、面の外向き法線側から見て）
-
-座標にもステッカー法線にも同じ変換を適用する。
-
-| 手 | 対象レイヤ | 変換 (x,y,z) → |
-|---|---|---|
-| U | y == 1 | (-z, y, x) |
-| D | y == -1 | (z, y, -x) |
-| R | x == 1 | (x, z, -y) |
-| L | x == -1 | (x, -z, y) |
-| F | z == 1 | (y, -x, z) |
-| B | z == -1 | (-y, x, z) |
-
-キューブ全体回転: `x` = 全キュービーに R の変換、`y` = U の変換、`z` = F の変換。
-
-### facelet 抽出フレーム
-
-面 `f` のセル (row, col) に対応するキュービー座標: `pos = normal + rowdir * (row - 1) + coldir * (col - 1)`
-
-| 面 | rowdir | coldir |
-|---|---|---|
-| U | [0,0,1] | [1,0,0] |
-| R | [0,-1,0] | [0,0,-1] |
-| F | [0,-1,0] | [1,0,0] |
-| D | [0,0,-1] | [1,0,0] |
-| L | [0,-1,0] | [0,0,1] |
-| B | [0,-1,0] | [-1,0,0] |
-
-この向きは「各面を F の隣に開いたとき、カメラから見える向き」と一致する。カメラフレームの面（正面=F、上=U、右=R…）の
-セル並びにも同じ表を使う（`src/vision/layout.ts`）。
-
-### 姿勢
-
-`ORIENTATIONS[o]` はキューブ固定フレーム → カメラフレーム（+x = 画像の右、+y = 上、+z = カメラ側）の回転行列（24 通り）。
-`VIEW[(o*6 + c)*9 + cell]` は「姿勢 o のとき、カメラの面 c のセル cell に見える facelet」。
-「自分視点」（カメラが自分の方を向いている）での表示・表記は、カメラフレームを y2 回したもの。
-
-### 必須のユニットテスト（`tests/model.test.ts`）
-
-1つでも落ちたらモデルが壊れている。
-
-- `U` を4回 → 初期状態 / 各18手とその逆手 → 初期状態
-- `(R U R' U')` ×6、T-perm ×2 → 初期状態 / 任意のスクランブルとその逆順 → 初期状態
-- 各色は常に9枚 / `y` を4回 → 初期状態 / `x y x' y'` 系の整合性
-- cubing.js の KPuzzle と同じ状態になること（`tests/pattern.test.ts`）
 
 ---
 
