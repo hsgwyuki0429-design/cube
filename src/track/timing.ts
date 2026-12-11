@@ -45,6 +45,7 @@ export interface TimingOptions {
   faceSpinDeg?: number; // 1 フレーム（17ms）で格子の向きがこれ以上変われば動いている（既定 4°）
   faceGapMs?: number; // 止まったフレームと動いているフレームの間がこれより長ければ決めない（既定 50ms）
   faceCreepDeg?: number; // 回り始め・回り終わりの、ゆっくり回っているとみなす 1 フレーム（17ms）の向きの変化（既定 1.2°）
+  faceTurnMs?: number; // 動き出しから回した後の並びで読めるまでがこれより長ければ決めない（既定 90° 200ms・180° 320ms）
 }
 
 // onsetWindowMs: ArUco の面の色は代表色なので、層が回り始めても ID が読めている（格子に追従する・ID なし追跡と色で補う）間は前の見え方の
@@ -376,6 +377,9 @@ export function faceTurnTiming(frames: LoggedFrame[], m: DecodedMove, opts: Timi
   const SPIN = opts.faceSpinDeg ?? 4;
   const CREEP = opts.faceCreepDeg ?? 1.2;
   const GAP = opts.faceGapMs ?? 50;
+  // 1 つの手で面が動いて見える長さの上限。画質が低いと止まった面もマーカーが読めず「はっきり動いている」に見えるので、前にキューブ全体を
+  // 傾けた所から本当の回し始めまでがつながって見える（IMG_5047 の 1.5Mbps: 動き出しから回した後の並びまで 260ms 以上）
+  const TURN = opts.faceTurnMs ?? (m.move % 3 === 1 ? 320 : 200);
   const from = Math.max(0, indexAtOrBefore(frames, t0 - opts.onsetWindowMs));
   let to = from;
   while (to + 1 < frames.length && frames[to + 1].t <= m.t + opts.searchMs) to++;
@@ -465,7 +469,8 @@ export function faceTurnTiming(frames: LoggedFrame[], m: DecodedMove, opts: Timi
     // その前のフレームが回す前の並びで止まっていた（前の読めるフレームと向きがほぼ同じ）ときだけ。指で隠れたフレームで遡りが止まったら決めない
     const prev = first - 1;
     const still = prev > 0 ? rate(prev - 1, prev) : null;
-    if (prev >= 0 && near(prev) === "pre" && still !== null && Math.abs(still) < CREEP && frames[first].t - frames[prev].t <= GAP) start = (frames[prev].t + frames[first].t) / 2;
+    if (prev >= 0 && near(prev) === "pre" && still !== null && Math.abs(still) < CREEP && frames[first].t - frames[prev].t <= GAP && frames[P].t - frames[first].t <= TURN)
+      start = (frames[prev].t + frames[first].t) / 2;
   }
   // 回し終わり: 回し始め（決まらなければ t0）より後で、回した後の並びで読めた最初のフレーム k の前がはっきり動いていて、k から同じ向きに
   // ゆっくり回っている間を進んだ所（rest = 次の読めるフレームと向きが CREEP 未満しか違わない最初のフレーム）
@@ -473,6 +478,10 @@ export function faceTurnTiming(frames: LoggedFrame[], m: DecodedMove, opts: Timi
   for (let k = Math.max(from + 1, indexAtOrBefore(frames, start ?? t0) + 1); k <= to; k++) {
     if (state(k) === -1) break;
     if (state(k) !== 1 || near(k) !== "post" || !moving(k - 1)) continue;
+    // 動いて見えた間の始め（その前の止まって読めたフレームの次）から k までが長すぎれば決めない
+    let j = k - 1;
+    while (j > from && !(state(j) === 1 && !moving(j))) j--;
+    if (frames[k].t - frames[j + 1].t > TURN) break;
     let rest = k;
     while (rest + 1 < frames.length && creeping(rest, rest + 1)) rest++;
     const r = rest + 1 < frames.length ? rate(rest, rest + 1) : null;

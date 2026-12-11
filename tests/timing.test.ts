@@ -149,6 +149,16 @@ describe("カメラを向いた面を回す手の時刻（faceTurn）", () => {
     expect(tm.start).toBeCloseTo((6 * DT + 7 * DT) / 2, 0);
   });
 
+  it("動いて見える間が 1 手より長ければ決めない（画質が低くて止まった面も読めないとき）", () => {
+    // 3〜10 枚目（8 枚 = 267ms）ずっと面が組めない: 90° の手の上限 200ms より長い
+    const tm = moveTiming(faceOnly({ moving: (i) => i >= 3 && i <= 10, after: (i) => i >= 11 }), { ...m, t0: 3 * DT, t: 11 * DT }, { ...opts, faceTurn: true });
+    expect(tm.moved).toBe(false);
+    expect(tm.endExact).toBe(false);
+    // 同じ長さでも 180° の手なら（上限 320ms）決まる
+    const half = moveTiming(faceOnly({ moving: (i) => i >= 3 && i <= 10, after: (i) => i >= 11 }), { ...m, move: F + 1, t0: 3 * DT, t: 11 * DT }, { ...opts, faceTurn: true });
+    expect(half.moved && half.endExact).toBe(true);
+  });
+
   it("指で隠れたフレームでは決めない", () => {
     const tm = moveTiming(faceOnly({ masked: (i) => i >= 7 && i <= 9, after: (i) => i >= 10 }), m, { ...opts, faceTurn: true });
     expect(tm.endExact).toBe(false);
