@@ -2,7 +2,7 @@
 # 軽い回転途中の形: 版（worktree）と設定ごとに、本体の流れ（Refiner.result）を 1 本ずつ別のプロセスで
 #   bash turnlight.sh <ラベル> <worktree> '<REAL_REFINE_CFG>' <項目…>
 #   項目: R:<書き出しのファイル名>（実機）・B:<動画>:<5000|2500|1500>:<ずらし>（bench-2 の full）
-#   bench-2 の動画は 4 個の配置（REAL_DESIGN=quad-half。main の既定は 1×1 になった）
+#   bench-2 の動画・4 個の書き出しは 4 個の配置（REAL_DESIGN=quad-half）。4 個の配置は main から消した（0894715）ので、それより前の版（c0d7c79 まで）の worktree で測る
 BENCH=${BENCH:-/home/user/bench}; REAL=${REAL:-/home/user/real/real-2026-12}; TL=${TL:-/home/user/audit/tl}
 L=$1; WT=$2; CFG=$3; shift 3
 OUT=$TL/$L; mkdir -p $OUT/log

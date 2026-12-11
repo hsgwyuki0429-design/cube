@@ -100,7 +100,7 @@
 ## 軽い回転途中の形（2026-12-11。`src/aruco/turn.ts`・`arucoTurnGate`・`arucoTurnStep`）
 
 - 材料: 実機の書き出し `real-2026-12`（1×1 の 8 本・4 個の 5 本: `scripts/real/fetch.sh`）と、上の「既定の切り替えの判断」と同じ bench-2 の画面全体 1280
-  （`cropenc/`。4 個の配置なので `REAL_DESIGN=quad-half`。始まりの状態 `start/`・止めた時刻 `rv/stops.jsonl`・正解 `truth/`・`bm/`）
+  （`cropenc/`。4 個の配置なので `REAL_DESIGN=quad-half`: 4 個の配置を消した `0894715` より前の版（`c0d7c79` まで）でだけ測れる。始まりの状態 `start/`・止めた時刻 `rv/stops.jsonl`・正解 `truth/`・`bm/`）
 - 1 本ずつ: `bash turnlight.sh <ラベル> <worktree> '<REAL_REFINE_CFG の JSON>' R:<書き出し> B:<動画>:<5000|2500>:<0|1|2> …`（`TL=出力の親`。済んだ本は飛ばす。
   実機は `realVideo` の `REAL_VIDEO` だけ（アプリと同じか・段・認識の時間 `recog`）、bench は `REAL_METHODS=old`・`REAL_METHODS_REUSE=1` のあと `refinerCompare`）
 - 全部を本ごとに版・設定を続けて: `OLD=元の版の worktree NEW=測る版の worktree bash turnlight-full.sh`（4 通り × 55 本で 5 時間ほど）

@@ -4192,6 +4192,7 @@ main `5952499` の上で（PR の前に `7948d8b` に合わせ直して確かめ
 （`REAL_VIDEO` だけ。アプリと同じか）、bench-2 の画面全体 1280 の 5Mbps・2.5Mbps × ずらし s0〜s2 × 7 本 = 42 本（4 個の配置: `REAL_DESIGN=quad-half`。
 本体の流れ `Refiner.result` を `refinerCompare` で正解と）。道具は `scripts/bench/turnlight.sh`・`turnlight-full.sh`・`turnlightsum.py`（`scripts/bench/README.md`）。
 先に 1×1 の 4 本と bench の 6 本で回し、見込みがあったので全部に広げた。
+（この後 main から 4 個の配置を消した（`0894715`）。4 個の材料（bench-2・4 個の書き出し）でこの比べをやり直すときは、それより前の版で）
 
 | 認識 1 フレームの中央（ms。本の中央） | 元の版 | 速くした版 | 合図 0.05 | 刻み 6° |
 |---|---|---|---|---|
