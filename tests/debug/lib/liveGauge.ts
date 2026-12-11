@@ -55,7 +55,8 @@ export class LiveGauge {
   private add(k: string, v: number) {
     this.T[k] = (this.T[k] ?? 0) + v;
   }
-  frame(g: GaugeFrame): void {
+  // 返り値: 映る面が合ったか（映る面がない・姿勢が分からないときは null）
+  frame(g: GaugeFrame): boolean | null {
     const { dt } = g;
     this.add("all", dt);
     // 段階・ピース
@@ -79,12 +80,12 @@ export class LiveGauge {
     this.pieceDiff.n += dt;
     if (g.truth.some((s) => s.every((v, i) => v === g.shown[i]))) this.add("full", dt);
     // 面（3D の向きは本体の選び方を真似ず、3D の状態を本当の姿勢で見る。「一番合う向き」は 3D の向きを 24 通りから選べたら）
-    if (g.truePose < 0) return;
+    if (g.truePose < 0) return null;
     this.add("posed", dt);
     const o = g.truePose;
     if (g.truth.some((s) => sameCells(g.shown, o, s, o, EYE) === 27)) this.add("eye3", dt);
     if (g.truth.some((s) => sameCells(g.shown, o, s, o, [2]) === 9)) this.add("eyeF", dt);
-    if (!g.camSlots.length) return;
+    if (!g.camSlots.length) return null;
     const n9 = 9 * g.camSlots.length;
     this.add("cam", dt);
     const best = Math.max(...g.truth.map((s) => sameCells(g.shown, o, s, o, g.camSlots)));
@@ -98,6 +99,7 @@ export class LiveGauge {
       this.add("camMiss", dt);
       if (any) this.add("camAnyMiss", dt);
     }
+    return any;
   }
   // 節目の遅れ（ms）: 本当の状態が段階 k に初めて届いた時刻 → 3D が初めて k 以上になった時刻。truthFirst[k] は正解の手の回し終わりの時刻
   delays(truthFirst: number[]): (number | null)[] {

@@ -29,11 +29,16 @@
 //   （docs/history.md の「写っているのに使えていない面」）
 // LM_GAUGE=1: 対戦向けの物差し（映る面・到達段階・ピース・節目の遅れ: lib/liveGauge.ts。=2 で段階の変わり目も）。
 //   LM_PROGRESS='{"oll":0.3}'（段階を見たマスで確かめる: lib/progress.ts の ProgressOptions）
+// LM_SEQ=1: 画面の「回した手」を精密解析の答えと並べて比べる（合う・量違い・抜け・余分・書き換え。段階ごと: lib/liveSeq.ts）と、3D の外れを
+//   段階（クロス・F2L・最後の層）と形（遅れ・1 手違い・最後の層の向きだけ・ほか）・映る面・直接読めた ID がどちらに合うかで分ける。=2 で手の並べ方も
+//   （docs/history.md の「ライブの手順と見えている面」）
+// LM_FIX=1|2: 表示の手当ての模擬（3D が読みと 2 枚以上食い違うフレームが LM_FIX_N（既定 2）枚続いたら、1〜2 手足して読みに合う状態が 1 つに
+//   決まればそれを出す。LM_FIX_COLOR=1 で ID ではなく色で比べる）。本体は変えていない
 // LM_OUT=ファイル（1 本 1 行の JSON）・LM_DUMP=1（外れの続いた区間 300ms 以上を 1 行ずつ）・LM_TRACE=秒,秒（その間のフレームごとの推定の様子）
 import { appendFileSync, readFileSync } from "node:fs";
 import { it } from "vitest";
 import { ARUCO_REFS } from "../../src/aruco/palette";
-import { MOVE_NAMES, VIEW, applyMove, moveAmount, moveFace, statesEqual } from "../../src/cube/model";
+import { FACE_TURN, IDENTITY, type Mat3, MOVE_NAMES, NORMAL, VIEW, apply, applyMove, faceOfNormal, faceletAt, faceletGeometry, moveAmount, moveFace, mul, statesEqual } from "../../src/cube/model";
 import { stickerIds } from "../../src/cube/stickers";
 import { TrackerEngine } from "../../src/track/engine";
 import { hypOf, liveFrame, readAgreement } from "../../src/track/liveState";
@@ -49,9 +54,34 @@ import { SimScene } from "../liveShowSim";
 import { crossFaceOf } from "../../src/cube/analysis";
 import { LiveGauge, STAGES, stageOf, truthStageTimes } from "./lib/liveGauge";
 import { ProgressTracker } from "./lib/progress";
+import { LiveSeq, visibleMoves } from "./lib/liveSeq";
 import { liveEngineOptions } from "./liveReplay.debug.test";
 import { SLOT_FACE2, centerFaceOf, inLayer, locOf, neighborFace } from "./lib/faceGain";
 const OPP = [3, 4, 5, 0, 1, 2];
+// キューブ全体の回転 24 通り（0 = 回さない）と、回した状態（色はセンターの面で塗り直す）
+const WHOLE: Mat3[] = (() => {
+  const out: Mat3[] = [IDENTITY];
+  const k = (m: Mat3) => m.join(",");
+  const seen = new Set([k(IDENTITY)]);
+  for (let i = 0; i < out.length; i++)
+    for (const g of [FACE_TURN[0], FACE_TURN[1], FACE_TURN[2]]) {
+      const m = mul(g, out[i]);
+      if (!seen.has(k(m))) {
+        seen.add(k(m));
+        out.push(m);
+      }
+    }
+  return out;
+})();
+function rotateBy(s: Uint8Array, m: Mat3): Uint8Array {
+  const perm = NORMAL.map((n) => faceOfNormal(apply(m, n)));
+  const out = new Uint8Array(54);
+  for (let i = 0; i < 54; i++) {
+    const g = faceletGeometry(i);
+    out[faceletAt(apply(m, g.pos), apply(m, g.normal))] = perm[s[i]];
+  }
+  return out;
+}
 
 const LAG = 300;
 type Reading = FrameReading & { sight?: SightFrame; unslotted?: SightFrame };
@@ -410,6 +440,39 @@ it("ライブの外れの内訳", () => {
     // LM_GAUGE=1: 対戦向けの物差し（映る面・手前の 3 面・段階・ピース・節目の遅れ。lib/liveGauge.ts）
     const crossF = crossFaceOf(st0, tr.moves.map((m) => m.move));
     const gauge = process.env.LM_GAUGE ? new LiveGauge(crossF) : null;
+    // LM_SEQ=1: 画面の「回した手」を精密解析の答えと並べて比べる（lib/liveSeq.ts）
+    const seq = process.env.LM_SEQ ? new LiveSeq() : null;
+    const fixOn = !!process.env.LM_FIX;
+    const fixDepth = Number(process.env.LM_FIX || 0);
+    const fixN = Number(process.env.LM_FIX_N || 2);
+    let fix: { from: Uint8Array; state: Uint8Array } | null = null;
+    let fixStreak = 0;
+    let fixCount = 0;
+    let fixAmb = 0;
+    // 状態 x が直接読めた ID と食い違う数（一番合う姿勢で）と、読めた数
+    const contra = (x: Uint8Array, sfs: SightFace[]) => {
+      const P = process.env.LM_FIX_COLOR ? Array.from(x, (v) => v) : stickerIds(x);
+      const col = !!process.env.LM_FIX_COLOR;
+      let bad = Infinity;
+      let n = 0;
+      for (let o = 0; o < 24; o++) {
+        let b = 0;
+        n = 0;
+        for (const f of sfs)
+          f.ids.forEach((id, c) => {
+            if (id < 0 || f.rot[c] < 0) return;
+            n++;
+            if (P[VIEW[(o * 6 + f.slot) * 9 + c]] !== (col ? Math.floor(id / 9) : id)) b++;
+          });
+        bad = Math.min(bad, b);
+      }
+      return { bad: n ? bad : 0, n };
+    };
+    const seqMiss: Record<string, number> = {};
+    const seqCam: Record<string, number> = {};
+    const seqRead: Record<string, number> = {}; // 3D の外れのフレームで、直接読めた ID がどちらに合うか // 3D の段階と外れ方ごとの、映る面が合った・違った時間
+    const PHASE = ["クロス", "F2L", "F2L", "F2L", "F2L", "最後の層"];
+    const phaseOfT = (t: number) => PHASE[Math.min(5, truthReached[stateAt(tr, t)])];
     let lastPose = -1;
     // LM_PROGRESS='{"oll":0.3}' など: 段階を見たマスで確かめる（lib/progress.ts）。3D の向きは本体と同じく frameOrient を 2 フレーム続いてから
     const progress = process.env.LM_PROGRESS ? new ProgressTracker(crossF, JSON.parse(process.env.LM_PROGRESS)) : null;
@@ -455,6 +518,7 @@ it("ライブの外れの内訳", () => {
         switched = r.t;
       }
       if (u) lastU = u;
+      if (u && seq) seq.push(r.t, u.moves, u.confirmed);
       sim.advance(r.t);
       const uu = u ?? (show.held ? lastU : null);
       if (uu)
@@ -468,6 +532,36 @@ it("ライブの外れの内訳", () => {
           view: uu.view,
         });
       sim.advance(r.t);
+      // LM_FIX=1|2: 表示の手当ての試し（本体は変えていない）。3D の状態が直接読めた ID と 2 枚以上食い違うフレームが LM_FIX_N 枚続いたら、
+      // 3D の状態に 1 手（2 なら 2 手まで）足して読みと食い違わなくなる状態が 1 つに決まれば、3D が次に変わるまでそれを出す
+      let disp: Uint8Array = sim.state;
+      if (fixOn) {
+        if (fix && !statesEqual(fix.from, sim.state)) fix = null;
+        const sfs = raw[i].sight?.faces.filter((f) => !f.held) ?? [];
+        const cur = fix ? fix.state : sim.state;
+        const c = contra(cur, sfs);
+        if (c.bad >= 2) fixStreak++;
+        else if (c.n > 0) fixStreak = 0;
+        if (fixStreak >= fixN) {
+          const found = new Map<string, Uint8Array>();
+          const tryState = (x: Uint8Array) => {
+            const cc = contra(x, sfs);
+            if (cc.bad === 0 && cc.n >= 4) found.set(x.join(""), x);
+          };
+          for (let mv = 0; mv < 18; mv++) tryState(Uint8Array.from(applyMove(cur, mv)));
+          if (!found.size && fixDepth >= 2)
+            for (let a = 0; a < 18; a++) {
+              const x1 = Uint8Array.from(applyMove(cur, a));
+              for (let b = 0; b < 18; b++) if (moveFace(a) !== moveFace(b)) tryState(Uint8Array.from(applyMove(x1, b)));
+            }
+          if (found.size === 1) {
+            fix = { from: Uint8Array.from(sim.state), state: [...found.values()][0] };
+            fixStreak = 0;
+            fixCount++;
+          } else fixAmb += found.size > 1 ? 1 : 0;
+        }
+        if (fix) disp = fix.state;
+      }
       if (r.faces.some((f) => f.valid.some(Boolean))) lastFaceT = r.t;
       if (pose[i] >= 0) lastPose = pose[i];
       if (progress && r.faces.length) {
@@ -481,7 +575,7 @@ it("ライブの外れの内訳", () => {
         }
         progress.see(r.t, dispO, r.faces.map((f, k) => ({ slot: f.slot, labels: labels[k] })));
       }
-      const pStage = progress ? progress.stage(r.t, sim.state) : undefined;
+      const pStage = progress ? progress.stage(r.t, disp) : undefined;
       const key = `${engine.base?.n ?? 0}/${engine.view?.n ?? 0}`;
       if (key !== snapKey) {
         if (snapKey) lastSnapT = r.t;
@@ -497,18 +591,73 @@ it("ライブの外れの内訳", () => {
       const shown: Uint8Array = Uint8Array.from(engine.live ? engine.live.display() : (engine.view?.state ?? best.state));
       const cand = candidates(tr, r.t, LAG);
       const tOk = cand.some((j) => statesEqual(tr.S[j], shown));
-      const dOk = cand.some((j) => statesEqual(tr.S[j], sim.state));
+      const dOk = cand.some((j) => statesEqual(tr.S[j], disp));
       const suspect = tr.suspect.some(([a, b]) => r.t >= a && r.t <= b);
       T.counted += dt;
       D.counted += dt;
       if (tOk) T.ok += dt;
       if (dOk) D.ok += dt;
       if (!tOk && dOk) dOnlyOk += dt;
-      if (gauge)
-        gauge.frame({
+      let seqK = "";
+      let readK = "読みなし";
+      if (seq) {
+        // LM_SEQ: 3D の外れを段階と形で分ける（本当の状態に 1 手足すと同じ: 最後の層の面なら「最後の層の向きだけ」）
+        const ph = PHASE[Math.min(5, truthReached[cand[cand.length - 1]])] ?? "?";
+        let k = "合う";
+        if (!dOk) {
+          k = "ほか";
+          // 1 秒までの遅れ（t − 1000ms〜t − 300ms に回し終えた手の前の状態）か、先に出た（まだ回し始めていない手の後の状態。1 手まで）
+          const late = candidates(tr, r.t, 1000).filter((j) => !cand.includes(j));
+          if (late.some((j) => statesEqual(tr.S[j], disp))) k = "遅れ(1 秒まで)";
+          const jn = cand[cand.length - 1] + 1;
+          if (k === "ほか" && jn < tr.S.length && statesEqual(tr.S[jn], disp)) k = "先に出た";
+          for (const j of cand)
+            for (let mv = 0; mv < 18 && k === "ほか"; mv++)
+              if (statesEqual(applyMove(tr.S[j], mv), disp)) k = moveFace(mv) === OPP[crossF] ? "最後の層の向きだけ" : "1 手違い";
+          // キューブ全体を回した状態（+ 最後の層の向き）と同じ: 持ち替えと面を回したのの取り違え
+          for (const j of cand)
+            for (let q = 1; q < 24 && k === "ほか"; q++) {
+              let x: Uint8Array = rotateBy(tr.S[j], WHOLE[q]);
+              for (let a = 0; a < 4 && k === "ほか"; a++) {
+                if (statesEqual(x, disp)) k = `全体を回した${a ? "+最後の層" : ""}`;
+                x = applyMove(x, OPP[crossF] * 3);
+              }
+            }
+          if (k === "ほか") {
+            // 違うマスの数（一番近い本当の状態と）
+            let dmin = 54;
+            for (const j of cand) {
+              let d = 0;
+              for (let f = 0; f < 54; f++) if (tr.S[j][f] !== disp[f]) d++;
+              dmin = Math.min(dmin, d);
+            }
+            k = dmin <= 12 ? "ほか(違うマス 12 以下)" : dmin <= 24 ? "ほか(13〜24)" : "ほか(25 以上)";
+          }
+        }
+        add(seqMiss, `${ph}:${k}`, dt);
+        seqK = `${ph}:${k}`;
+        // 直接読めた ID と食い違う数（本当の状態・3D の状態それぞれ一番合う姿勢で）: 正解の方が怪しくないか
+        const sfs = raw[i].sight?.faces.filter((f) => !f.held) ?? [];
+        if (!dOk && sfs.length) {
+          const bad = (P: Uint8Array) => {
+            let best = Infinity;
+            for (let o = 0; o < 24; o++) {
+              let b = 0;
+              for (const f of sfs) f.ids.forEach((id, c) => (id >= 0 && f.rot[c] >= 0 && P[VIEW[(o * 6 + f.slot) * 9 + c]] !== id ? b++ : 0));
+              best = Math.min(best, b);
+            }
+            return best;
+          };
+          const bt = Math.min(...cand.map((j) => bad(tr.P[j])));
+          const bs = bad(Uint8Array.from(stickerIds(disp)));
+          readK = bt === 0 && bs > 0 ? "読みと食い違う" : bs === 0 && bt > 0 ? "正解が読みと食い違う" : bt === 0 ? "読みでは分からない" : "どちらも食い違う";
+          add(seqRead, `${ph}:${bt === 0 && bs > 0 ? "読みは本当の方に合う" : bs === 0 && bt > 0 ? "読みは 3D の方に合う" : bt === 0 ? "どちらも合う" : bt < bs ? "本当の方が近い" : bs < bt ? "3D の方が近い" : "同じだけ違う"}`, dt);
+        }
+      }
+      const camOk = gauge?.frame({
           t: r.t,
           dt,
-          shown: sim.state,
+          shown: disp,
           truePose: lastPose,
           camSlots: pose[i] >= 0 ? (raw[i].sight ? raw[i].sight!.faces.filter((f) => !f.held).map((f) => f.slot) : raw[i].faces.map((f) => f.slot)) : [],
           truth: cand.map((j) => tr.S[j]),
@@ -516,6 +665,10 @@ it("ライブの外れの内訳", () => {
           stage: pStage,
           solving: switched >= 0,
         });
+      if (seq && camOk !== undefined && camOk !== null) {
+        add(seqCam, `${seqK}:${camOk ? "映る面は合う" : "映る面も違う"}`, dt);
+        if (!camOk) add(seqCam, `読み:${readK}:${seqK}:映る面も違う`, dt);
+      }
       if (!oracle && !tOk && pose[i] >= 0 && raw[i].sight) {
         // 追跡が出した状態と直接読めた ID（同じ姿勢で）
         const sp = stickerIds(shown);
@@ -880,10 +1033,29 @@ it("ライブの外れの内訳", () => {
       console.log(`節目の遅れ（本当に届いた → 3D が届いた）: ${ds.join("・")}`);
       if (process.env.LM_GAUGE === "2") console.log(gauge!.changes.join("\n"));
     }
+    let seqSum: ReturnType<LiveSeq["summary"]> | null = null;
+    if (seq) {
+      const moved = tr.moves.map((_, j) => {
+        const set = new Set<number>();
+        for (let p = 0; p < 54; p++) if (tr.P[j][p] !== tr.P[j + 1][p]) set.add(tr.P[j][p]);
+        return set;
+      });
+      const frames = raw.map((x) => ({ t: x.t, ids: (x.sight?.faces ?? []).flatMap((f) => f.ids.filter((id, c) => id >= 0 && f.rot[c] >= 0)) }));
+      const vis = visibleMoves(tr.moves, moved, frames);
+      seqSum = seq.summary(tr.moves, vis, tr.moves[0]?.start ?? 0, phaseOfT);
+      const q = seqSum;
+      console.log(
+        `手順: 本当 ${q.truth} 手（見えていた ${q.nVis}）・ライブ ${q.live} 手（開始前 ${q.before}）・合う ${q.match}（見えていた手 ${q.matchVis}/${q.nVis}）・量違い ${q.amount}・抜け ${q.missing}（見えていた手 ${q.missingVis}）・余分 ${q.extra}・出るまで 中央 ${q.lagMed}ms・書き換え ${q.rewrites}・量の更新 ${q.amountUpdates}`,
+      );
+      if (process.env.LM_SEQ === "2") console.log(`  ${q.ops}`);
+      if (fixOn) console.log(`表示の手当て: ${fixCount} 回（決まらず ${fixAmb}）`);
+      console.log(`手順の段階ごと: ${JSON.stringify(q.byPhase)}`);
+      console.log(`3D の段階と外れ方（秒）: ${Object.entries(seqMiss).map(([k, v]) => `${k} ${(v / 1000).toFixed(2)}`).join("・")}`);
+    }
     if (process.env.LM_OUT)
       appendFileSync(
         process.env.LM_OUT,
-        `${JSON.stringify({ name, oracle, old: !!process.env.LM_OLD, counted: T.counted, track: T.ok / Math.max(1, T.counted), shown3d: D.ok / Math.max(1, D.counted), cls, clsD, flags, tags, tagAll, truthShow, check, agree, placeTally, priorTally, oneEvents, estEvents, sure2, views, gain, gainT, gainModes: [...gainModes], gainAdded, oneRuns: { n: longOne.length, total: longOne.reduce((a, b) => a + b, 0), max: Math.max(0, ...oneRuns) }, longRuns: longSum, frameT, pieces: process.env.LM_PIECES ?? "", engineOver: process.env.LM_ENGINE ?? "", mix: { ...engine.mixStats, switches: engine.mixSwitches }, resync: engine.live?.stats.resync ?? null, calib: { ok: calibOk, n: centerObs.length }, inferred: tr.moves.filter((m) => m.inferred).length, moves: tr.moves.length, gauge: gaugeSum })}\n`,
+        `${JSON.stringify({ name, oracle, old: !!process.env.LM_OLD, counted: T.counted, track: T.ok / Math.max(1, T.counted), shown3d: D.ok / Math.max(1, D.counted), cls, clsD, flags, tags, tagAll, truthShow, check, agree, placeTally, priorTally, oneEvents, estEvents, sure2, views, gain, gainT, gainModes: [...gainModes], gainAdded, oneRuns: { n: longOne.length, total: longOne.reduce((a, b) => a + b, 0), max: Math.max(0, ...oneRuns) }, longRuns: longSum, frameT, pieces: process.env.LM_PIECES ?? "", engineOver: process.env.LM_ENGINE ?? "", mix: { ...engine.mixStats, switches: engine.mixSwitches }, resync: engine.live?.stats.resync ?? null, calib: { ok: calibOk, n: centerObs.length }, inferred: tr.moves.filter((m) => m.inferred).length, moves: tr.moves.length, gauge: gaugeSum, seq: seqSum ? { ...seqSum, lags: undefined, miss: seqMiss, cam: seqCam, read: seqRead, fix: fixOn ? { n: fixCount, amb: fixAmb } : null } : null })}\n`,
       );
   }
 }, 3600000);
