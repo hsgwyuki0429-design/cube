@@ -57,6 +57,18 @@ describe("ライブの状態の推定", () => {
     }
   }, 120000);
 
+  it("正面だけが見えているとき、正面のマーカーが 90° 回ったのを、rotBits があれば面を回した手と読む（なければ持ち替え）", () => {
+    const run = (opts: object) => {
+      const live = new LiveState(solvedState(), 0, 0, [], null, opts);
+      let t = 0;
+      for (let i = 0; i < 3; i++) live.pushSight(sightOf("", (t += 33), EYES.front));
+      for (let i = 0; i < 3; i++) live.pushSight(sightOf("F", (t += i ? 33 : 150), EYES.front));
+      return names(live);
+    };
+    expect(run({ rotBits: 8 })).toBe("F");
+    expect(run({})).toBe("");
+  }, 120000);
+
   it("1 フレームだけの読み違い（ステッカー 1 枚の ID）を手にしない", () => {
     const live = new LiveState(solvedState(), 0, 0, [], null);
     const good = sightOf("R U", 0);
