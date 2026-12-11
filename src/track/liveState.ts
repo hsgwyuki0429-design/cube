@@ -63,6 +63,11 @@ export interface LiveStateOptions {
   fixRun: number;
   fixChain: boolean; // センター 1 つのまとまりの読みも置き直しに数える（ほかの読みが fixAgree 以上合い、食い違うのが 1 つだけのとき）
   fixAgree: number;
+  // 案 1（推定の中の作り変え。0 = しない）: 一番よい仮説が、仮説に頼らない置き方の読み（fixedReads）の resyncN 個以上・
+  // 読みの resyncFrac 以上と食い違うフレームが resyncFrames 枚続いたら、lostBits を待たずに読めたピースを読みの位置にする（teleport）
+  resyncN: number;
+  resyncFrac: number;
+  resyncFrames: number;
 }
 
 export const DEFAULT_LIVE_STATE: LiveStateOptions = {
@@ -98,6 +103,9 @@ export const DEFAULT_LIVE_STATE: LiveStateOptions = {
   fixRun: 3,
   fixChain: true,
   fixAgree: 3,
+  resyncN: 0,
+  resyncFrac: 0.5,
+  resyncFrames: 3,
 };
 
 const KIND_DIRECT = 0;
@@ -607,6 +615,7 @@ export interface LiveStats {
   deepSkipped: number;
   recovered: number;
   recoverTries: number;
+  resync: number; // 案 1 で作り直した回数
   lost: number;
   relocated: number;
   merged: number;
@@ -635,8 +644,9 @@ export class LiveState {
   readonly memory = newFaceMemory();
   // 錨: 食い違いのない最後の仮説（見失ったところからの復帰の始まり）
   private anchor: { h: LiveHyp; t: number } | null = null;
+  private resyncRun = 0;
   private lastRecover = -Infinity;
-  readonly stats: LiveStats = { frames: 0, steps: 0, deep: 0, deepSkipped: 0, recovered: 0, recoverTries: 0, lost: 0, relocated: 0, merged: 0, maxHyps: 0, evals: 0, timedOut: 0, ms: { pick: 0, deep: 0, child: 0, recover: 0, maxDeep: 0, maxRecover: 0 }, over: { pick: 0, deep: 0, child: 0, recover: 0 } };
+  readonly stats: LiveStats = { frames: 0, steps: 0, deep: 0, deepSkipped: 0, recovered: 0, recoverTries: 0, lost: 0, resync: 0, relocated: 0, merged: 0, maxHyps: 0, evals: 0, timedOut: 0, ms: { pick: 0, deep: 0, child: 0, recover: 0, maxDeep: 0, maxRecover: 0 }, over: { pick: 0, deep: 0, child: 0, recover: 0 } };
   private nBase = 0;
 
   // phi: センターの向きの初め（分からない面は -1。TrackerEngine が切り替える前のフレームで見たセンターの向きから）
@@ -661,8 +671,10 @@ export class LiveState {
   }
 
   // 1 フレームの見え方（読みの式は liveFrame で。面の置き方の記憶はこの中で更新する）
+  lastFrame: LiveFrame | null = null; // 最後の読み（案 2 の比べる物差しに使う）
   pushSight(sight: SightFrame): boolean {
-    return this.push(liveFrame(sight, this.memory, this.options));
+    this.lastFrame = liveFrame(sight, this.memory, this.options);
+    return this.push(this.lastFrame);
   }
 
   // 1 フレームの読み（式がなければ何もしない）
@@ -1088,6 +1100,21 @@ export class LiveState {
     if (((b.last >= o.deepAbove && bad >= 1) || !b.mask.every(single)) && this.recover(fr)) return;
     let missBits = 0;
     for (let k = 0; k < 26; k++) if (b.miss[k] >= 2) missBits += W[k < 20 ? KIND_DIRECT : KIND_CENTER][lenBucket(b.miss[k])];
+    if (o.resyncN > 0) {
+      const read = fixedReads(fr);
+      if (read.size) {
+        let bad = 0;
+        for (const [p, y] of read) if (!(b.mask[p] & (1 << y))) bad++;
+        this.resyncRun = bad >= o.resyncN && bad >= o.resyncFrac * read.size ? this.resyncRun + 1 : 0;
+        if (this.resyncRun >= o.resyncFrames) {
+          this.resyncRun = 0;
+          this.stats.resync++;
+          this.teleport(fr, true);
+          this.preferSolved(fr);
+          return;
+        }
+      }
+    }
     if (missBits >= o.lostBits) this.teleport(fr);
     else this.relocate(b, fr);
     this.preferSolved(fr);
@@ -1152,12 +1179,19 @@ export class LiveState {
 
   // 見失った: 一番よい仮説の、食い違い続けているピースを読みの位置にし、そこにいたはずのピースは「分からない」にする
   // （見えていないピースを推測で埋めない）。手順はここでつながらない（base）
-  private teleport(fr: LiveFrame): void {
+  // fixed: 案 1。読みは仮説に頼らない置き方で（fixedReads）、センター 1 つの面のセンターの向きもその置き方から
+  private teleport(fr: LiveFrame, fixed = false): void {
     const b = this.hyps[0];
     const mask = b.mask.slice();
     const phi = b.phi.slice();
-    const read = this.sureReads(fr, b, [0, 1, 2]);
+    const read = fixed ? fixedReads(fr) : this.sureReads(fr, b, [0, 1, 2]);
     for (const ce of fr.centers) phi[ce.f] = ce.phi;
+    if (fixed)
+      for (const g of fr.groups) {
+        if (g.mode !== 1) continue;
+        const zero = [0, 1, 2, 3].filter((k) => g.placed[k] && g.prior[k] === 0);
+        if (zero.length === 1 && [0, 1, 2, 3].some((k) => g.placed[k] && g.prior[k] > 0)) phi[g.face] = (g.cr - zero[0] + 4) & 3;
+      }
     for (let c = 0; c < 2; c++) {
       let taken = 0;
       for (const [p, y] of read) if (clsOf(p) === c) taken |= PLACE[c][y];
@@ -1285,4 +1319,35 @@ export class LiveState {
   stateOf(h: LiveHyp): CubeState {
     return toCubeState(Array.from(h.mask, (m, p) => positionOf(clsOf(p), single(m) ? bitIndex(m) : 0)));
   }
+}
+
+// 仮説に頼らない置き方の読み（ピース → 位置）: 置き方の決まった面（mode 0）と、センター 1 つの面のうち画像の上の向きの続きで置き方が 1 つに
+// 決まるもの（prior が 0 の置き方が 1 つ）。センター 1 つの面を仮説のセンターの向きで置くと、見失った仮説でも読みと食い違わなくなる
+// （その面を回したのとキューブ全体を回したのが同じ見え方: docs/history.md の「ライブの外れの内訳」）
+export function fixedReads(fr: LiveFrame): Map<number, number> {
+  const read = new Map<number, number>();
+  for (const g of fr.groups) {
+    let r = -1;
+    if (g.mode === 0) r = 0;
+    else if (g.mode === 1) {
+      const zero = [0, 1, 2, 3].filter((k) => g.placed[k] && g.prior[k] === 0);
+      if (zero.length === 1 && [0, 1, 2, 3].some((k) => g.placed[k] && g.prior[k] > 0)) r = zero[0];
+    }
+    if (r < 0) continue;
+    for (let j = g.from; j < g.to; j++) if (fr.ys[j * 4 + r] >= 0 && !read.has(fr.piece[j])) read.set(fr.piece[j], fr.ys[j * 4 + r]);
+  }
+  return read;
+}
+
+// 案 2（EngineOptions.piecesMix）: 状態 state が、1 フレームの仮説に頼らない置き方の読み（fixedReads）とどれだけ合うか。推定と今までの
+// 追跡のどちらを 3D に出すかを、同じ物差しで比べる
+export function readAgreement(fr: LiveFrame, state: ArrayLike<number>): { agree: number; miss: number } {
+  const at = hypOf(state);
+  let agree = 0;
+  let miss = 0;
+  for (const [p, y] of fixedReads(fr)) {
+    if (at[p] & (1 << y)) agree++;
+    else miss++;
+  }
+  return { agree, miss };
 }
