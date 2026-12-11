@@ -23,14 +23,15 @@
 //   LM_TRUTHSHOW=1: 正解の手を、回し終わり + 遅れ（0・150・300ms）に届いた手として 3D の見せ方に渡す（見た手として回す・塗り替えの 2 通り）
 // LM_PIECES='{"resyncN":3}'（推定の設定: 案 1）・LM_ENGINE='{"piecesMix":true}'（追跡の設定に足す: 案 2）
 // LM_OLD=1: ソルブ中の推定に切り替えない（今までの追跡のまま。liveReplay の LIVE_OLD=1）
-// LM_OUT=ファイル（1 本 1 行の JSON）・LM_DUMP=1（外れの続いた区間 300ms 以上を 1 行ずつ）
+// LM_OUT=ファイル（1 本 1 行の JSON）・LM_DUMP=1（外れの続いた区間 300ms 以上を 1 行ずつ）・LM_TRACE=秒,秒（その間のフレームごとの推定の様子）
 import { appendFileSync, readFileSync } from "node:fs";
 import { it } from "vitest";
 import { ARUCO_REFS } from "../../src/aruco/palette";
 import { MOVE_NAMES, VIEW, applyMove, moveAmount, moveFace, statesEqual } from "../../src/cube/model";
 import { stickerIds } from "../../src/cube/stickers";
 import { TrackerEngine } from "../../src/track/engine";
-import { hypOf, readAgreement } from "../../src/track/liveState";
+import { hypOf, liveFrame, readAgreement } from "../../src/track/liveState";
+import { viewMetrics } from "../../src/vision/captureMetrics";
 import type { FaceReading, FrameReading } from "../../src/track/observer";
 import { EXPECT_ROT } from "../../src/track/pieces/model";
 import { CELL_TURN, type SightFace, type SightFrame } from "../../src/track/sight";
@@ -281,7 +282,19 @@ it("ライブの外れの内訳", () => {
     let lastRecovT = -Infinity;
     const T = { counted: 0, ok: 0 };
     const placeTally: Record<string, number[]> = {};
-    const sure2: Record<string, number> = {}; // 推定の追跡の外れの時間を、2 面以上の置き方の決まった読みで分ける // [正しい, 違う, 置いていない]（直接読めたマスの数）
+    const priorTally: Record<string, number> = {};
+    const oneEvents: Record<string, number> = {}; // 1 面で見た同じ面の、前に見たときからの正解の変化（フレームの数）
+    const oneSeen: ({ t: number; r: number; turn: number; ang: { id: number; cum: number } | null; md?: number } | null)[] = new Array(6).fill(null);
+    const markEvents: Record<string, number> = {};
+    // センターの見えた面ごとの、外枠の向き（90° で割った余りをつないだ角度。前のフレームから 100ms 以内に続けて見えたときだけつなぐ）
+    const angChain: ({ id: number; cum: number; last: number; t: number } | null)[] = new Array(6).fill(null);
+    let angId = 0;
+    const estEvents: Record<string, number> = {};
+    const estSeen: ({ t: number; r: number } | null)[] = new Array(6).fill(null); // センター 1 つの面の、続きの既定と仮説の選んだ置き方（時間）
+    const sure2: Record<string, number> = {};
+    const viewStat: Record<string, { t: number; miss3d: number; missT: number; edge: number[]; cos: number[]; cy: number[]; cx: number[]; out: number; n: number }> = {};
+    const oneRuns: number[] = []; // 2 面以上の読みのない間（1 面・面なし）の続いた長さ
+    let oneRun: { a: number; b: number } | null = null; // 推定の追跡の外れの時間を、2 面以上の置き方の決まった読みで分ける // [正しい, 違う, 置いていない]（直接読めたマスの数）
     const D = { counted: 0, ok: 0 };
     const cls: Record<string, number> = {}; // 追跡の物差しの外れ
     const clsD: Record<string, number> = {}; // 3D の物差しの外れ
@@ -299,6 +312,17 @@ it("ライブの外れの内訳", () => {
     for (let i = 0; i < readings.length; i++) {
       let r = readings[i];
       const sight = r.sight;
+      for (const f of sight?.faces ?? []) {
+        if (f.held || f.quad?.length !== 8 || f.ids[4] < 0 || f.rot[4] < 0 || f.ids[4] % 9 !== 4) continue;
+        const F = Math.floor(f.ids[4] / 9);
+        const a = (Math.atan2(f.quad[3] - f.quad[1], f.quad[2] - f.quad[0]) * 180) / Math.PI;
+        const c = angChain[F];
+        if (c && r.t - c.t <= 100) {
+          let d = (((a - c.last) % 90) + 135) % 90 - 45;
+          if (d < -45) d += 90;
+          angChain[F] = { id: c.id, cum: c.cum + d, last: a, t: r.t };
+        } else angChain[F] = { id: ++angId, cum: 0, last: a, t: r.t };
+      }
       if (sight && r.faces.length && !slotsPlausible(sight)) r = { ...r, faces: [] };
       if (switched < 0) starter.frame(r.t, sight, st0);
       const pa = performance.now();
@@ -361,6 +385,56 @@ it("ライブの外れの内訳", () => {
         const rs = engine.live.hyps[0].rs;
         fr.groups.forEach((g, gi) => {
           const rr = g.mode === 0 ? 0 : (rs?.[gi] ?? -1);
+          if (g.mode === 1) {
+            // センター 1 つの面: 正しい置き方 r と、続きの既定（prior 0）・仮説の選んだ置き方
+            const k0 = g.faces.findIndex((f) => f.ids[4] >= 0);
+            const f0 = g.faces[k0];
+            const tf = SLOT_FACE[(pose[i] * 6 + f0.slot) * 2];
+            const tr0 = SLOT_FACE[(pose[i] * 6 + f0.slot) * 2 + 1];
+            let rt = -1;
+            for (let q = 0; q < 4; q++) if (g.placed[q]?.[k0]?.face === tf && g.placed[q]?.[k0]?.r === tr0) rt = q;
+            const valid = [0, 1, 2, 3].filter((q) => g.placed[q]);
+            const flat = valid.every((q) => g.prior[q] === 0);
+            const pr = flat ? "既定なし" : rt >= 0 && g.prior[rt] === 0 ? "既定が正しい" : "既定が違う";
+            const ch = rt < 0 ? "正解なし" : rr === rt ? "選んだのが正しい" : "選んだのが違う";
+            add(priorTally, `${tOk ? "合" : "外"}:${pr}:${ch}`, dt);
+            // 同じ面を前に 1 面で見たとき（600ms 以内）からの、正解の置き方の変化（キューブをその面の軸のまわりに回した）と面を回した量
+            if (rt >= 0 && switched >= 0) {
+              const j = stateAt(tr, r.t);
+              const prev = oneSeen[tf];
+              const ang = angChain[tf];
+              if (prev && r.t - prev.t <= 600) {
+                const rot = (g.placed[rt]![k0]!.r - prev.r + 4) & 3;
+                const turn = (tr.turns[j][tf] - prev.turn + 4) & 3;
+                // 外枠が画像の上で回った量（前のフレームから続けて追えたときだけ）
+                const da = ang && prev.ang && ang.id === prev.ang.id ? Math.abs(ang.cum - prev.ang.cum) : -1;
+                const dk = da < 0 ? "外枠を追えない" : da < 30 ? "外枠 30° 未満" : da < 60 ? "外枠 30〜60°" : "外枠 60° 以上";
+                // マーカーの画像の上の向きの変わり方（liveState の rotBits と同じ物差し）と、正解の面を回した量
+                const md = (Math.atan2(f0.quad[3] - f0.quad[1], f0.quad[2] - f0.quad[0]) * 180) / Math.PI + 90 * f0.rot[4];
+                if (prev.md !== undefined) {
+                  const dd = ((((md - prev.md) % 360) + 540) % 360 + 360) % 360 - 180;
+                  const q = (Math.round(dd / 90) + 4) & 3;
+                  add(markEvents, `マーカー ${q}・正解の面 ${turn}`, 1);
+                }
+                if (rot || turn) add(oneEvents, `${dk}:${rot ? "回した" : "回さない"}・${turn ? "面を回した" : "面はそのまま"}`, 1);
+                else add(oneEvents, "変わらない", 1);
+              }
+              // 推定の選んだ置き方の変化と正解の変化（同じ面を前に 1 面で見たときから）
+              const er = rr >= 0 ? g.placed[rr]![k0]!.r : -1;
+              const ep = estSeen[tf];
+              if (ep && prev && r.t - ep.t <= 600 && er >= 0 && ep.r >= 0) {
+                const tRot = (g.placed[rt]![k0]!.r - prev.r + 4) & 3;
+                const eRot = (er - ep.r + 4) & 3;
+                const tTurn = (tr.turns[j][tf] - prev.turn + 4) & 3;
+                const da2 = ang && prev.ang && ang.id === prev.ang.id ? Math.abs(ang.cum - prev.ang.cum) : -1;
+                const md2 = (Math.atan2(f0.quad[3] - f0.quad[1], f0.quad[2] - f0.quad[0]) * 180) / Math.PI + 90 * f0.rot[4];
+                const q2 = prev.md === undefined ? -1 : (Math.round((((((md2 - prev.md) % 360) + 540) % 360 + 360) % 360 - 180) / 90) + 4) & 3;
+                if (tRot || eRot) add(estEvents, `${da2 < 0 ? "追えない" : da2 < 30 ? "30° 未満" : "30° 以上"}:マーカー ${q2}:正解 ${tRot ? "回した" : "回さない"}${tTurn ? "・面を回した" : ""} / 推定 ${eRot ? (eRot === tRot ? "同じだけ回した" : "回した") : "回さない"}`, 1);
+              }
+              estSeen[tf] = { t: r.t, r: er };
+              oneSeen[tf] = { t: r.t, r: g.placed[rt]![k0]!.r, turn: tr.turns[j][tf], ang: ang ? { ...ang } : null, md: (Math.atan2(f0.quad[3] - f0.quad[1], f0.quad[2] - f0.quad[0]) * 180) / Math.PI + 90 * f0.rot[4] };
+            }
+          }
           g.faces.forEach((f, k) => {
             const n = f.ids.filter((x, c) => x >= 0 && f.rot[c] >= 0).length;
             const pl = rr >= 0 ? g.placed[rr]?.[k] : null;
@@ -434,6 +508,49 @@ it("ライブの外れの内訳", () => {
         if (ob >= 0 && oa >= 0 && ob !== oa) sceneTags.push("持ち替え");
       }
       for (const g of sceneTags) add(tagAll, g, dt);
+      {
+        // 見え方の種類（推定の置き方で。前のフレームに頼らない）: 2 面以上（接して置き方が決まる）・1 面（+ 隣の 1 列）・面なし
+        const lf = r.sight?.faces.length ? liveFrame(r.sight) : null;
+        const two = !!lf?.groups.some((g) => g.mode === 0 && g.faces.filter((f) => !f.held).length >= 2);
+        const direct = (f: SightFace) => f.ids.some((x, c) => x >= 0 && f.rot[c] >= 0);
+        const main = (r.sight?.faces ?? []).filter((f) => !f.held && direct(f)).length;
+        const held = (r.sight?.faces ?? []).some((f) => f.held && direct(f));
+        // センター 1 つの面に接した面（センターなし）がある = 置き方は 4 通りのまま、隣の面の読みで見分けられる見え方
+        const nb = !!lf?.groups.some((g) => g.mode === 1 && g.faces.filter((f) => !f.held).length >= 2);
+        const vk = two ? "2 面以上" : nb ? "1 面 + 隣の面" : main >= 2 ? "2 面（センターなし）" : main ? (held ? "1 面 + 隣の列" : "1 面") : "面なし";
+        if (process.env.LM_TRACE && engine.live) {
+          const [ta, tb] = process.env.LM_TRACE.split(",").map((x) => Number(x) * 1000);
+          if (r.t >= ta && r.t <= tb) {
+            const lv = engine.live;
+            const mv = lv.moves().slice(-4).map((m) => `${MOVE_NAMES[m.move]}@${(m.t / 1000).toFixed(2)}`).join(" ");
+            const solvedNow = lv.display().every((c: number, q: number) => c === Math.floor(q / 9));
+            console.log(`  TRACE ${(r.t / 1000).toFixed(3)} ${vk} 3D ${dOk ? "合" : "外"} 正解 ${stateAt(tr, r.t)}/${tr.moves.length} 仮説 ${lv.hyps.length} 揃い ${solvedNow ? 1 : 0} | ${mv}`);
+          }
+        }
+        const vs = (viewStat[vk] ??= { t: 0, miss3d: 0, missT: 0, edge: [], cos: [], cy: [], cx: [], out: 0, n: 0 });
+        vs.t += dt;
+        if (!dOk) vs.miss3d += dt;
+        if (!tOk) vs.missT += dt;
+        if (r.sight?.faces.length) {
+          const vm = viewMetrics(r.sight, 1280, 720);
+          if (vm.faces) {
+            vs.edge.push(vm.faceEdge);
+            vs.cos.push(vm.frontCos);
+            vs.cy.push(vm.cy);
+            vs.cx.push(vm.cx);
+            if (vm.edge) vs.out++;
+            vs.n++;
+          }
+        }
+        const one = vk !== "2 面以上";
+        if (one) {
+          if (!oneRun) oneRun = { a: r.t, b: r.t };
+          oneRun.b = r.t + dt;
+        } else if (oneRun) {
+          oneRuns.push(oneRun.b - oneRun.a);
+          oneRun = null;
+        }
+      }
       // 外れの原因
       let tCls = "";
       if (!tOk) {
@@ -489,6 +606,10 @@ it("ライブの外れの内訳", () => {
     if (!oracle) console.log(`直接読めた ID が正解と同じ: 追跡の外れのフレーム ${pct(agree.miss[1], agree.miss[0])}（${agree.miss[0]}）・合っているフレーム ${pct(agree.ok[1], agree.ok[0])}（${agree.ok[0]}）・追跡の外れのフレームで追跡の状態と同じ ${pct(agree.shown[1], agree.shown[0])}`);
     console.log(`推定の置き方の読み（合う/食い違う）: 追跡の外れ 出した状態 ${agree.pMiss[0]}/${agree.pMiss[1]}・正解 ${agree.pMiss[2]}/${agree.pMiss[3]} | 合っている 出した状態 ${agree.pOk[0]}/${agree.pOk[1]}・正解 ${agree.pOk[2]}/${agree.pOk[3]}`);
     console.log(`推定の面の置き方（直接読めたマス 正しい/違う/置かない）: ${Object.entries(placeTally).sort().map(([k, v]) => `${k} ${v.join("/")}`).join("・")}`);
+    console.log(`センター 1 つの面の置き方（続きの既定・仮説が選んだ置き方。時間）: ${Object.entries(priorTally).sort().map(([k, v]) => `${k} ${sec(v)}`).join("・")}`);
+    console.log(`1 面で見た同じ面の、前のフレームからの正解の変化（キューブをその面の軸のまわりに回した・その面を回した）: ${Object.entries(oneEvents).sort().map(([k, v]) => `${k} ${v}`).join("・")}`);
+    console.log(`1 面で見た同じ面の、マーカーの回った量と正解の面を回した量: ${Object.entries(markEvents).sort().map(([k, v]) => `${k} ${v}`).join("・")}`);
+    console.log(`1 面で見た同じ面の置き方の変化（正解 / 推定）: ${Object.entries(estEvents).sort().map(([k, v]) => `${k} ${v}`).join("・")}`);
     console.log(`推定の外れ（読みのあるフレーム）を 2 面以上の置き方の決まった読みで: ${fmt(sure2, T.counted)}`);
     console.log(`追跡の一致 ${pct(T.ok, T.counted)}・3D の一致 ${pct(D.ok, D.counted)}（追跡は外れ 3D は合う ${sec(dOnlyOk)}）`);
     console.log(`追跡の外れ ${sec(tMiss)}: ${fmt(cls, T.counted)}`);
@@ -499,6 +620,18 @@ it("ライブの外れの内訳", () => {
     const ss = [...solveMs].sort((x, y) => x - y);
     const frameT = { mean: solveMs.reduce((x, y) => x + y, 0) / Math.max(1, solveMs.length), p99: ss[Math.floor(ss.length * 0.99)] ?? 0, max: ss[ss.length - 1] ?? 0, over3: ss.filter((x) => x > 3).length / Math.max(1, ss.length) };
     console.log(`推定に切り替えた後の追跡の 1 フレーム: 平均 ${frameT.mean.toFixed(2)}ms・99% ${frameT.p99.toFixed(1)}ms・最大 ${frameT.max.toFixed(1)}ms・3ms 超 ${(frameT.over3 * 100).toFixed(2)}%${engine.live ? `・作り直し（案 1）${engine.live.stats.resync}` : ""}・並べた（案 2）今までの追跡を出したフレーム ${engine.mixStats.decFrames}/${engine.mixStats.frames}・切り替え ${engine.mixSwitches}・並べた分の時間 ${engine.mixStats.ms.toFixed(0)}ms`);
+    if (oneRun) oneRuns.push(oneRun.b - oneRun.a);
+    const md = (xs: number[]) => (xs.length ? [...xs].sort((x, y) => x - y)[xs.length >> 1] : Number.NaN);
+    const views = Object.fromEntries(
+      Object.entries(viewStat).map(([k, v]) => [k, { t: v.t, miss3d: v.miss3d, missT: v.missT, edge: md(v.edge), cos: md(v.cos), cy: md(v.cy), cx: md(v.cx), out: v.out / Math.max(1, v.n) }]),
+    );
+    console.log(
+      `見え方（数えた時間に対する割合・その間の 3D の外れ・面の辺・正面の縮み・上下の位置・端にかかる）: ${Object.entries(views)
+        .map(([k, v]) => `${k} ${pct(v.t, T.counted)}（3D の外れ ${pct(v.miss3d, v.t)}・辺 ${v.edge.toFixed(0)}px・縮み ${v.cos.toFixed(2)}・上下 ${v.cy.toFixed(2)}・左右 ${v.cx.toFixed(2)}・端 ${(v.out * 100).toFixed(0)}%）`)
+        .join("・")}`,
+    );
+    const longOne = oneRuns.filter((x) => x >= 500);
+    console.log(`2 面以上の読みのない間: 0.5 秒以上 ${longOne.length} 回・計 ${sec(longOne.reduce((a, b) => a + b, 0))}・最長 ${sec(Math.max(0, ...oneRuns))}`);
     console.log(`3D の外れの 0.5 秒以上の区間: ${longSum.n} 回・計 ${sec(longSum.total)}・最長 ${sec(longSum.max)}`);
     if (process.env.LM_DUMP)
       for (const x of runs.filter((x) => x.b - x.a >= 300))
@@ -541,7 +674,7 @@ it("ライブの外れの内訳", () => {
     if (process.env.LM_OUT)
       appendFileSync(
         process.env.LM_OUT,
-        `${JSON.stringify({ name, oracle, old: !!process.env.LM_OLD, counted: T.counted, track: T.ok / Math.max(1, T.counted), shown3d: D.ok / Math.max(1, D.counted), cls, clsD, flags, tags, tagAll, truthShow, check, agree, placeTally, sure2, longRuns: longSum, frameT, pieces: process.env.LM_PIECES ?? "", engineOver: process.env.LM_ENGINE ?? "", mix: { ...engine.mixStats, switches: engine.mixSwitches }, resync: engine.live?.stats.resync ?? null, calib: { ok: calibOk, n: centerObs.length }, inferred: tr.moves.filter((m) => m.inferred).length, moves: tr.moves.length })}\n`,
+        `${JSON.stringify({ name, oracle, old: !!process.env.LM_OLD, counted: T.counted, track: T.ok / Math.max(1, T.counted), shown3d: D.ok / Math.max(1, D.counted), cls, clsD, flags, tags, tagAll, truthShow, check, agree, placeTally, priorTally, oneEvents, estEvents, sure2, views, oneRuns: { n: longOne.length, total: longOne.reduce((a, b) => a + b, 0), max: Math.max(0, ...oneRuns) }, longRuns: longSum, frameT, pieces: process.env.LM_PIECES ?? "", engineOver: process.env.LM_ENGINE ?? "", mix: { ...engine.mixStats, switches: engine.mixSwitches }, resync: engine.live?.stats.resync ?? null, calib: { ok: calibOk, n: centerObs.length }, inferred: tr.moves.filter((m) => m.inferred).length, moves: tr.moves.length })}\n`,
       );
   }
 }, 3600000);

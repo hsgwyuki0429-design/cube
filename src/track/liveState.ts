@@ -68,6 +68,14 @@ export interface LiveStateOptions {
   resyncN: number;
   resyncFrac: number;
   resyncFrames: number;
+  // 1 面だけ見えている間の「面を回した / キューブ全体をその面の軸のまわりに回した」の手がかり（0 = 使わない。docs/history.md の
+  // 「1 面だけの見分け」）。センター 1 つの面（mode 1）で、前にその面を見たフレーム（rotMs 以内）から、センターのマーカーが画像の上で
+  // 回った角度（外枠の上の辺の向き + マーカーの向き: 90° の倍数も分かる）と、仮説がその面を回した量の差 = 仮説の言うキューブ全体の
+  // その軸のまわりの回転。仮説ごとにためて、rotDeg を超えたら rotBits を足す（超えた分の 90° の倍数は差し引く）。手がかりがないと
+  // 持ち替えは無料で、面を回すと手の分（1 フレームで 8 ビットほど）かかるので、1 面だけでは面を回したのを持ち替えと読んでいた
+  rotBits: number;
+  rotDeg: number;
+  rotMs: number;
 }
 
 export const DEFAULT_LIVE_STATE: LiveStateOptions = {
@@ -106,6 +114,9 @@ export const DEFAULT_LIVE_STATE: LiveStateOptions = {
   resyncN: 0,
   resyncFrac: 0.5,
   resyncFrames: 3,
+  rotBits: 0,
+  rotDeg: 75,
+  rotMs: 600,
 };
 
 const KIND_DIRECT = 0;
@@ -194,6 +205,16 @@ function upAngle(q: number[], r: number): number {
 }
 const quadCenter = (q: number[]): [number, number] => [(q[0] + q[2] + q[4] + q[6]) / 4, (q[1] + q[3] + q[5] + q[7]) / 4];
 const quadSize = (q: number[]): number => (Math.hypot(q[2] - q[0], q[3] - q[1]) + Math.hypot(q[4] - q[2], q[5] - q[3]) + Math.hypot(q[6] - q[4], q[7] - q[5]) + Math.hypot(q[0] - q[6], q[1] - q[7])) / 4;
+
+// センターのマーカーの画像の上の向き（度。外枠の上の辺の向き + マーカーの格子に対する向き。時計回りが正）と、その差（-180〜180）
+const markerDeg = (f: SightFace): number => (Math.atan2(f.quad[3] - f.quad[1], f.quad[2] - f.quad[0]) * 180) / Math.PI + 90 * f.rot[4];
+const wrap360 = (d: number): number => ((((d % 360) + 540) % 360) + 360) % 360 - 180;
+// まとまりのセンターの面（mode 0・1）: センターの ID が読めた面と、その面
+function centerFaces(g: LiveGroup): { face: number; f: SightFace }[] {
+  const out: { face: number; f: SightFace }[] = [];
+  for (const f of g.faces) if (!f.held && f.ids[4] >= 0 && f.rot[4] >= 0 && isCenter(f.ids[4]) && f.quad?.length === 8) out.push({ face: Math.floor(f.ids[4] / 9), f });
+  return out;
+}
 
 // 面の置き方の記憶（キューブの面ごと）: センターの見えない面を、前のフレームで置いた同じ面の続きとして置く
 export interface FaceMemory {
@@ -418,6 +439,9 @@ export interface LiveHyp {
   cost: number;
   last: number; // このフレームの食い違い（ビット）
   rs: Int8Array | null; // このフレームのまとまりごとの置き方（面の置き方の記憶に使う）
+  // rotBits: 面ごとの、最後にセンターを見たフレームでのセンターの向き（-1 = 見ていない）と、ためたキューブ全体の回転（度）
+  seen?: Int8Array;
+  rot?: Float32Array;
   tail: MoveNode | null;
   base: LiveBase | null; // 手順のつながらない所（見失い）。moves の at 番目より前の手を当てても base.state にならない
 }
@@ -648,6 +672,10 @@ export class LiveState {
   private lastRecover = -Infinity;
   readonly stats: LiveStats = { frames: 0, steps: 0, deep: 0, deepSkipped: 0, recovered: 0, recoverTries: 0, lost: 0, resync: 0, relocated: 0, merged: 0, maxHyps: 0, evals: 0, timedOut: 0, ms: { pick: 0, deep: 0, child: 0, recover: 0, maxDeep: 0, maxRecover: 0 }, over: { pick: 0, deep: 0, child: 0, recover: 0 } };
   private nBase = 0;
+  // 1 面の手がかり（rotBits）: センターの見えた面ごとの、最後に見たフレームの時刻とマーカーの画像の上の向きと、このフレームの
+  // まとまりごとの、そこからマーカーが回った角度
+  private faceSeen: ({ t: number; deg: number } | null)[] = new Array(6).fill(null);
+  private cue: (number | null)[] = [];
 
   // phi: センターの向きの初め（分からない面は -1。TrackerEngine が切り替える前のフレームで見たセンターの向きから）
   constructor(state: CubeState, orient: number, t: number, moves: DecodedMove[], base: LiveBase | null, options: Partial<LiveStateOptions> = {}, phi?: ArrayLike<number>) {
@@ -694,6 +722,7 @@ export class LiveState {
       moveBits.push((lam - k * Math.log(lam)) / Math.LN2 + logFact + LOG2_NSEQ[k]);
     }
     for (let k = MAX_DEEP; k >= 0; k--) moveBits[k] -= moveBits[0];
+    this.cue = o.rotBits ? this.faceCues(fr) : [];
     const parents = this.hyps;
     const children: Child[] = [];
     const glob = { best: Infinity };
@@ -757,6 +786,7 @@ export class LiveState {
     this.hyps = next;
     this.lastT = fr.t;
     this.remember(fr);
+    if (o.rotBits) this.seeFaces(fr);
     const tD = performance.now();
     this.stats.ms.child += tD - tC;
     this.afterStep(fr);
@@ -769,6 +799,38 @@ export class LiveState {
     if (tE - tD > 2) ov.recover++;
     this.stats.ms.maxRecover = Math.max(this.stats.ms.maxRecover, tE - tD);
     return true;
+  }
+
+  // このフレームのセンター 1 つのまとまりごとの、前にその面を見たフレームからマーカーが画像の上で回った角度（なければ null）
+  private faceCues(fr: LiveFrame): (number | null)[] {
+    return fr.groups.map((g) => {
+      if (g.mode !== 1) return null;
+      const c = centerFaces(g).find((x) => x.face === g.face);
+      const s = this.faceSeen[g.face];
+      if (!c || !s || fr.t - s.t > this.options.rotMs) return null;
+      return wrap360(markerDeg(c.f) - s.deg);
+    });
+  }
+
+  // センターの見えた面の、マーカーの画像の上の向きを覚える
+  private seeFaces(fr: LiveFrame): void {
+    for (const g of fr.groups) if (g.mode !== 2) for (const { face, f } of centerFaces(g)) this.faceSeen[face] = { t: fr.t, deg: markerDeg(f) };
+  }
+
+  // 仮説 h の言う、その面の軸のまわりのキューブ全体の回転（度。ためた分 + このフレームの分）: マーカーが回った角度 − その面を回した量
+  // （前にその面を見たときのセンターの向きから、このフレームの手を当てた後の向き phiNow まで。半回転はマーカーの回った向きに合わせる）
+  private cueRot(h: LiveHyp, gi: number, face: number, phiNow: number): number | null {
+    const d = this.cue[gi];
+    const sp = h.seen?.[face] ?? -1;
+    if (d === null || d === undefined || sp < 0 || phiNow < 0) return null;
+    const q = (phiNow - sp + 8) & 3;
+    const turned = q === 3 ? -90 : q === 2 ? (d >= 0 ? 180 : -180) : q * 90;
+    return (h.rot?.[face] ?? 0) + d - turned;
+  }
+
+  private cueBits(h: LiveHyp, gi: number, face: number, phiNow: number): number {
+    const r = this.cueRot(h, gi, face, phiNow);
+    return r !== null && Math.abs(r) >= this.options.rotDeg ? this.options.rotBits : 0;
   }
 
   // センターの向きの分からない面がセンター 1 つで見えたら、仮説の今の状態（手なし）といちばん合う置き方から向きを決める
@@ -839,6 +901,7 @@ export class LiveState {
             if (ph < 0) continue;
             r = (g.cr - ph - amt[i * 6 + g.face] + 8) & 3;
             last += g.prior[r];
+            if (this.cue.length) last += this.cueBits(h, gi, g.face, (ph + amt[i * 6 + g.face]) & 3);
           }
           for (let j = g.from; j < g.to; j++) {
             const y = fr.ys[j * 4 + r];
@@ -940,7 +1003,8 @@ export class LiveState {
     applyMoves(mask, phi, seq);
     let last = 0;
     const inc = (j: number) => MISS_INC[fr.kind[j]][Math.min(255, h.miss[fr.piece[j]] + 1)];
-    for (const g of fr.groups) {
+    for (let gi = 0; gi < fr.groups.length; gi++) {
+      const g = fr.groups[gi];
       if (g.mode === 2) {
         let best = this.options.contCap;
         for (let r = 0; r < 4; r++) {
@@ -959,6 +1023,7 @@ export class LiveState {
         if (phi[g.face] < 0) continue;
         r = (g.cr - phi[g.face] + 8) & 3;
         last += g.prior[r];
+        if (this.cue.length) last += this.cueBits(h, gi, g.face, phi[g.face]);
       }
       for (let j = g.from; j < g.to; j++) {
         const y = fr.ys[j * 4 + r];
@@ -1047,13 +1112,30 @@ export class LiveState {
       else miss[20 + ce.f] = Math.min(255, miss[20 + ce.f] + 1);
     }
     if (multi) propagate(mask);
+    let seen = h.seen;
+    let rot = h.rot;
+    if (this.options.rotBits) {
+      const sn = h.seen ? h.seen.slice() : new Int8Array(6).fill(-1);
+      const rt = h.rot ? h.rot.slice() : new Float32Array(6);
+      seen = sn;
+      rot = rt;
+      fr.groups.forEach((g, gi) => {
+        if (g.mode === 2) return;
+        for (const { face } of centerFaces(g)) {
+          // 置き方の決まった面は回転をためない。センター 1 つの面は、rotDeg を超えた分の 90° の倍数を差し引いて残す
+          const r = g.mode === 1 && face === g.face ? this.cueRot(h, gi, face, phi[face]) : null;
+          rt[face] = r === null ? 0 : Math.abs(r) >= this.options.rotDeg ? r - 90 * Math.round(r / 90) : r;
+          sn[face] = phi[face];
+        }
+      });
+    }
     let tail = h.tail;
     for (let j = 0; j < seq.length; j++) {
       const a = t0 + ((fr.t - t0) * j) / seq.length;
       const b = t0 + ((fr.t - t0) * (j + 1)) / seq.length;
       tail = { move: seq[j], t0: a, t: b, orient: this.orient, inferred: false, prev: tail, len: (tail?.len ?? 0) + 1 };
     }
-    return { mask, guess, phi, miss, odd, oddN, cost: ch.cost, last: ch.last, rs, tail, base: h.base };
+    return { mask, guess, phi, miss, odd, oddN, cost: ch.cost, last: ch.last, rs, seen, rot, tail, base: h.base };
   }
 
   // 一番よい仮説の置き方で、面の置き方を覚える（センターの見えない面の続きに使う）
