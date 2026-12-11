@@ -1,7 +1,7 @@
 // 撮り方の案内を画面につなぐ: 認識の結果（FrameMessage）から見え方を 1 秒に 4 回まとめて CaptureAdvisor（src/app/captureAdvice.ts）に渡し、
 // 今出す注意を adviceStore に置く（プレイ画面が 1 行で出す）。ソルブ中は面が組めたか・読めたマスだけを数え、止めたらソルブの後の注意を決める。
 // ライブの処理は重くしない（見え方の計算はメインスレッドで 250ms に 1 回。明るさは認識の Worker が 250ms に 1 回）
-import { type AdviceKey, CaptureAdvisor, type SolveStats } from "./captureAdvice";
+import { type AdviceKey, CaptureAdvisor, type SolveStats, tiltOf } from "./captureAdvice";
 import { viewMetrics } from "../vision/captureMetrics";
 import { controller } from "./controller";
 import { settingsStore } from "./settings";
@@ -15,8 +15,9 @@ const EVERY_MS = 250;
 const advisor = new CaptureAdvisor();
 let lastSample = -Infinity;
 let lastLight: { cube: number; frame: number } | undefined;
-// ソルブ中の数え: フレーム・面なし・読めたマス・面の辺（250ms ごと）・明るさ
-let solve = { frames: 0, noFace: 0, cells: 0, edges: [] as number[], lights: [] as number[], lastEdge: -Infinity };
+// ソルブ中の数え: フレーム・面なし・読めたマス・面の辺（250ms ごと）・明るさ・1 面だけのフレームとその面の傾きの向き（2 面の案内）
+const freshSolve = () => ({ frames: 0, noFace: 0, cells: 0, edges: [] as number[], lights: [] as number[], lastEdge: -Infinity, one: 0, farTop: 0, farBottom: 0 });
+let solve = freshSolve();
 
 const quietPhase = (p: string) => p === "inspection" || p === "solving";
 
@@ -28,6 +29,12 @@ function onFrame(m: FrameMessage): void {
     solve.frames++;
     const faces = m.sight?.faces.filter((f) => !f.held).length ?? 0;
     if (!faces) solve.noFace++;
+    if (faces === 1) {
+      solve.one++;
+      const tilt = tiltOf(viewMetrics(m.sight, m.width, m.height).frontTb);
+      if (tilt > 0) solve.farTop++;
+      else if (tilt < 0) solve.farBottom++;
+    }
     for (const f of m.faces) for (const id of f.ids ?? []) if (id >= 0) solve.cells++;
     if (m.light) solve.lights.push(m.light.cube);
     if (faces && m.t - solve.lastEdge >= EVERY_MS) {
@@ -47,9 +54,15 @@ const med = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.fl
 let prevPhase = timerStore.get().phase;
 timerStore.subscribe((t) => {
   if (t.phase === prevPhase) return;
-  if (t.phase === "solving") solve = { frames: 0, noFace: 0, cells: 0, edges: [], lights: [], lastEdge: -Infinity };
+  if (t.phase === "solving") solve = freshSolve();
+  // 止めた後の画面からカメラの映像に戻った（次のソルブ）: 2 面の案内はここから
+  if (prevPhase === "done") advisor.cameraBack(performance.now());
   if (prevPhase === "solving" && t.phase === "done") {
-    const stats: SolveStats = { frames: solve.frames, noFace: solve.frames ? solve.noFace / solve.frames : 0, cells: solve.frames ? solve.cells / solve.frames : 0, faceEdge: med(solve.edges), light: solve.lights.length ? med(solve.lights) : null };
+    const stats: SolveStats = { frames: solve.frames, noFace: solve.frames ? solve.noFace / solve.frames : 0, cells: solve.frames ? solve.cells / solve.frames : 0, faceEdge: med(solve.edges), light: solve.lights.length ? med(solve.lights) : null,
+      oneFace: solve.frames ? solve.one / solve.frames : 0,
+      farTop: solve.one ? solve.farTop / solve.one : 0,
+      farBottom: solve.one ? solve.farBottom / solve.one : 0,
+    };
     advisor.solveEnded(stats, performance.now());
     adviceStore.set({ stats });
   }
