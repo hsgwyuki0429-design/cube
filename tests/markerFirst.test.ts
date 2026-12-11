@@ -1,7 +1,7 @@
 // マーカーを先に読む（src/aruco/markerFirst.ts）: 前の姿勢から、読めたマーカーをマス（4 個の配置はステッカーの中の位置まで）に当て、
 // 姿勢を出し直し、見えているはずのマスを読む。合成のキューブで、面の組み立てと同じマス・同じ ID になること
 import { beforeAll, describe, expect, it } from "vitest";
-import { designOf, stickerPipeline, stickersOf } from "../src/aruco/design";
+import { designOf, stickerPipeline } from "../src/aruco/design";
 import type { Marker } from "../src/aruco/detect";
 import type { VisibleFace } from "../src/aruco/cube";
 import { type CamPose, camPoseOf, markerFirst, project, latticeImg } from "../src/aruco/markerFirst";
@@ -21,8 +21,8 @@ beforeAll(async () => {
 const SIZE = { width: 1280, height: 960 };
 const FOCAL = 1100;
 
-describe.each(["quad-half", "standard"])("配置 %s", (layout) => {
-  const STICKERS = stickerPipeline(stickersOf(layout));
+describe("配置 standard", () => {
+  const STICKERS = stickerPipeline();
   const design = designOf(STICKERS.arucoDesign);
   let st = solvedStickers();
   for (const m of parseMoves("R U F' L2 D B' R2 U'")) st = applyMoveStickers(st, m);

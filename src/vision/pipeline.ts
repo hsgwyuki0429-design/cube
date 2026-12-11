@@ -29,7 +29,7 @@ export interface PipelineConfig {
   arucoIdTrack?: boolean;
   // 直前のフレームのマーカーの周りだけを切り出して検出する（本体のライブと精密解析。src/vision/arucoFrame.ts）
   arucoRegion?: boolean;
-  // ステッカーの中のマーカーの配置（src/aruco/design.ts の key。standard = 今の 1 個、quad-half = 4 個・幅 1/2）
+  // ステッカーの中のマーカーの配置（src/aruco/design.ts の key。standard = 今の 1 個。half・third は比べる用）
   arucoDesign?: string;
   // 回転途中の形状認識で回している層と角度を求め、追跡の手がかりにする（既定 true。src/aruco/turn.ts）
   arucoTurn?: boolean;

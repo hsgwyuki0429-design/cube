@@ -55,7 +55,7 @@ export function liveLogData(log: unknown, timer?: { phase: string; startT: numbe
     rests: controller.perf.rests,
     framePath: controller.framePath(),
     url: location.search,
-    // ステッカーのマーカーの配置（?stickers=）
+    // ステッカーのマーカーの配置（STICKERS）
     stickers: STICKERS.arucoDesign,
     log,
   };

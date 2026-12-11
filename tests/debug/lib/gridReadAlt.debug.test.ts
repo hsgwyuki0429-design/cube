@@ -3,7 +3,7 @@
 //   npx vitest run -c vitest.debug.config.ts tests/debug/lib/gridReadAlt.debug.test.ts
 import { beforeAll, describe, expect, it } from "vitest";
 import { cellH } from "../../../src/aruco/cube";
-import { designOf, stickerPipeline, stickersOf } from "../../../src/aruco/design";
+import { designOf, stickerPipeline } from "../../../src/aruco/design";
 import { gridReadCell } from "../../../src/aruco/gridRead";
 import { type Vec3, parseMoves } from "../../../src/cube/model";
 import type { CV } from "../../../src/vision/image";
@@ -20,8 +20,8 @@ beforeAll(async () => {
 const SIZE = { width: 1280, height: 960 };
 const EYE: Vec3 = [2.4, 2.4, 5.5];
 
-describe.each(["quad-half", "standard"])("配置 %s", (layout) => {
-  const STICKERS = stickerPipeline(stickersOf(layout));
+describe("配置 standard", () => {
+  const STICKERS = stickerPipeline();
   const design = designOf(STICKERS.arucoDesign);
   const frame = (shake = 0) => {
     let st = solvedStickers();

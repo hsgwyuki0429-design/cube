@@ -25,7 +25,7 @@ export function recordingMeta(cap: SolveRecording): Record<string, unknown> {
     version: RECORDING_EXPORT_VERSION,
     date: new Date().toISOString(),
     url: location.search,
-    // ステッカーのマーカーの配置（?stickers=。精密解析の入力の pipeline.arucoDesign と同じ。手元の解析し直しはこれに従う）
+    // ステッカーのマーカーの配置（STICKERS。精密解析の入力の pipeline.arucoDesign と同じ。手元の解析し直しはこれに従う）
     stickers: STICKERS.arucoDesign,
     device: { ua: navigator.userAgent, cores: navigator.hardwareConcurrency ?? 0, dpr: window.devicePixelRatio, screen: [screen.width, screen.height] },
     camera: st.cameraInfo,
