@@ -284,7 +284,9 @@ const DEEP_BACK_EVALS = 1_500_000;
 // 探して 1 本 133 秒かかり、それでも届かなかった
 const DEEP_AFTER_REJECT_MS = 30000;
 // 2 回目の探す所（前向き・後ろ向き）の時間の上限（Node の ms。iPhone では 2〜3 倍）。過ぎたら、そこまでの後ろ向きでつなぐ・橋渡し・
-// 見えなかった手を足して完成させる（足した手は inferred）。決めるまでは上限なし
+// 見えなかった手を足して完成させる（足した手は inferred）。既定は上限なし: 10・15・20・30 秒のどれでも実機 001936（4 個）の完成を失った
+// （2 回目の前向きだけで Node 50〜57 秒）。30 秒なら失うのはその 1 本で、2 回目に入る 17 本の止めた後の最大 113 → 58 秒（docs/history.md の
+// 「2 回目に時間の上限」）。比べるときは URL の ?deepms=30（controller.ts）
 const DEEP_MS = Number.POSITIVE_INFINITY;
 
 export class Refiner {

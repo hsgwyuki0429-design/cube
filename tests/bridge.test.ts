@@ -53,8 +53,8 @@ function run(seed: number, gap: number, bridgeDepth: number) {
   return { stateOk: statesEqual(decoder.best().state, state), short: decoder.bestMoves().length <= truth.length, status: decoder.status };
 }
 
-// 1 観測で評価してよい候補の数（5 手の全部の手順 60 万通りに対して。測った値は下の試験の上に書く）
-const EXPANDED_MAX = 60000;
+// 1 観測で評価してよい候補の数（5 手の全部の手順 60 万通りに対して。2026-12-11 に測った値は 3678。数は計算機によらず同じ）
+const EXPANDED_MAX = 20000;
 
 describe("深く探す（bridgeDepth）", () => {
   it("観測の間に 5 手入っても、読んだステッカーから手順を見つける", () => {
@@ -79,8 +79,8 @@ describe("深く探す（bridgeDepth）", () => {
   });
 
   // 速さは時間ではなく評価した候補の数で確かめる（CI の実行機では 1 観測 30ms の上限を 30.4ms で落ちた: 計算機の速さで変わる）。
-  // 5 手の手順を全部評価すると 1 観測 60 万通り。読んだステッカーで枝を刈るので、その数百分の 1 で済むこと
-  it("速い: 5 手まで探しても 1 観測で評価する候補は全部の手順の数百分の 1", () => {
+  // 5 手の手順を全部評価すると 1 観測 60 万通り。読んだステッカーで枝を刈るので、その数十分の 1 より少なく済むこと
+  it("速い: 5 手まで探しても 1 観測で評価する候補は全部の手順の 30 分の 1 未満", () => {
     const rnd = rng(5);
     let state = scrambled(rnd);
     const decoder = new MoveDecoder(state, { priorWeight: 0, confirmMargin: 1, deepHyps: 4, bridgeDepth: 5 }, [0]);
