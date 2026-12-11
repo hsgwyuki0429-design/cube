@@ -15,6 +15,7 @@ let solvedFront: SightFrame;
 let tperm: SightFrame; // T-perm の前（上の段の 2 組が入れ替わっている）
 let tpermFront: SightFrame;
 let auf: SightFrame;
+let frontTurned: SightFrame; // F の前（正面だけ見えると面の色は揃って見えるが、ステッカーが 90° 回っている）
 beforeAll(async () => {
   cv = await loadTestOpenCv();
   solved = sightOf(cv, "", 0, EYES.three);
@@ -24,6 +25,7 @@ beforeAll(async () => {
   tperm = sightOf(cv, t, 0, EYES.three);
   tpermFront = sightOf(cv, t, 0, EYES.front);
   auf = sightOf(cv, "U'", 0, EYES.top);
+  frontTurned = sightOf(cv, "F'", 0, EYES.front);
 }, 120000);
 
 function run(d: StopDetector, frames: SightFrame[], t0: number, dt = 33): (number | null)[] {
@@ -76,5 +78,51 @@ describe("StopDetector", () => {
     // 見え方が古い（300ms より前）
     run(d, [solvedFront], 8000);
     expect(d.trackedSolved(8500)).toBe(false);
+  });
+
+  it("揃いが落ち着いたフレーム: 食い違うフレームが 2 枚続くか、カメラを向いた面が回ったら区間を切る", () => {
+    const d = new StopDetector();
+    run(d, [solved, solved, tperm, tperm, solved, solved], 1000);
+    expect(d.settledAt()).toBe(1000 + 4 * 33);
+    // 1 枚だけの食い違い（持ち替えの途中の読み違い）では切らない
+    const d2 = new StopDetector();
+    run(d2, [solved, solved, tperm, solved, solved], 1000);
+    expect(d2.settledAt()).toBe(1000);
+    // 正面だけ: F の前も面の色は揃って見える（止める判定は数が足りずに止めない）。F を回したら（ステッカーが 90° 回った）そこから
+    const d3 = new StopDetector();
+    expect(d3.frame(1000, at(frontTurned, 1000))).toBe(null);
+    run(d3, [frontTurned, frontTurned, solvedFront, solvedFront], 1000);
+    expect(d3.settledAt()).toBe(1000 + 2 * 33);
+    d3.reset();
+    expect(d3.settledAt()).toBe(null);
+  });
+
+  it("oneFaceMs: 追跡の揃いの見え方が 1 面だけなら、落ち着いたまま待ってから止める", () => {
+    const d = new StopDetector({ oneFaceMs: 400 });
+    run(d, Array(3).fill(solvedFront), 1000);
+    expect(d.trackedSolved(1066)).toBe(false);
+    run(d, Array(5).fill(solvedFront), 1099);
+    expect(d.trackedReady()).toBe(false);
+    run(d, Array(10).fill(solvedFront), 1264);
+    expect(d.trackedReady()).toBe(true);
+    expect(d.why).toMatchObject({ how: "tracked", faces: 1 });
+    expect(d.why!.oneFace).toBeGreaterThanOrEqual(400);
+    // 待っている間にカメラを向いた面が回った（最後の手はまだだった）: 待つのをやめる
+    const e = new StopDetector({ oneFaceMs: 400 });
+    run(e, Array(3).fill(frontTurned), 1000);
+    expect(e.trackedSolved(1066)).toBe(false);
+    run(e, [...Array(3).fill(frontTurned), ...Array(20).fill(solvedFront)], 1099);
+    expect(e.trackedReady()).toBe(false);
+    // 追跡が揃っていない状態になっても待つのをやめる
+    const f = new StopDetector({ oneFaceMs: 400 });
+    run(f, Array(3).fill(solvedFront), 1000);
+    f.trackedSolved(1066);
+    f.trackedUnsolved();
+    run(f, Array(20).fill(solvedFront), 1099);
+    expect(f.trackedReady()).toBe(false);
+    // 2 面が揃って見えていれば待たない
+    const g = new StopDetector({ oneFaceMs: 400 });
+    run(g, [solved], 1000);
+    expect(g.trackedSolved(1000)).toBe(true);
   });
 });
