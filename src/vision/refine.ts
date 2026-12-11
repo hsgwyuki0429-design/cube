@@ -58,10 +58,10 @@ export interface RefineInput {
   // false: 1 回目がつながらなかったとき、2 回目の前に 1 回目の橋渡し・前向きを補う所まで進める（前の順番。比べるため）。省けば、2 回目を
   // 先にして、2 回目が推定なしでつながれば 1 回目の続きは省く（答えは同じ: どちらにしても 2 回目を使う）
   defer?: boolean;
-  // 1 回目の meet 以外の答え（1 回目の bridge・2 回目の答え）の確定の手を確かめる（調査用。省けば今まで通り: docs/history.md の
-  // 「偽の確定はどこから出るか」）。all: その答えの確定の手を全部推定にする・fine: 1 回目の前向きの最良と同じ状態を通らない区間の確定の手だけを
-  // 推定にする
-  confirmCheck?: "all" | "fine";
+  // 1 回目の meet 以外の答え（1 回目の bridge・2 回目の答え）の確定の手を確かめる（docs/history.md の「確かめを試す: 1 回目の meet 以外の答えの
+  // 確定の手を推定にする」）。all（省いたとき）: その答えの確定の手を全部推定にする（時刻・手順・端の確かさは変えない）・fine: 1 回目の前向きの
+  // 最良と同じ状態を通らない区間の確定の手だけ（比べる用）・off: 確かめない（前の通り。URL の ?confirmcheck=0）
+  confirmCheck?: "all" | "fine" | "off";
   // 2 回目の後ろ向きで評価してよい候補の数（src/track/offline.ts の backwardEvals。省けば DEEP_BACK_EVALS。Infinity で前の通り時間だけ）
   deepBackEvals?: number;
   // 2 回目の探す所（前向き・後ろ向き）の時間の上限（ms。省けば DEEP_MS。Infinity で上限なし）。過ぎたら橋渡し・前向きを補う所へ進む
@@ -640,11 +640,12 @@ export class Refiner {
       this.deepUsed = off === deep;
       stage = off === deep ? "deep" : "deep-tried";
     }
-    // 1 回目の meet 以外の答え（1 回目の bridge・2 回目）の確定の手を確かめる（RefineInput.confirmCheck。省けば今まで通り）。印を付けるのは
+    // 1 回目の meet 以外の答え（1 回目の bridge・2 回目）の確定の手を確かめる（RefineInput.confirmCheck。省けば all）。印を付けるのは
     // 手順・時刻・まとめ方が決まった後（下）: inferred は「見えなかった手」として端の時刻の決め方・まとめ方にも効くので、前に付けると
     // 時刻と手順が変わる（全部を推定にすると、終わりを「完成が見え始めたフレーム」で決め直して始まりの近くになった）
     this.confirmChecked = 0;
-    const check = this.input.confirmCheck && !pieces && off.reachedEnd && (stage === "deep" || off.method === "bridge") ? this.input.confirmCheck : undefined;
+    const mode = this.input.confirmCheck ?? "all";
+    const check = mode !== "off" && !pieces && off.reachedEnd && (stage === "deep" || off.method === "bridge") ? mode : undefined;
     let moves = off.moves;
     let solved = target ? off.reachedEnd && isSolved(target) : isSolved(dec.best().state);
     let forced = off.method === "forward-finish" ? off.moves.filter((m) => m.inferred && m.t === this.lastT).length : 0;

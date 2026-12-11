@@ -72,7 +72,7 @@
 - ライブの外れの内訳（2026-12-11。ライブ 4。`tests/debug/liveMiss.debug.test.ts`）
 - 1 面だけの見分け（2026-12-11。ライブ 4 の続き。`LiveStateOptions.rotBits`・`?liverot=1`。既定はオフ）
 - 偽の確定はどこから出るか（2026-12-11。精密解析。`tests/debug/falseConfirm.debug.test.ts`）
-  - 確かめを試す: 1 回目の meet 以外の答えの確定の手を推定にする（2026-12-11。`RefineInput.confirmCheck`）
+  - 確かめを試す: 1 回目の meet 以外の答えの確定の手を推定にする（2026-12-11。`RefineInput.confirmCheck`。all を既定にした）
 - 写っているのに使えていない面（2026-12-11。ライブ 4 の続き。`tests/debug/lib/faceGain.ts`・`liveMiss` の `LM_GAIN`。本体は変えていない）
 - ライブの物差し: 見えている面と進み具合（2026-12-11。対戦向け。`tests/debug/lib/liveGauge.ts`・`liveMiss` の `LM_GAUGE`）
 - 進み具合の先走りを見たマスで抑える（2026-12-11。試して入れなかった。`tests/debug/lib/progress.ts`・`liveMiss` の `LM_PROGRESS`）
@@ -4497,7 +4497,7 @@ e ソルブ中の推定が違う（e1 一番の仮説の取り得る位置に正
   答えの確定の手を減らす（たとえば、2 回目・bridge の答えで、1 回目の前向きの最良と同じ状態を通らない区間を推定にする）案は、費用（推定に
   なる正しい手）と完成・両端を同じ材料で測ってから
 
-### 確かめを試す: 1 回目の meet 以外の答えの確定の手を推定にする（2026-12-11。`RefineInput.confirmCheck`。既定は今まで通り。7 本 → bench-2 の 70 本と実機 5 本）
+### 確かめを試す: 1 回目の meet 以外の答えの確定の手を推定にする（2026-12-11。`RefineInput.confirmCheck`。7 本 → bench-2 の 70 本と実機 5 本。**all を既定にした**）
 
 分類の結果から、確かめの的を「1 回目の meet 以外の答え（1 回目の bridge・2 回目の答え）」にした。2 つの版を設定で切り替える
 （`confirmCheck`。realVideo の `REAL_METHODS=old,old-ccall,old-ccfine`。並べるのは `tests/debug/confirmCheck.debug.test.ts`）:
@@ -4565,6 +4565,11 @@ e ソルブ中の推定が違う（e1 一番の仮説の取り得る位置に正
   いちばん近い手と同じ面で、差は 13〜78ms（`IMG_5046` 1.5Mbps s0 の始めだけ −107ms・`IMG_5047` 1.5Mbps s0 の始め −207ms は old でも不確か）。どれも old と
   同じ時刻・確かさ（R201953 の正解の時刻は付け直したもの: 0ms）
 - 推定の手が増えるのは 1 本あたり 23〜100 手（2 回目・bridge の答えは全部推定）。リザルト画面・手順の見せ方は推定の手も同じに出す
+
+**all を既定にした（2026-12-11）**: `confirmCheck` を省けば all（タイマーの解析・動画ファイルの解析とも）、URL の `?confirmcheck=0` で確かめない（off）。
+アプリは入力に all・off を書くので、書き出しの解き直し（realVideo）は書き出しの値を使い、`confirmCheck` を持たない前の書き出しは off で通す
+（アプリの結果と同じにするため。`REAL_CONFIRM=all・fine・off` で上書き、`REAL_METHODS` の `-ccoff`）。残る 15 / 37（1 回目の meet の答え）は
+1×1 の材料で別に調べる
 
 ## 写っているのに使えていない面（2026-12-11。ライブ 4 の続き。`tests/debug/lib/faceGain.ts`・`liveMiss` の `LM_GAIN`・`LM_GAIN_ORACLE`。本体は変えていない）
 
