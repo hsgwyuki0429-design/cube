@@ -21,6 +21,21 @@ export async function profile<T>(f: () => T): Promise<{ value: T; nodes: ProfNod
   return { value, nodes: p.nodes, interval: (p.endTime - p.startTime) / 1000 / p.samples.length };
 }
 
+// 非同期の処理をまたいで測るとき: 始めて、返した関数で止める
+export async function startProfile(): Promise<() => Promise<{ nodes: ProfNode[]; interval: number }>> {
+  const s = new Session();
+  s.connect();
+  const post = (m: string, p?: object) => new Promise<unknown>((res, rej) => s.post(m, p ?? {}, (e, r) => (e ? rej(e) : res(r))));
+  await post("Profiler.enable");
+  await post("Profiler.setSamplingInterval", { interval: 500 });
+  await post("Profiler.start");
+  return async () => {
+    const { profile: p } = (await post("Profiler.stop")) as { profile: { nodes: ProfNode[]; startTime: number; endTime: number; samples: number[] } };
+    s.disconnect();
+    return { nodes: p.nodes, interval: (p.endTime - p.startTime) / 1000 / p.samples.length };
+  };
+}
+
 // 関数ごとの自分の時間と、呼んだ先を含めた時間（再帰は 1 回だけ数える）
 export function summarize(nodes: ProfNode[], interval: number, frames: number, top: number): string {
   const byId = new Map(nodes.map((n) => [n.id, n]));
