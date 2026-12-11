@@ -691,6 +691,8 @@ it("実際のプレイ動画", async () => {
           stopCut: r.stopCut ?? null,
           endApproxMs: r.endApproxMs ?? null,
           stop: ms0 ?? null,
+          // 調査用: 解き直しが実際に使った止めた時刻（書き出しは書き出しの値。[止めた時刻, 止めると決めた時刻]）
+          stopUsed: (({ stop: x }) => (x ? [x.at, x.until] : null))((refiner as unknown as { input: { stop?: { at: number; until: number } } }).input),
           stopTried: refiner.stopTried,
           stage: r.decodeStage ?? null,
           deepTimedOut: refiner.deepTimedOut,

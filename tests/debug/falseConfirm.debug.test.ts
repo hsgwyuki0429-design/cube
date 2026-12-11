@@ -43,7 +43,8 @@ type Row = {
   fallback?: string;
   passes: { first: string; firstJoinT: number | null; deep?: string; deepJoinT?: number | null };
   stopCut: { how: string; dropped: number } | null;
-  stop: { at: number; until: number } | null;
+  stop: number[] | null;
+  stopUsed?: number[] | null;
 };
 type Truth = { start: CubeState; moves: { move: number; start: number; end: number; inferred?: boolean }[] };
 
@@ -192,7 +193,8 @@ it("偽の確定の出どころを分ける", () => {
     const how = row.fallback ? row.fallback : `${deep ? "deep-" : ""}${row.used}`;
     const solveFrom = ms[0].start;
     const solveTo = ms[ms.length - 1].end;
-    const stopFrom = row.stopCut?.how === "decode" && row.stop ? row.stop.at - 3000 : Infinity;
+    const stopAt = (row.stopUsed ?? row.stop)?.[0];
+    const stopFrom = row.stopCut?.how === "decode" && stopAt !== undefined ? stopAt - 3000 : Infinity; // refine.ts の STOP_TAIL_MS
     const lostIn = (S: Snap[], a: number, b: number) => obs.some((o, k) => o.t >= a && o.t <= b && S[k] !== null && S[k]!.obsCost >= LOST_COST);
     for (const it0 of items) {
       const s = Math.min(...it0.idx.map((q) => ms[q].start));
