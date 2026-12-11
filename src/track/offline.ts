@@ -34,6 +34,21 @@ export interface OfflineOptions {
   stats?: OfflineStats;
   // 読みが薄い観測（とその後しばらく）だけ候補を広げる（ThinOptions。省けば今まで通り）
   thin?: ThinOptions;
+  // つなぐ所がまだ見つからないまま、後ろ向きの一番よい仮説が観測と合わない（矛盾 LOST_COST 以上）状態がこれだけ（ms・4 観測以上）続いたら、
+  // 後ろ向きをそこでやめる（橋渡しへ進む）。省けば今まで通り最初の観測まで（または backwardMs まで）進める。見失った後ろ向きは最初の観測まで
+  // 進んでも、後ろ向きだけの答え（見失いが 4 観測続くと認めない）にもならない
+  backLostMs?: number;
+  // 隠れた区間の橋渡しで調べる観測の数の上限（後ろ向きの仮説のある観測で数える。省けば BRIDGE_MS の時間まで）。計算機の速さによらない
+  bridgeSteps?: number;
+  // 解き直し全体で評価してよい候補の数（前向きをここで進めるならその分も・後ろ向き。MoveDecoder.totalExpanded）。超えたら deadline と同じく
+  // そこで打ち切る（timedOut）。計算機の速さによらない上限（同じソルブならどの端末でも同じ答え）
+  maxEvals?: number;
+  // true: 前後がつながらず後ろ向きだけの答えもないとき、隠れた区間の橋渡し・前向きを補う所へ進まずに返す（OfflineResult.resume で
+  // 後から続ける）。精密解析は 1 回目がつながらなければ 2 回目に入るので、2 回目が推定なしでつながればこの続きは要らない（refine.ts）
+  defer?: boolean;
+  // 後ろ向きで評価してよい候補の数（MoveDecoder.totalExpanded）。超えたら backwardMs と同じく後ろ向きをそこでやめて、つなぐ・橋渡しへ進む
+  // （maxEvals と違って打ち切った答えにはしない）。計算機の速さによらない
+  backwardEvals?: number;
 }
 
 // 読みが薄い区間だけ、候補の数（beamWidth）と 3 手より深く探す仮説の数（deepHyps）を広げる。前向きは時刻の順、後ろ向きは逆の順に、
@@ -46,6 +61,13 @@ export interface ThinOptions {
   deepHyps: number;
   // false: 前向きだけ広げる（後ろ向きは止めた後に走るので、広げた分がそのまま待ちになる。前向きはソルブ中に観測ごとに進めておける）
   backward?: boolean;
+  // 後ろ向きで広げるときの候補の数・深く探す仮説の数（省けば beamWidth・deepHyps）
+  backBeamWidth?: number;
+  backDeepHyps?: number;
+  // 広げた観測で 1 観測に探す手の数（省けば decoder.maxMovesPerStep のまま）
+  maxMoves?: number;
+  // 候補の点差が詰まっている（探索が迷っている）: 観測の前の候補のうち一番から 1 以内のものがこれだけ以上なら、その観測も広げる
+  crowd?: number;
 }
 
 // 調査用: 段ごとの時間（ms）と、後ろ向きを止めた観測（backStop: 何番目の観測まで後ろ向きに進めたか。最後まで進めたら 0）
@@ -55,6 +77,10 @@ export interface OfflineStats {
   bridgeMs: number;
   finishMs: number;
   backStop: number;
+  backLost?: boolean; // 後ろ向きを見失いでやめた（backLostMs）
+  fwdEvals?: number; // 評価した候補の数（前向きはここで進めた分だけ）
+  backEvals?: number;
+  bridgeSteps?: number; // 橋渡しで調べた観測の数
 }
 
 // 探索の 1 歩: 前向き（f）・後ろ向き（b）がその観測（時刻 t）まで進んだときの仮説。meetT: つないだ所（見つかっていれば、その観測の時刻）。
@@ -84,13 +110,35 @@ const idsOf = (o: Observation): number => {
   for (const f of o.faces) if (f.ids) for (let i = 0; i < f.ids.length; i++) if (f.ids[i] >= 0) n++;
   return n;
 };
-// seq[j] を観測するときの候補の数・深く探す仮説の数（seq は時刻の順。後ろ向きは reversedObservations の順）
-export function thinAt(options: OfflineOptions, seq: readonly Observation[], j: number): { beamWidth: number; deepHyps: number } {
+// seq[j] を観測するときの候補の数・深く探す仮説の数・1 観測の手の数（seq は時刻の順。後ろ向きは reversedObservations の順で back を true）。
+// hyps: その観測の前の候補（crowd を見るとき）。読みの量・間・候補の詰まり具合だけで決まり、計算時間には頼らない
+export function thinAt(
+  options: OfflineOptions,
+  seq: readonly Observation[],
+  j: number,
+  back = false,
+  hyps?: readonly Hypothesis[],
+): { beamWidth: number; deepHyps: number; maxMovesPerStep: number } {
   const th = options.thin!;
-  const base = { beamWidth: options.decoder.beamWidth ?? DEFAULT_DECODER.beamWidth, deepHyps: options.decoder.deepHyps ?? DEFAULT_DECODER.deepHyps };
-  for (let i = j; i >= 0 && seq[j].t - seq[i].t <= th.holdMs; i--) {
-    const gap = i > 0 ? seq[i].t - seq[i - 1].t : 0;
-    if (idsOf(seq[i]) <= th.maxIds || gap >= th.gapMs) return { beamWidth: Math.max(base.beamWidth, th.beamWidth), deepHyps: Math.max(base.deepHyps, th.deepHyps) };
+  const base = {
+    beamWidth: options.decoder.beamWidth ?? DEFAULT_DECODER.beamWidth,
+    deepHyps: options.decoder.deepHyps ?? DEFAULT_DECODER.deepHyps,
+    maxMovesPerStep: options.decoder.maxMovesPerStep ?? DEFAULT_DECODER.maxMovesPerStep,
+  };
+  const wide = () => ({
+    beamWidth: Math.max(base.beamWidth, back ? (th.backBeamWidth ?? th.beamWidth) : th.beamWidth),
+    deepHyps: Math.max(base.deepHyps, back ? (th.backDeepHyps ?? th.deepHyps) : th.deepHyps),
+    maxMovesPerStep: Math.max(base.maxMovesPerStep, th.maxMoves ?? 0),
+  });
+  if (th.crowd !== undefined && hyps?.length) {
+    const c0 = hyps[0].cost;
+    let n = 0;
+    for (const h of hyps) if (h.cost <= c0 + 1) n++;
+    if (n >= th.crowd) return wide();
+  }
+  for (let i = j; i >= 0 && Math.abs(seq[j].t - seq[i].t) <= th.holdMs; i--) {
+    const gap = i > 0 ? Math.abs(seq[i].t - seq[i - 1].t) : 0;
+    if (idsOf(seq[i]) <= th.maxIds || gap >= th.gapMs) return wide();
   }
   return base;
 }
@@ -105,7 +153,9 @@ export interface OfflineResult {
   meetAt: number; // つないだ観測の番号（meet のとき）
   cost: number;
   reachedEnd: boolean;
-  timedOut?: boolean; // 時間の上限（deadline）で打ち切った
+  timedOut?: boolean; // 時間・量の上限（deadline・maxEvals）で打ち切った（後ろ向きを途中でやめてつないだ meet にも付く）
+  // OfflineOptions.defer で橋渡しの前に返したとき: 続き（橋渡し・前向きを補う・届かない）を実行して、defer なしと同じ結果を返す
+  resume?: () => OfflineResult;
 }
 
 interface Snapshot {
@@ -160,7 +210,7 @@ export class OfflineForward {
   feed(o: Observation): void {
     if (!o.faces.length) return;
     this.seen.push(o);
-    if (this.options.thin) this.fwd.setOptions(thinAt(this.options, this.seen, this.seen.length - 1));
+    if (this.options.thin) this.fwd.setOptions(thinAt(this.options, this.seen, this.seen.length - 1, false, this.fwd.hypotheses()));
     this.fwd.observe(o);
     this.F.push({ hyps: [...this.fwd.hypotheses()], offset: this.fwd.costOffset });
   }
@@ -183,6 +233,10 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   };
   let fwd: MoveDecoder;
   let F: Snapshot[];
+  let fwdEvals = 0; // ここで進めた前向きの評価した候補の数
+  let bwd: MoveDecoder | null = null;
+  // 時間・量の上限を過ぎたか
+  const over = () => (options.deadline !== undefined && performance.now() > options.deadline) || (options.maxEvals !== undefined && fwdEvals + (bwd?.totalExpanded ?? 0) > options.maxEvals);
   if (pre?.covers(valid, start, options)) {
     fwd = pre.fwd;
     F = pre.F;
@@ -190,12 +244,17 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     const p = new OfflineForward(start, options);
     for (const o of valid) {
       p.feed(o);
+      fwdEvals = p.fwd.totalExpanded;
       options.onSearch?.({ dir: "f", t: o.t, hyps: p.F[p.F.length - 1].hyps });
-      if (options.deadline !== undefined && performance.now() > options.deadline) return { moves: p.fwd.bestMoves(), method: "forward", meetAt: -1, cost: p.fwd.costOffset, reachedEnd: false, timedOut: true };
+      if (over()) {
+        if (st) st.fwdEvals = fwdEvals;
+        return { moves: p.fwd.bestMoves(), method: "forward", meetAt: -1, cost: p.fwd.costOffset, reachedEnd: false, timedOut: true };
+      }
     }
     fwd = p.fwd;
     F = p.F;
   }
+  if (st) st.fwdEvals = fwdEvals;
   lap("fwdMs");
   const forwardBest = (): OfflineResult => {
     const moves = fwd.bestMoves();
@@ -203,7 +262,7 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   };
   if (!end || !valid.length) return forwardBest();
 
-  const bwd = new MoveDecoder(end, options.decoder);
+  bwd = new MoveDecoder(end, options.decoder);
   bwd.prior = fwd.prior;
   const rev = reversedObservations(valid, lastT);
   const B: Snapshot[] = new Array(valid.length).fill(NO_SNAPSHOT);
@@ -211,11 +270,17 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   // 合計のコストが最小の所（同じなら早い観測）
   let best: { cost: number; k: number; f: Hypothesis; b: Hypothesis } | null = null;
   const backDeadline = Math.min(performance.now() + (options.backwardMs ?? Infinity), options.deadline ?? Infinity);
+  let cut = false; // deadline で後ろ向きを途中でやめた
+  let lostFrom = Number.NaN; // 後ろ向きが見失い続けている区間の始まり（時刻。逆向きに進むので、そこから時刻が下がっていく）
+  let lostN = 0;
   for (let j = 0; j < rev.length; j++) {
     const k = valid.length - 1 - j;
     options.tick?.();
-    if (performance.now() > backDeadline) break;
-    if (options.thin && options.thin.backward !== false) bwd.setOptions(thinAt(options, rev, j));
+    if (performance.now() > backDeadline || over() || (options.backwardEvals !== undefined && bwd.totalExpanded > options.backwardEvals)) {
+      cut = over();
+      break;
+    }
+    if (options.thin && options.thin.backward !== false) bwd.setOptions(thinAt(options, rev, j, true, bwd.hypotheses()));
     bwd.observe(rev[j]);
     B[k] = { hyps: [...bwd.hypotheses()], offset: bwd.costOffset };
     const fm = new Map<string, Hypothesis>();
@@ -236,15 +301,25 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     // 後ずっと見失ったまま残りの 250 観測を探していた（解き直しの時間のほとんど）
     if (st) st.backStop = k;
     if (best && F[k].offset + B[k].offset > best.cost + STOP_MARGIN) break;
+    if (options.backLostMs !== undefined && !best) {
+      if ((B[k].hyps[0]?.obsCost ?? Infinity) >= LOST_COST) {
+        if (!lostN++) lostFrom = valid[k].t;
+        if (lostN >= 4 && lostFrom - valid[k].t >= options.backLostMs) {
+          if (st) st.backLost = true;
+          break;
+        }
+      } else lostN = 0;
+    }
   }
   lap("backMs");
+  if (st) st.backEvals = bwd.totalExpanded;
   if (best) {
     const head = listOf(best.f);
     // 後ろ向きの手は、逆の手を逆の順に。時刻も反転する
     const tail = listOf(best.b)
       .reverse()
       .map((m) => ({ ...m, move: inverseMove(m.move), t0: -m.t, t: -(m.t0 ?? m.t) }));
-    return { moves: [...head, ...tail], method: "meet", meetAt: best.k, cost: best.cost, reachedEnd: true };
+    return { moves: [...head, ...tail], method: "meet", meetAt: best.k, cost: best.cost, reachedEnd: true, ...(cut ? { timedOut: true } : {}) };
   }
   // つながらない（前後どちらも、隠れていた同じ区間で見失った）: 隠れる前の前向きの仮説と、隠れた後の後ろ向きの仮説を、
   // 短い手順（最大 6 手）でつなぐ。途中の手は直接見えていないので inferred
@@ -268,21 +343,36 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     if (!options.startCheck || options.startCheck(b0.state, until)) return { moves, method: "backward", meetAt: -1, cost: b0.cost + B[0].offset, reachedEnd: true, startState: Uint8Array.from(b0.state) };
   }
   // 前後どちらも、隠れていた同じ区間で見失った: 隠れる前の前向きの仮説と、隠れた後の後ろ向きの仮説を短い手順でつなぐ
-  const late = () => options.deadline !== undefined && performance.now() > options.deadline;
-  options.onSearch?.({ dir: "bridge" });
-  const bridged = options.bridge === false || late() ? null : bridge(F, B, valid, options.tick, options.deadline);
-  lap("bridgeMs");
-  if (bridged) return bridged;
-  // それでもつながらない: 前向きの結果を、終わりの状態にたどり着くよう補う
-  options.onSearch?.({ dir: "finish" });
-  const fixed = late() ? null : finishDeep(fwd, end, lastT, options.tick);
-  lap("finishMs");
-  if (fixed) return { moves: fixed, method: "forward-finish", meetAt: -1, cost: fwd.costOffset, reachedEnd: true };
-  // 届かない: 後ろ向きが終わりから続けて追えていた所までの手順を付ける（タイムの終わりは決められる）
-  let kT = valid.length;
-  while (kT > 0 && !lostAt(kT - 1)) kT--;
-  const tb = kT < valid.length ? B[kT].hyps[0] : undefined;
-  return { ...forwardBest(), ...(tb ? { tail: backMoves(tb) } : {}), ...(late() ? { timedOut: true } : {}) };
+  const late = over;
+  const endState: CubeState = end;
+  const fallback = (): OfflineResult => {
+    options.onSearch?.({ dir: "bridge" });
+    const bridged = options.bridge === false || late() ? null : bridge(F, B, valid, options.tick, options.deadline, options.bridgeSteps, st);
+    lap("bridgeMs");
+    if (bridged) return bridged;
+    // それでもつながらない: 前向きの結果を、終わりの状態にたどり着くよう補う
+    options.onSearch?.({ dir: "finish" });
+    const fixed = late() ? null : finishDeep(fwd, endState, lastT, options.tick);
+    lap("finishMs");
+    if (fixed) return { moves: fixed, method: "forward-finish", meetAt: -1, cost: fwd.costOffset, reachedEnd: true };
+    // 届かない: 後ろ向きが終わりから続けて追えていた所までの手順を付ける（タイムの終わりは決められる）
+    let kT = valid.length;
+    while (kT > 0 && !lostAt(kT - 1)) kT--;
+    const tb = kT < valid.length ? B[kT].hyps[0] : undefined;
+    return { ...forwardBest(), ...(tb ? { tail: backMoves(tb) } : {}), ...(late() ? { timedOut: true } : {}) };
+  };
+  if (options.defer) {
+    let done: OfflineResult | null = null;
+    const resume = () => {
+      if (!done) {
+        clock = performance.now();
+        done = fallback();
+      }
+      return done;
+    };
+    return { ...forwardBest(), reachedEnd: false, resume };
+  }
+  return fallback();
 }
 
 // 前向きの有力な仮説から、終わりの状態に届く手を足す（2 手で届かなければ 3 手・4 手まで。足した手は inferred）。
@@ -395,12 +485,13 @@ function tableOf(snap: Snapshot, top: number, reachOf: (s: Uint8Array) => Reach)
 const BRIDGE_MS = 10000; // 結果を出すことを優先して長めに（表は直近の分だけなのでメモリは増えない）。この間も tick で「動いている」と知らせる
 const LOST_COST = 3; // 観測の矛盾がこれ以上の観測が 3 つ続いたら見失っている
 
-function bridge(F: Snapshot[], B: Snapshot[], obs: Observation[], tick?: () => void, until = Number.POSITIVE_INFINITY): OfflineResult | null {
+function bridge(F: Snapshot[], B: Snapshot[], obs: Observation[], tick?: () => void, until = Number.POSITIVE_INFINITY, maxSteps = Number.POSITIVE_INFINITY, st?: OfflineStats): OfflineResult | null {
   const N = obs.length;
   const TOP = 16;
   const DEPTH = 3;
   const GAP = 10;
   const deadline = Math.min(performance.now() + BRIDGE_MS, until);
+  let steps = 0; // 調べた観測の数（後ろ向きの仮説のある観測）
   const cache = new Map<number, Reach>();
   const reachOf = (s: Uint8Array): Reach => {
     const h = hash53(s);
@@ -419,18 +510,26 @@ function bridge(F: Snapshot[], B: Snapshot[], obs: Observation[], tick?: () => v
   let best = null as Best | null;
   // k2 が lo..hi の範囲を探す
   const scan = (lo: number, hi: number) => {
+    // 前向きの表は使うときに作り、直近 GAP 観測分だけ持つ（後ろ向きの仮説がない観測では作らない: 結果は同じ）
     const window = new Map<number, Table>();
-    for (let k = Math.max(0, lo - GAP); k < lo - 1; k++) window.set(k, tableOf(F[k], TOP, reachOf));
+    const fTable = (k: number) => {
+      let t = window.get(k);
+      if (!t) window.set(k, (t = tableOf(F[k], TOP, reachOf)));
+      return t;
+    };
     for (let k2 = Math.max(1, lo); k2 <= Math.min(hi, N - 1); k2++) {
       tick?.();
       if (performance.now() > deadline) return;
-      window.set(k2 - 1, tableOf(F[k2 - 1], TOP, reachOf));
-      window.delete(k2 - 1 - GAP);
+      for (const k of window.keys()) if (k < k2 - GAP) window.delete(k);
+      if (!B[k2].hyps.length) continue;
+      if (steps >= maxSteps) return;
+      steps++;
+      if (st) st.bridgeSteps = steps;
       const bt = tableOf(B[k2], TOP, reachOf);
       for (let k1 = k2 - 1; k1 >= Math.max(0, k2 - GAP); k1--) {
         const gap = k2 - k1;
         if (best && gap > best.gap) break;
-        const ft = window.get(k1)!;
+        const ft = fTable(k1);
         // 2 つの昇順の並びの突き合わせ
         let i = 0;
         let j = 0;

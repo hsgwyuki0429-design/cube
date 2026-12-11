@@ -424,6 +424,8 @@ export class MoveDecoder {
   lastObservationCost = 0;
   recoveries = 0;
   lastExpanded = 0; // 直近の観測で評価した候補数（性能の目安）
+  // これまでに評価した候補数の合計（見失いからの復帰の分も）。計算機の速さによらない仕事の量（精密解析の打ち切り: offline.ts の maxEvals）
+  totalExpanded = 0;
   // 仮説のコストは毎回最良を 0 に揃えている。揃えるために引いた量の合計（絶対的なコスト = cost + costOffset）
   costOffset = 0;
   private lastBase = 0;
@@ -873,6 +875,7 @@ export class MoveDecoder {
       }
     }
     this.lastExpanded = evaluated;
+    this.totalExpanded += evaluated;
 
     const sorted = [...best.values()].sort((a, b) => a.cost - b.cost || a.moves - b.moves);
     const kept = sorted.slice(0, beamWidth);
