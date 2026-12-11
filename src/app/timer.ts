@@ -72,7 +72,13 @@ let warned12 = false;
 let recording = false;
 let replanKey = ""; // スクランブルの案内を作り直した追跡の状態（同じ状態で何度も作り直さない）
 const startDetector = new StartDetector(); // インスペクション中に回し始めたか（src/app/startDetect.ts）
-const stopDetector = new StopDetector(); // 計測中に完成したか（src/app/stopDetect.ts）
+// 停止の案（既定はオフ。docs/history.md の「止めた瞬間のタイムのずれと 1 面での早すぎる停止」）:
+//   ?stopsettle=1: 止めたときのタイムの終わりを、揃いが落ち着いて見え始めたフレーム（StopDetector.settledAt）にする
+//   ?stopone=1: 追跡の揃いの見え方が 1 面だけなら、2 面が揃って見えるか、揃いが落ち着いたまま STOP_ONE_MS たつまで止めない
+const STOP_Q = typeof location === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search);
+const STOP_SETTLE = STOP_Q.get("stopsettle") === "1";
+const STOP_ONE_MS = 400;
+const stopDetector = new StopDetector(STOP_Q.get("stopone") === "1" ? { oneFaceMs: STOP_ONE_MS } : {}); // 計測中に完成したか（src/app/stopDetect.ts）
 let startWhy: StartWhy | null = null; // 始めた理由（記録の Solve.edges）
 const liveReads = new LiveReads(); // ライブが読んだマス（記録の Solve.liveReads。結果カード）
 
@@ -207,6 +213,7 @@ function onTrack(u: TrackUpdate): void {
     // タイマーをつないでいれば、タイマーで止めるまで待つ（止めた時刻とタイムはタイマーのもの）。追跡が揃っても、そのフレームの
     // 見え方が ID で揃いと食い違えば止めない（src/app/stopDetect.ts）
     if (u.solved && !padConnected() && stopDetector.trackedSolved(u.observation.t)) finish(u, "tracked");
+    else if (!u.solved) stopDetector.trackedUnsolved();
   }
 }
 
@@ -241,6 +248,8 @@ function onFrame(m: FrameMessage): void {
   if (phase !== "solving" || padConnected()) return;
   const at = stopDetector.frame(m.t, m.sight);
   if (at !== null) finish(controller.store.get().track, "look", at);
+  // 1 面の見え方で待っていた追跡の揃い（?stopone）
+  else if (stopDetector.trackedReady()) finish(controller.store.get().track, "tracked");
 }
 
 function splitsOf(start: CubeState, moves: TimedMove[], startT: number): Solve["splits"] {
@@ -300,7 +309,10 @@ function finish(u: TrackUpdate | null, how: StopReason, lookT?: number, pad?: Pa
   const endIndex = u?.moves.length ?? s.startIndex;
   const moves = u ? liveTimed(u, s.startIndex) : [];
   const stopT = performance.now();
-  const endT = pad ? pad.stopT : how === "tracked" && moves.length ? moves[moves.length - 1].end : how === "look" && lookT !== undefined ? lookT : stopT;
+  const rawEnd = pad ? pad.stopT : how === "tracked" && moves.length ? moves[moves.length - 1].end : how === "look" && lookT !== undefined ? lookT : stopT;
+  // ?stopsettle: 揃いが落ち着いて見え始めたフレーム（回し始めより後のときだけ）
+  const settled = STOP_SETTLE && (how === "tracked" || how === "look") ? stopDetector.settledAt() : null;
+  const endT = settled !== null && settled > s.startT ? settled : rawEnd;
   const timeMs = pad ? pad.ms : Math.max(0, endT - s.startT);
   const inspectionMs = s.startT - s.inspectionStart;
   const penalty: Solve["penalty"] = settingsStore.get().inspection ? (inspectionMs > 17000 ? "DNF" : inspectionMs > 15000 ? "+2" : "") : "";
@@ -319,7 +331,7 @@ function finish(u: TrackUpdate | null, how: StopReason, lookT?: number, pad?: Pa
     tracked: how !== "manual",
     ...(pad ? { pad: { ms: pad.ms } } : {}),
     poses: posesOf(s.startT, endT),
-    edges: { ...(startWhy ? { start: startWhy } : {}), stop: how === "look" || how === "tracked" ? (stopDetector.why ?? { how: how === "look" ? "ids" : "tracked" }) : { how } },
+    edges: { ...(startWhy ? { start: startWhy } : {}), stop: how === "look" || how === "tracked" ? { ...(stopDetector.why ?? { how: how === "look" ? "ids" : "tracked" }), ...(endT !== rawEnd ? { settle: Math.round(rawEnd - endT) } : {}) } : { how } },
     ...(reads.frames ? { liveReads: reads } : {}),
     ...(analyze ? { analysis: "pending" as const, provisionalMs: timeMs } : {}),
     stickers: STICKERS.arucoDesign,
@@ -336,12 +348,13 @@ function finish(u: TrackUpdate | null, how: StopReason, lookT?: number, pad?: Pa
   // （at〜until は揃って見えていたフレーム: until は止めると決めたフレーム）
   const hold = stopDetector.why?.hold ?? 0;
   const stop: LiveStop | undefined = how === "look" && lookT !== undefined ? { at: lookT, until: lookT + hold } : how === "tracked" && u ? { at: u.observation.t, until: u.observation.t } : undefined;
-  const live: LiveSpan = { id: solve.id, start: startState, startT: s.startT, endT, how, stopT, ...(stop ? { stop } : {}) };
+  const live: LiveSpan = { id: solve.id, start: startState, startT: s.startT, endT, how, stopT, ...(stop ? { stop } : {}), ...(endT !== rawEnd ? { settled: true } : {}) };
   window.setTimeout(async () => {
     // 速報値を、止めた後のフレーム（最後の手が止まったところ）も使って更新する
     if (how === "tracked") await refreshLive(live, s.startIndex, endIndex);
     // 次のソルブ（とフリーの追跡）のための解析は、この解析が終わってから始める（同じ解析の Worker で取り合うと、確定が数倍遅れた）
-    if (analyze) void analyzeRecording(live, how === "manual" || how === "pad" ? stopT : endT);
+    // 解析する録画の範囲は寄せる前の終わりから（?stopsettle でも精密解析の入力は変えない）
+    if (analyze) void analyzeRecording(live, how === "manual" || how === "pad" ? stopT : rawEnd);
     else controller.cancelAnalysis();
   }, POSTROLL_MS);
 }
@@ -354,6 +367,7 @@ interface LiveSpan {
   how: StopReason;
   stop?: LiveStop; // ライブが揃ったと判断して止めた時刻（RefineInput.stop）
   stopT: number; // 止めた時刻（止めてから確定するまで: Solve.settleMs）
+  settled?: boolean; // タイムの終わりを揃いが落ち着いたフレームに寄せた（?stopsettle。止めた後のフレームで追跡の手の時刻に戻さない）
 }
 
 async function refreshLive(live: LiveSpan, from: number, to: number): Promise<void> {
@@ -373,7 +387,7 @@ async function refreshLive(live: LiveSpan, from: number, to: number): Promise<vo
   const first = u.timings?.[from];
   const begin = first?.exact ? Math.max(first.start, live.startT - 600) : live.startT;
   live.startT = begin;
-  live.endT = moves[moves.length - 1].end;
+  if (!live.settled) live.endT = moves[moves.length - 1].end;
   const timeMs = Math.max(0, live.endT - begin);
   updateSolve(live.id, { timeMs, provisionalMs: timeMs, ...solveFields(live.start, moves, begin, timeMs) });
 }
