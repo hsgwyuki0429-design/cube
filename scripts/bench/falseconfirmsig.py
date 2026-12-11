@@ -3,6 +3,7 @@
 # 確定の手ごとに「手を出した側（つないだ所より前 = 前向き、後 = 後ろ向き、またぐ・つないでいない = 両方）の探索が見失っていたか」を
 # いくつかの決め方で出し、拾える確定の間違い（状態で照らす・まとめた形）と、巻き込む正しい確定の手を数える。
 #   run n・±w: 手の回し始め − w 〜 回し終わり + w に、最良の矛盾が 3 以上の観測が n 個以上続いた所がかかる
+#   differ: 手の前か後の観測で、前向きの最良と後ろ向きの最良の状態が違う（後ろ向きが届いていない観測は数えない）
 #   back n: その側の探索がこの手に来るまでに（前向きは始まり〜手、後ろ向きは手〜終わり）n 個以上続けて見失ったことがある
 import json
 import sys
@@ -36,8 +37,11 @@ def flags(v, kind, n, w):
     rb = runs(ts, v["series"]["b"], n)
     j = v.get("joinT")
     out = []
-    for s, e, inf, ws, wm in v["ans"]:
+    for s, e, inf, ws, wm, *rest in v["ans"]:
         if inf:
+            continue
+        if kind == "differ":
+            out.append((bool(rest and rest[0]), ws, wm))
             continue
         side = "" if j is None else "head" if e <= j else "tail" if s >= j else "join"
         if kind == "run":
@@ -59,7 +63,7 @@ C = sum(v["confirmed"] for v in vids)
 print(f"本 {len(vids)}・確定 {C}・確定の間違い 状態 {W}・まとめた形 {WS}（まとめた形は、まとめる前の手に分けて数える）")
 print("| 合図 | 印を付ける確定の手 | 割合 | 状態の間違い | まとめた形の間違い（手） | 巻き込む正しい手 | 印のある本 | 間違いを拾う本 |")
 print("|---|---|---|---|---|---|---|---|")
-for kind, n, w in [("run", 1, 300), ("run", 1, 1000), ("run", 2, 300), ("run", 3, 300), ("run", 4, 300), ("run", 4, 1000), ("run", 6, 300), ("run", 6, 1000), ("run", 10, 1000), ("back", 4, 0), ("back", 10, 0)]:
+for kind, n, w in [("run", 1, 300), ("run", 1, 1000), ("run", 2, 300), ("run", 3, 300), ("run", 4, 300), ("run", 4, 1000), ("run", 6, 300), ("run", 6, 1000), ("run", 10, 1000), ("back", 4, 0), ("back", 10, 0), ("differ", 0, 0)]:
     tot = fl = sw = mw = 0
     vv = 0
     vw = 0
@@ -71,5 +75,5 @@ for kind, n, w in [("run", 1, 300), ("run", 1, 1000), ("run", 2, 300), ("run", 3
         mw += sum(1 for f, _, m in fs if f and m)
         vv += k > 0
         vw += any(f and (s or m) for f, s, m in fs)
-    name = f"{n} 個続く・±{w}ms" if kind == "run" else f"それまでに {n} 個続けて見失った"
+    name = f"{n} 個続く・±{w}ms" if kind == "run" else f"それまでに {n} 個続けて見失った" if kind == "back" else "手の前後で前向きと後ろ向きの最良が違う"
     print(f"| {name} | {fl} | {100 * fl / C:.1f}% | {sw}/{W} | {mw} | {fl - len([1 for v in vids for f, s, m in flags(v, kind, n, w) if f and (s or m)])} | {vv} | {vw} |")

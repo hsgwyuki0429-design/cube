@@ -245,7 +245,16 @@ it("偽の確定の出どころを分ける", () => {
       const bk = lostIn(B, a - w, b + w);
       return side === "head" ? f : side === "tail" ? bk : f || bk;
     };
-    const sig = { near: 0, wide: 0, nearWrong: 0, wideWrong: 0, nearSure: 0, wideSure: 0 };
+    const sig = { near: 0, wide: 0, nearWrong: 0, wideWrong: 0, nearSure: 0, wideSure: 0, differ: 0, differWrong: 0, differSure: 0 };
+    // 手の前と後の観測で、前向きの最良と後ろ向きの最良の状態が違う（後ろ向きが届いていない観測は数えない）
+    const sameAt = (k: number) => k < 0 || !B[k] || (!!F[k] && statesEqual(F[k]!.state, B[k]!.state));
+    const differs = (q: number) => {
+      let kb = -1;
+      for (let k = 0; k < obs.length && obs[k].t < ms[q].start; k++) kb = k;
+      let ka = obs.findIndex((o) => o.t > ms[q].end);
+      if (ka < 0) ka = obs.length - 1;
+      return !sameAt(kb) || !sameAt(ka);
+    };
     let confirmed = 0;
     ms.forEach((m, q) => {
       if (m.inferred) return;
@@ -258,6 +267,11 @@ it("偽の確定の出どころを分ける", () => {
       if (w && wrongState.has(q)) sig.wideWrong++;
       if (n && sureSet.has(q)) sig.nearSure++;
       if (w && sureSet.has(q)) sig.wideSure++;
+      if (differs(q)) {
+        sig.differ++;
+        if (wrongState.has(q)) sig.differWrong++;
+        if (sureSet.has(q)) sig.differSure++;
+      }
     });
     Object.assign(line0, { confirmed, sig, joinT, how });
     // FC_SERIES=1: 観測ごとの前向き・後ろ向きの最良の矛盾（合図の決め方を python で試す）と、答えの手（[回し始め, 回し終わり, 推定, 状態で間違い, まとめた形で間違い]）
@@ -265,7 +279,7 @@ it("偽の確定の出どころを分ける", () => {
       const r1 = (x: Snap) => (x ? Math.round(x.obsCost * 10) / 10 : null);
       Object.assign(line0, {
         series: { t: obs.map((o) => Math.round(o.t)), f: F.map(r1), b: B.map(r1) },
-        ans: ms.map((m, q) => [Math.round(m.start), Math.round(m.end), m.inferred ? 1 : 0, wrongState.has(q) ? 1 : 0, sureSet.has(q) ? 1 : 0]),
+        ans: ms.map((m, q) => [Math.round(m.start), Math.round(m.end), m.inferred ? 1 : 0, wrongState.has(q) ? 1 : 0, sureSet.has(q) ? 1 : 0, differs(q) ? 1 : 0]),
       });
     }
     appendFileSync(process.env.FC_OUT ?? "/dev/null", `${JSON.stringify(line0)}\n`);
