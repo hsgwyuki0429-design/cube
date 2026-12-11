@@ -15,7 +15,7 @@ beforeAll(async () => {
 }, 120000);
 
 describe("マーカーを追う", () => {
-  const design = designOf("quad-half");
+  const design = designOf("standard");
   const frame = (dx: number, turn?: number) =>
     renderArucoCube(cv, { width: 1280, height: 720, stickers: solvedStickers(), orient: 0, eye: [2.4 + dx, 2.4, 5.5], noise: 2, seed: 1, scheme: "unique54", design, turn: turn ? { move: parseMoves("U")[0], fraction: turn } : undefined });
 
@@ -26,7 +26,7 @@ describe("マーカーを追う", () => {
     const truth = b.detect(nextImg)[0].markers;
     const got = trackMarkers(nextImg, prev, (id) => b.bitsOf(id), b.cellCount);
     expect(got.length).toBeGreaterThan(prev.length * 0.9);
-    // 4 個の配置は同じ ID が 4 つあるので、近く（10 画素以内）にある同じ ID の検出と比べる（検出で読めなかったものは比べない）。
+    // 近く（10 画素以内）にある同じ ID の検出と比べる（検出で読めなかったものは比べない）。
     // 追ったマーカーの 9 割以上は、その位置で符号どおりに読める（本体は 0.85 未満を捨てる: src/vision/arucoFrame.ts）
     const center = (c: number[]) => [(c[0] + c[2] + c[4] + c[6]) / 4, (c[1] + c[3] + c[5] + c[7]) / 4];
     const ds: number[] = [];
@@ -38,10 +38,10 @@ describe("マーカーを追う", () => {
     }
     expect(ds.length).toBeGreaterThan(got.length * 0.8);
     expect(got.filter((g) => b.describeMarker(nextImg, g.id, g.corners).fit >= 0.85).length).toBeGreaterThan(got.length * 0.9);
-    // 検出の角も 1 画素ほどの粗さがある（角を合わせ直していない）
+    // 検出の角も 1 画素ほどの粗さがある（角を合わせ直していない）。90% は 4 画素まで（マーカーが大きいので、前の 4 個の配置の 3 画素より少し大きい）
     ds.sort((a, c) => a - c);
     expect(ds[ds.length >> 1]).toBeLessThanOrEqual(1.5);
-    expect(ds[Math.floor(ds.length * 0.9)]).toBeLessThan(3);
+    expect(ds[Math.floor(ds.length * 0.9)]).toBeLessThan(4);
     b.delete();
   });
 

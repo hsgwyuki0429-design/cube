@@ -1,7 +1,7 @@
 // 精密解析の軽い検査（src/vision/refine.ts）: 前に精密に処理したフレームとマスの色が同じフレームは飛ばし、変わったフレームと
 // その前後は精密に処理する。飛ばしても手順と手の時刻は変わらない
 import { beforeAll, describe, expect, it } from "vitest";
-import { designOf } from "../src/aruco/design";
+import { designOf, stickerPipeline } from "../src/aruco/design";
 import { ARUCO_REFS } from "../src/aruco/palette";
 import { MOVE_NAMES, type Vec3, applyMoves, parseMoves, solvedState } from "../src/cube/model";
 import type { CV } from "../src/vision/image";
@@ -18,8 +18,8 @@ describe("精密解析の軽い検査", () => {
   it("止まっている間（少し揺れていても）は飛ばし、手順と手の時刻は全部を精密に処理したときと同じ", () => {
     const alg = "R U' F2";
     const truth = parseMoves(alg);
-    const design = designOf("quad-half");
-    const make = (gate: boolean) => new Refiner(cv, { state: Array.from(solvedState()), refs: ARUCO_REFS, from: 0, to: Infinity, startHint: 300, pipeline: { stickers: "unique54", arucoDesign: "quad-half", ...JSON.parse(process.env.PCFG ?? "{}") }, gate });
+    const design = designOf("standard");
+    const make = (gate: boolean) => new Refiner(cv, { state: Array.from(solvedState()), refs: ARUCO_REFS, from: 0, to: Infinity, startHint: 300, pipeline: { ...stickerPipeline(), ...JSON.parse(process.env.PCFG ?? "{}") }, gate });
     const gated = make(true);
     const full = make(false);
     const eye: Vec3 = [2.4, 2.4, 5.5];

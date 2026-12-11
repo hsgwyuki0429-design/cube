@@ -1,7 +1,7 @@
 // 色付き ArUco マーカー（3×3 の符号・黒い枠）の専用の検出。OpenCV を使わない（DOM もカメラも知らない。Node でも動く）。
 //
 // OpenCV の ArucoDetector は、二値化の窓ごとに輪郭を全部たどって四角形に近似し、候補を 1 つずつ射影変換で切り出して大津の二値化で
-// 読む。キューブの上は候補だらけ（ステッカー 1 枚にマーカー 4 個・見えている面に 100 個以上）なので、時間は画素の数よりも候補の
+// 読む。キューブの上は候補だらけ（見えている面にマーカーと四角い模様がたくさん）なので、時間は画素の数よりも候補の
 // 処理で決まっていた（実物の動画で、キューブの周りだけ切り出しても 10ms・画像全体で 15ms）。ここでは:
 //   1. 明るさ max(R, G, B) を窓ごとに二値化する（まわりの平均より C 以上暗い。窓の中の和は足し引きでずらして作る）
 //   2. 暗い画素を行ごとの連なり（ラン）にして、連結成分をまとめる（輪郭はたどらない）。成分ごとに 8 方向の端の点だけ覚える
@@ -19,8 +19,7 @@ export interface QuadOptions {
   maxSide: number; // 上限
   minFit: number; // マスの中心付近の明暗が符号どおりの割合の下限（src/aruco/detect.ts の MIN_FIT と同じ）
   borderErrors: number; // 枠のマス（16 個）のうち明るく読めてもよい数
-  sibling?: number; // 同じステッカーの隣のマーカーまでの間隔（マーカーの辺を 1 として。既定 1.25 = quad-half の 0.5 / 0.4）
-  weakFit?: number; // 枠が欠けて読めたマーカーでも、符号どおりの割合がこれ以上なら隣に同じ ID がなくても使う
+  weakFit?: number; // 枠が欠けて読めたマーカーでも、符号どおりの割合がこれ以上なら使う（既定 2 = 使わない）
   refineTol?: number;
   refine?: boolean; // 辺を明暗の境目に合わせ直して角を出す（既定: する）
   forceJs?: boolean; // 二値化に WASM を使わない（照合用）
@@ -29,7 +28,6 @@ export interface QuadOptions {
 export const DEFAULT_QUAD: QuadOptions = { windows: [11, 5, 15], c: 7, minSide: 9, maxSide: 160, minFit: 0.85, borderErrors: 2 };
 
 // 符号（回した 4 通り）→ ID と回した回数
-const SIB_TOL = 0.4;
 const SHARP = 0.4; // 辺の境目の 1 画素あたりの明るさの変化（マーカーの明暗の差に対して）がこれ未満なら、ぶれている
 const SURE_FIT = 0.97; // これ以上の割合で符号どおりに読めたマーカーは、ほかの窓で読み直さない
 // 成分ごとに覚える数（画素の数と外接する矩形）
@@ -129,36 +127,10 @@ export class QuadDetector {
     this.seenN = 0;
     for (const win of this.options.windows) this.pass(img, r, win, found);
     this.stats.ms = performance.now() - t0;
-    // 枠が欠けて読めたマーカー（指・ぶれ・ずれた四角）・細くつぶれたマーカーは、同じ ID のマーカーが隣（同じステッカーの 2×2 の間隔）にも読めたときだけ使う。
-    // 符号の空きが少ない（512 通りのうち 216 通りがどれかの ID）ので、枠の欠けを許すとずれた四角が別の ID に読めることがある
-    // （合成の 4 場面で 240 個中 3 個）。本物は 4 個並んでいるので、隣にも同じ ID が読めるのがふつう
-    const all = [...found.values()].flat();
-    const out = all.filter((m) => {
-      if (!this.weak.has(m)) return true;
-      const cx = (m.corners[0] + m.corners[2] + m.corners[4] + m.corners[6]) / 4;
-      const cy = (m.corners[1] + m.corners[3] + m.corners[5] + m.corners[7]) / 4;
-      // 隣のマーカーは、このマーカーの辺の向きに辺の 1.25 倍（ステッカーの中の 2×2 の間隔 0.5 / マーカーの辺 0.4）ずれた所にある。
-      // マーカーの 2 辺を基底にしたずれ (a, b) が (±1.25, 0)・(0, ±1.25)・(±1.25, ±1.25) の近くで、大きさも近いこと
-      const ux = (m.corners[2] - m.corners[0] + m.corners[4] - m.corners[6]) / 2;
-      const uy = (m.corners[3] - m.corners[1] + m.corners[5] - m.corners[7]) / 2;
-      const vx = (m.corners[6] - m.corners[0] + m.corners[4] - m.corners[2]) / 2;
-      const vy = (m.corners[7] - m.corners[1] + m.corners[5] - m.corners[3]) / 2;
-      const det = ux * vy - uy * vx;
-      if (Math.abs(det) < 1e-6) return false;
-      return all.some((o) => {
-        if (o === m || o.id !== m.id) return false;
-        if (o.side > m.side * 1.7 || m.side > o.side * 1.7) return false;
-        const dx = (o.corners[0] + o.corners[2] + o.corners[4] + o.corners[6]) / 4 - cx;
-        const dy = (o.corners[1] + o.corners[3] + o.corners[5] + o.corners[7]) / 4 - cy;
-        const a = Math.abs((dx * vy - dy * vx) / det);
-        const b = Math.abs((ux * dy - uy * dx) / det);
-        const step = this.options.sibling ?? 1.25;
-        const near = (t: number) => (t < SIB_TOL ? 0 : Math.abs(t - step) < SIB_TOL ? 1 : -1);
-        const na = near(a);
-        const nb = near(b);
-        return na >= 0 && nb >= 0 && na + nb > 0;
-      });
-    });
+    // 枠が欠けて読めたマーカー（指・ぶれ・ずれた四角）・細くつぶれたマーカーは使わない。符号の空きが少ない（512 通りのうち 216 通りが
+    // どれかの ID）ので、枠の欠けを許すとずれた四角が別の ID に読めることがある（合成の 4 場面で 240 個中 3 個）。前は 4 個の配置で
+    // 隣に同じ ID が読めたときだけ使っていた（2026-12-11 に 4 個の配置を消した）
+    const out = [...found.values()].flat().filter((m) => !this.weak.has(m));
     this.weak.clear();
     return out;
   }

@@ -1,7 +1,7 @@
 // 格子で読む（src/aruco/gridRead.ts）と、ライブの面の格子で追う認識（src/vision/arucoFrame.ts の liveMarkers）
 import { beforeAll, describe, expect, it } from "vitest";
 import { cellH } from "../src/aruco/cube";
-import { designOf, stickerPipeline, stickersOf } from "../src/aruco/design";
+import { designOf, stickerPipeline } from "../src/aruco/design";
 import { gridReadCell } from "../src/aruco/gridRead";
 import { ARUCO_REFS } from "../src/aruco/palette";
 import {
@@ -30,9 +30,9 @@ beforeAll(async () => {
 
 const SIZE = { width: 1280, height: 960 };
 const EYE: Vec3 = [2.4, 2.4, 5.5];
-// 配置ごと: 既定の 4 個（quad-half）と、比べる用の 1 個（standard。?stickers=standard と同じ設定: 専用の検出）
-describe.each(["quad-half", "standard"])("配置 %s", (layout) => {
-    const STICKERS = stickerPipeline(stickersOf(layout));
+// 今の配置（standard。本体と同じ設定: 専用の検出）
+describe("配置 standard", () => {
+    const STICKERS = stickerPipeline();
     const design = designOf(STICKERS.arucoDesign);
 
     describe("格子で読む", () => {

@@ -356,13 +356,11 @@ describe("12 種類（3×3）の符号", () => {
         expect(x + d.side / 2).toBeLessThan(0.97);
         expect(y - d.side / 2).toBeGreaterThan(0.03);
       }
-      if (d.at.length === 4) expect(d.at[1][0] - d.at[0][0]).toBeGreaterThan(d.side + 0.05);
     }
     const area = (k: string) => designLook(DESIGNS.find((d) => d.key === k)!).colorArea;
     expect(area("standard")).toBeCloseTo(0.42, 1);
     expect(area("half")).toBeGreaterThan(0.8);
     expect(area("third")).toBeGreaterThan(area("half"));
-    expect(area("quad-half")).toBeLessThan(area("half"));
     // 濃い同色は印刷色の面積は同じで、離れて見た色が印刷色に近い
     expect(designLook(DESIGNS.find((d) => d.key === "standard-shade")!).meanDeltaE).toBeLessThan(designLook(STANDARD_DESIGN).meanDeltaE);
   });

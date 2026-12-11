@@ -16,8 +16,8 @@ beforeAll(async () => {
   cv = await loadTestOpenCv();
 }, 120000);
 
-// 4 個の配置（1 枚に 4 個のマーカー: 数と隣の同じ ID の決まりを見る。既定の配置は 2026-12-05 に 1 個にした）
-const design = designOf("quad-half");
+// 今の配置（1 枚に 1 個のマーカー）
+const design = designOf("standard");
 
 function scene(alg: string, eye: Vec3, w = 1280, h = 720, noise = 2.5) {
   let st = solvedStickers();
@@ -97,7 +97,7 @@ describe("二値化: WASM と JS", () => {
     const a = new QuadDetector("unique54").detect(img);
     const b = new QuadDetector("unique54", { forceJs: true }).detect(img);
     expect(a.map((m) => `${m.id}:${m.corners.join(",")}`).sort()).toEqual(b.map((m) => `${m.id}:${m.corners.join(",")}`).sort());
-    expect(a.length).toBeGreaterThan(40);
+    expect(a.length).toBeGreaterThan(20); // 見えている 27 枚の大半
   });
 });
 
@@ -105,7 +105,7 @@ describe("マーカーの測り方", () => {
   it("OpenCV の経路（measureCells）と同じ値", () => {
     const { img } = scene("R U F' D2 L", [2.4, 2.4, 5.5]);
     const ms = new QuadDetector("unique54").detect(img);
-    expect(ms.length).toBeGreaterThan(40);
+    expect(ms.length).toBeGreaterThan(20);
     for (const m of ms) {
       const pts = [0, 1, 2, 3].map((k) => [m.corners[k * 2], m.corners[k * 2 + 1]] as [number, number]);
       const ref = measureCells(img, pts, markerBits("unique54", m.id), 5);

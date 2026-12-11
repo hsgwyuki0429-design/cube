@@ -4,14 +4,14 @@
 // 「スクランブル → インスペクション → ソルブ」の区間とする。区間の中の切れ目（インスペクション = いちばん長い間）は精密解析の手の時刻で
 // 決める（scripts/real/cam2-truth.mjs → tests/debug/cam2Truth.debug.test.ts）。
 //   CAM2_VIDEO=cam2-….MOV CAM2_OUT=scan.json npx vitest run -c vitest.debug.config.ts tests/debug/cam2Scan.debug.test.ts --silent=false
-//   CAM2_STEP=2（何フレームに 1 枚読むか。既定 2 = 1 秒 30 枚）・CAM2_LONG=1280（長辺）・CAM2_DESIGN=quad-half（マーカーの配置）
+//   CAM2_STEP=2（何フレームに 1 枚読むか。既定 2 = 1 秒 30 枚）・CAM2_LONG=1280（長辺）・CAM2_DESIGN=standard（マーカーの配置。4 個の材料は c0d7c79 の版で）
 //   CAM2_SOLVED_MIN=8（揃いとみる、揃ったときの場所にいるステッカーの数。横から撮ると 1〜2 面なので本体の 10 より少なく）
 //   CAM2_MIN_GAP=10（区間とみる、揃いのまとまりの間の最短の秒数）
 // 書き出し（CAM2_OUT）: { file, step, frames: [t(ms), ok(0/1), home, read, cells][], blocks: [{from,to,n}], segments: [{from,to}]（秒） }
 import { spawn, spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { it } from "vitest";
-import { STICKERS, stickerPipeline, stickersOf } from "../../src/aruco/design";
+import { STICKERS, stickerPipelineOf } from "../../src/aruco/design";
 import { solvedView } from "../../src/track/homeView";
 import { sightFrame } from "../../src/track/sight";
 import { processFrame } from "../../src/vision/pipeline";
@@ -76,7 +76,7 @@ it("cam2 の動画をソルブごとの区間に分ける", async () => {
     .sort((a, b) => a - b);
   const layout = process.env.CAM2_DESIGN ?? STICKERS.arucoDesign;
   // 本体のライブの認識（controller.liveConfig と同じ: realVideo の liveCfg）
-  const cfg = { ...stickerPipeline(stickersOf(layout)), arucoRegion: true, arucoTrack: true, arucoTurn: false, arucoGrid: true, arucoColorFill: false };
+  const cfg = { ...stickerPipelineOf(layout), arucoRegion: true, arucoTrack: true, arucoTurn: false, arucoGrid: true, arucoColorFill: false };
   const mem = {};
   const frames: Cam2Scan["frames"] = [];
   const proc = spawn("ffmpeg", ["-v", "error", "-threads", "1", "-i", file, "-vf", `select=not(mod(n\\,${step})),scale=${W}:${H}`, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]);

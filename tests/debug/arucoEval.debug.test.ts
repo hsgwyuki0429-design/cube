@@ -4,14 +4,14 @@
 //   B: 手順。30fps で 8 手回す間、持つ指が動いてマーカーを隠す。ライブの追跡と精密解析の手順が正しいか
 //   C: 速い回転（120fps・約 8 手/秒・回している層のぶれ。スロー撮影の動画の解析）。精密解析の手順が正しいか
 //   npx vitest run -c vitest.debug.config.ts tests/debug/arucoEval.debug.test.ts --silent=false
-//   DESIGNS=standard,quad-half・PARTS=A,B,C・N=場面の数（距離ごと、既定 20）・SEEDS=手順の数（既定 4）
+//   DESIGNS=standard,half・PARTS=A,B,C・N=場面の数（距離ごと、既定 20）・SEEDS=手順の数（既定 4）
 //   A の設定: 既定は本体と同じ（ライブ = controller.liveConfig: 面の格子で読む・色で補わない、精密 = REFINE_PIPELINE。配置は
 //   stickerPipeline: 1 個の配置も専用の検出）。OLD=1 で前の比べ（DEFAULT_PIPELINE に配置だけ。1 個の配置は OpenCV）。
 //   PITCHES=90,65,45,32（正面のマスの間隔 px。32 は実機で遠くから撮ったときの大きさ。後ろに足しても前の場面は変わらない）・
 //   H264=5000 など（1 場面を 4 枚続けて 60fps の本体の録画と同じ形の H.264 に圧縮して戻し、4 枚目を読む。kbps）
 import { spawnSync } from "node:child_process";
 import { it } from "vitest";
-import { designOf, stickerPipeline, stickersOf } from "../../src/aruco/design";
+import { designOf, stickerPipelineOf } from "../../src/aruco/design";
 import { ARUCO_REFS } from "../../src/aruco/palette";
 import { MOVE_NAMES, type Vec3, applyMoves, parseMoves, solvedState } from "../../src/cube/model";
 import { TrackerEngine } from "../../src/track/engine";
@@ -42,7 +42,7 @@ const pct = (a: number, b: number) => `${((a / Math.max(1, b)) * 100).toFixed(1)
 
 it("ArUco の総合評価", async () => {
   const cv = await loadTestOpenCv();
-  const designs = (process.env.DESIGNS ?? "standard,quad-half").split(",");
+  const designs = (process.env.DESIGNS ?? "standard,half").split(",");
   const parts = process.env.PARTS ?? "A,B,C";
   const out: string[] = [];
   const log = (s: string) => {
@@ -70,7 +70,7 @@ it("ArUco の総合評価", async () => {
         });
         return h264(seq, Number(process.env.H264))[REPEAT - 1];
       });
-      const app = stickerPipeline(stickersOf(key));
+      const app = stickerPipelineOf(key);
       const cfgs = process.env.OLD
         ? [false, true].map((thorough) => ({ name: thorough ? "精密" : "ライブ", cfg: { ...DEFAULT_PIPELINE, arucoDesign: key, arucoThorough: thorough } }))
         : [

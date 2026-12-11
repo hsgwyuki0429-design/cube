@@ -48,6 +48,7 @@
 - 止めた後の待ちを短くする: 2 回目の前に 1 回目の橋渡しをしない・2 回目の後ろ向きを量でも切る（2026-12-05。`src/track/offline.ts` の `defer`・`backwardEvals`、`src/vision/refine.ts` の `DEEP_BACK_EVALS`）
 - 実機の材料 real-2026-12 と 2 台目のカメラの正解（2026-12-04。`scripts/real/`・`tests/debug/cam2Scan.debug.test.ts`・`cam2Truth.debug.test.ts`）
 - 実機で 4 個と 1×1 を比べる（2026-12-05。real-2026-12 の 16 本。**既定を 1 個（`standard`）にした**）
+- 4 個の配置を消した（2026-12-11。消す前の版 `c0d7c79`。4 個の材料はその版で測る）
 - 読み取りの図を今の方式に合わせる（2026-11-28。`src/ui/CameraView.tsx`・`src/ui/readings.ts`）
 - リザルト画面をタイムライン中心にする（2026-11-29。`src/ui/ResultScreen.tsx`・`src/ui/resultDraw.ts`・`src/cube/solveStats.ts`）
 - 止めた後の画面: 精密解析の待ちを見せ場にする（2026-11-28。`src/ui/StoppedScreen.tsx`・`src/vision/showFeed.ts`）
@@ -2608,6 +2609,24 @@ realVideo で観測と読みを書き出し（`REAL_OBS`・`REAL_RREADINGS`・`R
 **次に撮るなら**: (1) **同じ夜に 4 個を 5 本以上**（今の同じ夜は 3 本）。1 個 → 4 個 → 4 個 → 1 個 … と交互に（roadmap の手順）。3D の一致は 1 本ごとに 26〜92% と開くので、
 各 8 本以上あると差が見える。(2) 1 個で指がマーカーにかかる持ち方（親指を正面に置く）を意識して 3〜5 本（指の弱点だけを見る）。(3) cam2 を斜め上から大きく（正解づくり:
 上の節の「次に撮るなら」）
+
+## 4 個の配置を消した（2026-12-11。消す前の版 `c0d7c79`）
+
+利用者の判断で、4 個の配置（`quad-half`・`quad-third` と濃い同色の版）を本体・認識の部品・道具・印刷用 PDF から消した。1 個の配置だけを前提に進める。
+
+- **消したもの**: 設定の「ステッカー」・`?stickers=`・`Settings.stickerLayout`・前からの端末を 4 個のままにする決まり（`LEGACY_LAYOUT`・`savedLayoutOf`・
+  `SAVED_LAYOUT`・`stickersAtStart`）。面の組み立ての 4 個のまとめ方（`virtualMarkers` の並びから位置を決める所・マスごとの ID の揃い方で選ぶ所。
+  大きさの違う 1 個の配置 `half`・`third` は今の大きさの仮想のマーカーに直すだけ残した）・回転途中の形に渡す前の間引き（`turnMarkers`）・
+  専用の検出の「隣に同じ ID があれば枠の欠けたマーカーも使う」（`sibling`。1 個では隣がないのでいつも捨てていた: 結果は同じ）・格子で読めたとみなす数の
+  4 個の値（`gridMin` → `GRID_MIN` = 4）・`usesQuad` の配置から決める既定（4 個のときだけ専用の検出だった。今は `arucoQuad` を渡したときだけ）・
+  `markerFirst` の 4 個の間隔。印刷用 PDF（`cubevision_unique54_designs.pdf`）の 4 個のページ（11 → 7 ページ。1 個は 2 ページ目のまま）
+- **止める決まり**: `designOf` は知らない配置の名前で例外を出す（前は黙って 1 個にしていた）。4 個で撮った書き出し（`exportLayout` が `quad-half`）・
+  `REAL_DESIGN=quad-half` は `realVideo`・`cam2Scan`・`seqBench` などで止まる。テスト・比べる用に `stickerPipelineOf(名前)`
+- **測れなくなった材料**: bench-2（70 本）・`test-videos-1`・`Testvideo2`・real-2026-12 の `-quad` 8 本と cam2 の正解。測るときは `c0d7c79` の worktree で
+  （`git worktree add ../cube-quad c0d7c79`。タグは送れなかったので版の番号で残す）。これからの基準は 1 個で撮る bench-3（roadmap の「認識」）
+- **テスト**: 4 個の場面だけのテスト（`arucoCube` の 4 個の節・`stickers` の配置の選び方）は消し、4 個で書いていたテスト（`quadDetect`・`markerTrack`・`layer`・
+  `refineGate`・`parallelRefine`・`gridRead`・`markerFirst`）は 1 個で通るようにした。1 個は 1 枚に 1 個なので、見えるマーカーの数の下限を 40 → 20、
+  追ったマーカーの角の 90% を 3 → 4 画素にした（マーカーが 2 倍大きい）。`parallelRefine` の手の時刻の差は 17 → 34ms（1 個では最初の手の回し始めだけ 25ms ずれる。消す前の版でも 1 個なら同じ）。記録の `Solve.stickers` と要約の配置の名前は前の記録のために残した
 
 ## 読み取りの図を今の方式に合わせる（2026-11-28。`src/ui/CameraView.tsx`・`src/ui/readings.ts`）
 
