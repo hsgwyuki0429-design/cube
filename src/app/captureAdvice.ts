@@ -4,7 +4,7 @@
 // しきい値の決め方は docs/history.md の「撮り方の案内」。DOM もカメラも知らない（Node で試験する: tests/captureAdvice.test.ts）
 import type { ViewMetrics } from "../vision/captureMetrics";
 
-export type AdviceKey = "center" | "farther" | "closer" | "light" | "angle" | "blurLight" | "blurCloser";
+export type AdviceKey = "center" | "farther" | "closer" | "light" | "angle" | "blurLight" | "blurCloser" | "lower" | "higher";
 
 export const ADVICE_TEXT: Record<AdviceKey, string> = {
   center: "キューブを画面の真ん中に",
@@ -14,6 +14,8 @@ export const ADVICE_TEXT: Record<AdviceKey, string> = {
   angle: "カメラをもう少し低く・横から（2 面が映るように）",
   blurLight: "もう少し明るくすると、回している間も読みやすくなります",
   blurCloser: "もう少し近づけると、回している間も読みやすくなります",
+  lower: "カメラをもう少し低く（回している間も 2 面が映るように）",
+  higher: "カメラをもう少し上から（回している間も 2 面が映るように）",
 };
 
 // しきい値（長辺 1280 の画素。docs/history.md の「撮り方の案内」で実機の書き出し 4 本と合成の場面から決めた）
@@ -28,6 +30,12 @@ export const ADVICE_LIMITS = {
   // 2 面以上が写っているフレームの割合がこれより少ない → 低く・横から。実機の 4 本は持っている間 7〜21% で、どれも完成したので、
   // ほとんど 1 面しか写らない置き方（真上・真正面から）だけ
   twoFacesMin: 0.05,
+  // 2 面の案内（直近 tiltSolves 回のソルブをまとめて、次のソルブの前に）: ソルブ中に 1 面だけ写ったフレームの割合が oneFaceMin 以上で、
+  // その面の上側が遠い割合 − 下側が遠い割合が ±tiltMin を超えたら、隠れている隣の面の側へカメラを動かす（上側が遠い → 低く）。
+  // 実機の 1 個の配置 8 本（docs/history.md の「2 面の案内」）: 1 面だけ 39〜47%・上側が遠い − 下側が遠い +0.33〜+0.69（どれも「低く」）
+  oneFaceMin: 0.3,
+  tiltMin: 0.3,
+  tiltSolves: 3,
   noFaceMax: 0.3, // ソルブ中に面が 1 つも組めなかったフレームの割合がこれより多い → ソルブの後に（実機: 42〜46% で 1/2・34%・18% で完成）
 };
 
@@ -38,6 +46,9 @@ const MUTE_MS = 90000; // 直らずに消した注意を、また出すまで
 const FIXED_MUTE_MS = 20000; // 直って消えた注意を、また出すまで（直りかけで点いたり消えたりしない）
 const MAX_TIMES = 3; // 1 つの注意を出す回数の上限（カメラを開始してから）
 const AFTER_SOLVE_MS = 12000; // ソルブの後の注意を出しておく長さ
+const TILT_SHOW_MS = 15000; // 2 面の案内を、カメラの映像に戻ってから出しておく長さ（インスペクションに入ったら消す）
+// 1 面の傾きの向き: 上側の辺 ÷ 下側の辺がこれだけ 1 から離れたら、その側が遠い（実機: 2 面が縦に並んだとき上の面 0.85・下の面 1.10）
+const TILT_RATIO = 0.04;
 
 export interface AdviceSample {
   t: number;
@@ -51,7 +62,13 @@ export interface SolveStats {
   cells: number; // 1 フレームに ID が読めたマス（平均）
   faceEdge: number; // 面の辺（中央。画素）
   light: number | null; // キューブの周りの明るさ（中央）
+  oneFace: number; // 面がちょうど 1 つ組めたフレームの割合
+  farTop: number; // 1 面だけのフレームのうち、その面の上側が遠い（隠れた隣の面が画像の下側）割合
+  farBottom: number; // 同じく下側が遠い割合
 }
+
+// 1 面だけのフレームの傾きの向き: 1 = 上側が遠い・-1 = 下側が遠い・0 = どちらでもない
+export const tiltOf = (frontTb: number): number => (frontTb < 1 - TILT_RATIO ? 1 : frontTb > 1 + TILT_RATIO ? -1 : 0);
 
 const med = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : Number.NaN);
 
@@ -59,6 +76,8 @@ const med = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.fl
 export function solveStatsOf(rows: { t: number; view: ViewMetrics; cells: number; light?: number }[]): SolveStats {
   const n = rows.length;
   const seen = rows.filter((r) => r.view.faces > 0);
+  const one = rows.filter((r) => r.view.faces === 1);
+  const tilts = one.map((r) => tiltOf(r.view.frontTb));
   const lights = rows.map((r) => r.light).filter((x): x is number => x !== undefined);
   return {
     frames: n,
@@ -66,7 +85,21 @@ export function solveStatsOf(rows: { t: number; view: ViewMetrics; cells: number
     cells: n ? rows.reduce((s, r) => s + r.cells, 0) / n : 0,
     faceEdge: med(seen.map((r) => r.view.faceEdge)),
     light: lights.length ? med(lights) : null,
+    oneFace: n ? one.length / n : 0,
+    farTop: one.length ? tilts.filter((x) => x > 0).length / one.length : 0,
+    farBottom: one.length ? tilts.filter((x) => x < 0).length / one.length : 0,
   };
+}
+
+// 直近のソルブ（古い順）から 2 面の案内（なければ null）。tiltSolves 回たまるまでは出さない。フレームの数で重みをつけてまとめる
+export function adviceFromSolves(list: SolveStats[], L = ADVICE_LIMITS): AdviceKey | null {
+  const xs = list.slice(-L.tiltSolves).filter((s) => s.frames >= 30);
+  if (xs.length < L.tiltSolves) return null;
+  const frames = xs.reduce((a, s) => a + s.frames, 0);
+  const ones = xs.reduce((a, s) => a + s.oneFace * s.frames, 0);
+  if (!ones || ones / frames < L.oneFaceMin) return null;
+  const v = xs.reduce((a, s) => a + (s.farTop - s.farBottom) * s.oneFace * s.frames, 0) / ones;
+  return v >= L.tiltMin ? "lower" : v <= -L.tiltMin ? "higher" : null;
 }
 
 // ソルブの後に出す注意（なければ null）
@@ -99,6 +132,9 @@ export class CaptureAdvisor {
   private muted = new Map<AdviceKey, number>(); // この時刻まで出さない
   private times = new Map<AdviceKey, number>();
   private afterSolve: { key: AdviceKey; until: number } | null = null;
+  private recent: SolveStats[] = []; // 2 面の案内のためのソルブ（古い順）
+  private tilt: AdviceKey | null = null; // 次にカメラの映像に戻ったら出す 2 面の案内
+  private tiltShow: { key: AdviceKey; until: number } | null = null;
   limits = ADVICE_LIMITS;
   height = 720;
 
@@ -111,6 +147,17 @@ export class CaptureAdvisor {
   solveEnded(stats: SolveStats, t: number): void {
     const key = adviceAfterSolve(stats, this.limits);
     this.afterSolve = key ? { key, until: t + AFTER_SOLVE_MS } : null;
+    if (stats.frames < 30) return;
+    this.recent.push(stats);
+    this.tilt = adviceFromSolves(this.recent, this.limits);
+    // 出すと決めたら数え直す（直した後の置き方の tiltSolves 回で、また決める）
+    if (this.tilt) this.recent = [];
+  }
+
+  // 止めた後の画面から、カメラの映像に戻った（次のソルブ）。2 面の案内があれば、ここから出す
+  cameraBack(t: number): void {
+    if (this.tilt) this.tiltShow = { key: this.tilt, until: t + TILT_SHOW_MS };
+    this.tilt = null;
   }
 
   // 見え方を捨てる（インスペクション・ソルブの間の見え方では決めない。カメラを止めた）
@@ -123,6 +170,7 @@ export class CaptureAdvisor {
     if (quiet) {
       this.shown = null;
       this.samples = [];
+      this.tiltShow = null;
       return null;
     }
     // ソルブの後の注意（ぶれ）: 決まった長さだけ。その間は今の見え方の注意より先に出す
@@ -132,6 +180,15 @@ export class CaptureAdvisor {
     }
     if (this.afterSolve) {
       this.afterSolve = null;
+      this.shown = null;
+    }
+    // 2 面の案内（直近のソルブから）: 決まった長さだけ、今の見え方の注意より先に
+    if (this.tiltShow && t < this.tiltShow.until) {
+      if (!this.shown || this.shown.key !== this.tiltShow.key) this.shown = { key: this.tiltShow.key, since: t, after: true };
+      return this.shown.key;
+    }
+    if (this.tiltShow) {
+      this.tiltShow = null;
       this.shown = null;
     }
     const want = adviceNow(this.samples, this.limits, this.height);
