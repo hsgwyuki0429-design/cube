@@ -23,6 +23,14 @@
 //   入れ方（mode）: none（入れない。数えるだけ）・all（全部）・only:理由（その理由のマスだけ）・rand:0.25（マスごと・フレームごとに 25%。
 //     同じ時刻・マスなら毎回同じ）。入れる ID は時刻 t の正解の状態（回している手は回し始めと回し終わりの真ん中で切り替える）。
 //     面のないマスには、姿勢から作った格子の面を足す（マーカーの位置のずれ shift は入らないので、手の時刻の判定には効かない）
+//   入れ方の後ろの印（/ で区切る。例 only:blur/safe・all/safe/noinf）: 正しい ID を入れて悪くなったのが実験のせいかを分ける（docs/history.md の
+//     「正しい ID を足して悪くなった 2 本」）。
+//     safe   回している最中かもしれないマスには入れない: 時刻 t にありえる正解の状態（前後 300ms。時刻を等分で当てた区切りの間（正解の
+//            retimed.groups の split）はその間のどこでも）のどれかで違うステッカーになるマス。正解の手の時刻がずれていると、回す前・後を逆に入れうる
+//     noinf  正解の推定の手（inferred）の時刻にありえる間（同じ広さ）には入れない
+//     risk   回している最中かもしれないマスだけに入れる（safe の逆）。t:a:b  時刻 a〜b 秒のフレームだけに入れる（原因の観測を狭める）
+//     drop:p:seed  入れるはずのマスを、時刻とマスで決まる割合 p だけ無作為に外す（safe・noinf の比べ: 同じ数を外しただけで変わるか）
+//   入れたマスのうち、上の safe で外すもの（risk）と、狭い範囲（回し始め 50ms 前〜回し終わり 50ms 後に動く: move）を数える（injectedRisk・injectedMove）
 import { type CubeState, VIEW, applyMove } from "../../../src/cube/model";
 import { stickerIds } from "../../../src/cube/stickers";
 import { type VisibleFace, cellH } from "../../../src/aruco/cube";
@@ -51,7 +59,8 @@ export const REASON_NAMES: Record<Reason, string> = {
 
 export interface OracleTruth {
   startState: number[];
-  moves: { move: number; start: number; end: number }[];
+  moves: { move: number; start: number; end: number; inferred?: boolean }[];
+  retimed?: { groups?: { from: number; to: number; how: "one" | "split" | "keep" }[] };
 }
 
 export interface OracleStats {
@@ -69,6 +78,10 @@ export interface OracleStats {
   readWrong: number; // そのうち正解と違う ID（回している層は前後どちらかと合えばよい）
   unread: Record<Reason, number>;
   injected: Record<Reason, number>;
+  injectedRisk: Record<Reason, number>; // 入れたうち、回している最中かもしれないマス（/safe で外すもの）
+  injectedMove: Record<Reason, number>; // 入れたうち、正解の手の時刻（前後 50ms）に動くマス
+  skippedRisk: number; // /safe で外した
+  skippedInf: number; // /noinf で外した
 }
 const newStats = (): OracleStats => ({
   frames: 0,
@@ -85,6 +98,10 @@ const newStats = (): OracleStats => ({
   readWrong: 0,
   unread: Object.fromEntries(REASONS.map((r) => [r, 0])) as Record<Reason, number>,
   injected: Object.fromEntries(REASONS.map((r) => [r, 0])) as Record<Reason, number>,
+  injectedRisk: Object.fromEntries(REASONS.map((r) => [r, 0])) as Record<Reason, number>,
+  injectedMove: Object.fromEntries(REASONS.map((r) => [r, 0])) as Record<Reason, number>,
+  skippedRisk: 0,
+  skippedInf: 0,
 });
 
 const ANGLE_COS = Math.cos((70 * Math.PI) / 180);
@@ -115,12 +132,20 @@ interface TagState {
 type Read = { slot: number; cell: number; id: number };
 type Pair = { o: number; j: number };
 
+export type Injection = { t: number; tag: string; slot: number; cell: number; id: number; reason: Reason; risk: boolean; move: boolean };
+
 export class OracleTap {
   private ids: Int16Array[] = []; // 手を j 回した状態の facelet → ステッカー
   private tags = new Map<string, TagState>();
+  private ulo: number[] = []; // 手 k を回しうる時刻の幅（前後 300ms。等分で当てた区切りの間はその間全体）
+  private uhi: number[] = [];
+  private base: string;
+  private flags: Set<string>;
+  log: Injection[] = []; // 入れたマス（精密解析 R だけ）
+  reads: { t: number; r: number[] }[] = []; // 面のあるフレームで本当に読めた ID（精密解析 R だけ。slot*9+cell, id の組の並び）: 入れた ID を前後の本当の読みと比べる
   constructor(
     private truth: OracleTruth,
-    private mode: string,
+    mode: string,
     private range: [number, number], // 数える範囲（ms）。入れるのは全部の時刻
     private tagsOn: string[] = ["L", "R"],
     private seed = 1,
@@ -131,6 +156,62 @@ export class OracleTap {
       s = applyMove(s, m.move);
       this.ids.push(stickerIds(s));
     }
+    this.base = mode.split("/")[0];
+    this.flags = new Set(mode.split("/").slice(1));
+    const ms = truth.moves;
+    this.ulo = ms.map((m) => m.start - WIN_MS);
+    this.uhi = ms.map((m) => m.end + WIN_MS);
+    for (const g of truth.retimed?.groups ?? [])
+      if (g.how === "split")
+        for (let k = g.from; k < g.to; k++) {
+          this.ulo[k] = Math.min(this.ulo[k], ms[g.from].start - WIN_MS);
+          this.uhi[k] = Math.max(this.uhi[k], ms[g.to - 1].end + WIN_MS);
+        }
+  }
+  // 時刻 t にありえる正解の状態（広い幅: 等分で当てた区切りの間も）
+  private wideCands(t: number): number[] {
+    const n = this.truth.moves.length;
+    const out: number[] = [];
+    for (let j = 0; j <= n; j++) if ((j === 0 || this.ulo[j - 1] <= t) && (j === n || this.uhi[j] >= t)) out.push(j);
+    return out;
+  }
+  private nearInferred(t: number): boolean {
+    return this.truth.moves.some((m, k) => m.inferred && this.ulo[k] <= t && this.uhi[k] >= t);
+  }
+  // 入れる前の確かめ: risk（ありえる状態のどれかで違うステッカー）・move（前後 50ms に動く）。/safe・/noinf なら入れない（false）
+  private check(st: OracleStats, count: boolean, P: Pair[], slot: number, cell: number, id: number, t: number, moving: Set<number>, reason: Reason, tag: string): boolean {
+    const wide = this.wideCands(t);
+    const risk = P.some((p) => wide.some((j) => this.ids[j][VIEW[(p.o * 6 + slot) * 9 + cell]] !== id));
+    const move = P.some((p) => moving.has(VIEW[(p.o * 6 + slot) * 9 + cell]));
+    if (this.flags.has("risk") && !risk) return false;
+    for (const f of this.flags)
+      if (f.startsWith("t:")) {
+        const [, a, b] = f.split(":").map(Number);
+        if (t < a * 1000 || t > b * 1000) return false;
+      }
+    if (this.flags.has("safe") && risk) {
+      if (count) st.skippedRisk++;
+      return false;
+    }
+    if (this.flags.has("noinf") && this.nearInferred(t)) {
+      if (count) st.skippedInf++;
+      return false;
+    }
+    for (const f of this.flags)
+      if (f.startsWith("drop:")) {
+        const [, p, seed] = f.split(":");
+        if (hash01(Math.round(t * 10), slot, cell, 7919 * Number(seed ?? 1)) < Number(p)) {
+          if (count) st.skippedRisk++;
+          return false;
+        }
+      }
+    if (count) {
+      st.injected[reason]++;
+      if (risk) st.injectedRisk[reason]++;
+      if (move) st.injectedMove[reason]++;
+    }
+    if (tag === "R") this.log.push({ t, tag, slot, cell, id, reason, risk, move });
+    return true;
   }
 
   stats(tag: string): OracleStats {
@@ -189,7 +270,7 @@ export class OracleTap {
   }
 
   private want(reason: Reason, t: number, slot: number, cell: number): boolean {
-    const m = this.mode;
+    const m = this.base;
     if (m === "none") return false;
     if (m === "all") return true;
     if (m.startsWith("only:")) return m.slice(5).split("+").includes(reason);
@@ -263,9 +344,9 @@ export class OracleTap {
             if (count) st.ambiguous++;
             continue;
           }
+          if (!this.check(st, count, ch, slot, cell, id, t, tr.moving, "noface", x.tag)) continue;
           face ??= newFace(slot, H);
           put(face, cell, id);
-          if (count) st.injected.noface++;
         }
         if (face) add.push(face);
       }
@@ -278,6 +359,7 @@ export class OracleTap {
 
     // 面のあるフレーム: 向きと状態（面の ID から）・姿勢（本体と同じ FocalTracker）
     const reads: Read[] = faces.flatMap((f) => f.ids.flatMap((id, cell) => (id >= 0 ? [{ slot: f.slot, cell, id }] : [])));
+    if (x.tag === "R") this.reads.push({ t, r: reads.flatMap((q) => [q.slot * 9 + q.cell, q.id]) });
     const ch =
       this.choose(
         reads,
@@ -349,12 +431,12 @@ export class OracleTap {
           if (count) st.ambiguous++;
           continue;
         }
+        if (!this.check(st, count, ch, slot, cell, want, t, tr.moving, reason, x.tag)) continue;
         if (f) put(f, cell, want);
         else {
           made ??= newFace(slot, Hs);
           put(made, cell, want);
         }
-        if (count) st.injected[reason]++;
       }
       if (made) x.faces.push(made);
     }

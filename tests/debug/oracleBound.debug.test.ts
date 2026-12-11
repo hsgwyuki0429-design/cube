@@ -11,7 +11,10 @@ import { type CubeState, applyMove, statesEqual } from "../../src/cube/model";
 
 type M = { move: number; start: number; end: number; inferred?: boolean };
 
-export function retime(start: CubeState, truth: M[], app: M[]): { moves: M[]; matched: number; maxGroup: number } {
+// groups: 区切りの間（正解の手の番号 from〜to-1）と、その時刻の決め方（one: 1 手ずつ・split: 区切りの間を等分した（時刻は当て推量）・keep: アプリの手が
+// なく buildTruth の時刻のまま）。oracleTap の「回している最中のマス」（/safe）は split の間を区切りの間のどこでも回しうるとみる
+export type RetimeGroup = { from: number; to: number; how: "one" | "split" | "keep" };
+export function retime(start: CubeState, truth: M[], app: M[]): { moves: M[]; matched: number; maxGroup: number; groups: RetimeGroup[] } {
   const S: CubeState[] = [start];
   for (const m of truth) S.push(applyMove(S[S.length - 1], m.move));
   const A: CubeState[] = [start];
@@ -30,11 +33,13 @@ export function retime(start: CubeState, truth: M[], app: M[]): { moves: M[]; ma
   const out = truth.map((m) => ({ ...m }));
   let matched = 0;
   let maxGroup = 0;
+  const groups: RetimeGroup[] = [];
   for (let p = 1; p < pairs.length; p++) {
     const [ka, ia] = pairs[p - 1];
     const [kb, ib] = pairs[p];
     const g = kb - ka;
     const h = ib - ia;
+    groups.push({ from: ka, to: kb, how: !h ? "keep" : g === h ? "one" : "split" });
     if (!h) continue;
     maxGroup = Math.max(maxGroup, g);
     if (g === h)
@@ -54,7 +59,9 @@ export function retime(start: CubeState, truth: M[], app: M[]): { moves: M[]; ma
   }
   // 時刻の順を保つ（直さなかった手が前後の直した手を追い越さない）
   for (let k = 1; k < out.length; k++) if (out[k].start < out[k - 1].start) out[k].start = out[k].end = Math.max(out[k].end, out[k - 1].start);
-  return { moves: out, matched, maxGroup };
+  const last = pairs[pairs.length - 1][0];
+  if (last < truth.length) groups.push({ from: last, to: truth.length, how: "keep" });
+  return { moves: out, matched, maxGroup, groups };
 }
 
 it("正解の手の時刻をアプリの答えに合わせる", () => {
@@ -65,6 +72,6 @@ it("正解の手の時刻をアプリの答えに合わせる", () => {
   const start = Uint8Array.from(truth.startState);
   if (!statesEqual(start, Uint8Array.from(app.startState))) process.stdout.write("始まりの状態がアプリと違う（時刻は直せる所だけ）\n");
   const r = retime(start, truth.moves, app.moves);
-  writeFileSync(process.env.ORACLE_TIMED!, JSON.stringify({ ...truth, moves: r.moves, retimed: { matched: r.matched, maxGroup: r.maxGroup, of: truth.moves.length, from: tf } }));
+  writeFileSync(process.env.ORACLE_TIMED!, JSON.stringify({ ...truth, moves: r.moves, retimed: { matched: r.matched, maxGroup: r.maxGroup, of: truth.moves.length, from: tf, groups: r.groups } }));
   process.stdout.write(`時刻を直した手 ${r.matched}/${truth.moves.length}（アプリの答え ${app.moves.length} 手・同じ状態の区切りの間のいちばん多い手 ${r.maxGroup}）\n`);
 });
