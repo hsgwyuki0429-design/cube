@@ -12,7 +12,7 @@ import { FaceObserver, type FrameReading, type ObserverOptions } from "./observe
 import { DEFAULT_TIMING, type LoggedFrame, type MoveTiming, type TimingOptions, moveTiming } from "./timing";
 import { OrientTracker, type OrientOptions } from "./orient";
 import type { SightFrame } from "./sight";
-import { LiveState, type LiveStateOptions, liveFrame, warmLiveTables } from "./liveState";
+import { LiveState, type LiveStateOptions, liveFrame, readAgreement, warmLiveTables } from "./liveState";
 import type { DecodedMove, Observation, OrientHint, TrackStatus, TurnHint, TurnSnapshot } from "./types";
 
 export interface EngineOptions {
@@ -42,6 +42,9 @@ export interface EngineOptions {
   pieces?: boolean | Partial<LiveStateOptions>;
   // 手の時刻の設定（DEFAULT_TIMING に重ねる。精密解析は REFINE_TIMING）
   timing?: Partial<TimingOptions>;
+  // 案 2（既定 オフ）: 推定の間も今までの追跡（観測器・デコーダ・作り変え・復帰）を裏で動かし、直近 windowMs の置き方の決まった読みと
+  // よく合う方（合う数 − 食い違う数の和が margin 以上多い方。戻すのは推定が追い付いたとき）を 3D に出す（liveState.ts の readAgreement）
+  piecesMix?: boolean | { windowMs?: number; margin?: number };
 }
 
 
@@ -205,8 +208,17 @@ export class TrackerEngine {
       this.watchCenters = true;
       warmLiveTables();
     }
+    if (options.piecesMix) this.mix = { windowMs: 300, margin: 4, ...(options.piecesMix === true ? {} : options.piecesMix) };
+    this.startState = Uint8Array.from(start);
     if (options.pieces) this.setPieces(options.pieces);
   }
+  // 案 2: 推定と今までの追跡を並べる（null = しない）。mixDec = 今は今までの追跡を 3D に出している
+  private mix: { windowMs: number; margin: number } | null = null;
+  mixDec = false;
+  private mixHist: { t: number; l: number; d: number }[] = [];
+  mixSwitches = 0;
+  readonly mixStats = { frames: 0, decFrames: 0, ms: 0 };
+  private startState: CubeState;
   // ソルブ中のライブの状態の推定（EngineOptions.pieces。null = 今までの追跡）
   live: LiveState | null = null;
   private liveKey = "";
@@ -242,6 +254,14 @@ export class TrackerEngine {
       return;
     }
     if (!this.live) return;
+    if (this.mixDec) {
+      // 案 2 で今までの追跡を出していた: デコーダはそのまま
+      this.live = null;
+      this.liveOpts = null;
+      this.mixDec = false;
+      this.mixHist = [];
+      return;
+    }
     // ふだんの追跡に戻す: 推定の状態と手順をそのままデコーダへ
     const live = this.live;
     const b = live.best();
@@ -293,6 +313,7 @@ export class TrackerEngine {
       }
     }
     if (options.personal && this.decoder.options.priorWeight > 0) this.decoder.prior = movePrior(options.personal);
+    if (options.piecesMix !== undefined) this.mix = options.piecesMix ? { windowMs: 300, margin: 4, ...(options.piecesMix === true ? {} : options.piecesMix) } : null;
     if (options.pieces !== undefined) {
       if (!this.watchCenters) warmLiveTables();
       this.watchCenters = true;
@@ -361,17 +382,49 @@ export class TrackerEngine {
       for (const c of liveFrame(sight).centers) this.centerSeen[c.f] = { phi: c.phi, t: frame.t };
     }
     if (this.live) {
+      // 案 2: 今までの追跡も裏で動かす
+      const m0 = performance.now();
+      const mixObs = this.mix ? this.decoderFrame(frame) : null;
+      const m1 = performance.now();
       // ソルブ中のライブの状態の推定: 読み（面の置き方はセンターの ID と面の接し方から。スロットには頼らない）をそのまま渡す
       if (!sight?.faces.length && unslotted?.faces.length) sight = { ...unslotted, unslotted: true };
-      if (!sight?.faces.length) return null;
+      if (!sight?.faces.length) {
+        if (this.mix) this.mixStats.ms += m1 - m0;
+        return this.mixDec && mixObs ? this.snapshot(mixObs) : null;
+      }
       if (!sight.unslotted) this.lastReading = frame;
       const a = performance.now();
-      if (!this.live.pushSight(sight)) return null;
+      const pushed = this.live.pushSight(sight);
       const b = performance.now();
+      let switched = false;
+      if (this.mix && this.live.lastFrame) {
+        const fr = this.live.lastFrame;
+        const l = readAgreement(fr, this.live.display());
+        const d = readAgreement(fr, this.view?.state ?? this.decoder.best().state);
+        this.mixHist.push({ t: frame.t, l: l.agree - l.miss, d: d.agree - d.miss });
+        while (this.mixHist.length && frame.t - this.mixHist[0].t > this.mix.windowMs) this.mixHist.shift();
+        let sl = 0;
+        let sd = 0;
+        for (const h of this.mixHist) {
+          sl += h.l;
+          sd += h.d;
+        }
+        const next = this.mixDec ? sl < sd : sd - sl >= this.mix.margin;
+        if (next !== this.mixDec) {
+          this.mixDec = next;
+          this.mixSwitches++;
+          switched = true;
+        }
+        this.mixStats.frames++;
+        if (this.mixDec) this.mixStats.decFrames++;
+        this.mixStats.ms += m1 - m0 + performance.now() - b;
+      }
+      if (this.mixDec) return mixObs || switched ? this.snapshot(mixObs ?? undefined) : null;
+      if (!pushed && !switched) return null;
       // 手順・状態が変わらなければ、100ms ごとにだけ出す（TrackUpdate づくり（手の時刻）がフレームの時間の大半だった）
       const lb = this.live.best();
       const key = `${lb.tail?.len ?? 0}:${lb.tail?.move ?? -1}:${lb.tail?.t ?? 0}:${lb.base?.n ?? 0}:${this.live.known(lb) ? 1 : 0}:${this.live.options.agreeWait ? this.live.agreed() : 0}`;
-      if (key === this.liveKey && frame.t - this.liveEmitT < LIVE_EMIT_MS) return null;
+      if (!switched && key === this.liveKey && frame.t - this.liveEmitT < LIVE_EMIT_MS) return null;
       this.liveKey = key;
       this.liveEmitT = frame.t;
       const u = this.liveSnapshot(frame);
@@ -382,6 +435,13 @@ export class TrackerEngine {
       if (c - b > 3) this.liveMs.snapOver++;
       return u;
     }
+    const obs = this.decoderFrame(frame);
+    if (!obs) return null;
+    return this.snapshot(obs);
+  }
+
+  // 今までの追跡の 1 フレーム: 観測器が観測を出したらデコーダ・作り変え・復帰まで進めて、その観測を返す
+  private decoderFrame(frame: FrameReading): Observation | null {
     this.collectTurn(frame);
     const repeat = this.repeatMs > 0 && this.repeats < MAX_REPEATS && this.decoder.lastObservationCost >= REPEAT_COST && frame.t - this.lastObsT >= this.repeatMs;
     const obs = this.observer.push(frame, repeat);
@@ -403,7 +463,8 @@ export class TrackerEngine {
       this.observationLog.push(obs);
       if (this.observationLog.length > this.maxObservations) this.observationLog.splice(0, this.observationLog.length - this.maxObservations);
     }
-    return this.observe(obs, frame);
+    this.observeOnly(obs, frame);
+    return obs;
   }
 
   // 回転途中の形で見えている層の回転（フレームごとのつながり）をためる。つながりが変わった・途切れたら 1 つの回転としてまとめる
@@ -423,6 +484,11 @@ export class TrackerEngine {
   }
 
   observe(obs: Observation, frame?: FrameReading): TrackUpdate {
+    this.observeOnly(obs, frame);
+    return this.snapshot(obs);
+  }
+
+  private observeOnly(obs: Observation, frame?: FrameReading): void {
     this.decoder.observe(obs);
     const recovered = this.recoverOpts ? this.recover(obs) : false;
     if (this.snapToView && !recovered) {
@@ -440,7 +506,6 @@ export class TrackerEngine {
         });
       }
     }
-    return this.snapshot(obs);
   }
 
   // 見失ったところからの復帰。錨は、観測とよく合っていて、錨の仮説と同じ流れ（間に作り変えがない）の仮説で更新する。合わなくなったら
@@ -697,7 +762,7 @@ export class TrackerEngine {
   }
 
   snapshot(obs?: Observation): TrackUpdate {
-    if (this.live) return this.liveSnapshot();
+    if (this.live && !this.mixDec) return this.liveSnapshot();
     const best = this.decoder.best();
     const moves = this.decoder.bestMoves();
     return {
@@ -715,8 +780,13 @@ export class TrackerEngine {
       refs: this.colors.refs.map((r) => [...r] as Lab),
       observation: { t: obs?.t ?? 0, faces: (obs?.faces ?? []).map((f) => ({ slot: f.slot, labels: Array.from(f.labels) })) },
       cells: this.cellBelief(),
-      base: this.base,
-      view: this.view,
+      ...(this.live
+        ? // 案 2 で今までの追跡を出している: 3D の始まりの番号を推定と分ける（切り替えたら回さずにその状態にする）
+          {
+            base: { n: 1e6 * this.mixSwitches + (this.base?.n ?? 0), at: this.base?.at ?? 0, state: this.base?.state ?? Array.from(this.startState), t: this.base?.t ?? 0 },
+            view: this.view ? { ...this.view, n: 1e6 * this.mixSwitches + this.view.n } : null,
+          }
+        : { base: this.base, view: this.view }),
     };
   }
 }

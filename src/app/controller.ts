@@ -108,7 +108,9 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 // 精密解析の検出の Worker の数を URL で決める（?refinepool=0・1・2。比べるとき。省略時はコア数から: src/vision/detectPool.ts の poolSize）。
 // ?pieces=1: ステッカーの動きの方程式で先に解き直す（RefineInput.pieces。表の AND 版。?pieces=v1 は最初の版。比べるとき。既定は使わない）
 // ?thin=1: 1 回目の解き直しで、読みが薄い区間だけ候補を広げる（RefineInput.thin。比べるとき。既定は使わない）
-function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin"> {
+// ?deepms=30: 2 回目（深い解き直し）の探す所を 30 秒で打ち切り、橋渡し・見えなかった手を足して完成させる（RefineInput.deepMs。比べるとき。
+// 既定は上限なし: どの上限でも実機 001936 の完成を失った。docs/history.md の「2 回目に時間の上限」）
+function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs"> {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   const v = q?.get("refinepool") ?? null;
   const p = q?.get("pieces");
@@ -116,6 +118,7 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin"> {
     ...(v === null || !/^\d+$/.test(v) ? {} : { parallel: Number(v) }),
     ...(p === "1" || p === "and" ? { pieces: "and" as const } : p === "v1" ? { pieces: "v1" as const } : {}),
     ...(q?.get("thin") === "1" ? { thin: true } : {}),
+    ...(/^\d+(\.\d+)?$/.test(q?.get("deepms") ?? "") ? { deepMs: Number(q!.get("deepms")) * 1000 } : {}),
   };
 }
 
@@ -124,6 +127,11 @@ export const SOLVE_LOAD = parseSolveLoad(typeof location === "undefined" ? "" : 
 
 // ?livepieces=0: ソルブ中のライブの状態の推定を使わない（今までの追跡のまま。比べるとき）
 const LIVE_PIECES = typeof location === "undefined" || new URLSearchParams(location.search).get("livepieces") !== "0";
+// ?liveresync=1: 推定の中の作り変え（案 1: LiveStateOptions.resyncN）・?livemix=1: 今までの追跡を裏で並べて読みによく合う方を出す（案 2:
+// EngineOptions.piecesMix）。どちらも比べるとき（docs/history.md の「ライブの外れの内訳」）
+const LIVE_Q = typeof location === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search);
+const LIVE_RESYNC = LIVE_Q.get("liveresync") === "1";
+const LIVE_MIX = LIVE_Q.get("livemix") === "1";
 // ?unslotted=1: 面の割り当てで捨てたフレームの面も、スロットなしの見え方としてソルブ中の推定に渡す（試し。既定では渡さない:
 // 35 通りの 3D の一致は 76.7 → 77.2% だが、停止の判定が 35 通り中 2 通りで 50〜100ms 動いた。docs/history.md の「読めた ID はどこで捨てられているか」）
 const UNSLOTTED = typeof location !== "undefined" && new URLSearchParams(location.search).get("unslotted") === "1";
@@ -324,7 +332,8 @@ class Controller {
       // 見失ったら、見失う前の確かな状態から後で読めたステッカーが全部合う手順を探して戻る（src/track/recover.ts）
       recover: true,
       // ソルブ中は状態を表の AND で推定する（setLivePieces。false の間もセンターの向きを見ておく）
-      ...(LIVE_PIECES ? { pieces: this.piecesLive } : {}),
+      ...(LIVE_PIECES ? { pieces: this.piecesLive && LIVE_RESYNC ? { resyncN: 3 } : this.piecesLive } : {}),
+      ...(LIVE_PIECES && LIVE_MIX ? { piecesMix: true } : {}),
     };
   }
 
