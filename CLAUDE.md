@@ -40,6 +40,8 @@
   - **ライブで層を回して見せるのは、その手の層が動いたのをフレームで見た手だけ**（`MoveTiming.moved`。見せ方は `src/ui/liveShow.ts`、追跡の状態は
     変えない）。見ていない手・推定した手・カメラを向いた面の手・隠れた層の手は順番が来たら回さずに塗り替える。ソルブ中も同じ。候補がそろうまで
     待つ見せ方（`agreeWait`・`TrackUpdate.agreed`・`AGREE_WAIT_MS`）は残してあるが既定では使わない。作り変えはソルバーを通さずその場で塗る
+  - 試すときだけ（既定はオフ）: `?livefix=1` は 3D が直接読めた ID（`FrameMessage.sight`）と食い違い続けたら 1〜2 手で読みに合う状態に塗り替える
+    （表示だけ。回している手があるときは 400ms 続いてから: `src/ui/liveFix.ts`）
   - **向きはカメラの映像と全く同じ**（キューブ固定 → カメラ = 傾き R · 持ち方。鏡像のプレビューなら 3D も CSS で鏡像）。揺れだけならす（`src/ui/gyro.ts`）。
     定点の表示は少し上・右から見下ろす（`setEye(false)`）。縦長の枠ではどう傾いてもキューブが横に収まるだけ画角を広げる（`FIT_R`）
 
@@ -226,7 +228,7 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 | 検出 | 格子で追えれば省く。大きく映れば縮める（`SHRINK_SIDE`） | 毎フレーム・縮めない |
 | 回転途中の形・色で補う | 使わない | 使う |
 | 観測器 | `LIVE_OBSERVER`（ID の矛盾 2 倍・1 フレームで観測） | `ARUCO_OBSERVER`（1 枚だけ見えた状態も観測: `transient`） |
-| デコーダ | 手順の知識なし（`priorWeight: 0`）・`confirmMargin` 1.0・`bridgeDepth` 5・作り変え・`recover` | 手順の知識 + 自分のソルブ・候補 128・1 観測 4 手（深くは上位 16） |
+| デコーダ | 手順の知識なし（`priorWeight: 0`）・`confirmMargin` 1.0・`bridgeDepth` 5・作り変え・`recover` | 手順の知識 + 自分のソルブ・候補 128・1 観測 4 手（深くは上位 16。読みが薄い観測だけ 512・64: `THIN_LIGHT`） |
 | 向きを別に追う | 使う（`orient`・`trackedOrient: LIVE_TRACKED_ORIENT`） | 使わない |
 | 状態の推定（表の AND） | タイマーの計測中だけ（`pieces`: `controller.setLivePieces`） | 使わない |
 | 手の時刻 | 側面のずれだけ | 側面 + カメラを向いた面の回り方（`REFINE_TIMING`） |
@@ -260,7 +262,7 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
   - 止めたら状態と手順をデコーダに戻す（`MoveDecoder.adopt`）
   - 比べる用の切り替え（既定はオフ）: 今までのライブ（`liveReplay` の `LIVE_OLD=1`・`timerEdges` の `TE_OLD=1`・`?livepieces=0`）・推定の中の作り変え
     （`resyncN`・`?liveresync=1`）・今までの追跡を裏で並べる（`piecesMix`・`?livemix=1`）・1 面だけの間、センターのマーカーの回り方と合わない持ち替えに
-    コストを足す `rotBits`（`?liverot=1`。実機で試すまでオフ）。外れの内訳は `tests/debug/liveMiss.debug.test.ts`
+    コストを足す `rotBits`（既定 8。`?liverot=0` で外す）。外れの内訳は `tests/debug/liveMiss.debug.test.ts`
 - **ライブの作り変え**（`snap.ts`・`snapToView`）: 一番合う仮説でも観測と合わなければ、見えている色に合う物理的にありえる状態を作り（`mostLikelyState`）、
   仮説に足して一番にする（元の仮説も残す）。**タイマーのスクランブル中は作り変えない**（`setLiveSnap`）
 - **見失いからの復帰**（`recover.ts`。ライブだけ）: 最後によく合っていた仮説（錨。作り変えた仮説は全ステッカーを見直してから）から、読めたステッカーが
@@ -285,8 +287,9 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
   2 枚続く: `changedFrom`）**かつ**追跡の手の層が動いたのをフレームで見た（`MoveTiming.moved`）とき。持ち替え・作り変え・1 フレームの読み違いでは始めない
 - **停止**（`src/app/stopDetect.ts`）: 読めたステッカーが全部「揃ったときの自分の場所」にいる（`solvedView`）見え方が 10 枚以上で 0.2 秒続いたら。追跡が
   揃ったときは、見え方が揃いと食い違わない（5 枚以上・1 面でもよい）ときだけ。PLL の途中は止めない。**1 面しか見えないと ID の停止は効かない**（追跡の
-  揃いだけが頼り: README・使い方に書いた）。始めた・止めた理由は `Solve.edges` に残す。試すときだけの設定（既定はオフ）: タイムの終わりを揃いが落ち着いて
-  見え始めたフレームに寄せる `?stopsettle=1`（`StopDetector.settledAt`）・追跡の揃いの見え方が 1 面だけなら 400ms 待つ `?stopone=1`（`oneFaceMs`）。
+  揃いだけが頼り: README・使い方に書いた）。始めた・止めた理由は `Solve.edges` に残す。追跡の揃いの見え方が 1 面だけなら 400ms 待つ
+  （`oneFaceMs`。`?stopone=0` で外す）。止めたときのタイムの終わりは揃いが落ち着いて見え始めたフレーム（`StopDetector.settledAt`。止める判定・精密解析の
+  入力は変えない。`?stopsettle=0` で外す）。
   アプリが処理したフレームで停止を通し直すのは `scripts/real/app-readings.mjs` → timerEdges
 - **GAN タイマー**（`src/app/ganTimer.ts`、Web Bluetooth）をつないでいれば、タイムはタイマーのもの（実機ではまだ試していない）
 - **録画**（`src/vision/recorder.ts`）: 精密解析を始めたときから WebCodecs で圧縮して保持。H.264 Baseline（ハードウェア優先）・**5Mbps**（`BITRATES`）。
@@ -300,12 +303,16 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
     だめなら隠れた区間を橋渡し（bridge、10 秒まで）。後ろ向きは見失ったら打ち切り（`STOP_MARGIN`）、30 秒まで（`BACKWARD_MS`）
   - つながらなければ 2 回目に深く解き直す（`DEEP_DECODER`）。1 回目の橋渡し・前向きを補う所は 2 回目の後に回し、2 回目が推定なしでつながれば省く（`defer`）。
     2 回目の後ろ向きは 60 秒か評価した候補 150 万の先に来た方まで（`DEEP_BACK_EVALS`）。2 回目の時間の上限（`DEEP_MS`・`searchDeadline`）は既定でなし
-    （`?deepms=30` で試せる）。読みが薄い区間だけ候補を広げる `RefineInput.thin`（`?thin=1`）も試すときだけ
+    （`?deepms=30` で試せる）。**読みが薄い観測（ID 3 以下か前から 300ms 以上）だけ前向きの候補を 512・深く 64 に広げる**（`RefineInput.thin` の既定 `THIN_LIGHT`。
+    `?thin=0` で広げない・`?thin=1` はその後 300ms も広げる `THIN_OFFLINE`）
   - それでも届かなければ見えなかった手を足してつなぐ（`finishDeep`。足した手は inferred）
 - **後ろ向きだけの答え**（`backward`: 渡された始まりの状態と違う状態に着いた = スクランブルを間違えて回した）は、回し始める前（その答えの最初の手より前、
   インスペクションの終わりが分かればそこまで）に確かに読めたステッカーと照らす（`src/track/startCheck.ts`。確かな読みの決め方は `buildTruth` と同じ）。
   後ろ向きの状態と食い違うフレームが 5% までで、案内の状態と食い違うフレームがはっきりある（3 枚以上・2 割以上）ときだけ認める。認めなければ橋渡し・
   前向きを補う・届かないへ進む（**完成にしない**）
+- **1 回目の meet 以外の答え（1 回目の bridge・2 回目の答え）の確定の手は全部推定にする**（`RefineInput.confirmCheck` = `all`。手順・時刻・端の確かさは変えない。`?confirmcheck=0` で確かめない）
+- **1 回目の meet の答えも、つないだ所より後ろで後ろ向きの最良が観測と合わなかった観測の前後 1 秒にかかる確定の手は推定にする**（`RefineInput.meetLost` = `MEET_LOST`。
+  手順・時刻・端の確かさは変えない。`?meetlost=0` でしない）
 - **必ず結果を出す**: 30 秒（`STALL_MS`）進みが届かなければ Worker を作り直して録画全体をやり直す（設定は軽くしない）。解析中に落ちたら段階を端末に残す
   （`src/app/crashGuard.ts`）が、次からも同じ設定で解析する。端が決まらなければその端だけリアルタイムの時刻で「確定（一部推定）」（`Solve.analysis = "partial"`）。
   「速報値」（failed）は完成に届かなかったときだけ

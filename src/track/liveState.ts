@@ -68,7 +68,7 @@ export interface LiveStateOptions {
   resyncN: number;
   resyncFrac: number;
   resyncFrames: number;
-  // 1 面だけ見えている間の「面を回した / キューブ全体をその面の軸のまわりに回した」の手がかり（0 = 使わない。docs/history.md の
+  // 1 面だけ見えている間の「面を回した / キューブ全体をその面の軸のまわりに回した」の手がかり（既定 8。0 = 使わない: ?liverot=0。docs/history.md の
   // 「1 面だけの見分け」）。センター 1 つの面（mode 1）で、前にその面を見たフレーム（rotMs 以内）から、センターのマーカーが画像の上で
   // 回った角度（外枠の上の辺の向き + マーカーの向き: 90° の倍数も分かる）と、仮説がその面を回した量の差 = 仮説の言うキューブ全体の
   // その軸のまわりの回転。仮説ごとにためて、rotDeg を超えたら rotBits を足す（超えた分の 90° の倍数は差し引く）。手がかりがないと
@@ -114,7 +114,7 @@ export const DEFAULT_LIVE_STATE: LiveStateOptions = {
   resyncN: 0,
   resyncFrac: 0.5,
   resyncFrames: 3,
-  rotBits: 0,
+  rotBits: 8,
   rotDeg: 75,
   rotMs: 600,
 };

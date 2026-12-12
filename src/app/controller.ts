@@ -109,18 +109,25 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 
 // 精密解析の検出の Worker の数を URL で決める（?refinepool=0・1・2。比べるとき。省略時はコア数から: src/vision/detectPool.ts の poolSize）。
 // ?pieces=1: ステッカーの動きの方程式で先に解き直す（RefineInput.pieces。表の AND 版。?pieces=v1 は最初の版。比べるとき。既定は使わない）
-// ?thin=1: 1 回目の解き直しで、読みが薄い区間だけ候補を広げる（RefineInput.thin。比べるとき。既定は使わない）
+// ?thin=0: 読みが薄い観測だけ候補を広げるのをやめる（前の通り）。?thin=1: 広げ方を THIN_OFFLINE に（比べるとき）。既定は "light"
+// （RefineInput.thin。既定も入力に書く: 書き出しの解き直しが、この既定より前の書き出しと見分けられるように）
 // ?deepms=30: 2 回目（深い解き直し）の探す所を 30 秒で打ち切り、橋渡し・見えなかった手を足して完成させる（RefineInput.deepMs。比べるとき。
 // 既定は上限なし: どの上限でも実機 001936 の完成を失った。docs/history.md の「2 回目に時間の上限」）
-function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs"> {
+// ?confirmcheck=0: bridge と 2 回目の答えの確定の手を推定にする確かめをしない（RefineInput.confirmCheck = off。前の通り。比べるとき）。
+// 既定の all も入力に書く（書き出しの解き直しが、この設定より前の書き出しと見分けられるように: realVideo）
+// ?meetlost=0: 1 回目の meet の後ろ向きが観測と合わない所の前後を推定にする確かめをしない（RefineInput.meetLost = off。前の通り。比べるとき）。
+// 既定（MEET_LOST）も入力に書く（confirmCheck と同じ理由）
+function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost"> {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   const v = q?.get("refinepool") ?? null;
   const p = q?.get("pieces");
   return {
     ...(v === null || !/^\d+$/.test(v) ? {} : { parallel: Number(v) }),
     ...(p === "1" || p === "and" ? { pieces: "and" as const } : p === "v1" ? { pieces: "v1" as const } : {}),
-    ...(q?.get("thin") === "1" ? { thin: true } : {}),
+    thin: q?.get("thin") === "1" ? true : q?.get("thin") === "0" ? false : ("light" as const),
     ...(/^\d+(\.\d+)?$/.test(q?.get("deepms") ?? "") ? { deepMs: Number(q!.get("deepms")) * 1000 } : {}),
+    confirmCheck: q?.get("confirmcheck") === "0" ? "off" : "all",
+    meetLost: q?.get("meetlost") === "0" ? "off" : { ms: 1000, run: 1 }, // refine.ts の MEET_LOST と同じ（本体のバンドルに refine.ts を入れない）
   };
 }
 
@@ -134,9 +141,12 @@ const LIVE_PIECES = typeof location === "undefined" || new URLSearchParams(locat
 const LIVE_Q = typeof location === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search);
 const LIVE_RESYNC = LIVE_Q.get("liveresync") === "1";
 const LIVE_MIX = LIVE_Q.get("livemix") === "1";
-// ?liverot=1: 1 面だけ見えている間、センターのマーカーの回り方と合わない持ち替えにコストを足す（LiveStateOptions.rotBits 8。試すとき:
-// docs/history.md の「1 面だけの見分け」）
-const LIVE_ROT = LIVE_Q.get("liverot") === "1";
+// ?liverot=0: 1 面だけ見えている間、センターのマーカーの回り方と合わない持ち替えにコストを足すのをやめる（既定は足す: LiveStateOptions.rotBits 8。
+// 比べるとき: docs/history.md の「1 面だけの見分け」「ライブの既定を決めた」）
+const LIVE_ROT_OFF = LIVE_Q.get("liverot") === "0";
+// ?livefix=1: ライブの 3D が直接読めた ID と食い違い続けたら、1〜2 手足して読みに合う状態に塗り替える（表示だけ: src/ui/liveFix.ts。
+// 試すとき: docs/history.md の「ライブの手順と見えている面」）
+export const LIVE_FIX = LIVE_Q.get("livefix") === "1";
 // ?unslotted=1: 面の割り当てで捨てたフレームの面も、スロットなしの見え方としてソルブ中の推定に渡す（試し。既定では渡さない:
 // 35 通りの 3D の一致は 76.7 → 77.2% だが、停止の判定が 35 通り中 2 通りで 50〜100ms 動いた。docs/history.md の「読めた ID はどこで捨てられているか」）
 const UNSLOTTED = typeof location !== "undefined" && new URLSearchParams(location.search).get("unslotted") === "1";
@@ -337,7 +347,7 @@ class Controller {
       // 見失ったら、見失う前の確かな状態から後で読めたステッカーが全部合う手順を探して戻る（src/track/recover.ts）
       recover: true,
       // ソルブ中は状態を表の AND で推定する（setLivePieces。false の間もセンターの向きを見ておく）
-      ...(LIVE_PIECES ? { pieces: this.piecesLive && (LIVE_RESYNC || LIVE_ROT) ? { ...(LIVE_RESYNC ? { resyncN: 3 } : {}), ...(LIVE_ROT ? { rotBits: 8 } : {}) } : this.piecesLive } : {}),
+      ...(LIVE_PIECES ? { pieces: this.piecesLive && (LIVE_RESYNC || LIVE_ROT_OFF) ? { ...(LIVE_RESYNC ? { resyncN: 3 } : {}), ...(LIVE_ROT_OFF ? { rotBits: 0 } : {}) } : this.piecesLive } : {}),
       ...(LIVE_PIECES && LIVE_MIX ? { piecesMix: true } : {}),
     };
   }

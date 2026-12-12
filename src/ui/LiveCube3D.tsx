@@ -8,11 +8,12 @@
 //   揺れをならして（src/ui/gyro.ts）なめらかに追う。姿勢が届かなくなったら、持ち方の向き（90° ごと）に戻す
 import { useEffect, useRef } from "preact/hooks";
 import { Quaternion } from "three";
-import { controller } from "../app/controller";
+import { LIVE_FIX, controller } from "../app/controller";
 import { ORIENTATIONS, mul, type Mat3 } from "../cube/model";
 import { CubeScene, approach, matToQuat } from "./cubeScene";
 import { DEFAULT_GYRO, GyroFilter } from "./gyro";
 import { AGREE_WAIT_MS, LiveShow } from "./liveShow";
+import { LiveFix } from "./liveFix";
 
 export interface LiveCube3DProps {
   epoch: number;
@@ -38,6 +39,8 @@ export function LiveCube3D(props: LiveCube3DProps) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<CubeScene | null>(null);
   const show = useRef(new LiveShow());
+  // ?livefix=1: 3D が直接読めた ID と食い違い続けたら読みに合わせて塗り替える（表示だけ: src/ui/liveFix.ts）
+  const fix = useRef(LIVE_FIX ? new LiveFix() : null);
   const propsRef = useRef(props);
   propsRef.current = props;
 
@@ -83,7 +86,17 @@ export function LiveCube3D(props: LiveCube3DProps) {
       s.dispose();
       scene.current = null;
       show.current.reset();
+      fix.current?.reset();
     };
+  }, []);
+
+  // 表示の手当て（?livefix=1）: 毎フレームの読みで 3D を確かめる
+  useEffect(() => {
+    if (!fix.current) return;
+    return controller.onFrameResult((m) => {
+      const s = scene.current;
+      if (s && propsRef.current.setupMoves !== null) fix.current!.frame(s, m.sight?.faces, performance.now());
+    });
   }, []);
 
   // 毎フレームの姿勢
@@ -123,7 +136,10 @@ export function LiveCube3D(props: LiveCube3DProps) {
     const s = scene.current;
     const p = propsRef.current;
     if (!s) return;
-    show.current.apply(s, { epoch: p.epoch, setupMoves: p.setupMoves, moves: p.moves, moveSeen: p.moveSeen, base: p.base, view: p.seen, ...(p.agreed !== undefined ? { agreed: p.agreed, now: performance.now() } : {}) });
+    const run = () =>
+      show.current.apply(s, { epoch: p.epoch, setupMoves: p.setupMoves, moves: p.moves, moveSeen: p.moveSeen, base: p.base, view: p.seen, ...(p.agreed !== undefined ? { agreed: p.agreed, now: performance.now() } : {}) });
+    if (fix.current) fix.current.wrap(s, run);
+    else run();
     // 待っている手は、待ち終わったときにもう一度（新しい追跡の更新が来なくても出す）
     clearTimeout(holdTimer.current);
     if (show.current.held) holdTimer.current = window.setTimeout(apply, AGREE_WAIT_MS + 10);

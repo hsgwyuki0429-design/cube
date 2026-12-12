@@ -111,6 +111,9 @@ export const DEFAULT_OFFLINE: OfflineOptions = {
 // 深く探す仮説 128 に。前向きだけ（後ろ向きも広げると止めた後の解き直しの中央が 2.7 → 8 秒に延びた）。1 回目でつながる本が増え（2 回目 15 → 10 本）
 // 確定の間違いも減るが、前向きの時間が約 3 倍（ソルブ中に精密解析の Worker で認識と同じ所で進めるので、実機では待ちに足される見込み）
 export const THIN_OFFLINE: ThinOptions = { maxIds: 3, gapMs: 300, holdMs: 300, beamWidth: 1024, deepHyps: 128, backward: false };
+// 精密解析の既定（RefineInput.thin を省いたとき・"light"）: 薄い観測そのものだけ（その後は広げない: holdMs 0）を候補 512・深く探す仮説 64 に。前向きだけ。
+// 1×1 の 24 本で 2 回目に入る本 6 → 5・前向き 1.1 倍（docs/history.md の「前向きを軽くする・2 回目の前向きを 1 回目の途中から」）
+export const THIN_LIGHT: ThinOptions = { maxIds: 3, gapMs: 300, holdMs: 0, beamWidth: 512, deepHyps: 64, backward: false };
 
 const idsOf = (o: Observation): number => {
   let n = 0;
@@ -163,6 +166,8 @@ export interface OfflineResult {
   timedOut?: boolean; // 時間・量の上限（deadline・maxEvals）で打ち切った（後ろ向きを途中でやめてつないだ meet にも付く）
   // OfflineOptions.defer で橋渡しの前に返したとき: 続き（橋渡し・前向きを補う・届かない）を実行して、defer なしと同じ結果を返す
   resume?: () => OfflineResult;
+  // 調査用: meet のとき、つないだ所より後の観測で後ろ向きの最良の仮説が観測と合わなかった（矛盾 LOST_COST 以上）観測の時刻
+  backLostT?: number[];
 }
 
 interface Snapshot {
@@ -335,7 +340,9 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     const tail = listOf(best.b)
       .reverse()
       .map((m) => ({ ...m, move: inverseMove(m.move), t0: -m.t, t: -(m.t0 ?? m.t) }));
-    return { moves: [...head, ...tail], method: "meet", meetAt: best.k, cost: best.cost, reachedEnd: true, ...(cut ? { timedOut: true } : {}) };
+    const backLostT: number[] = [];
+    for (let k = best.k; k < valid.length; k++) if (B[k] !== NO_SNAPSHOT && (B[k].hyps[0]?.obsCost ?? 0) >= LOST_COST) backLostT.push(valid[k].t);
+    return { moves: [...head, ...tail], method: "meet", meetAt: best.k, cost: best.cost, reachedEnd: true, backLostT, ...(cut ? { timedOut: true } : {}) };
   }
   // つながらない（前後どちらも、隠れていた同じ区間で見失った）: 隠れる前の前向きの仮説と、隠れた後の後ろ向きの仮説を、
   // 短い手順（最大 6 手）でつなぐ。途中の手は直接見えていないので inferred
