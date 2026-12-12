@@ -21,9 +21,29 @@ interface HighFpsPlugin {
   record(options: { fps: number; minWidth?: number }): Promise<HighFpsRecording>;
   probeStart(options: { fps: number; minWidth?: number; record?: boolean }): Promise<{ width: number; height: number; fps: number }>;
   probeStop(): Promise<Record<string, unknown>>;
+  camStart(options: { fps: number; minWidth?: number }): Promise<{ width: number; height: number; fps: number }>;
+  camStop(): Promise<Record<string, unknown>>;
+  recStart(options: { bitrate?: number }): Promise<void>;
+  recStop(): Promise<NativeRecording | Record<string, never>>;
+  removeFile(options: { path: string }): Promise<void>;
 }
 
-const HighFps = registerPlugin<HighFpsPlugin>("HighFps");
+/** ネイティブの録画（撮影時刻はホストの時計の秒: first・last） */
+export interface NativeRecording {
+  path?: string;
+  first: number;
+  last: number;
+  captured: number;
+  written: number;
+  notReady: number;
+  width: number;
+  height: number;
+  fps: number;
+  bytes?: number;
+  recorded?: boolean;
+}
+
+export const HighFps = registerPlugin<HighFpsPlugin>("HighFps");
 
 export const isNative = (): boolean => Capacitor.isNativePlatform();
 

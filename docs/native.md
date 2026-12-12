@@ -69,6 +69,22 @@
 5. Vision（四角の検出）・Core ML・Neural Engine は、ArUco の読みには向かない（汎用で遅い・学習した模型が要る）。使うのは Metal と Accelerate
 6. 土台ができたら、今までの案（お蔵入りも入れたものも）を測るモードと書き出しで測り直す
 
+## つなぎ: ネイティブがカメラを持つ（2026-12-12。佑樹さんが選んだ。実機ではまだ確かめていない）
+
+iOS では WebView の getUserMedia とネイティブの AVCaptureSession が同じカメラを同時に使えない。240fps で録画するにはネイティブがカメラを持つ。
+
+- **ネイティブ版で背面カメラを選ぶと、既定でネイティブのカメラ**（`src/native/nativeCamera.ts`・`native/highfps` の `FrameServer.swift` の `NativeCamera`。
+  `?nativecam=0` で今までの WebView のカメラ。インカメラはいつも WebView）。240fps（`?nativefps=`）で動かし、いちばん新しいフレーム（NV12）を
+  `cvframe://f/latest?after=通し番号` で JS へ（`WKURLSchemeHandler`。App の `MainViewController.swift` が登録）。JS は 60fps（`?nativepull=`）まで受け取り、
+  時計回りに 90° 回して canvas に描き、`canvas.captureStream()` を今までのカメラ（`CameraSource.attach`）に渡す → ライブ・JS の録画・精密解析は今のまま
+- **タイマーの録画をネイティブでも**: 解析を始めたとき（`controller.startAnalysis`）から止めたときまで、撮ったままの fps で HEVC（24Mbps）に書く。
+  時刻は撮影時刻（ホストの時計）。描いた時刻（performance.now）との組（`clock`）を残し、書き出しのメタデータ `native` に `offsetMs`（描いた時刻 − 撮影時刻の
+  いちばん小さい値）を入れる
+- **書き出し**: 開発用の「書き出す」が 2 つのファイルになる（今までの `….mp4` と、同じ名前に `-native240.mov`）。手元では
+  `REAL_VIDEO=….mp4 REAL_NATIVE=…-native240.mov` で、精密解析とライブをネイティブの録画のフレームで、アプリの時間軸のまま通す（`realVideo`）
+- 受け渡しの費用は設定の「フレームの受け渡しを測る」で測る（4 通り × 8 秒。結果をコピーして送る）
+
 ## まだのこと
 
-- 上の 1〜4（ライブ・タイマーはまだ WebView のカメラの 60fps）
+- 実機での確かめ（受け渡しの費用・プレビューの遅れ・タイムの端の時刻のずれ）。`REAL_NATIVE` も実物ではまだ通していない
+- 上の 2〜4（精密解析はまだ JS の録画 = 60fps まで、ライブも 60fps まで）

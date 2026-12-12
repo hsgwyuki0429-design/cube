@@ -9,6 +9,7 @@ import { FaceCapture, type ScanResult, type ScanStep, type ScannedFace, assemble
 import { analyzeState, type StateProblem } from "../cube/pattern";
 import type { EngineOptions, TrackUpdate } from "../track/engine";
 import { type CameraInfo, CameraSource, cameraErrorMessage, listCameras } from "../vision/camera";
+import { type NativeStream, discardNative, nativeRecStart, nativeRecStop, startNativeStream, useNativeCamera } from "../native/nativeCamera";
 import { type Lab, NAMED_COLORS } from "../vision/color";
 import type { PipelineConfig } from "../vision/pipeline";
 import type { FrameMessage, StreamPartial } from "../vision/protocol";
@@ -177,6 +178,12 @@ class Controller {
     toast: null,
   });
   readonly camera = new CameraSource();
+  /** ネイティブ版の背面カメラ（src/native/nativeCamera.ts。null なら WebView のカメラ） */
+  native: NativeStream | null = null;
+  private stopNative(): void {
+    this.native?.stop();
+    this.native = null;
+  }
   vision: VisionClient | null = null;
   readonly recorder = new FrameRecorder(); // タイマー計測中の録画（ソルブ後の精密解析用）
   readonly perf = new PerfLog(); // 1 秒ごとの処理の様子（調査用: 書き出しに入れる）
@@ -394,7 +401,25 @@ class Controller {
     const s = settingsStore.get();
     this.store.set({ camera: "starting", cameraError: null });
     try {
-      const info = await this.camera.start({ deviceId: s.cameraId || undefined, facingMode: s.facingMode, height: s.resolution, frameRate: s.cameraFps });
+      const label = this.store.get().cameras.find((c) => c.id === s.cameraId)?.label ?? "";
+      const back = s.cameraId ? /背面|back|rear/i.test(label) : s.facingMode === "environment";
+      let info: CameraInfo;
+      this.stopNative();
+      let native: NativeStream | null = null;
+      if (useNativeCamera(back ? "environment" : "user")) {
+        // ネイティブ版の背面カメラ: ネイティブが 240fps で持ち、間引いた映像をここへ（src/native/nativeCamera.ts）。だめなら WebView のカメラ
+        native = await startNativeStream().catch((e) => {
+          this.toast(`ネイティブのカメラを使えませんでした（${errorText(e)}）`);
+          return null;
+        });
+      }
+      if (native) {
+        this.native = native;
+        info = { ...(await this.camera.attach(native.stream)), facingMode: "environment", label: `ネイティブ ${Math.round(native.fps)}fps` };
+        this.camera.info = info;
+      } else {
+        info = await this.camera.start({ deviceId: s.cameraId || undefined, facingMode: s.facingMode, height: s.resolution, frameRate: s.cameraFps });
+      }
       // カメラの向きから、鏡像と持ち方基準の表記の向きを決める（インカメラ: 鏡像・自分から見た向き。背面: そのまま・カメラから見た向き）
       const facing = facingOf(info, s.facingMode);
       this.store.set({ camera: "on", cameraInfo: info, mirror: facing === "user" });
@@ -414,6 +439,7 @@ class Controller {
   private async onCameraLost(): Promise<void> {
     if (this.store.get().demo || this.store.get().camera !== "on") return;
     this.camera.stop();
+    this.stopNative();
     const retry = performance.now() - this.lastRetry > 10000;
     this.lastRetry = performance.now();
     this.store.set({ camera: "error", cameraError: "カメラの映像が止まりました。他のアプリ（Zoom・Teams など）がカメラを使い始めたか、カメラが外れた可能性があります。" });
@@ -426,6 +452,7 @@ class Controller {
   stopCamera(): void {
     this.cancelAnalysis();
     this.camera.stop();
+    this.stopNative();
     this.store.set({ camera: "off" });
   }
 
@@ -435,6 +462,7 @@ class Controller {
     this.init();
     const { SyntheticCube } = await import("../synthetic/syntheticCube");
     this.camera.stop();
+    this.stopNative();
     this.synthetic?.stop();
     const syn = new SyntheticCube({ aruco: STICKERS.stickers, design: STICKERS.arucoDesign });
     this.synthetic = syn;
@@ -453,6 +481,7 @@ class Controller {
     this.synthetic.stop();
     this.synthetic = null;
     this.camera.stop();
+    this.stopNative();
     this.store.set({ demo: false, camera: "off" });
     this.applySettings(settingsStore.get());
   }
@@ -583,6 +612,7 @@ class Controller {
   // timed: タイマーの計測（止めたときに結果を使う）。keep: いまの追跡の手のうち、解析の前からある手の数
   async startAnalysis(opts: { state: ArrayLike<number>; refs?: Lab[]; keep: number; timed: boolean }): Promise<boolean> {
     this.cancelAnalysis();
+    void this.lastRecording?.native?.then((n) => n?.rec.path && discardNative(n.rec.path)); // ネイティブの録画（一時ファイル）も
     this.lastRecording = null; // 前のソルブの録画は、次の録画を始めるときに手放す（持ち方の上限は録画 1 回分のまま）
     const s = settingsStore.get();
     const refs = opts.refs ?? this.store.get().track?.refs ?? this.store.get().cube?.refs;
@@ -597,6 +627,8 @@ class Controller {
       return false;
     };
     if (!(await this.recorder.start(this.camera.video, s.workWidth, opts.timed ? 150000 : 20000)) || this.session !== session) return abandon();
+    // ネイティブのカメラなら、タイマーの録画をネイティブでも（撮ったままの fps・HEVC。書き出しに添える: src/native/nativeCamera.ts）
+    if (opts.timed && this.native) session.nativeRec = await nativeRecStart();
     session.from = performance.now();
     session.input = {
       state: Array.from(opts.state),
@@ -656,6 +688,8 @@ class Controller {
     this.store.set({ analysis: null });
     // ライブは録画の残りを圧縮し終えるのを待つ間から休む（精密解析を先に終わらせる。「次のソルブ」を押していたら休まない）
     const restSpan = this.liveRest.start(performance.now());
+    const nativeRec = session.nativeRec ? nativeRecStop() : null;
+    const nativeClock = session.nativeRec ? (this.native?.clock(session.from - 2000) ?? []) : [];
     await this.recorder.finish(to);
     if (session.id >= 0) this.feedAnalysis(session, to, true);
     // 解析が途中で失敗した（Worker が落ちた・例外・止まった）ときのために、録画全体を取っておく（圧縮した映像のかたまりを指すだけ）
@@ -688,6 +722,7 @@ class Controller {
         target: target ? Array.from(target) : null,
         ...(live ? { live } : {}),
         solveLoad: typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("solveload") ?? ""),
+        ...(nativeRec ? { native: nativeRec.then((rec) => (rec ? { rec, clock: nativeClock } : null)) } : {}),
       };
       this.lastRecording = cap;
       const endAt = performance.now();
@@ -759,6 +794,7 @@ class Controller {
     markPhase(null);
     clearInterval(session.timer);
     if (session.id >= 0) this.refiner.cancelStream(session.id);
+    if (session.nativeRec) void nativeRecStop().then((r) => r?.path && discardNative(r.path));
     this.session = null;
     this.recorder.clear();
     this.store.set({ analysis: null });
@@ -892,14 +928,17 @@ export interface SolveRecording {
   retried?: string; // ソルブ中から進めた解析が失敗し、録画全体を解析し直した（その理由）
   waitMs?: number; // 止めてから解析の結果が出るまで（ms。止めた後の待ち）
   solveLoad?: string; // ソルブ中の重さの配り方（URL の ?solveload=）
+  // ネイティブのカメラで撮った同じソルブの録画（撮ったままの fps。src/native/nativeCamera.ts）と、アプリの時間軸に合わせる時刻の組
+  native?: Promise<{ rec: import("../native/highFps").NativeRecording; clock: import("../native/nativeCamera").ClockSample[] } | null>;
   // 開発用の「書き出す」の材料（解析が終わったときに src/app/devCapture.ts が足す）: ライブの記録（このソルブを通し直せる分）・要約
-  bundle?: { live: Record<string, unknown>; liveBytes: Uint8Array; liveGzip: boolean; summary: import("./solveSummary").SolveSummary };
+  bundle?: { live: Record<string, unknown>; liveBytes: Uint8Array; liveGzip: boolean; summary: import("./solveSummary").SolveSummary; native?: { file: Blob; meta: Record<string, unknown> } };
 }
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 interface AnalysisSession {
   id: number; // 解析 Worker の中の番号（始まるまで -1）
+  nativeRec?: boolean; // ネイティブの録画も始めた
   keep: number;
   timed: boolean;
   timer: number;

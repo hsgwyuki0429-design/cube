@@ -16,34 +16,92 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "record", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "probeStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "probeStop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "camStart", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "camStop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "recStart", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "recStop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "removeFile", returnType: CAPPluginReturnPromise),
     ]
-    private var probe: FrameProbe?
+    /// ネイティブのカメラ（1 つだけ）。cvframe:// でフレームを出す（FrameServer.swift）
+    private var camera: NativeCamera?
 
-    /// つなぎの試し（FrameServer.swift）: ネイティブがカメラを持ち、HEVC に書きながら cvframe:// でフレームを出す
-    @objc func probeStart(_ call: CAPPluginCall) {
+    private func startCamera(_ call: CAPPluginCall, then: @escaping (NativeCamera) -> Void) {
         let fps = call.getDouble("fps") ?? 240
         let minWidth = Int32(call.getInt("minWidth") ?? 1280)
-        let record = call.getBool("record") ?? true
         AVCaptureDevice.requestAccess(for: .video) { ok in
             guard ok else { return call.reject("カメラの使用が許可されていません（設定 → CubeVision → カメラ）") }
-            let p = FrameProbe()
-            do {
-                try p.start(fps: fps, minWidth: minWidth, record: record)
-                self.probe = p
-                call.resolve(["width": p.chosen.width, "height": p.chosen.height, "fps": p.chosen.fps])
-            } catch {
-                call.reject(error.localizedDescription)
+            let old = self.camera
+            self.camera = nil
+            let go = {
+                let c = NativeCamera()
+                do {
+                    try c.start(fps: fps, minWidth: minWidth)
+                    self.camera = c
+                    then(c)
+                } catch {
+                    call.reject(error.localizedDescription)
+                }
             }
+            if let old { old.stop { _ in go() } } else { go() }
+        }
+    }
+
+    /// つなぎの試し: カメラを動かしてすぐ録画も始める（record: false なら録画なし）
+    @objc func probeStart(_ call: CAPPluginCall) {
+        startCamera(call) { c in
+            if call.getBool("record") ?? true {
+                do { try c.recStart(bitrate: 40_000_000) } catch { return call.reject(error.localizedDescription) }
+            }
+            call.resolve(["width": c.chosen.width, "height": c.chosen.height, "fps": c.chosen.fps])
         }
     }
 
     @objc func probeStop(_ call: CAPPluginCall) {
-        guard let p = probe else { return call.resolve([:]) }
-        probe = nil
-        p.stop { r in
+        guard let c = camera else { return call.resolve([:]) }
+        camera = nil
+        c.stop { r in
             if let s = r["path"] as? String, let u = URL(string: s) { try? FileManager.default.removeItem(at: u) } // 試しの録画は残さない
+            var out = r
+            out["captured"] = r["frames"]
+            call.resolve(out)
+        }
+    }
+
+    /// アプリのカメラとして動かす（録画は recStart〜recStop）
+    @objc func camStart(_ call: CAPPluginCall) {
+        startCamera(call) { c in call.resolve(["width": c.chosen.width, "height": c.chosen.height, "fps": c.chosen.fps]) }
+    }
+
+    @objc func camStop(_ call: CAPPluginCall) {
+        guard let c = camera else { return call.resolve([:]) }
+        camera = nil
+        c.stop { r in
+            if let s = r["path"] as? String, let u = URL(string: s) { try? FileManager.default.removeItem(at: u) }
             call.resolve(r)
         }
+    }
+
+    @objc func recStart(_ call: CAPPluginCall) {
+        guard let c = camera else { return call.reject("カメラが動いていません") }
+        do {
+            try c.recStart(bitrate: call.getInt("bitrate") ?? 24_000_000)
+            call.resolve([:])
+        } catch {
+            call.reject(error.localizedDescription)
+        }
+    }
+
+    @objc func recStop(_ call: CAPPluginCall) {
+        guard let c = camera else { return call.resolve([:]) }
+        c.recStop { r in call.resolve(r) }
+    }
+
+    /// 書き出しの後に一時ファイルを消す
+    @objc func removeFile(_ call: CAPPluginCall) {
+        if let s = call.getString("path"), let u = URL(string: s), u.isFileURL, u.path.hasPrefix(FileManager.default.temporaryDirectory.path) {
+            try? FileManager.default.removeItem(at: u)
+        }
+        call.resolve([:])
     }
 
     /// 背面カメラの形式ごとの最大 fps（大きさごとにいちばん高いもの）
