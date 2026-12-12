@@ -55,9 +55,6 @@ export interface OfflineOptions {
   searchDeadline?: number;
   // searchDeadline の量の版: 前向き（ここで進める分）と後ろ向きで評価した候補の数の合計。計算機の速さによらない
   searchEvals?: number;
-  // 隠れた区間の橋渡しをやめる時刻（performance.now()。BRIDGE_MS と先に来た方）。deadline と違って、橋渡しの後の前向きを補う所は続ける。
-  // 止めた後の待ちの上限（refine.ts の WAIT_MS）で使う
-  bridgeDeadline?: number;
 }
 
 // 読みが薄い区間だけ、候補の数（beamWidth）と 3 手より深く探す仮説の数（deepHyps）を広げる。前向きは時刻の順、後ろ向きは逆の順に、
@@ -373,7 +370,7 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   const endState: CubeState = end;
   const fallback = (): OfflineResult => {
     options.onSearch?.({ dir: "bridge" });
-    const bridged = options.bridge === false || late() ? null : bridge(F, B, valid, options.tick, Math.min(options.deadline ?? Infinity, options.bridgeDeadline ?? Infinity), options.bridgeSteps, st);
+    const bridged = options.bridge === false || late() ? null : bridge(F, B, valid, options.tick, options.deadline, options.bridgeSteps, st);
     lap("bridgeMs");
     if (bridged) return bridged;
     // それでもつながらない: 前向きの結果を、終わりの状態にたどり着くよう補う

@@ -875,14 +875,10 @@ it("実際のプレイ動画", async () => {
       // REAL_CAPS='{"bl1":{"backLostMs":1000},…}': 解き直しの打ち切り（RefineInput.cap）の名前。方法の名前の先頭に使う（bl1・bl1-deep5 など）
       const caps = JSON.parse(process.env.REAL_CAPS ?? "{}") as Record<string, { backLostMs?: number; bridgeSteps?: number }>;
       let oldFwdMs: number | null = null; // 今の前向き（thin でない方法で共通）を観測から通し直した時間
-      for (let m of process.env.REAL_METHODS.split(",")) {
+      for (const m of process.env.REAL_METHODS.split(",")) {
         // thin・thinA・thinF-nodeep など: REAL_THINS='{"A":{…},"F":{…}}' のその名前の設定（なければ REAL_THIN か既定）。-nodeep は 2 回目をしない。
         // -deep20m など: 2 回目を評価した候補 2000 万で打ち切る（RefineInput.deepEvals。m = 100 万）
         // -cap20 など: 2 回目の探す所を 20 秒で打ち切る（RefineInput.deepMs）。-sq3m など: 2 回目の探す所を評価した候補 300 万で（deepSearchEvals）
-        // -wait5 など: 止めた後の解き直し全体を 5 秒で打ち切る（RefineInput.waitMs）。-waitinf で上限なし
-        const waitS = /-wait(\d+(\.\d+)?|inf)$/.exec(m)?.[1];
-        const m0 = m;
-        m = m.replace(/-wait(\d+(\.\d+)?|inf)$/, "");
         const capS = /-cap(\d+(\.\d+)?)$/.exec(m)?.[1];
         const sqM = /-sq(\d+(\.\d+)?)m$/.exec(m)?.[1];
         const head = m
@@ -904,7 +900,6 @@ it("実際のプレイ動画", async () => {
         (inp as { deepEvals?: number }).deepEvals = deepEvals;
         (inp as { deepMs?: number }).deepMs = capS ? Number(capS) * 1000 : undefined;
         (inp as { deepSearchEvals?: number }).deepSearchEvals = sqM ? Number(sqM) * 1e6 : undefined;
-        (inp as { waitMs?: number }).waitMs = waitS === "inf" ? Number.POSITIVE_INFINITY : waitS ? Number(waitS) * 1000 : undefined;
         (inp as { cap?: unknown }).cap = cap;
         let fwdMs: number | null = null;
         if (!isThin && !inp.pieces && oldFwdMs === null) {
@@ -922,16 +917,15 @@ it("実際のプレイ動画", async () => {
           rf.forward = pre;
         } else rf.forward = baseForward;
         const t0 = performance.now();
-        const reused = reuse && m0 === "old";
+        const reused = reuse && m === "old";
         let quick: { ms: number; r: RefineResult } | null = reused ? mainQuick : null;
         const r = reused ? res : refiner.result(end, undefined, (q) => (quick = { ms: Math.round(performance.now() - t0), r: q }));
         const qr = quick as { ms: number; r: RefineResult } | null;
         const e = refiner.edgeInfo;
         const row = {
           name: process.env.REAL_NAME ?? file,
-          method: m0,
+          method: m,
           used: r.method,
-          waitCut: refiner.waitCut,
           quick: qr ? { ms: qr.ms, solved: qr.r.solved, gapped: !!qr.r.gapped, start: qr.r.start, end: qr.r.end, startUncertain: qr.r.startUncertain, endUncertain: qr.r.endUncertain, n: qr.r.moves.length } : null,
           solved: r.solved,
           moves: r.moves.map((x) => `${MOVE_NAMES[x.move]}${x.inferred ? "?" : ""}`).join(" "),
