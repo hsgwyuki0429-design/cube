@@ -62,9 +62,10 @@ export interface RefineInput {
   // 確定の手を推定にする」）。all（省いたとき）: その答えの確定の手を全部推定にする（時刻・手順・端の確かさは変えない）・fine: 1 回目の前向きの
   // 最良と同じ状態を通らない区間の確定の手だけ（比べる用）・off: 確かめない（前の通り。URL の ?confirmcheck=0）
   confirmCheck?: "all" | "fine" | "off";
-  // 調査用（省けば今まで通り）: meet の答えで、つないだ所より後ろ（後ろ向きの手）の確定の手のうち、後ろ向きの最良の仮説が観測と合わなかった観測
-  // （矛盾 3 以上が meetLost.run 個以上、meetLost.gap ms 以内に並ぶ所）の前後 meetLost.ms にかかる手を推定にする（時刻・手順・端の確かさは変えない）
-  meetLost?: { ms: number; run: number; gap?: number };
+  // 1 回目の meet の答えの、つないだ所より後ろ（後ろ向きの手）の確定の手のうち、後ろ向きの最良の仮説が観測と合わなかった観測（矛盾 3 以上が
+  // run 個以上、gap ms 以内に並ぶ所）の前後 ms にかかる手を推定にする（時刻・手順・端の確かさは変えない。docs/history.md の「1 回目の meet の
+  // 偽の確定（1×1）」）。省けば MEET_LOST（前後 1 秒）・off: しない（前の通り。URL の ?meetlost=0）
+  meetLost?: { ms: number; run: number; gap?: number } | "off";
   // 2 回目の後ろ向きで評価してよい候補の数（src/track/offline.ts の backwardEvals。省けば DEEP_BACK_EVALS。Infinity で前の通り時間だけ）
   deepBackEvals?: number;
   // 2 回目の探す所（前向き・後ろ向き）の時間の上限（ms。省けば DEEP_MS。Infinity で上限なし）。過ぎたら橋渡し・前向きを補う所へ進む
@@ -279,6 +280,8 @@ const BACKWARD_MS = 30000;
 // 解き直す（観測は残っているのでフレームは処理し直さない）。録画の画質の実物のソルブで、1 回目は 6 手を推定でつなぐ・終わりを補うだけ
 // だったものが、どちらも推定 0 手で完成までつながった（88 手は正解と同じ）。4 手まででも候補 64 では前向きが見失って悪くなる。
 // Node で 15〜25 秒かかるので、1 回目でつながったときは使わない
+// meetLost の既定: 後ろ向きが観測と合わない観測 1 つの前後 1 秒（RefineInput.meetLost）
+export const MEET_LOST: { ms: number; run: number; gap?: number } = { ms: 1000, run: 1 };
 export const DEEP_DECODER = { beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity };
 const DEEP_BACKWARD_MS = 60000;
 // 2 回目の後ろ向きは、評価した候補がこれだけになっても前後がつながらなければやめて橋渡しへ（時間の DEEP_BACKWARD_MS と先に来た方）。
@@ -891,7 +894,7 @@ export class Refiner {
     this.confirmEdges = { start: false, end: false };
     this.meetLostChecked = 0;
     this.meetLostSpans = [];
-    const ml = this.input.meetLost;
+    const ml = this.input.meetLost === undefined ? MEET_LOST : this.input.meetLost === "off" ? null : this.input.meetLost;
     if (ml && !pieces && off.method === "meet" && off.backLostT && merged.length) {
       const joinAt = this.engine.observationLog.filter((o) => o.faces.length)[off.meetAt]?.t ?? Number.POSITIVE_INFINITY;
       const T = off.backLostT;

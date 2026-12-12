@@ -24,6 +24,8 @@
 //   REAL_PIECES=1（精密解析の解き直しをステッカーの動きの方程式で: RefineInput.pieces。表の AND 版。REAL_PIECES=v1 は最初の版）
 //   REAL_CONFIRM=all・fine・off（bridge と 2 回目の答えの確定の手の確かめ: RefineInput.confirmCheck。既定は all。confirmCheck を持たない書き出しは
 //   既定が all になる前のアプリなので off で通す: アプリの結果と同じにするため）
+//   REAL_MEETLOST=off・'{"ms":1000,"run":1}'（1 回目の meet の後ろ向きが合わない所の前後を推定に: RefineInput.meetLost。既定は前後 1 秒。meetLost を
+//   持たない書き出しは off で通す）。REAL_METHODS の名前の後ろに -ml1w1000・-mloff
 //   REAL_CARRY=ファイル（ID なし追跡が引き継いだ ID と、ライブの masked の数を書き出す: skinCarry.debug.test.ts。指の判定の案を切り替えた
 //   REAL_SKIN はブランチ claude/cubevision-finger-judge-4526 だけ: docs/history.md の「指の判定の見間違いを直すと」）
 // 設定画面の「録画を書き出す」で書き出した録画（cubevision-rec-….mp4）は、REAL_VIDEO=そのファイル だけで本体と同じ条件になる
@@ -88,7 +90,8 @@ import { canonical } from "../../src/track/pieces/decode";
 import { type FrameResult, frameReading, processFrame } from "../../src/vision/pipeline";
 import { StillSkipper } from "../../src/vision/motion";
 import { sightFrame } from "../../src/track/sight";
-import { type RefineResult, Refiner } from "../../src/vision/refine";
+import { type RefineInput, type RefineResult, Refiner } from "../../src/vision/refine";
+type RefineInputMeetLost = RefineInput["meetLost"];
 import { ShowFeed } from "../../src/vision/showFeed";
 import { DEFAULT_PIPELINE } from "../../src/vision/pipeline";
 import { summaryLines } from "../../src/app/solveSummary";
@@ -337,6 +340,7 @@ it("実際のプレイ動画", async () => {
   const pieces = process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {};
   const refineEngine = JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}");
   // 確定の手の確かめ（RefineInput.confirmCheck）: REAL_CONFIRM=all・fine・off で上書き。なければ書き出しの値（持たない書き出しは off）か既定（all）
+  const meetLostOf = (v: RefineInputMeetLost): RefineInputMeetLost => (process.env.REAL_MEETLOST ? (process.env.REAL_MEETLOST === "off" ? "off" : JSON.parse(process.env.REAL_MEETLOST)) : v);
   const confirmOf = (v: "all" | "fine" | "off" | undefined) => (process.env.REAL_CONFIRM as "all" | "fine" | "off" | undefined) ?? v;
   // 書き出した録画: 本体が解析に渡した入力（認識・追跡の設定も）のまま。本体の解析の Worker は認識の設定を DEFAULT_PIPELINE に重ねる
   const refiner =
@@ -354,8 +358,10 @@ it("実際のプレイ動画", async () => {
             pipeline: { ...DEFAULT_PIPELINE, ...plan.input.pipeline, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") },
             // confirmCheck を持たない書き出しは、既定が all になる前のアプリ（確かめなし）: アプリの結果と同じにするため off
             confirmCheck: confirmOf(plan.input.confirmCheck ?? "off"),
+            // meetLost を持たない書き出しは、既定になる前のアプリ: アプリの結果と同じにするため off（REAL_MEETLOST=off・'{"ms":1000,"run":1}' で上書き）
+            meetLost: meetLostOf(plan.input.meetLost ?? "off"),
           })
-        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...refineEngine, timing: setTiming({ ...REFINE_TIMING, ...refineEngine.timing }), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") }, confirmCheck: confirmOf(undefined) });
+        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...refineEngine, timing: setTiming({ ...REFINE_TIMING, ...refineEngine.timing }), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") }, confirmCheck: confirmOf(undefined), meetLost: meetLostOf(undefined) });
   // REAL_RFRAMES=22.1-23.0: 精密解析が精密に処理したフレームの面
   // 精密解析が精密に処理したフレームの読み（ID が読めたマスの数。認識の良し悪し）
   const rstat = { frames: 0, faces: 0, ids: 0, empty: 0 };
@@ -845,6 +851,7 @@ it("実際のプレイ動画", async () => {
     if (refiner && process.env.REAL_METHODS && process.env.REAL_METHODS_OUT) {
       const inp = (refiner as unknown as { input: { pieces?: boolean | "v1" | "and"; state: number[] } }).input;
       const cc0 = (inp as { confirmCheck?: "all" | "fine" | "off" }).confirmCheck;
+      const ml0 = (inp as { meetLost?: RefineInputMeetLost }).meetLost;
       // REAL_METHODS_STOP=44.93,45.13（秒）: 止めた時刻（RefineInput.stop）を渡して方法ごとに出す（stopCut まで本体の流れと同じに）
       const ms0 = process.env.REAL_METHODS_STOP?.split(",").map((x) => Number(x) * 1000);
       if (ms0) refiner.setStop({ at: ms0[0], until: ms0[1] ?? ms0[0] });
@@ -865,7 +872,10 @@ it("実際のプレイ動画", async () => {
         let mm = m;
         const mlM = /-ml(\d+)w(\d+)$/.exec(mm);
         mm = mm.replace(/-ml\d+w\d+$/, "");
-        (inp as { meetLost?: unknown }).meetLost = mlM ? { run: Number(mlM[1]), ms: Number(mlM[2]) } : undefined;
+        // -mloff: しない。どちらも付けなければ Refiner の入力のまま（既定は前後 1 秒。meetLost を持たない書き出しは off）
+        const mlOff = /-mloff$/.test(mm);
+        mm = mm.replace(/-mloff$/, "");
+        (inp as { meetLost?: unknown }).meetLost = mlM ? { run: Number(mlM[1]), ms: Number(mlM[2]) } : mlOff ? "off" : ml0;
         // -ccall・-ccfine・-ccoff: 1 回目の meet 以外の答えの確定の手の確かめ（RefineInput.confirmCheck）。付けなければ Refiner の入力のまま
         // （既定は all。confirmCheck を持たない書き出しは off）
         const cc = /-cc(all|fine|off)$/.exec(mm)?.[1] as "all" | "fine" | "off" | undefined;
