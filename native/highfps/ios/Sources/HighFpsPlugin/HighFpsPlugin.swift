@@ -14,7 +14,37 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "formats", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "record", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "probeStart", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "probeStop", returnType: CAPPluginReturnPromise),
     ]
+    private var probe: FrameProbe?
+
+    /// つなぎの試し（FrameServer.swift）: ネイティブがカメラを持ち、HEVC に書きながら cvframe:// でフレームを出す
+    @objc func probeStart(_ call: CAPPluginCall) {
+        let fps = call.getDouble("fps") ?? 240
+        let minWidth = Int32(call.getInt("minWidth") ?? 1280)
+        let record = call.getBool("record") ?? true
+        AVCaptureDevice.requestAccess(for: .video) { ok in
+            guard ok else { return call.reject("カメラの使用が許可されていません（設定 → CubeVision → カメラ）") }
+            let p = FrameProbe()
+            do {
+                try p.start(fps: fps, minWidth: minWidth, record: record)
+                self.probe = p
+                call.resolve(["width": p.chosen.width, "height": p.chosen.height, "fps": p.chosen.fps])
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+
+    @objc func probeStop(_ call: CAPPluginCall) {
+        guard let p = probe else { return call.resolve([:]) }
+        probe = nil
+        p.stop { r in
+            if let s = r["path"] as? String, let u = URL(string: s) { try? FileManager.default.removeItem(at: u) } // 試しの録画は残さない
+            call.resolve(r)
+        }
+    }
 
     /// 背面カメラの形式ごとの最大 fps（大きさごとにいちばん高いもの）
     @objc func formats(_ call: CAPPluginCall) {

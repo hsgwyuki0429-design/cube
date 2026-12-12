@@ -7,6 +7,7 @@ import { HelpPage } from "./HelpPage";
 import { exportLiveLog } from "./liveLogExport";
 import { exportRecording } from "./recordingExport";
 import { isNative } from "../native/highFps";
+import { FrameProbePanel } from "./FrameProbePanel";
 
 function Field(props: { label: string; desc?: string; children: preact.ComponentChildren }) {
   return (
@@ -200,6 +201,7 @@ export function SettingsPage() {
                 測るモード
               </button>
             </div>
+            <FrameProbePanel />
           </div>
         </div>
       )}
