@@ -43,7 +43,7 @@ export class StopDetector {
   private ready = false; // 待っていた追跡の揃いで止めてよい
 
   // min・holdMs・full・breakReads・breakFrames: 計測で変えるとき（tests/debug/timerEdges.debug.test.ts の TE_MIN・TE_HOLD・TE_FULL・TE_BREAK・TE_BREAKN）
-  // oneFaceMs: 追跡の揃いを 1 面の見え方で待つ長さ（0 = 待たない: 今の既定。TE_ONE）
+  // oneFaceMs: 追跡の揃いを 1 面の見え方で待つ長さ（0 = 待たない。本体は 400: src/app/timer.ts の STOP_ONE_MS。TE_ONE）
   constructor(private readonly opts: { min?: number; holdMs?: number; full?: number; breakReads?: number; breakFrames?: number; oneFaceMs?: number } = {}) {}
 
   reset(): void {
