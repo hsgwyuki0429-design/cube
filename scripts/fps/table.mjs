@@ -11,6 +11,18 @@ const edit = (a, b) => {
   for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
   return d[a.length][b.length];
 };
+// 同じ軸（U・D／R・L／F・B）の手が続く所は順番を入れ替えても同じ状態なので、並べ替えてから比べる（ほぼ同時に回した反対の面の順番の違いを数えない）
+const AXIS = { U: 0, D: 0, R: 1, L: 1, F: 2, B: 2 };
+const canon = (ms) => {
+  const out = [];
+  for (let i = 0; i < ms.length; ) {
+    let j = i;
+    while (j < ms.length && AXIS[ms[j][0]] === AXIS[ms[i][0]]) j++;
+    out.push(...ms.slice(i, j).sort());
+    i = j;
+  }
+  return out;
+};
 const med = (xs) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : null);
 const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 const f0 = (x) => (x === null || x === undefined ? "-" : Math.round(x).toString());
@@ -26,7 +38,7 @@ if (real.length) {
   console.log("## 実機・動画（1 本ごと）\n\n| 本 | fps | 完成 | 手（推定） | 本体の答えとの差（手） | 開始・終了のずれ ms | 深い | 処理したフレーム | 待ち（Node 秒: 読む + 解く） | 1 フレーム ms |\n|---|---|---|---|---|---|---|---|---|---|");
   for (const r of real) {
     const t = r.appMovesList ? { list: r.appMovesList, start: r.appStart, end: r.appEnd } : ref.get(r.file);
-    const d = t?.list && r.movesList ? edit(t.list.map((m) => m.m), r.movesList.map((m) => m.m)) : null;
+    const d = t?.list && r.movesList ? edit(canon(t.list.map((m) => m.m)), canon(r.movesList.map((m) => m.m))) : null;
     const ds = t && r.start != null && t.start != null ? r.start - t.start : null;
     const de = t && r.end != null && t.end != null ? r.end - t.end : null;
     const k = key(r);

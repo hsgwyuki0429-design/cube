@@ -192,9 +192,14 @@ export function SettingsPage() {
             <p class="small muted" style={{ margin: "0 0 10px" }}>
               背面カメラを 240fps・120fps で撮って、そのまま解析します。撮った動画は写真にも保存します（開発用: fps ごとの比べに使います）。
             </p>
-            <button class="btn" onClick={() => controller.store.set({ screen: "analyze", analyzeTab: "free-video" })}>
-              撮って解析する
-            </button>
+            <div class="btn-row">
+              <button class="btn" onClick={() => controller.store.set({ screen: "analyze", analyzeTab: "free-video" })}>
+                撮って解析する
+              </button>
+              <button class="btn" onClick={() => controller.store.set({ screen: "analyze", analyzeTab: "bench" })}>
+                測るモード
+              </button>
+            </div>
           </div>
         </div>
       )}
