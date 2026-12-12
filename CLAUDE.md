@@ -443,6 +443,8 @@ history の「ステッカーの動きの方程式による解き直し」「表
 - **実機の材料**（`scripts/real/README.md`・→「実機の材料 real-2026-12 と 2 台目のカメラの正解」）: `scripts/real/fetch.sh [タグ]`（全部取って `SHA256SUMS`）→
   `node scripts/real-table.mjs /home/user/real/real-2026-12 --group stickers`（ソルブごとの表）→ `node scripts/real/cam2-truth.mjs`（cam2 で正解
   `truth/<書き出し>.ref.json` を作る。cam2 が完成し、両方のカメラの確かな読みでアプリの答え以上に合うときだけ。**cam2 の答えは本当の手順とは限らない**）
+- **精密解析を通らない正解**: 手順が決まったテスト動画（`scripts/real/plans/README.md`。手順のセットどおりに回して撮り、`node scripts/real/plan-truth.mjs フォルダ` で
+  手の順番はそのまま・時刻だけ読みに合わせた正解と、アプリの答えとの比べ）
 - **本体の録画の画質でも確かめる**（`ffmpeg -vf scale=1280:-2 -r 60 -c:v libx264 -profile:v baseline -preset veryfast -tune zerolatency -b:v 5000k -maxrate 5000k -bufsize 2500k -g 60`）。
   元の画質だけでは実機で起きる問題が出ない
 - **実機の録画で確かめる**: 実機でソルブしたら止めた後の画面の「書き出す」（設定画面の「録画を書き出す」「ライブの記録を書き出す」も残してある）。録画の中身は
