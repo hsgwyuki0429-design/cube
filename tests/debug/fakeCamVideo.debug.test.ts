@@ -6,9 +6,12 @@
 // 流れ: 揃った状態で FAKE_HOLD0 秒 → スクランブル（FAKE_SCRAMBLE。既定は乱数の 20 手。1 手 0.3 秒）→ インスペクション FAKE_INSPECT 秒
 //   （少し傾ける）→ ソルブ（スクランブルを戻す手順に、往復する乱数の手 FAKE_EXTRA 手を足したもの。1 手 FAKE_SOLVE_MS）→ 揃った状態で FAKE_HOLD1 秒
 // 撮り方の案内（src/app/captureAdvice.ts）の場面: FAKE_DIST（視点の距離の倍率。2 = 遠い）・FAKE_BRIGHT（明るさの倍率。0.35 = 暗い）・
+//   FAKE_SOLVE="R U …"（ソルブの手順を決める: 手順が決まったテスト動画の道具 scripts/real/plan-truth.mjs の確かめ）・FAKE_TIMES=ファイル（ソルブの各手の
+//   本当の回し始め・回し終わり: 動いていた最初のフレームと止まった最初のフレームの中間の ms）・
 //   FAKE_EYE="x,y,z"（視点。"0.3,6,1.2" = 真上から）・FAKE_SHIFT="x,y"（キューブを画面の中でずらす。キューブの座標で）・FAKE_ONLY=hold
 //   （揃った状態のまま FAKE_HOLD0 秒だけ）・FAKE_DESIGN=standard（ステッカーのマーカーの配置。既定 standard: 本体と同じ）
 import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { it } from "vitest";
 import { designOf } from "../../src/aruco/design";
 import { MOVE_NAMES, inverseMove, moveFace, parseMoves } from "../../src/cube/model";
@@ -38,7 +41,9 @@ it("偽のカメラの動画", async () => {
   };
   const scramble = process.env.FAKE_SCRAMBLE ? parseMoves(process.env.FAKE_SCRAMBLE) : randomMoves(20);
   const extra = randomMoves(Number(process.env.FAKE_EXTRA ?? 10));
-  const solve = [...extra, ...[...extra].reverse().map(inverseMove), ...[...scramble].reverse().map(inverseMove)];
+  const solve = process.env.FAKE_SOLVE ? parseMoves(process.env.FAKE_SOLVE) : [...extra, ...[...extra].reverse().map(inverseMove), ...[...scramble].reverse().map(inverseMove)];
+  const times: { move: number; start: number; end: number }[] = [];
+  let timing = false;
   const only = process.env.FAKE_ONLY;
   console.log(`scramble=${encodeURIComponent(scramble.map((m) => MOVE_NAMES[m]).join(" "))}`);
   const dist = Number(process.env.FAKE_DIST ?? 1);
@@ -78,12 +83,14 @@ it("偽のカメラの動画", async () => {
     const TURN = Math.max(3, Math.round((turnMs / 1000) * FPS));
     const PAUSE = Math.round((pauseMs / 1000) * FPS);
     for (const m of moves) {
+      const n0 = n;
       for (let k = 1; k < TURN; k++) {
         const a = ease((k - 0.5) / TURN);
         const b = ease((k + 0.5) / TURN);
         await write({ move: m, fraction: (a + b) / 2, spread: b - a });
       }
       st = applyMoveStickers(st, m);
+      if (timing) times.push({ move: m, start: ((n0 - 0.5) * 1000) / FPS, end: ((n - 0.5) * 1000) / FPS });
       for (let k = 0; k < PAUSE; k++) await write(undefined, 0, k % 3 !== 0);
     }
   };
@@ -95,10 +102,13 @@ it("偽のカメラの動画", async () => {
     await turnFrames(scramble, 170, 130);
     await hold(Number(process.env.FAKE_INSPECT ?? 4), 0.4);
     const solveMs = Number(process.env.FAKE_SOLVE_MS ?? 250);
+    timing = true;
     await turnFrames(solve, solveMs * 0.6, solveMs * 0.4);
+    timing = false;
     await hold(Number(process.env.FAKE_HOLD1 ?? 20));
   }
   ff.stdin.end();
   await new Promise((r) => ff.on("exit", r));
+  if (process.env.FAKE_TIMES) writeFileSync(process.env.FAKE_TIMES, JSON.stringify({ moves: times }));
   console.log(`frames ${n}（${(n / FPS).toFixed(1)} 秒）・ソルブ ${solve.length} 手`);
 }, 3600000);
