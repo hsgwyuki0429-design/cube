@@ -62,6 +62,9 @@ export interface RefineInput {
   // 確定の手を推定にする」）。all（省いたとき）: その答えの確定の手を全部推定にする（時刻・手順・端の確かさは変えない）・fine: 1 回目の前向きの
   // 最良と同じ状態を通らない区間の確定の手だけ（比べる用）・off: 確かめない（前の通り。URL の ?confirmcheck=0）
   confirmCheck?: "all" | "fine" | "off";
+  // 調査用（省けば今まで通り）: meet の答えで、つないだ所より後ろ（後ろ向きの手）の確定の手のうち、後ろ向きの最良の仮説が観測と合わなかった観測
+  // （矛盾 3 以上が meetLost.run 個以上、meetLost.gap ms 以内に並ぶ所）の前後 meetLost.ms にかかる手を推定にする（時刻・手順・端の確かさは変えない）
+  meetLost?: { ms: number; run: number; gap?: number };
   // 2 回目の後ろ向きで評価してよい候補の数（src/track/offline.ts の backwardEvals。省けば DEEP_BACK_EVALS。Infinity で前の通り時間だけ）
   deepBackEvals?: number;
   // 2 回目の探す所（前向き・後ろ向き）の時間の上限（ms。省けば DEEP_MS。Infinity で上限なし）。過ぎたら橋渡し・前向きを補う所へ進む
@@ -565,6 +568,9 @@ export class Refiner {
   confirmChecked = 0;
   confirmEdges = { start: false, end: false };
 
+  // 調査用: meetLost で推定にした手の数と、推定にした区間（時刻）
+  meetLostChecked = 0;
+  meetLostSpans: { from: number; to: number }[] = [];
   // confirmCheck の fine: 1 回目の前向きの最良と答えの状態が違う観測が続く所の、前後の同じ観測の間（開いた区間 [from, to]）。
   // 回している途中の観測は、その手の前と後のどちらの状態でもよい。1 回目の前向きは進めておいたもの（同じ観測なら）か、ここで通し直す
   private unsupportedSpans(start: CubeState, ms: readonly DecodedMove[]): { from: number; to: number }[] {
@@ -883,6 +889,27 @@ export class Refiner {
     // 見た）だけで決めると、7 本中 5 本で終わりが不確かになった（docs/history.md の「偽の確定の確かめ」）。調べるために、edgeTiming で
     // 確かにならない端の手に印を付けた数を残す（confirmEdges）
     this.confirmEdges = { start: false, end: false };
+    this.meetLostChecked = 0;
+    this.meetLostSpans = [];
+    const ml = this.input.meetLost;
+    if (ml && !pieces && off.method === "meet" && off.backLostT && merged.length) {
+      const joinAt = this.engine.observationLog.filter((o) => o.faces.length)[off.meetAt]?.t ?? Number.POSITIVE_INFINITY;
+      const T = off.backLostT;
+      const gap = ml.gap ?? 300;
+      const spans: { from: number; to: number }[] = [];
+      for (let i = 0; i < T.length; ) {
+        let j = i;
+        while (j + 1 < T.length && T[j + 1] - T[j] <= gap) j++;
+        if (j - i + 1 >= ml.run) spans.push({ from: T[i] - ml.ms, to: T[j] + ml.ms });
+        i = j + 1;
+      }
+      this.meetLostSpans = spans;
+      for (const m of merged)
+        if (!m.inferred && m.end >= joinAt && spans.some((x) => m.start < x.to && m.end > x.from)) {
+          (m as { inferred?: boolean }).inferred = true;
+          this.meetLostChecked++;
+        }
+    }
     if (check && merged.length) {
       const spans = check === "fine" ? this.unsupportedSpans(off.startState ?? Uint8Array.from(this.input.state), timed) : null;
       const hit = (a: number, b: number) => !spans || spans.some((x) => a < x.to && b > x.from);

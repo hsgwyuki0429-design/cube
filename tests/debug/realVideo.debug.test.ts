@@ -861,15 +861,20 @@ it("実際のプレイ動画", async () => {
         // -cap20 など: 2 回目の探す所を 20 秒で打ち切る（RefineInput.deepMs）。-sq3m など: 2 回目の探す所を評価した候補 300 万で（deepSearchEvals）
         const capS = /-cap(\d+(\.\d+)?)$/.exec(m)?.[1];
         const sqM = /-sq(\d+(\.\d+)?)m$/.exec(m)?.[1];
+        // -ml1w1000（最後に）: RefineInput.meetLost（後ろ向きが観測と合わない観測 1 個以上の前後 1000ms。docs/history.md の「1 回目の meet の偽の確定（1×1）」）
+        let mm = m;
+        const mlM = /-ml(\d+)w(\d+)$/.exec(mm);
+        mm = mm.replace(/-ml\d+w\d+$/, "");
+        (inp as { meetLost?: unknown }).meetLost = mlM ? { run: Number(mlM[1]), ms: Number(mlM[2]) } : undefined;
         // -ccall・-ccfine・-ccoff: 1 回目の meet 以外の答えの確定の手の確かめ（RefineInput.confirmCheck）。付けなければ Refiner の入力のまま
         // （既定は all。confirmCheck を持たない書き出しは off）
-        const cc = /-cc(all|fine|off)$/.exec(m)?.[1] as "all" | "fine" | "off" | undefined;
-        const head = m
+        const cc = /-cc(all|fine|off)$/.exec(mm)?.[1] as "all" | "fine" | "off" | undefined;
+        const head = mm
           .replace(/-cc(all|fine|off)$/, "")
           .replace(/-(cap\d+(\.\d+)?|sq\d+(\.\d+)?m)$/, "")
           .replace(/-(eager|prev)$/, "")
           .replace(/-(nodeep|deep\d+(\.\d+)?m)$/, "");
-        const deepM = /-deep(\d+(\.\d+)?)m$/.exec(m)?.[1];
+        const deepM = /-deep(\d+(\.\d+)?)m$/.exec(mm)?.[1];
         const deepEvals = deepM ? Number(deepM) * 1e6 : undefined;
         const isThin = head.startsWith("thin");
         const tkey = head.slice(4);
@@ -941,6 +946,8 @@ it("実際のプレイ動画", async () => {
           passes: refiner.passes,
           fallback: refiner.fallback,
           confirmChecked: refiner.confirmChecked,
+          meetLostChecked: refiner.meetLostChecked,
+          meetLostSpans: refiner.meetLostSpans,
           confirmEdges: refiner.confirmEdges,
           stats: refiner.stats,
           recog: recogStats(),
