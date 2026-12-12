@@ -45,21 +45,24 @@ export function recordingMeta(cap: SolveRecording): Record<string, unknown> {
 }
 
 // 共有シート（できなければ保存）に渡す。saved: 保存したときに出す文
-export async function shareOrSave(file: File, saved: string): Promise<void> {
+export async function shareOrSave(file: File | File[], saved: string): Promise<void> {
+  const files = Array.isArray(file) ? file : [file];
   try {
-    if (navigator.canShare?.({ files: [file] })) {
-      await navigator.share({ files: [file] });
+    if (navigator.canShare?.({ files })) {
+      await navigator.share({ files });
       return;
     }
   } catch (e) {
     if ((e as Error).name === "AbortError") return;
   }
-  const url = URL.createObjectURL(file);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = file.name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  for (const f of files) {
+    const url = URL.createObjectURL(f);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = f.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
   controller.toast(saved);
 }
 

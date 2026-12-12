@@ -110,6 +110,9 @@ src/vision Vision             ← 映像 → マーカー → 見えている面
   `LIVE_LOG_UUID`）と、メタデータに要約（`summary`）・組の印（`pair`）を入れたもの。材料は解析が終わったときに作る（押したらすぐ共有シート）。
   手元の道具はこの 1 つをそのまま読む: `REAL_VIDEO=`・`LIVE_LOG=`（`LIVE_LOG_REC` を省ける）・`FPS_REC=`・`RS_FILES=`。まとめて表にするのは
   `node scripts/real-table.mjs フォルダ [--group stickers]`（`tests/debug/lib/layoutTable.ts`）。E2E は `E2E_MODE=timer E2E_BUNDLE=フォルダ E2E_EXPORT_CHECK=1`
+- **ネイティブ版（iOS）の背面カメラはネイティブが持つ**（`src/native/nativeCamera.ts`。`?nativecam=0` で WebView のカメラ）: 240fps で撮り、JS へは 60fps まで
+  `cvframe://` で渡して canvas の映像を今のカメラにつなぐ。タイマーの録画はネイティブでも撮ったままの fps で書き、「書き出す」は 2 つ目のファイル
+  `…-native240.mov`（手元は `REAL_NATIVE=`）。しくみは `docs/native.md`
 - 実機のライブの記録（設定画面の「ライブの記録を書き出す」・`src/track/liveLog.ts`）→ `LIVE_LOG=ファイル` で `tests/debug/liveLog.debug.test.ts` に通し直す
   （追跡は読みだけで決まる）。古い読みを捨てるときは区切りの始まりを追跡が落ち着いていた時点（`TrackerEngine.checkpoint`）に進める（版 2。版 1 は
   `LIVE_LOG_FROM=inspect`）。正解は `LIVE_LOG_REC=同じソルブの録画の書き出し` か書き出しの `analysis`（記録の `Solve.moves` の時刻は精密解析の回し始め

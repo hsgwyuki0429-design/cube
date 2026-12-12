@@ -6,6 +6,7 @@
 // 受け口は App の MainViewController が WebView を作るときに登録する（ios/App/App/MainViewController.swift）。
 import AVFoundation
 import Foundation
+import QuartzCore
 import WebKit
 
 public final class FrameServer: NSObject, WKURLSchemeHandler {
@@ -44,7 +45,7 @@ public final class FrameServer: NSObject, WKURLSchemeHandler {
         lock.unlock()
         var headers: [String: String] = [
             "Access-Control-Allow-Origin": "*",
-            "Access-Control-Expose-Headers": "X-Seq, X-Pts, X-Width, X-Height, X-Stride",
+            "Access-Control-Expose-Headers": "X-Seq, X-Pts, X-Now, X-Width, X-Height",
             "Cache-Control": "no-store",
         ]
         guard let b = buf, seq > after else {
@@ -74,6 +75,7 @@ public final class FrameServer: NSObject, WKURLSchemeHandler {
         headers["Content-Length"] = String(data.count)
         headers["X-Seq"] = String(seq)
         headers["X-Pts"] = String(format: "%.6f", pts)
+        headers["X-Now"] = String(format: "%.6f", CACurrentMediaTime())
         headers["X-Width"] = String(w)
         headers["X-Height"] = String(h)
         let r = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
@@ -86,26 +88,30 @@ public final class FrameServer: NSObject, WKURLSchemeHandler {
     public func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
 }
 
-/// 測るだけのカメラ: 高い fps で受けて HEVC に書きながら、いちばん新しいフレームを FrameServer に出す
-final class FrameProbe: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+/// ネイティブのカメラ: 高い fps で受け、いちばん新しいフレームを FrameServer に出す。録画（HEVC）は recStart〜recStop の間だけ。
+/// 時刻は撮影時刻（ホストの時計の秒。CACurrentMediaTime と同じ軸）のまま書く
+final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private let session = AVCaptureSession()
     private let output = AVCaptureVideoDataOutput()
-    private let queue = DispatchQueue(label: "cubevision.frameprobe")
+    private let queue = DispatchQueue(label: "cubevision.nativecamera")
     private var writer: AVAssetWriter?
     private var input: AVAssetWriterInput?
-    private var started = false
-    private var seq = 0
-    private var dropped = 0
+    private var recUrl: URL?
+    private var recStarted = false
+    private var recFirst = -1.0
+    private var recLast = 0.0
+    private var recCaptured = 0
     private var written = 0
     private var notReady = 0
+    private var seq = 0
+    private var dropped = 0
     private var firstPts = -1.0
     private var lastPts = 0.0
-    private var url: URL?
     private(set) var chosen: (width: Int32, height: Int32, fps: Double) = (0, 0, 0)
 
-    func start(fps wantFps: Double, minWidth: Int32, record: Bool) throws {
+    func start(fps wantFps: Double, minWidth: Int32) throws {
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
-            throw NSError(domain: "probe", code: 1, userInfo: [NSLocalizedDescriptionKey: "背面カメラがありません"])
+            throw NSError(domain: "camera", code: 1, userInfo: [NSLocalizedDescriptionKey: "背面カメラがありません"])
         }
         func maxFps(_ f: AVCaptureDevice.Format) -> Double { f.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0 }
         func dims(_ f: AVCaptureDevice.Format) -> CMVideoDimensions { CMVideoFormatDescriptionGetDimensions(f.formatDescription) }
@@ -118,7 +124,7 @@ final class FrameProbe: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                 return maxFps(a) > maxFps(b)
             }
             : wide.max { maxFps($0) < maxFps($1) }
-        guard let format else { throw NSError(domain: "probe", code: 2, userInfo: [NSLocalizedDescriptionKey: "使える形式がありません"]) }
+        guard let format else { throw NSError(domain: "camera", code: 2, userInfo: [NSLocalizedDescriptionKey: "使える形式がありません"]) }
         let fps = min(wantFps, maxFps(format))
 
         session.beginConfiguration()
@@ -126,7 +132,7 @@ final class FrameProbe: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         let camInput = try AVCaptureDeviceInput(device: device)
         guard session.canAddInput(camInput) else {
             session.commitConfiguration()
-            throw NSError(domain: "probe", code: 3, userInfo: [NSLocalizedDescriptionKey: "カメラをつなげません"])
+            throw NSError(domain: "camera", code: 3, userInfo: [NSLocalizedDescriptionKey: "カメラをつなげません"])
         }
         session.addInput(camInput)
         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
@@ -134,7 +140,7 @@ final class FrameProbe: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         output.setSampleBufferDelegate(self, queue: queue)
         guard session.canAddOutput(output) else {
             session.commitConfiguration()
-            throw NSError(domain: "probe", code: 4, userInfo: [NSLocalizedDescriptionKey: "フレームを受けられません"])
+            throw NSError(domain: "camera", code: 4, userInfo: [NSLocalizedDescriptionKey: "フレームを受けられません"])
         }
         session.addOutput(output)
         try device.lockForConfiguration()
@@ -142,50 +148,74 @@ final class FrameProbe: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         let d = CMTime(value: 1000, timescale: CMTimeScale(fps * 1000))
         device.activeVideoMinFrameDuration = d
         device.activeVideoMaxFrameDuration = d
+        if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
         device.unlockForConfiguration()
         if let c = output.connection(with: .video), c.isVideoStabilizationSupported { c.preferredVideoStabilizationMode = .off }
         session.commitConfiguration()
-
         let dm = dims(format)
         chosen = (dm.width, dm.height, fps)
-        if record {
-            let u = FileManager.default.temporaryDirectory.appendingPathComponent("cubevision-probe-\(Int(Date().timeIntervalSince1970)).mov")
-            try? FileManager.default.removeItem(at: u)
-            let w = try AVAssetWriter(outputURL: u, fileType: .mov)
-            let i = AVAssetWriterInput(mediaType: .video, outputSettings: [
-                AVVideoCodecKey: AVVideoCodecType.hevc,
-                AVVideoWidthKey: Int(dm.width),
-                AVVideoHeightKey: Int(dm.height),
-                AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 40_000_000, AVVideoExpectedSourceFrameRateKey: Int(fps)],
-            ])
-            i.expectsMediaDataInRealTime = true
-            if w.canAdd(i) { w.add(i) }
-            writer = w
-            input = i
-            url = u
-        }
         FrameServer.shared.resetServed()
         session.startRunning()
     }
 
-    func stop(completion: @escaping ([String: Any]) -> Void) {
+    /// 録画を始める（前の録画が残っていれば捨てる）。最初のフレームの時刻から書く
+    func recStart(bitrate: Int) throws {
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("cubevision-native-\(Int(Date().timeIntervalSince1970 * 1000)).mov")
+        let w = try AVAssetWriter(outputURL: u, fileType: .mov)
+        let i = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.hevc,
+            AVVideoWidthKey: Int(chosen.width),
+            AVVideoHeightKey: Int(chosen.height),
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: bitrate, AVVideoExpectedSourceFrameRateKey: Int(chosen.fps)],
+        ])
+        i.expectsMediaDataInRealTime = true
+        i.transform = CGAffineTransform(rotationAngle: .pi / 2) // 背面カメラを縦持ちで（見るときに縦になる。フレームそのものは横のまま）
+        guard w.canAdd(i) else { throw NSError(domain: "camera", code: 5, userInfo: [NSLocalizedDescriptionKey: "録画を用意できません"]) }
+        w.add(i)
+        queue.sync {
+            if let old = self.recUrl, !self.recStarted { try? FileManager.default.removeItem(at: old) }
+            self.writer = w
+            self.input = i
+            self.recUrl = u
+            self.recStarted = false
+            self.recFirst = -1
+            self.recCaptured = 0
+            self.written = 0
+            self.notReady = 0
+        }
+    }
+
+    /// 録画を止めて { path, first, last（撮影時刻の秒）, captured, written, notReady, bytes } を返す
+    func recStop(completion: @escaping ([String: Any]) -> Void) {
         queue.async {
-            self.session.stopRunning()
-            FrameServer.shared.clear()
+            guard let w = self.writer, let i = self.input else { return completion([:]) }
+            self.writer = nil
+            self.input = nil
             var r: [String: Any] = [
+                "first": self.recFirst, "last": self.recLast, "captured": self.recCaptured, "written": self.written, "notReady": self.notReady,
                 "width": self.chosen.width, "height": self.chosen.height, "fps": self.chosen.fps,
-                "captured": self.seq, "dropped": self.dropped, "written": self.written, "notReady": self.notReady,
-                "served": FrameServer.shared.served,
-                "seconds": self.firstPts < 0 ? 0 : self.lastPts - self.firstPts,
             ]
-            guard let w = self.writer, self.started else { return completion(r) }
-            self.input?.markAsFinished()
+            guard self.recStarted, let u = self.recUrl else { return completion(r) }
+            i.markAsFinished()
             w.finishWriting {
                 r["recorded"] = w.status == .completed
-                if let u = self.url {
-                    r["path"] = u.absoluteString
-                    r["bytes"] = (try? FileManager.default.attributesOfItem(atPath: u.path)[.size] as? Int) ?? 0
-                }
+                r["path"] = u.absoluteString
+                r["bytes"] = (try? FileManager.default.attributesOfItem(atPath: u.path)[.size] as? Int) ?? 0
+                completion(r)
+            }
+        }
+    }
+
+    func stop(completion: @escaping ([String: Any]) -> Void) {
+        recStop { rec in
+            self.queue.async {
+                self.session.stopRunning()
+                FrameServer.shared.clear()
+                var r = rec
+                r["frames"] = self.seq
+                r["dropped"] = self.dropped
+                r["served"] = FrameServer.shared.served
+                r["seconds"] = self.firstPts < 0 ? 0 : self.lastPts - self.firstPts
                 completion(r)
             }
         }
@@ -198,11 +228,14 @@ final class FrameProbe: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         lastPts = t
         seq += 1
         if let w = writer, let i = input {
-            if !started {
+            if !recStarted {
                 w.startWriting()
                 w.startSession(atSourceTime: pts)
-                started = true
+                recStarted = true
+                recFirst = t
             }
+            recLast = t
+            recCaptured += 1
             if i.isReadyForMoreMediaData, i.append(sample) { written += 1 } else { notReady += 1 }
         }
         if let buf = CMSampleBufferGetImageBuffer(sample) { FrameServer.shared.publish(buf, seq: seq, pts: t) }

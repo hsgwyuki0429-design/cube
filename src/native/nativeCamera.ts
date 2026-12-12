@@ -1,0 +1,166 @@
+// ネイティブ版だけ: ネイティブがカメラを持つ「つなぎ」（docs/native.md の「240fps を前提にする設計」・2026-12-12 佑樹さんが選んだ）。
+// iOS では WebView の getUserMedia とネイティブの AVCaptureSession が同じカメラを同時に使えない。そこでネイティブが背面カメラを高い fps（既定 240）で
+// 動かし、タイマーの録画をネイティブで HEVC に書く（native/highfps の FrameServer.swift の NativeCamera）。アプリ（JS）には、いちばん新しいフレームを
+// cvframe:// から受け取って canvas に縦にして描き、canvas.captureStream() を今までのカメラ（Camera.attach）に渡す。ライブ・JS の録画・精密解析は今のまま
+// この映像で動く（60fps まで）。ネイティブの録画は書き出しに添える（src/ui/bundleExport.ts）。
+// 時刻: フレームを描いたときの performance.now と、そのフレームの撮影時刻（ホストの時計の秒）の組を残す（clock）。手元でネイティブの録画をアプリの
+// 時間軸に合わせるのに使う（描くまでの遅れの分だけずれる: いちばん小さい差がいちばん近い）
+import { HighFps, type NativeRecording, isNative } from "./highFps";
+
+export interface ClockSample {
+  /** 撮影時刻（ホストの時計の秒） */
+  pts: number;
+  /** 描いた時刻（performance.now、ms） */
+  at: number;
+}
+
+export interface NativeStream {
+  stream: MediaStream;
+  width: number;
+  height: number;
+  fps: number;
+  stop(): void;
+  /** 渡したフレームの数・受け取りにかかった時間など */
+  stats(): { pulled: number; empty: number; failed: number; fetchMs: number };
+  /** 時刻の組（直近 MAX_CLOCK 個） */
+  clock(from?: number): ClockSample[];
+}
+
+const MAX_CLOCK = 20000;
+
+const NATIVE_KEY = "cv-nativecam";
+/** 設定の「ネイティブのカメラを使う」（端末に覚える。既定はオン） */
+export const nativeCamOn = (): boolean => {
+  try {
+    return localStorage.getItem(NATIVE_KEY) !== "0";
+  } catch {
+    return true;
+  }
+};
+export const setNativeCamOn = (on: boolean): void => {
+  try {
+    localStorage.setItem(NATIVE_KEY, on ? "1" : "0");
+  } catch {
+    /* 覚えられなくても今回は効く */
+  }
+};
+
+/** ネイティブ版の背面カメラでは既定でネイティブのカメラ。設定でオフ・?nativecam=0 なら今までの WebView のカメラ */
+export function useNativeCamera(facing: string | undefined): boolean {
+  if (!isNative() || facing === "user" || !nativeCamOn()) return false;
+  if (typeof location !== "undefined" && new URLSearchParams(location.search).get("nativecam") === "0") return false;
+  return true;
+}
+
+export const nativeCamFps = (): number => {
+  const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("nativefps");
+  const n = Number(q);
+  return q && Number.isFinite(n) && n > 0 ? n : 240;
+};
+
+/** JS へ渡す fps の上限（canvas に描く回数）。?nativepull= で変えられる */
+const pullFps = (): number => {
+  const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("nativepull");
+  const n = Number(q);
+  return q && Number.isFinite(n) && n > 0 ? n : 60;
+};
+
+export async function startNativeStream(): Promise<NativeStream> {
+  const cam = await HighFps.camStart({ fps: nativeCamFps() });
+  // 背面カメラのフレームは横（センサーの向き）。縦持ちに合わせて時計回りに 90° 回して描く
+  const canvas = document.createElement("canvas");
+  canvas.width = cam.height;
+  canvas.height = cam.width;
+  const ctx = canvas.getContext("2d", { alpha: false })!;
+  const stream = canvas.captureStream();
+  const clock: ClockSample[] = [];
+  let running = true;
+  let last = -1;
+  let pulled = 0;
+  let empty = 0;
+  let failed = 0;
+  let fetchSum = 0;
+  const minGap = 1000 / pullFps();
+  let lastDraw = 0;
+  const loop = async () => {
+    while (running) {
+      const wait = lastDraw + minGap - performance.now();
+      if (wait > 1) await new Promise((r) => setTimeout(r, wait));
+      if (!running) break;
+      const a = performance.now();
+      let res: Response;
+      try {
+        res = await fetch(`cvframe://f/latest?after=${last}`, { cache: "no-store" });
+      } catch {
+        failed++;
+        await new Promise((r) => setTimeout(r, 50));
+        continue;
+      }
+      if (res.status === 204) {
+        empty++;
+        await new Promise((r) => setTimeout(r, 2));
+        continue;
+      }
+      const buf = await res.arrayBuffer();
+      fetchSum += performance.now() - a;
+      const w = Number(res.headers.get("X-Width"));
+      const h = Number(res.headers.get("X-Height"));
+      const pts = Number(res.headers.get("X-Pts"));
+      last = Number(res.headers.get("X-Seq"));
+      if (!running) break;
+      try {
+        const vf = new VideoFrame(buf, { format: "NV12", codedWidth: w, codedHeight: h, timestamp: Math.round(pts * 1e6) });
+        ctx.setTransform(0, 1, -1, 0, canvas.width, 0); // 時計回りに 90°
+        ctx.drawImage(vf, 0, 0, w, h);
+        vf.close();
+      } catch {
+        failed++;
+        continue;
+      }
+      lastDraw = performance.now();
+      pulled++;
+      clock.push({ pts, at: lastDraw });
+      if (clock.length > MAX_CLOCK) clock.splice(0, clock.length - MAX_CLOCK);
+    }
+  };
+  void loop();
+  return {
+    stream,
+    width: canvas.width,
+    height: canvas.height,
+    fps: cam.fps,
+    stop() {
+      running = false;
+      stream.getTracks().forEach((t) => t.stop());
+      void HighFps.camStop().catch(() => undefined);
+    },
+    stats: () => ({ pulled, empty, failed, fetchMs: pulled ? Math.round((fetchSum / pulled) * 10) / 10 : 0 }),
+    clock: (from = -Infinity) => clock.filter((c) => c.at >= from),
+  };
+}
+
+/** タイマーの録画（ネイティブ）。失敗しても本体は止めない（JS の録画はいつも通り） */
+export async function nativeRecStart(): Promise<boolean> {
+  try {
+    await HighFps.recStart({});
+    return true;
+  } catch (e) {
+    console.warn("ネイティブの録画を始められませんでした", e);
+    return false;
+  }
+}
+
+export async function nativeRecStop(): Promise<NativeRecording | null> {
+  try {
+    const r = await HighFps.recStop();
+    return "first" in r ? (r as NativeRecording) : null;
+  } catch (e) {
+    console.warn("ネイティブの録画を止められませんでした", e);
+    return null;
+  }
+}
+
+/** 使い終わったネイティブの録画（一時ファイル）を消す */
+export function discardNative(path: string): void {
+  void HighFps.removeFile({ path }).catch(() => undefined);
+}

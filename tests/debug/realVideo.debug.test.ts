@@ -19,6 +19,9 @@
 //   REAL_CAPTURE_FPS=240（スロー撮影を 30fps のスロー再生として書き出した動画: 時刻にファイルの fps / 撮影した fps を掛けて実際の時間にする。
 //     本体の「動画を解析」の撮影した fps と同じ。撮ったままの 240fps の動画は時刻がもう実際の時間なので要らない）・
 //   REAL_REFINE_FPS=30（精密解析に実際の時間で 1 秒 N 枚までだけ渡す。間引いたときの正確さ。REAL_REFINE_EVERY と違い元の fps によらない）
+//   REAL_NATIVE=ファイル（ネイティブ版の書き出しに添えたネイティブの録画 …-native240.mov。REAL_VIDEO の書き出しと組で、精密解析とライブはこちらの
+//     フレームを撮ったままの fps で読む。時刻は書き出しの native.offsetMs でアプリの時間軸に: アプリの時刻 = (native.first + ファイルの時刻) × 1000 + offsetMs。
+//     REAL_NATIVE_OFFSET=ms で上書き。フレームは横のまま撮れているので時計回りに 90° 回す: src/native/nativeCamera.ts と同じ）
 //   REAL_DEEP_ALWAYS=0（1 回目の解き直しで、2 手で説明できても 3〜4 手まで探す仮説の数: RefineInput.firstDeepAlways。0 で前の通り）・
 //   REAL_DEEP_ALWAYS_BACK=0（そのうち後ろ向きだけ: RefineInput.firstDeepAlwaysBack）
 //   REAL_START_FILE=ファイル（始まりの状態: JSON の startState か start）
@@ -229,9 +232,48 @@ it("実際のプレイ動画", async () => {
   const to = Number(process.env.REAL_TO ?? Infinity);
   const seekK = seek ? Math.max(0, times.findIndex((x) => x >= from)) : 0;
   const allTimes: number[] = []; // 読んだフレームの時刻（ms。REAL_STATS_OUT の fps・抜け）
+  // REAL_NATIVE: ネイティブの録画（撮ったままの fps）を書き出しの時間軸で読む
+  const nativeFile = exp ? process.env.REAL_NATIVE : undefined;
+  const nativeMeta = (exp as unknown as { native?: { first: number; offsetMs: number | null; fps: number; width: number; height: number } } | null)?.native;
+  if (nativeFile && !nativeMeta) throw new Error("REAL_NATIVE: 書き出しにネイティブの録画の情報（native）がありません");
+  const nativeOffset = Number(process.env.REAL_NATIVE_OFFSET ?? nativeMeta?.offsetMs ?? Number.NaN);
+  if (nativeFile && !Number.isFinite(nativeOffset)) throw new Error("REAL_NATIVE: 時刻を合わせる offsetMs がありません（REAL_NATIVE_OFFSET=ms で渡す）");
+  const nativeTimes = nativeFile
+    ? spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts_time", "-of", "csv=p=0", nativeFile], { encoding: "utf8", maxBuffer: 1 << 26 })
+        .stdout.trim()
+        .split("\n")
+        .map((l) => (nativeMeta!.first + Number.parseFloat(l)) * 1000 + nativeOffset)
+    : [];
+  if (nativeFile) process.stdout.write(`# ネイティブの録画 ${nativeTimes.length} フレーム（${Math.round(nativeMeta!.fps)}fps・時刻のずれ ${nativeOffset.toFixed(1)}ms）\n`);
   // 動画を 1 フレームずつ読む（時刻 ms）
   const readFrames = async (each: (img: Img, t: number) => void, until = to) => {
     allTimes.length = 0;
+    if (nativeFile) {
+      // 横（センサーの向き）のまま書いてあるので、自動の回転を切って時計回りに 90° 回す
+      const nw = nativeMeta!.height;
+      const nh = nativeMeta!.width;
+      const proc = spawn("ffmpeg", ["-v", "error", "-noautorotate", "-i", nativeFile, "-vf", "transpose=1", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]);
+      const size = nw * nh * 4;
+      let buf = Buffer.alloc(0);
+      let k = 0;
+      for await (const chunk of proc.stdout) {
+        buf = Buffer.concat([buf, chunk as Buffer]);
+        while (buf.length >= size) {
+          const data = new Uint8ClampedArray(buf.subarray(0, size));
+          buf = buf.subarray(size);
+          const t = nativeTimes[k++] ?? Number.NaN;
+          if (!Number.isFinite(t)) continue;
+          allTimes.push(t);
+          if (t < from * 1000 || t > until * 1000) continue;
+          each({ data, width: nw, height: nh }, t);
+        }
+        if ((nativeTimes[k] ?? Infinity) > until * 1000) {
+          proc.kill();
+          break;
+        }
+      }
+      return;
+    }
     if (exp) {
       await readExportFrames(file, exp, (img, tUs) => {
         const t = tUs / 1000;
