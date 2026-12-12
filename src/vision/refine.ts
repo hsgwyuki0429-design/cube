@@ -5,7 +5,7 @@ import { type CubeState, OPPOSITE, applyMove, isSolved, moveFace, solvedState, s
 import { type EngineOptions, TrackerEngine } from "../track/engine";
 import { mergeQuickRepeats, separateMotions, simplifyMoves } from "../track/merge";
 import { DEFAULT_DECODER } from "../track/decoder";
-import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type OfflineStats, type SearchStep, THIN_OFFLINE, type ThinOptions, decodeOffline, finishDeep } from "../track/offline";
+import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type OfflineStats, type SearchStep, THIN_LIGHT, THIN_OFFLINE, type ThinOptions, decodeOffline, finishDeep } from "../track/offline";
 import type { SearchStage, ShowRef } from "./showProtocol";
 import { type DecodeOptions as PiecesDecodeOptions, decodePieces } from "../track/pieces/decode";
 import { type SolveOptions as PiecesSolveOptions, solvePieces } from "../track/pieces/solve";
@@ -48,8 +48,8 @@ export interface RefineInput {
   // "v1" = 最初の版（ビームで手を 1 つずつ足す: decode.ts。比べるため）
   pieces?: boolean | "and" | "v1";
   // 1 回目の解き直しで、読みが薄い観測（とその後しばらく）だけ候補の数・深く探す仮説の数を広げる（src/track/offline.ts の ThinOptions。
-  // true は THIN_OFFLINE。既定は使わない: URL の ?thin=1）
-  thin?: boolean | Partial<ThinOptions>;
+  // 省くか "light" は THIN_LIGHT（既定）、true は THIN_OFFLINE（URL の ?thin=1）、false は広げない（前の通り: ?thin=0）。オブジェクトは THIN_OFFLINE に上書き）
+  thin?: boolean | "light" | Partial<ThinOptions>;
   // false: 1 回目でつながらなくても 2 回目の深い解き直し（DEEP_DECODER）をしない（調査用: 比べるとき。省けば今まで通りする）
   deep?: boolean;
   // 2 回目の深い解き直しで評価してよい候補の数（前向き・後ろ向きの合計: src/track/offline.ts の maxEvals）。超えたら（後ろ向きを途中でやめて
@@ -379,7 +379,7 @@ export class Refiner {
       personal: this.input.engine?.personal,
       backwardMs: BACKWARD_MS,
       startCheck: (s, until) => this.checkBackwardStart(s, until),
-      ...(th ? { thin: { ...THIN_OFFLINE, ...(typeof th === "object" ? th : {}) } } : {}),
+      ...(th === false ? {} : { thin: th === undefined || th === "light" ? THIN_LIGHT : { ...THIN_OFFLINE, ...(typeof th === "object" ? th : {}) } }),
       ...this.input.cap,
     };
   }
