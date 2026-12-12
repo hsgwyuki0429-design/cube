@@ -21,3 +21,6 @@
      両方のカメラの確かな読みと食い違うフレーム）
    - 正解を使う: `idFunnel` の `FUNNEL_SETS="名前:認識の記録:truth/….ref.json"`、`markerFirst` の `MF_SETS`、realVideo の `REAL_STATS_REF=truth/….ref.json`
      （読める量の範囲）・`REAL_REF=truth/….ref.json REAL_REFINE=0`（ライブの 3D の一致の正解）
+
+画質を落とした材料: `scripts/real/degrade.sh 元.mp4 2500 出力.mp4`（x264 `-threads 1` で毎回同じ動画。元の uuid ボックスを付け直し、フレームの時刻も
+元のまま: `REAL_VIDEO=出力.mp4` だけで本体と同じ条件）。1×1 の 8 本 × 2.5・1.5Mbps で使った（docs/history.md の「難所だけ深く解き直すを本体で」）
