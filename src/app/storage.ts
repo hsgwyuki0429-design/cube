@@ -75,7 +75,7 @@ export interface StopWhy {
   endApprox?: boolean;
   approxMs?: number;
   oneFace?: number; // 追跡の揃いを 1 面の見え方で待った長さ（ms。?stopone: src/app/stopDetect.ts の oneFaceMs）
-  settle?: number; // タイムの終わりを揃いが落ち着いたフレームに寄せた量（ms。寄せる前の終わり − 寄せた終わり。?stopsettle）
+  settle?: number; // タイムの終わりを揃いが落ち着いたフレームに寄せた量（ms。寄せる前の終わり − 寄せた終わり。?stopsettle=0 では付けない）
 }
 
 const SOLVES_KEY = "cubevision.solves.v1";
