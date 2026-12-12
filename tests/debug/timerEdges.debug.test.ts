@@ -4,7 +4,7 @@
 // （本体ではスクランブルの状態に着いたときにインスペクションになる）。
 //   TE_DIR=~/rv TE_SETS="4970:15:0,5046:15:10.10"（名前:fps:インスペクションの始まり（秒）。read-名前-fps.json・ref-名前.json）
 //   TE_DUMP=1（開始・停止を決めたときの様子）・TE_MIN=10・TE_HOLD=200（今の停止の枚数・続く長さ）
-//   TE_TRACE=1（本当の回し終わりの 800ms 前〜1 秒後のフレームごとの見え方と追跡）・TE_ONE=400（1 面の見え方の追跡の揃いを待つ: ?stopone）・
+//   TE_TRACE=1（本当の回し終わりの 800ms 前〜1 秒後のフレームごとの見え方と追跡）・TE_ONE=0（1 面の見え方の追跡の揃いを待たない: ?stopone=0。既定は本体と同じ 400）・
 //   TE_FULL・TE_BREAK・TE_BREAKN（揃いが落ち着いたフレーム settledAt の決まり: ?stopsettle。TE_EDGES_OUT の settle）
 //   実機の書き出しを、アプリが実際に処理したフレームで: node scripts/real/app-readings.mjs 書き出しのフォルダ 出力 → TE_DIR=出力 TE_SETS=（出た行）
 // 出すもの（1 本ごと・合計）:
@@ -56,7 +56,7 @@ const TOL_START = 50;
 
 class Stopper {
   private oldS = new OldStopDetector();
-  private newS = new StopDetector({ min: Number(process.env.TE_MIN) || undefined, holdMs: process.env.TE_HOLD ? Number(process.env.TE_HOLD) : undefined, full: Number(process.env.TE_FULL) || undefined, breakReads: Number(process.env.TE_BREAK) || undefined, breakFrames: Number(process.env.TE_BREAKN) || undefined, oneFaceMs: Number(process.env.TE_ONE) || undefined });
+  private newS = new StopDetector({ min: Number(process.env.TE_MIN) || undefined, holdMs: process.env.TE_HOLD ? Number(process.env.TE_HOLD) : undefined, full: Number(process.env.TE_FULL) || undefined, breakReads: Number(process.env.TE_BREAK) || undefined, breakFrames: Number(process.env.TE_BREAKN) || undefined, oneFaceMs: process.env.TE_ONE ? Number(process.env.TE_ONE) : 400 });
   constructor(readonly kind: StopKind) {}
   reset(): void {
     this.oldS.reset();

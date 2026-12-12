@@ -262,7 +262,7 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
   - 止めたら状態と手順をデコーダに戻す（`MoveDecoder.adopt`）
   - 比べる用の切り替え（既定はオフ）: 今までのライブ（`liveReplay` の `LIVE_OLD=1`・`timerEdges` の `TE_OLD=1`・`?livepieces=0`）・推定の中の作り変え
     （`resyncN`・`?liveresync=1`）・今までの追跡を裏で並べる（`piecesMix`・`?livemix=1`）・1 面だけの間、センターのマーカーの回り方と合わない持ち替えに
-    コストを足す `rotBits`（`?liverot=1`。実機で試すまでオフ）。外れの内訳は `tests/debug/liveMiss.debug.test.ts`
+    コストを足す `rotBits`（既定 8。`?liverot=0` で外す）。外れの内訳は `tests/debug/liveMiss.debug.test.ts`
 - **ライブの作り変え**（`snap.ts`・`snapToView`）: 一番合う仮説でも観測と合わなければ、見えている色に合う物理的にありえる状態を作り（`mostLikelyState`）、
   仮説に足して一番にする（元の仮説も残す）。**タイマーのスクランブル中は作り変えない**（`setLiveSnap`）
 - **見失いからの復帰**（`recover.ts`。ライブだけ）: 最後によく合っていた仮説（錨。作り変えた仮説は全ステッカーを見直してから）から、読めたステッカーが
@@ -287,8 +287,8 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
   2 枚続く: `changedFrom`）**かつ**追跡の手の層が動いたのをフレームで見た（`MoveTiming.moved`）とき。持ち替え・作り変え・1 フレームの読み違いでは始めない
 - **停止**（`src/app/stopDetect.ts`）: 読めたステッカーが全部「揃ったときの自分の場所」にいる（`solvedView`）見え方が 10 枚以上で 0.2 秒続いたら。追跡が
   揃ったときは、見え方が揃いと食い違わない（5 枚以上・1 面でもよい）ときだけ。PLL の途中は止めない。**1 面しか見えないと ID の停止は効かない**（追跡の
-  揃いだけが頼り: README・使い方に書いた）。始めた・止めた理由は `Solve.edges` に残す。試すときだけの設定（既定はオフ）: タイムの終わりを揃いが落ち着いて
-  見え始めたフレームに寄せる `?stopsettle=1`（`StopDetector.settledAt`）・追跡の揃いの見え方が 1 面だけなら 400ms 待つ `?stopone=1`（`oneFaceMs`）。
+  揃いだけが頼り: README・使い方に書いた）。始めた・止めた理由は `Solve.edges` に残す。追跡の揃いの見え方が 1 面だけなら 400ms 待つ
+  （`oneFaceMs`。`?stopone=0` で外す）。試すときだけの設定（既定はオフ）: タイムの終わりを揃いが落ち着いて見え始めたフレームに寄せる `?stopsettle=1`（`StopDetector.settledAt`）。
   アプリが処理したフレームで停止を通し直すのは `scripts/real/app-readings.mjs` → timerEdges
 - **GAN タイマー**（`src/app/ganTimer.ts`、Web Bluetooth）をつないでいれば、タイムはタイマーのもの（実機ではまだ試していない）
 - **録画**（`src/vision/recorder.ts`）: 精密解析を始めたときから WebCodecs で圧縮して保持。H.264 Baseline（ハードウェア優先）・**5Mbps**（`BITRATES`）。

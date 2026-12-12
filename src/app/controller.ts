@@ -138,9 +138,9 @@ const LIVE_PIECES = typeof location === "undefined" || new URLSearchParams(locat
 const LIVE_Q = typeof location === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search);
 const LIVE_RESYNC = LIVE_Q.get("liveresync") === "1";
 const LIVE_MIX = LIVE_Q.get("livemix") === "1";
-// ?liverot=1: 1 面だけ見えている間、センターのマーカーの回り方と合わない持ち替えにコストを足す（LiveStateOptions.rotBits 8。試すとき:
-// docs/history.md の「1 面だけの見分け」）
-const LIVE_ROT = LIVE_Q.get("liverot") === "1";
+// ?liverot=0: 1 面だけ見えている間、センターのマーカーの回り方と合わない持ち替えにコストを足すのをやめる（既定は足す: LiveStateOptions.rotBits 8。
+// 比べるとき: docs/history.md の「1 面だけの見分け」「ライブの既定を決めた」）
+const LIVE_ROT_OFF = LIVE_Q.get("liverot") === "0";
 // ?livefix=1: ライブの 3D が直接読めた ID と食い違い続けたら、1〜2 手足して読みに合う状態に塗り替える（表示だけ: src/ui/liveFix.ts。
 // 試すとき: docs/history.md の「ライブの手順と見えている面」）
 export const LIVE_FIX = LIVE_Q.get("livefix") === "1";
@@ -344,7 +344,7 @@ class Controller {
       // 見失ったら、見失う前の確かな状態から後で読めたステッカーが全部合う手順を探して戻る（src/track/recover.ts）
       recover: true,
       // ソルブ中は状態を表の AND で推定する（setLivePieces。false の間もセンターの向きを見ておく）
-      ...(LIVE_PIECES ? { pieces: this.piecesLive && (LIVE_RESYNC || LIVE_ROT) ? { ...(LIVE_RESYNC ? { resyncN: 3 } : {}), ...(LIVE_ROT ? { rotBits: 8 } : {}) } : this.piecesLive } : {}),
+      ...(LIVE_PIECES ? { pieces: this.piecesLive && (LIVE_RESYNC || LIVE_ROT_OFF) ? { ...(LIVE_RESYNC ? { resyncN: 3 } : {}), ...(LIVE_ROT_OFF ? { rotBits: 0 } : {}) } : this.piecesLive } : {}),
       ...(LIVE_PIECES && LIVE_MIX ? { piecesMix: true } : {}),
     };
   }
