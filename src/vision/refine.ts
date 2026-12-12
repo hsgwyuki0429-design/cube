@@ -74,6 +74,8 @@ export interface RefineInput {
   // 1 回目の解き直しで、2 手までで観測が説明できたときも 3〜4 手まで探す仮説の数（DecoderOptions.deepAlways）。省けば FIRST_DEEP_ALWAYS。
   // 0 で前の通り。試すときは URL の ?deepalways=16。2 回目（DEEP_DECODER）は変えない
   firstDeepAlways?: number;
+  // 1 回目の後ろ向きだけの firstDeepAlways（省けば firstDeepAlways と同じ。比べるとき）
+  firstDeepAlwaysBack?: number;
   // 2 回目の探す所の量の上限（前向きと後ろ向きで評価した候補の数の合計。省けば上限なし。調査用: 時間の上限と比べる）
   deepSearchEvals?: number;
   // 解き直し（1 回目・2 回目・止めた時刻での解き直し）の打ち切り（src/track/offline.ts の OfflineOptions の backLostMs・bridgeSteps。どちらも量:
@@ -377,6 +379,7 @@ export class Refiner {
     return {
       decoder: { ...this.input.engine?.decoder, ...DEFAULT_OFFLINE.decoder, deepAlways: this.input.firstDeepAlways ?? FIRST_DEEP_ALWAYS },
       personal: this.input.engine?.personal,
+      ...(this.input.firstDeepAlwaysBack !== undefined ? { backDeepAlways: this.input.firstDeepAlwaysBack } : {}),
       backwardMs: BACKWARD_MS,
       startCheck: (s, until) => this.checkBackwardStart(s, until),
       ...(th === false ? {} : { thin: th === undefined || th === "light" ? THIN_LIGHT : { ...THIN_OFFLINE, ...(typeof th === "object" ? th : {}) } }),
