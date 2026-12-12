@@ -24,7 +24,7 @@ export function App() {
   // ArUco の画面は URL（#aruco）にも出す: 再読み込みで同じ画面に戻り、他の画面に移れば外す
   useEffect(() => {
     const path = location.pathname.replace(/aruco\.html$/, "");
-    const want = screen === "analyze" && tab === "aruco" ? `${path}#aruco` : path;
+    const want = screen === "analyze" && tab === "aruco" ? `${path}#aruco` : screen === "analyze" && tab === "bench" ? `${path}#bench` : path;
     if (location.pathname + location.hash !== want) history.replaceState(null, "", want + location.search);
   }, [screen, tab]);
   const current = screen === "solve" ? "data" : screen;
