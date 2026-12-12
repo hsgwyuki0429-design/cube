@@ -1,0 +1,258 @@
+// CubeVision のネイティブ版だけ: 背面カメラを高い fps（120・240）で撮って .mov にする（docs/native.md）。
+// ブラウザ（WKWebView の getUserMedia）は 60fps までなので、ここだけ AVCaptureSession で撮る。撮った動画は
+// 時刻が実際の時間のまま（スロー再生にしない）で、写真に保存し、パスを JS に返す（本体の「動画を解析」に渡す）。
+import AVFoundation
+import Capacitor
+import Foundation
+import Photos
+import UIKit
+
+@objc(HighFpsPlugin)
+public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "HighFpsPlugin"
+    public let jsName = "HighFps"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "formats", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "record", returnType: CAPPluginReturnPromise),
+    ]
+
+    /// 背面カメラの形式ごとの最大 fps（大きさごとにいちばん高いもの）
+    @objc func formats(_ call: CAPPluginCall) {
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
+            call.reject("背面カメラがありません")
+            return
+        }
+        var best: [String: (Int32, Int32, Double)] = [:]
+        for f in device.formats {
+            let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            let maxFps = f.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0
+            let key = "\(d.width)x\(d.height)"
+            if (best[key]?.2 ?? 0) < maxFps { best[key] = (d.width, d.height, maxFps) }
+        }
+        let list = best.values.sorted { $0.0 * $0.1 < $1.0 * $1.1 }.map { ["width": $0.0, "height": $0.1, "maxFps": $0.2] }
+        call.resolve(["formats": list, "device": UIDevice.current.model, "system": UIDevice.current.systemVersion])
+    }
+
+    /// 撮る画面を出す。止めたら写真に保存して { path, fps, width, height, savedToPhotos, seconds } を返す。やめたら reject（"cancelled"）
+    @objc func record(_ call: CAPPluginCall) {
+        let fps = call.getDouble("fps") ?? 240
+        let minWidth = Int32(call.getInt("minWidth") ?? 1280)
+        DispatchQueue.main.async {
+            AVCaptureDevice.requestAccess(for: .video) { ok in
+                DispatchQueue.main.async {
+                    guard ok else {
+                        call.reject("カメラの使用が許可されていません（設定 → CubeVision → カメラ）")
+                        return
+                    }
+                    let vc = HighFpsRecorderController(fps: fps, minWidth: minWidth) { result in
+                        switch result {
+                        case .success(let r): call.resolve(r)
+                        case .failure(let e): call.reject(e.localizedDescription, (e as NSError).domain == "cancel" ? "cancelled" : nil)
+                        }
+                    }
+                    vc.modalPresentationStyle = .fullScreen
+                    self.bridge?.viewController?.present(vc, animated: true)
+                }
+            }
+        }
+    }
+}
+
+final class HighFpsRecorderController: UIViewController, AVCaptureFileOutputRecordingDelegate {
+    private let wantFps: Double
+    private let minWidth: Int32
+    private let done: (Result<[String: Any], Error>) -> Void
+    private let session = AVCaptureSession()
+    private let output = AVCaptureMovieFileOutput()
+    private var preview: AVCaptureVideoPreviewLayer?
+    private let info = UILabel()
+    private let recordButton = UIButton(type: .system)
+    private let closeButton = UIButton(type: .system)
+    private var chosen: (width: Int32, height: Int32, fps: Double) = (0, 0, 0)
+    private var startedAt: Date?
+    private var finished = false
+    private let queue = DispatchQueue(label: "cubevision.highfps")
+
+    init(fps: Double, minWidth: Int32, done: @escaping (Result<[String: Any], Error>) -> Void) {
+        self.wantFps = fps
+        self.minWidth = minWidth
+        self.done = done
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        let layer = AVCaptureVideoPreviewLayer(session: session)
+        layer.videoGravity = .resizeAspect
+        view.layer.addSublayer(layer)
+        preview = layer
+
+        info.textColor = .white
+        info.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
+        info.numberOfLines = 0
+        info.text = "カメラを準備しています…"
+        recordButton.setTitle("録画", for: .normal)
+        recordButton.titleLabel?.font = .systemFont(ofSize: 22, weight: .bold)
+        recordButton.tintColor = .white
+        recordButton.backgroundColor = UIColor.systemRed
+        recordButton.layer.cornerRadius = 36
+        recordButton.addTarget(self, action: #selector(toggle), for: .touchUpInside)
+        recordButton.isEnabled = false
+        closeButton.setTitle("やめる", for: .normal)
+        closeButton.tintColor = .white
+        closeButton.titleLabel?.font = .systemFont(ofSize: 17)
+        closeButton.addTarget(self, action: #selector(cancel), for: .touchUpInside)
+        for v in [info, recordButton, closeButton] as [UIView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(v)
+        }
+        let g = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            info.topAnchor.constraint(equalTo: g.topAnchor, constant: 12),
+            info.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 16),
+            info.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -16),
+            recordButton.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -24),
+            recordButton.centerXAnchor.constraint(equalTo: g.centerXAnchor),
+            recordButton.widthAnchor.constraint(equalToConstant: 120),
+            recordButton.heightAnchor.constraint(equalToConstant: 72),
+            closeButton.centerYAnchor.constraint(equalTo: recordButton.centerYAnchor),
+            closeButton.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 24),
+        ])
+        queue.async { self.configure() }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        preview?.frame = view.bounds
+    }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
+
+    private func fail(_ message: String) {
+        DispatchQueue.main.async {
+            self.info.text = message
+            self.recordButton.isEnabled = false
+        }
+    }
+
+    /// 背面の広角カメラで、wantFps 以上が出る形式のうち、幅が minWidth 以上でいちばん小さいもの（同じなら fps の高いもの）を選ぶ。
+    /// wantFps が出る形式がなければ、いちばん fps の高い形式
+    private func configure() {
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
+            return fail("背面カメラがありません")
+        }
+        func maxFps(_ f: AVCaptureDevice.Format) -> Double { f.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0 }
+        func dims(_ f: AVCaptureDevice.Format) -> CMVideoDimensions { CMVideoFormatDescriptionGetDimensions(f.formatDescription) }
+        let wide = device.formats.filter { dims($0).width >= minWidth }
+        let fast = wide.filter { maxFps($0) >= wantFps - 0.5 }
+        let pick: AVCaptureDevice.Format?
+        if !fast.isEmpty {
+            pick = fast.min { a, b in
+                let da = dims(a), db = dims(b)
+                if da.width * da.height != db.width * db.height { return da.width * da.height < db.width * db.height }
+                return maxFps(a) > maxFps(b)
+            }
+        } else {
+            pick = wide.max { maxFps($0) < maxFps($1) }
+        }
+        guard let format = pick else { return fail("使える形式がありません") }
+        let fps = min(wantFps, maxFps(format))
+
+        session.beginConfiguration()
+        session.sessionPreset = .inputPriority // activeFormat をそのまま使う
+        do {
+            let input = try AVCaptureDeviceInput(device: device)
+            guard session.canAddInput(input) else { session.commitConfiguration(); return fail("カメラをつなげません") }
+            session.addInput(input)
+        } catch {
+            session.commitConfiguration()
+            return fail("カメラをつなげません: \(error.localizedDescription)")
+        }
+        guard session.canAddOutput(output) else { session.commitConfiguration(); return fail("録画を用意できません") }
+        session.addOutput(output)
+        do {
+            try device.lockForConfiguration()
+            device.activeFormat = format
+            let d = CMTime(value: 1000, timescale: CMTimeScale(fps * 1000))
+            device.activeVideoMinFrameDuration = d
+            device.activeVideoMaxFrameDuration = d
+            if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+            device.unlockForConfiguration()
+        } catch {
+            session.commitConfiguration()
+            return fail("fps を設定できません: \(error.localizedDescription)")
+        }
+        if let c = output.connection(with: .video) {
+            if #available(iOS 17.0, *) {
+                if c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }
+            } else if c.isVideoOrientationSupported {
+                c.videoOrientation = .portrait
+            }
+            if c.isVideoStabilizationSupported { c.preferredVideoStabilizationMode = .off } // 手ぶれ補正は時刻と形を変えるので切る
+        }
+        session.commitConfiguration()
+        session.startRunning()
+        let dm = dims(format)
+        chosen = (dm.width, dm.height, fps)
+        DispatchQueue.main.async {
+            if #available(iOS 17.0, *), let pc = self.preview?.connection, pc.isVideoRotationAngleSupported(90) { pc.videoRotationAngle = 90 }
+            self.info.text = "\(dm.width)×\(dm.height)・\(Int(fps))fps\(fps < self.wantFps - 0.5 ? "（\(Int(self.wantFps))fps は出せない端末）" : "")\n明るい所で撮ってください。暗いと fps が落ちます"
+            self.recordButton.isEnabled = true
+        }
+    }
+
+    @objc private func toggle() {
+        if output.isRecording {
+            recordButton.isEnabled = false
+            info.text = "保存しています…"
+            queue.async { self.output.stopRecording() }
+            return
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cubevision-\(Int(chosen.fps))fps-\(Int(Date().timeIntervalSince1970)).mov")
+        try? FileManager.default.removeItem(at: url)
+        recordButton.setTitle("止める", for: .normal)
+        closeButton.isHidden = true
+        startedAt = Date()
+        queue.async { self.output.startRecording(to: url, recordingDelegate: self) }
+    }
+
+    @objc private func cancel() {
+        queue.async { self.session.stopRunning() }
+        finish(.failure(NSError(domain: "cancel", code: 0, userInfo: [NSLocalizedDescriptionKey: "やめました"])))
+    }
+
+    private func finish(_ r: Result<[String: Any], Error>) {
+        DispatchQueue.main.async {
+            if self.finished { return }
+            self.finished = true
+            self.dismiss(animated: true) { self.done(r) }
+        }
+    }
+
+    func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo url: URL, from connections: [AVCaptureConnection], error: Error?) {
+        session.stopRunning()
+        // 止めたとき以外の終わり方（容量など）でも、ファイルができていれば使う
+        if let error = error as NSError?, (error.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool) != true {
+            return finish(.failure(error))
+        }
+        let seconds = startedAt.map { Date().timeIntervalSince($0) } ?? 0
+        let base: [String: Any] = ["path": url.absoluteString, "fps": chosen.fps, "width": chosen.width, "height": chosen.height, "seconds": seconds]
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else {
+                var r = base
+                r["savedToPhotos"] = false
+                return self.finish(.success(r))
+            }
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+            }) { ok, _ in
+                var r = base
+                r["savedToPhotos"] = ok
+                self.finish(.success(r))
+            }
+        }
+    }
+}
