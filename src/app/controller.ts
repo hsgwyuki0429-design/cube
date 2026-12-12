@@ -114,7 +114,9 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 // 既定の all も入力に書く（書き出しの解き直しが、この設定より前の書き出しと見分けられるように: realVideo）
 // ?meetlost=0: 1 回目の meet の後ろ向きが観測と合わない所の前後を推定にする確かめをしない（RefineInput.meetLost = off。前の通り。比べるとき）。
 // 既定（MEET_LOST）も入力に書く（confirmCheck と同じ理由）
-function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost"> {
+// ?deepalways=16: 1 回目の解き直しで、2 手で説明できても上位 16 仮説は 3〜4 手まで探す（RefineInput.firstDeepAlways。比べるとき。既定は 0 =
+// 前の通り）。既定の値も入力に書く（confirmCheck と同じ理由）
+function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways"> {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   const v = q?.get("refinepool") ?? null;
   const p = q?.get("pieces");
@@ -125,6 +127,7 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
     ...(/^\d+(\.\d+)?$/.test(q?.get("deepms") ?? "") ? { deepMs: Number(q!.get("deepms")) * 1000 } : {}),
     confirmCheck: q?.get("confirmcheck") === "0" ? "off" : "all",
     meetLost: q?.get("meetlost") === "0" ? "off" : { ms: 1000, run: 1 }, // refine.ts の MEET_LOST と同じ（本体のバンドルに refine.ts を入れない）
+    firstDeepAlways: /^\d+$/.test(q?.get("deepalways") ?? "") ? Number(q!.get("deepalways")) : 0, // 0 は refine.ts の FIRST_DEEP_ALWAYS と同じ
   };
 }
 

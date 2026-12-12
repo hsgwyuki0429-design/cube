@@ -32,6 +32,10 @@ export interface DecoderOptions {
   recoveryDepth: number;
   // 2 手までで観測がこれ以下のコストで説明できたら、それ以上深く探さない（速さのため。説明できないときだけ深く）
   deepenAbove: number;
+  // 2 手までで説明できたとき（deepenAbove 以下）も、3 手以上を探す仮説の数（コストの安い方から。0 で探さない）。速い手順では、読みを
+  // 2 手以下で説明する別の手順がたいていあり、正しい 3〜4 手の子が作られずに正しい道が遅れて読みと食い違い続け、候補から落ちていた
+  // （docs/history.md の「正しい道が切られるわけ」）
+  deepAlways: number;
   // 手順の知識（prior.ts）の効き具合。直前の数手に続く手が知っている手順の並びでなければ、その手のコストを上乗せする（0 で使わない）
   priorWeight: number;
   // 回転途中の形で見えた層の回転（Observation.turns）と合わない手の並びのコスト: 回した量が合わない / その軸の手がない
@@ -61,6 +65,7 @@ export const DEFAULT_DECODER: DecoderOptions = {
   lostAfter: 3,
   recoveryDepth: 4,
   deepenAbove: 0.75,
+  deepAlways: 0,
   priorWeight: 1,
   turnCost: 0.6,
   turnAxisCost: 0.4,
@@ -748,7 +753,7 @@ export class MoveDecoder {
     let bestShallowObs = Infinity;
     for (const c of best.values()) if (c.obsCost < bestShallowObs) bestShallowObs = c.obsCost;
     const deepen = depth > shallow && bestShallowObs > this.options.deepenAbove;
-    for (const { h, i } of deepen ? order.slice(0, this.options.deepHyps) : []) {
+    for (const { h, i } of deepen ? order.slice(0, this.options.deepHyps) : depth > shallow ? order.slice(0, this.options.deepAlways) : []) {
       if (h.cost + (shallow + 1) * minMove >= top.threshold) continue;
       evalLevels(h, i, shallow + 1, depth);
     }

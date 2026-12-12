@@ -19,6 +19,7 @@
 //   REAL_CAPTURE_FPS=240（スロー撮影を 30fps のスロー再生として書き出した動画: 時刻にファイルの fps / 撮影した fps を掛けて実際の時間にする。
 //     本体の「動画を解析」の撮影した fps と同じ。撮ったままの 240fps の動画は時刻がもう実際の時間なので要らない）・
 //   REAL_REFINE_FPS=30（精密解析に実際の時間で 1 秒 N 枚までだけ渡す。間引いたときの正確さ。REAL_REFINE_EVERY と違い元の fps によらない）
+//   REAL_DEEP_ALWAYS=0（1 回目の解き直しで、2 手で説明できても 3〜4 手まで探す仮説の数: RefineInput.firstDeepAlways。0 で前の通り）
 //   REAL_START_FILE=ファイル（始まりの状態: JSON の startState か start）
 //   REAL_RREADINGS=ファイル（精密解析が精密に処理したフレームの読み: betweenMoves.debug.test.ts）
 //   REAL_OBS=ファイル（精密解析の観測を書き出す: obsReplay.debug.test.ts で解き直しだけを測る）・REAL_OBS_ONLY=1（書き出したら解き直さない）
@@ -366,6 +367,8 @@ it("実際のプレイ動画", async () => {
             ...(process.env.REAL_TO ? { to: to * 1000 } : {}),
             ...pieces,
             ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}),
+            // firstDeepAlways を持たない書き出しは、既定になる前のアプリ: アプリの結果と同じにするため 0（REAL_DEEP_ALWAYS で上書き）
+            firstDeepAlways: process.env.REAL_DEEP_ALWAYS ? Number(process.env.REAL_DEEP_ALWAYS) : (plan.input.firstDeepAlways ?? 0),
             engine: { ...plan.input.engine, ...refineEngine, decoder: { ...plan.input.engine?.decoder, ...refineEngine.decoder }, timing: setTiming({ ...plan.input.engine?.timing, ...refineEngine.timing }) },
             pipeline: { ...DEFAULT_PIPELINE, ...plan.input.pipeline, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") },
             // confirmCheck を持たない書き出しは、既定が all になる前のアプリ（確かめなし）: アプリの結果と同じにするため off
