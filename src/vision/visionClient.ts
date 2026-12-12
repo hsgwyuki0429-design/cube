@@ -364,7 +364,7 @@ export class RefineClient {
   private ready: Promise<boolean> | null = null;
   private idleTimer = 0;
   private nextId = 1;
-  private jobs = new Map<number, { resolve: (r: RefineResult) => void; reject: (e: Error) => void; progress?: (p: number) => void }>();
+  private jobs = new Map<number, { resolve: (r: RefineResult) => void; reject: (e: Error) => void; progress?: (p: number) => void; quick?: (r: RefineResult) => void }>();
 
   // 処理の様子（src/app/perfLog.ts）。Worker がなければ null
   perf(): Promise<WorkerPerf | null> {
@@ -384,6 +384,7 @@ export class RefineClient {
         else if (m.type === "refine-phase") this.onPhase?.(m.phase);
         else if (m.type === "stream-partial") this.partialListeners.get(m.id)?.(m.partial);
         else if (m.type === "video-info") this.infoListeners.get(m.id)?.(m.info, m.analyzedFrames);
+        else if (m.type === "refine-quick") this.jobs.get(m.id)?.quick?.(m.result);
         else if (m.type === "refine-result") this.settle(m.id, (j) => j.resolve(m.result));
         else if (m.type === "refine-error") this.settle(m.id, (j) => j.reject(new Error(m.message)));
         else if (m.type === "error") for (const id of [...this.jobs.keys()]) this.settle(id, (j) => j.reject(new Error(m.message)));
@@ -492,11 +493,12 @@ export class RefineClient {
 
   // 終わりの時刻と状態（完成なら solved）を渡し、全体の結果をもらう
   // stop: ライブが揃ったと判断して止めた時刻（RefineInput.stop）
-  endStream(id: number, to: number, target: ArrayLike<number> | null, progress?: (p: number) => void, stop?: LiveStop): Promise<RefineResult> {
+  // quick: 2 回目（深い解き直し）に入る前に先に出す結果（RefineResult.quick）を受け取る
+  endStream(id: number, to: number, target: ArrayLike<number> | null, progress?: (p: number) => void, stop?: LiveStop, quick?: (r: RefineResult) => void): Promise<RefineResult> {
     this.partialListeners.delete(id);
     return new Promise((resolve, reject) => {
       if (!this.worker) return reject(new Error("解析の Worker がありません"));
-      this.jobs.set(id, { resolve, reject, progress });
+      this.jobs.set(id, { resolve, reject, progress, quick });
       this.worker.postMessage({ type: "stream-end", id, to, target: target ? Array.from(target) : null, ...(stop ? { stop } : {}) } satisfies ToWorker);
     });
   }

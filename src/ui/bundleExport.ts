@@ -79,6 +79,7 @@ export function summaryOf(cap: SolveRecording, live = cap.bundle?.live): SolveSu
     stickers: solve?.stickers ?? STICKERS.arucoDesign,
     analysis: solve?.analysis,
     waitMs: cap.waitMs,
+    quickMs: cap.quickMs,
     result: cap.result,
     error: cap.error,
     retried: cap.retried,

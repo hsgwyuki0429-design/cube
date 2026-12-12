@@ -20,6 +20,7 @@ export interface SummaryInput {
   stickers?: string; // 撮ったときのステッカーのマーカーの配置（Solve.stickers: standard = 1 個。2026-12-11 より前は 4 個の quad-half も）
   analysis?: string; // 記録の Solve.analysis（done・partial・failed・pending）
   waitMs?: number; // 止めてから解析の結果が出るまで
+  quickMs?: number; // 止めてからタイムを先に出す結果（2 回目の前）が届くまで
   result?: { solved: boolean; moves: { inferred?: boolean }[]; method?: string; decodeStage?: string } | null;
   error?: string;
   retried?: string; // ソルブ中から進めた解析が失敗し、録画全体を解析し直した理由
@@ -40,6 +41,7 @@ export interface SolveSummary {
   stickers?: string; // standard（1 個）。前の書き出しは quad-half（4 個）も
   analysis: string; // done・partial・failed・pending・error・none
   waitMs?: number;
+  quickMs?: number;
   solved?: boolean;
   moves?: number;
   inferred?: number;
@@ -95,6 +97,7 @@ export function summarizeSolve(x: SummaryInput): SolveSummary {
     ...(x.stickers ? { stickers: x.stickers } : {}),
     analysis: res ? (x.analysis ?? "done") : x.error ? "error" : (x.analysis ?? "none"),
     ...(x.waitMs !== undefined ? { waitMs: x.waitMs } : {}),
+    ...(x.quickMs !== undefined ? { quickMs: x.quickMs } : {}),
     ...(x.retried ? { retried: x.retried } : {}),
     ...(x.error ? { error: x.error } : {}),
     rests: [],
@@ -153,7 +156,7 @@ const f1 = (x: number | undefined) => (x === undefined || !Number.isFinite(x) ? 
 export function summaryLines(s: SolveSummary): string[] {
   const lines: string[] = [];
   const how = [s.method, s.stage ? (STAGE[s.stage] ?? s.stage) : undefined, s.retried ? "録画全体のやり直し" : undefined].filter(Boolean).join("・");
-  lines.push(`${s.stickers ? `${LAYOUT_NAME[s.stickers] ?? s.stickers}・` : ""}${ANALYSIS[s.analysis] ?? s.analysis}${s.solved === false ? "（完成しない）" : ""}${how ? `・${how}` : ""}${s.moves !== undefined ? `・推定 ${s.inferred}/${s.moves}` : ""}・待ち ${s.waitMs !== undefined ? `${(s.waitMs / 1000).toFixed(1)} 秒` : "-"}`);
+  lines.push(`${s.stickers ? `${LAYOUT_NAME[s.stickers] ?? s.stickers}・` : ""}${ANALYSIS[s.analysis] ?? s.analysis}${s.solved === false ? "（完成しない）" : ""}${how ? `・${how}` : ""}${s.moves !== undefined ? `・推定 ${s.inferred}/${s.moves}` : ""}・待ち ${s.waitMs !== undefined ? `${(s.waitMs / 1000).toFixed(1)} 秒` : "-"}${s.quickMs !== undefined ? `（タイムは ${(s.quickMs / 1000).toFixed(1)} 秒）` : ""}`);
   if (s.error) lines.push(s.error);
   const fp = s.framePath;
   if (fp) lines.push(`渡し方 ${fp.live ?? "-"}/${fp.recorder ?? "-"}（一時 ${fp.liveWaits ?? 0}/${fp.recorderWaits ?? 0}）${fp.requested === false ? "・default" : ""}${fp.liveNote ? `・${fp.liveNote}` : ""}${fp.recorderNote ? `・録画 ${fp.recorderNote}` : ""}`);

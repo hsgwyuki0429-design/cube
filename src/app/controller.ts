@@ -636,7 +636,8 @@ class Controller {
   // タイマーを止めた: to までの録画を渡し切り、終わりの状態（完成）で解き直した結果を待つ Promise を返す
   // stop: ライブが揃ったと判断して止めた時刻（精密解析はその前の最後の揃いで打ち切る: RefineInput.stop）。手動・GAN タイマーは渡さない
   // live: 記録の番号とリアルタイムの開始・停止（開発用の録画の書き出しに残す）
-  async endAnalysis(to: number, target: ArrayLike<number> | null, progress?: (p: number) => void, stop?: LiveStop, live?: SolveRecording["live"]): Promise<Promise<RefineResult> | null> {
+  // quick: 2 回目（深い解き直し）に入る前に先に出す結果（RefineResult.quick。タイムを先に出す）
+  async endAnalysis(to: number, target: ArrayLike<number> | null, progress?: (p: number) => void, stop?: LiveStop, live?: SolveRecording["live"], quick?: (r: RefineResult) => void): Promise<Promise<RefineResult> | null> {
     const session = this.session;
     if (!session || !session.timed || !session.input) return null;
     clearInterval(session.timer);
@@ -662,7 +663,14 @@ class Controller {
       this.refiner.close();
       return this.watched((p) => this.refiner.run(backup, capInput, p), progress);
     };
-    const first = session.id >= 0 ? this.watched((p) => this.refiner.endStream(session.id, to, target, p, stop), progress) : Promise.reject(new Error("解析が始まっていませんでした"));
+    // 先に出す結果が届いた時刻（開発用の書き出しに: SolveRecording.quickMs）
+    const firstAt = performance.now();
+    let quickAt: number | undefined;
+    const onQuick = (r: RefineResult) => {
+      quickAt = performance.now();
+      quick?.(r);
+    };
+    const first = session.id >= 0 ? this.watched((p) => this.refiner.endStream(session.id, to, target, p, stop, onQuick), progress) : Promise.reject(new Error("解析が始まっていませんでした"));
     const result = first.catch(again);
     // 開発用の「録画を書き出す」（設定画面）: 直近のソルブの録画（解析に渡した圧縮のまま）と、解析の入力・結果を次の録画を始めるまで持つ。
     // 録画のかたまりは解析が終わるまで持っている backup と同じもの（写さない）。書き出すのは利用者がボタンを押したときだけ
@@ -683,6 +691,7 @@ class Controller {
         (r) => {
           cap.result = r;
           cap.waitMs = Math.round(performance.now() - endAt);
+          if (quickAt !== undefined) cap.quickMs = Math.round(quickAt - firstAt);
           this.onCaptureSettled?.(cap);
         },
         (e) => {
@@ -879,6 +888,7 @@ export interface SolveRecording {
   error?: string;
   retried?: string; // ソルブ中から進めた解析が失敗し、録画全体を解析し直した（その理由）
   waitMs?: number; // 止めてから解析の結果が出るまで（ms。止めた後の待ち）
+  quickMs?: number; // 2 回目に入る前の結果（タイムを先に出す: RefineResult.quick）が届くまで（ms。届かなければ無い）
   solveLoad?: string; // ソルブ中の重さの配り方（URL の ?solveload=）
   // 開発用の「書き出す」の材料（解析が終わったときに src/app/devCapture.ts が足す）: ライブの記録（このソルブを通し直せる分）・要約
   bundle?: { live: Record<string, unknown>; liveBytes: Uint8Array; liveGzip: boolean; summary: import("./solveSummary").SolveSummary };

@@ -392,6 +392,12 @@ async function refreshLive(live: LiveSpan, from: number, to: number): Promise<vo
   updateSolve(live.id, { timeMs, provisionalMs: timeMs, ...solveFields(live.start, moves, begin, timeMs) });
 }
 
+// 先に出したタイム（Solve.quickTime）を速報値に戻す（解析が完成までつながらず、タイムを解析で決められなかったとき）
+function unquick(id: string): Partial<Solve> {
+  const cur = timerStore.get().solves.find((x) => x.id === id);
+  return cur?.quickTime ? { quickTime: undefined, ...(cur.provisionalMs !== undefined ? { timeMs: cur.provisionalMs } : {}) } : {};
+}
+
 async function analyzeRecording(live: LiveSpan, endT: number): Promise<void> {
   // 解析の段階の印を残す（落ちずに終わったら消す。落ちたら次から軽くする: src/app/crashGuard.ts）
   markPhase("finishing");
@@ -409,12 +415,21 @@ async function analyzeRecordingInner(live: LiveSpan, endT: number): Promise<void
   const rec = controller.recorder;
   const to = endT + POSTROLL_MS - 100;
   // インスペクションから進めてきた解析に、止めた所までの録画を渡し切り、完成の状態で解き直す
-  const pending = await controller.endAnalysis(to, solvedState(), (p) => timerStore.set({ analysisProgress: p }), live.stop, { solveId: id, startT: live.startT, endT, how });
+  // 2 回目（深い解き直し。数十秒かかることがある）に入る前の結果で、タイムの両端がフレームから決まっていれば、タイムだけ先に出す
+  // （手順は解析が終わるまで速報値。終わったら下でいつも上書きする）。GAN タイマーで止めたときはタイマーのタイムのまま
+  const onQuick = (q: RefineResult) => {
+    if (how === "pad" || q.start === null || q.end === null || q.startUncertain || q.endUncertain || q.end <= q.start) return;
+    if (!q.solved && !q.gapped) return; // 終わりが後ろ向きに追えた最後の手でない
+    const cur = timerStore.get().solves.find((x) => x.id === id);
+    if (cur?.analysis !== "pending") return;
+    updateSolve(id, { timeMs: q.end - q.start, quickTime: true });
+  };
+  const pending = await controller.endAnalysis(to, solvedState(), (p) => timerStore.set({ analysisProgress: p }), live.stop, { solveId: id, startT: live.startT, endT, how }, onQuick);
   // 調査用（E2E テストが読む）
   const debug: { recording: unknown; result?: RefineResult } = { recording: { frames: rec.frames, dropped: rec.dropped, bitrate: rec.bitrate } };
   (window as unknown as { __cubevisionAnalysis?: unknown }).__cubevisionAnalysis = debug;
   if (!pending) {
-    updateSolve(id, { analysis: "failed" });
+    updateSolve(id, { analysis: "failed", ...unquick(id) });
     return;
   }
   let result: RefineResult;
@@ -423,7 +438,7 @@ async function analyzeRecordingInner(live: LiveSpan, endT: number): Promise<void
     result = await pending;
   } catch (e) {
     console.warn("refine failed", e);
-    updateSolve(id, { analysis: "failed" });
+    updateSolve(id, { analysis: "failed", ...unquick(id) });
     return;
   }
   markPhase("saving");
@@ -438,16 +453,16 @@ async function analyzeRecordingInner(live: LiveSpan, endT: number): Promise<void
     const finish = result.gapped && result.end !== null && endSure && result.end > begin ? result.end : live.endT;
     if (how === "pad") {
       // タイマーで止めた: タイムはタイマーのもの。手順はリアルタイムのまま（解析では完成までつながらなかった）
-      updateSolve(id, { analysis: "partial" });
+      updateSolve(id, { analysis: "partial", ...unquick(id) });
       return;
     }
     if (begin === live.startT && finish === live.endT) {
-      updateSolve(id, { analysis: "failed" });
+      updateSolve(id, { analysis: "failed", ...unquick(id) });
       return;
     }
     const cur = timerStore.get().solves.find((x) => x.id === id);
     const timeMs = Math.max(0, finish - begin);
-    updateSolve(id, { analysis: "partial", timeMs, ...(cur?.moves.length ? { tps: cur.moves.length / Math.max(0.001, timeMs / 1000) } : {}) });
+    updateSolve(id, { analysis: "partial", timeMs, quickTime: undefined, ...(cur?.moves.length ? { tps: cur.moves.length / Math.max(0.001, timeMs / 1000) } : {}) });
     return;
   }
   // 時間がかかっても結果は出す: 手順は解析のものにする。タイムの端は、フレームから決められた端は解析の時刻、決められなかった端
@@ -484,6 +499,7 @@ async function analyzeRecordingInner(live: LiveSpan, endT: number): Promise<void
   const edges = result.stopCut && cur?.edges?.stop ? { edges: { ...cur.edges, stop: { ...cur.edges.stop, cut: result.stopCut.dropped, cutBy: result.stopCut.how, ...approx } } } : {};
   updateSolve(id, {
     analysis: startSure && endSure ? "done" : how === "pad" ? "done" : "partial",
+    quickTime: undefined,
     ...(liveEdges.length ? { liveEdges } : {}),
     timeMs,
     ...padPatch,

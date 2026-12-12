@@ -198,6 +198,8 @@ function StoppedTop({ r, stage }: { r: Solve; stage: Stage }) {
         {r.penalty === "+2" && <small> +2</small>}
       </div>
       <div class="sp-chips" key={stage}>
+        {/* 2 回目（深い解き直し）の前にタイムの両端が決まった: タイムは確定、手順はまだ確かめている（Solve.quickTime） */}
+        {r.quickTime && <span class="sp-chip ok">タイム確定</span>}
         <span class="sp-chip live">{stage === "read" ? "録画を読んでいます" : "手順を確かめています"}</span>
       </div>
     </div>
