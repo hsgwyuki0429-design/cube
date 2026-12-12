@@ -38,7 +38,9 @@ it("深い解き直しを区間だけに", () => {
     const end = raw.end ? Uint8Array.from(raw.end) : solvedState();
     const valid = obs.filter((o) => o.faces.length);
     const startCheck: OfflineOptions["startCheck"] = (s, until) => judgeBackwardStart(s, start, stableFrames(rd.readings.filter((r) => r.t < until - 100))).ok;
-    const base: OfflineOptions = { decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...DEFAULT_OFFLINE.decoder }, backwardMs: 30000, startCheck };
+    // LD_PERSONAL=ファイル: 自分のソルブ（本体の精密解析の engine.personal。書き出しの analysis.input.engine.personal）も手順の知識に
+    const personal = process.env.LD_PERSONAL ? JSON.parse(readFileSync(process.env.LD_PERSONAL, "utf8")) : undefined;
+    const base: OfflineOptions = { decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...DEFAULT_OFFLINE.decoder }, backwardMs: 30000, startCheck, ...(personal ? { personal } : {}) };
     const deepOpts: OfflineOptions = { ...base, decoder: { ...base.decoder, ...DEEP_DECODER }, backwardMs: 60000 };
     let t = performance.now();
     const pre = new OfflineForward(start, base);
