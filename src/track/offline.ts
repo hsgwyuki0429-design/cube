@@ -111,6 +111,9 @@ export const DEFAULT_OFFLINE: OfflineOptions = {
 // 深く探す仮説 128 に。前向きだけ（後ろ向きも広げると止めた後の解き直しの中央が 2.7 → 8 秒に延びた）。1 回目でつながる本が増え（2 回目 15 → 10 本）
 // 確定の間違いも減るが、前向きの時間が約 3 倍（ソルブ中に精密解析の Worker で認識と同じ所で進めるので、実機では待ちに足される見込み）
 export const THIN_OFFLINE: ThinOptions = { maxIds: 3, gapMs: 300, holdMs: 300, beamWidth: 1024, deepHyps: 128, backward: false };
+// 精密解析の既定（RefineInput.thin を省いたとき・"light"）: 薄い観測そのものだけ（その後は広げない: holdMs 0）を候補 512・深く探す仮説 64 に。前向きだけ。
+// 1×1 の 24 本で 2 回目に入る本 6 → 5・前向き 1.1 倍（docs/history.md の「前向きを軽くする・2 回目の前向きを 1 回目の途中から」）
+export const THIN_LIGHT: ThinOptions = { maxIds: 3, gapMs: 300, holdMs: 0, beamWidth: 512, deepHyps: 64, backward: false };
 
 const idsOf = (o: Observation): number => {
   let n = 0;

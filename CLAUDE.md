@@ -228,7 +228,7 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 | 検出 | 格子で追えれば省く。大きく映れば縮める（`SHRINK_SIDE`） | 毎フレーム・縮めない |
 | 回転途中の形・色で補う | 使わない | 使う |
 | 観測器 | `LIVE_OBSERVER`（ID の矛盾 2 倍・1 フレームで観測） | `ARUCO_OBSERVER`（1 枚だけ見えた状態も観測: `transient`） |
-| デコーダ | 手順の知識なし（`priorWeight: 0`）・`confirmMargin` 1.0・`bridgeDepth` 5・作り変え・`recover` | 手順の知識 + 自分のソルブ・候補 128・1 観測 4 手（深くは上位 16） |
+| デコーダ | 手順の知識なし（`priorWeight: 0`）・`confirmMargin` 1.0・`bridgeDepth` 5・作り変え・`recover` | 手順の知識 + 自分のソルブ・候補 128・1 観測 4 手（深くは上位 16。読みが薄い観測だけ 512・64: `THIN_LIGHT`） |
 | 向きを別に追う | 使う（`orient`・`trackedOrient: LIVE_TRACKED_ORIENT`） | 使わない |
 | 状態の推定（表の AND） | タイマーの計測中だけ（`pieces`: `controller.setLivePieces`） | 使わない |
 | 手の時刻 | 側面のずれだけ | 側面 + カメラを向いた面の回り方（`REFINE_TIMING`） |
@@ -302,7 +302,8 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
     だめなら隠れた区間を橋渡し（bridge、10 秒まで）。後ろ向きは見失ったら打ち切り（`STOP_MARGIN`）、30 秒まで（`BACKWARD_MS`）
   - つながらなければ 2 回目に深く解き直す（`DEEP_DECODER`）。1 回目の橋渡し・前向きを補う所は 2 回目の後に回し、2 回目が推定なしでつながれば省く（`defer`）。
     2 回目の後ろ向きは 60 秒か評価した候補 150 万の先に来た方まで（`DEEP_BACK_EVALS`）。2 回目の時間の上限（`DEEP_MS`・`searchDeadline`）は既定でなし
-    （`?deepms=30` で試せる）。読みが薄い区間だけ候補を広げる `RefineInput.thin`（`?thin=1`）も試すときだけ
+    （`?deepms=30` で試せる）。**読みが薄い観測（ID 3 以下か前から 300ms 以上）だけ前向きの候補を 512・深く 64 に広げる**（`RefineInput.thin` の既定 `THIN_LIGHT`。
+    `?thin=0` で広げない・`?thin=1` はその後 300ms も広げる `THIN_OFFLINE`）
   - それでも届かなければ見えなかった手を足してつなぐ（`finishDeep`。足した手は inferred）
 - **後ろ向きだけの答え**（`backward`: 渡された始まりの状態と違う状態に着いた = スクランブルを間違えて回した）は、回し始める前（その答えの最初の手より前、
   インスペクションの終わりが分かればそこまで）に確かに読めたステッカーと照らす（`src/track/startCheck.ts`。確かな読みの決め方は `buildTruth` と同じ）。
