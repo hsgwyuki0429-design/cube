@@ -6,6 +6,7 @@ import { useStore } from "../app/store";
 import { HelpPage } from "./HelpPage";
 import { exportLiveLog } from "./liveLogExport";
 import { exportRecording } from "./recordingExport";
+import { isNative } from "../native/highFps";
 
 function Field(props: { label: string; desc?: string; children: preact.ComponentChildren }) {
   return (
@@ -183,6 +184,20 @@ export function SettingsPage() {
           </div>
         </div>
       </div>
+
+      {isNative() && (
+        <div class="card" style={{ marginTop: 12 }}>
+          <div class="card-head">高い fps で撮る（ネイティブ版）</div>
+          <div class="card-body">
+            <p class="small muted" style={{ margin: "0 0 10px" }}>
+              背面カメラを 240fps・120fps で撮って、そのまま解析します。撮った動画は写真にも保存します（開発用: fps ごとの比べに使います）。
+            </p>
+            <button class="btn" onClick={() => controller.store.set({ screen: "analyze", analyzeTab: "free-video" })}>
+              撮って解析する
+            </button>
+          </div>
+        </div>
+      )}
 
       <details class="help-details" id="help">
         <summary>使い方</summary>

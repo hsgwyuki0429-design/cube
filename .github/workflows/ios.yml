@@ -1,0 +1,64 @@
+# ネイティブ版（iOS）の .ipa を作る（docs/native.md）。Mac なしで、自分の iPhone に Windows の Sideloadly と無料の Apple ID で入れる。
+# 署名はしない（Sideloadly が入れるときに自分の Apple ID で署名する）。main に入ったら、リリース ios-latest の CubeVision.ipa を差し替える。
+# ほかのブランチ・手動は、実行の Artifacts に置くだけ。
+name: iOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["src/**", "native/**", "ios/**", "public/**", "index.html", "package.json", "package-lock.json", "capacitor.config.json", "vite.config.ts", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["native/**", "ios/**", "capacitor.config.json", ".github/workflows/ios.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx vite build
+      - run: npx cap sync ios
+      - name: Xcode
+        run: xcodebuild -version
+      - name: 作る（署名なし）
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tail -n 80
+      - name: .ipa にする
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry CubeVision.ipa Payload
+          ls -l CubeVision.ipa
+          # 中身: Web アプリ（public）と、高い fps のプラグインが登録されていること
+          test -f Payload/App.app/public/index.html
+          grep -q HighFpsPlugin Payload/App.app/capacitor.config.json
+          plutil -extract NSCameraUsageDescription raw Payload/App.app/Info.plist
+          du -sh Payload/App.app Payload/App.app/public
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CubeVision-ipa
+          path: CubeVision.ipa
+      - name: リリース ios-latest に置く（main だけ）
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view ios-latest >/dev/null 2>&1 || gh release create ios-latest --prerelease --title "iOS（ネイティブ版・最新）" --notes "Windows の Sideloadly と無料の Apple ID で入れる。手順は docs/native.md"
+          gh release upload ios-latest CubeVision.ipa --clobber
