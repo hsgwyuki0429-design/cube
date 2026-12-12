@@ -15,6 +15,8 @@ import type { DecodedMove, Observation } from "./types";
 export interface OfflineOptions {
   decoder: Partial<DecoderOptions>;
   personal?: number[][]; // 自分のソルブの手順（手順の知識に加える）
+  // 後ろ向きだけの DecoderOptions.deepAlways（省けば decoder と同じ。前向きだけ近道を外して比べるとき: RefineInput.firstDeepAlwaysBack）
+  backDeepAlways?: number;
   bridge?: boolean; // つながらないときに隠れた区間を橋渡しするか（既定 true）
   // 解き直しの間、ときどき呼ぶ（呼ぶ側に「動いている」と知らせる: 解析の Worker から本体へ。本体は知らせが STALL_MS 届かないと止まったとみなす）
   tick?: () => void;
@@ -279,7 +281,7 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   };
   if (!end || !valid.length) return forwardBest();
 
-  bwd = new MoveDecoder(end, options.decoder);
+  bwd = new MoveDecoder(end, options.backDeepAlways === undefined ? options.decoder : { ...options.decoder, deepAlways: options.backDeepAlways });
   bwd.prior = fwd.prior;
   const rev = reversedObservations(valid, lastT);
   const B: Snapshot[] = new Array(valid.length).fill(NO_SNAPSHOT);
