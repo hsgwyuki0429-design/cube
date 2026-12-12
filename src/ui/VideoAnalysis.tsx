@@ -10,6 +10,7 @@ import { randomScramble } from "../cube/solver";
 import type { RefineResult } from "../vision/refine";
 import { videoStride } from "../vision/videoFile";
 import { errorMessage } from "../lib/util";
+import { isNative, recordHighFps } from "../native/highFps";
 
 interface FileInfo {
   fps: number;
@@ -36,6 +37,7 @@ export function VideoAnalysis({ mode, onClose }: { mode: "timer" | "free"; onClo
   const [message, setMessage] = useState<string | null>(null);
   const [timeMs, setTimeMs] = useState<number | null>(null);
   const job = useRef<{ cancel: () => void } | null>(null);
+  const [shot, setShot] = useState<string | null>(null);
 
   // タイマー: スクランブルがまだなければ作る（揃った状態から回してから撮影する）
   useEffect(() => {
@@ -65,6 +67,25 @@ export function VideoAnalysis({ mode, onClose }: { mode: "timer" | "free"; onClo
       setCaptureFps(String(Math.round(d.fps)));
     } catch (e) {
       setFileError(errorMessage(e));
+    }
+  };
+
+  // ネイティブ版だけ: 高い fps で撮る（src/native/highFps.ts）。アプリのカメラ（ブラウザ）は止めてから撮り、終わったら戻す
+  const shoot = async (want: number) => {
+    const wasOn = controller.store.get().camera === "on";
+    if (wasOn) controller.stopCamera();
+    setShot(null);
+    try {
+      const r = await recordHighFps(want);
+      if (r) {
+        await pick(r.file);
+        setCaptureFps(String(Math.round(r.rec.fps)));
+        setShot(`${r.rec.width}×${r.rec.height}・${Math.round(r.rec.fps)}fps で ${r.rec.seconds.toFixed(1)} 秒撮りました${r.rec.savedToPhotos ? "（写真にも保存しました）" : "（写真には保存できませんでした）"}`);
+      }
+    } catch (e) {
+      setFileError(errorMessage(e));
+    } finally {
+      if (wasOn) void controller.startCamera();
     }
   };
 
@@ -143,6 +164,17 @@ export function VideoAnalysis({ mode, onClose }: { mode: "timer" | "free"; onClo
       <div style={{ margin: "8px 0" }}>
         <input type="file" accept="video/mp4,video/quicktime,.mp4,.mov,.m4v" disabled={phase === "running"} onChange={(e) => void pick((e.target as HTMLInputElement).files?.[0] ?? null)} />
       </div>
+      {isNative() && phase !== "running" && (
+        <div class="btn-row" style={{ margin: "8px 0" }}>
+          <button class="btn" onClick={() => void shoot(240)}>
+            240fps で撮る
+          </button>
+          <button class="btn" onClick={() => void shoot(120)}>
+            120fps で撮る
+          </button>
+        </div>
+      )}
+      {shot && <p class="muted small">{shot}</p>}
       {fileError && <p class="small" style={{ color: "var(--bad, #e66)" }}>{fileError}</p>}
       {info && (
         <>

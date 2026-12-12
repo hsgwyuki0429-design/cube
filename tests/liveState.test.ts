@@ -66,7 +66,7 @@ describe("ライブの状態の推定", () => {
       return names(live);
     };
     expect(run({ rotBits: 8 })).toBe("F");
-    expect(run({})).toBe("");
+    expect(run({ rotBits: 0 })).toBe("");
   }, 120000);
 
   it("1 フレームだけの読み違い（ステッカー 1 枚の ID）を手にしない", () => {

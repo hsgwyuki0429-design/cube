@@ -1,0 +1,6 @@
+{
+  "appId": "io.github.hsgwyuki0429.cubevision",
+  "appName": "CubeVision",
+  "webDir": "dist",
+  "ios": { "contentInset": "never" }
+}

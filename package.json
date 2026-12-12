@@ -17,12 +17,16 @@
     "e2e": "node scripts/e2e.mjs"
   },
   "dependencies": {
+    "@capacitor/core": "^8.7.1",
+    "cubevision-highfps": "file:native/highfps",
     "cubing": "^0.66.1",
     "mp4box": "^2.4.1",
     "preact": "^11.0.1",
     "three": "^0.170.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.7.1",
+    "@capacitor/ios": "^8.7.1",
     "@preact/preset-vite": "^2.10.6",
     "@types/node": "^26.6.5",
     "@types/three": "^0.170.0",

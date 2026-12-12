@@ -163,6 +163,8 @@ export interface OfflineResult {
   timedOut?: boolean; // 時間・量の上限（deadline・maxEvals）で打ち切った（後ろ向きを途中でやめてつないだ meet にも付く）
   // OfflineOptions.defer で橋渡しの前に返したとき: 続き（橋渡し・前向きを補う・届かない）を実行して、defer なしと同じ結果を返す
   resume?: () => OfflineResult;
+  // 調査用: meet のとき、つないだ所より後の観測で後ろ向きの最良の仮説が観測と合わなかった（矛盾 LOST_COST 以上）観測の時刻
+  backLostT?: number[];
 }
 
 interface Snapshot {
@@ -335,7 +337,9 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     const tail = listOf(best.b)
       .reverse()
       .map((m) => ({ ...m, move: inverseMove(m.move), t0: -m.t, t: -(m.t0 ?? m.t) }));
-    return { moves: [...head, ...tail], method: "meet", meetAt: best.k, cost: best.cost, reachedEnd: true, ...(cut ? { timedOut: true } : {}) };
+    const backLostT: number[] = [];
+    for (let k = best.k; k < valid.length; k++) if (B[k] !== NO_SNAPSHOT && (B[k].hyps[0]?.obsCost ?? 0) >= LOST_COST) backLostT.push(valid[k].t);
+    return { moves: [...head, ...tail], method: "meet", meetAt: best.k, cost: best.cost, reachedEnd: true, backLostT, ...(cut ? { timedOut: true } : {}) };
   }
   // つながらない（前後どちらも、隠れていた同じ区間で見失った）: 隠れる前の前向きの仮説と、隠れた後の後ろ向きの仮説を、
   // 短い手順（最大 6 手）でつなぐ。途中の手は直接見えていないので inferred

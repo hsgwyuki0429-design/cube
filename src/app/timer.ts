@@ -72,13 +72,14 @@ let warned12 = false;
 let recording = false;
 let replanKey = ""; // スクランブルの案内を作り直した追跡の状態（同じ状態で何度も作り直さない）
 const startDetector = new StartDetector(); // インスペクション中に回し始めたか（src/app/startDetect.ts）
-// 停止の案（既定はオフ。docs/history.md の「止めた瞬間のタイムのずれと 1 面での早すぎる停止」）:
-//   ?stopsettle=1: 止めたときのタイムの終わりを、揃いが落ち着いて見え始めたフレーム（StopDetector.settledAt）にする
-//   ?stopone=1: 追跡の揃いの見え方が 1 面だけなら、2 面が揃って見えるか、揃いが落ち着いたまま STOP_ONE_MS たつまで止めない
+// 停止の案（docs/history.md の「止めた瞬間のタイムのずれと 1 面での早すぎる停止」）:
+//   ?stopsettle=1: 止めたときのタイムの終わりを、揃いが落ち着いて見え始めたフレーム（StopDetector.settledAt）にする（既定はオフ）
+//   追跡の揃いの見え方が 1 面だけなら、2 面が揃って見えるか、揃いが落ち着いたまま STOP_ONE_MS たつまで止めない（既定。?stopone=0 でやめる。
+//   ライブの rotBits と組で既定にした: 「ライブの既定を決めた」）
 const STOP_Q = typeof location === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search);
 const STOP_SETTLE = STOP_Q.get("stopsettle") === "1";
 const STOP_ONE_MS = 400;
-const stopDetector = new StopDetector(STOP_Q.get("stopone") === "1" ? { oneFaceMs: STOP_ONE_MS } : {}); // 計測中に完成したか（src/app/stopDetect.ts）
+const stopDetector = new StopDetector({ oneFaceMs: STOP_Q.get("stopone") === "0" ? 0 : STOP_ONE_MS }); // 計測中に完成したか（src/app/stopDetect.ts）
 let startWhy: StartWhy | null = null; // 始めた理由（記録の Solve.edges）
 const liveReads = new LiveReads(); // ライブが読んだマス（記録の Solve.liveReads。結果カード）
 

@@ -1,0 +1,10 @@
+{
+  "name": "cubevision-highfps",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CubeVision のネイティブ版だけの、高い fps（120・240）で撮るカメラ（AVCaptureSession）。docs/native.md",
+  "main": "index.js",
+  "files": ["ios/", "Package.swift"],
+  "capacitor": { "ios": { "src": "ios" } },
+  "peerDependencies": { "@capacitor/core": "^8.0.0" }
+}

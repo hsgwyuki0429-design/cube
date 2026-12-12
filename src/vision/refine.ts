@@ -58,6 +58,14 @@ export interface RefineInput {
   // false: 1 回目がつながらなかったとき、2 回目の前に 1 回目の橋渡し・前向きを補う所まで進める（前の順番。比べるため）。省けば、2 回目を
   // 先にして、2 回目が推定なしでつながれば 1 回目の続きは省く（答えは同じ: どちらにしても 2 回目を使う）
   defer?: boolean;
+  // 1 回目の meet 以外の答え（1 回目の bridge・2 回目の答え）の確定の手を確かめる（docs/history.md の「確かめを試す: 1 回目の meet 以外の答えの
+  // 確定の手を推定にする」）。all（省いたとき）: その答えの確定の手を全部推定にする（時刻・手順・端の確かさは変えない）・fine: 1 回目の前向きの
+  // 最良と同じ状態を通らない区間の確定の手だけ（比べる用）・off: 確かめない（前の通り。URL の ?confirmcheck=0）
+  confirmCheck?: "all" | "fine" | "off";
+  // 1 回目の meet の答えの、つないだ所より後ろ（後ろ向きの手）の確定の手のうち、後ろ向きの最良の仮説が観測と合わなかった観測（矛盾 3 以上が
+  // run 個以上、gap ms 以内に並ぶ所）の前後 ms にかかる手を推定にする（時刻・手順・端の確かさは変えない。docs/history.md の「1 回目の meet の
+  // 偽の確定（1×1）」）。省けば MEET_LOST（前後 1 秒）・off: しない（前の通り。URL の ?meetlost=0）
+  meetLost?: { ms: number; run: number; gap?: number } | "off";
   // 2 回目の後ろ向きで評価してよい候補の数（src/track/offline.ts の backwardEvals。省けば DEEP_BACK_EVALS。Infinity で前の通り時間だけ）
   deepBackEvals?: number;
   // 2 回目の探す所（前向き・後ろ向き）の時間の上限（ms。省けば DEEP_MS。Infinity で上限なし）。過ぎたら橋渡し・前向きを補う所へ進む
@@ -274,7 +282,9 @@ const BACKWARD_MS = 30000;
 // 解き直す（観測は残っているのでフレームは処理し直さない）。録画の画質の実物のソルブで、1 回目は 6 手を推定でつなぐ・終わりを補うだけ
 // だったものが、どちらも推定 0 手で完成までつながった（88 手は正解と同じ）。4 手まででも候補 64 では前向きが見失って悪くなる。
 // Node で 15〜25 秒かかるので、1 回目でつながったときは使わない
-const DEEP_DECODER = { beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity };
+// meetLost の既定: 後ろ向きが観測と合わない観測 1 つの前後 1 秒（RefineInput.meetLost）
+export const MEET_LOST: { ms: number; run: number; gap?: number } = { ms: 1000, run: 1 };
+export const DEEP_DECODER = { beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity };
 const DEEP_BACKWARD_MS = 60000;
 // 2 回目の後ろ向きは、評価した候補がこれだけになっても前後がつながらなければやめて橋渡しへ（時間の DEEP_BACKWARD_MS と先に来た方）。
 // つながる本は 2 回目の後ろ向きが 0.3〜1.3M でつないでいた（実機 001936 が 1.34M でいちばん多い。1.0M ではつながらず推定 6 手の橋渡しになる）。
@@ -557,6 +567,47 @@ export class Refiner {
   passes: { first: string; firstJoinT: number | null; deep?: string; deepJoinT?: number | null } = { first: "", firstJoinT: null };
   // 調査用: 1 回目・2 回目の段ごとの時間と仕事の量（評価した候補・橋渡しで調べた観測）
   stats: { first: OfflineStats; deep?: OfflineStats } = { first: { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 } };
+  // 調査用: 解き直しが終わりまで届かなかったときの答え（"" = 届いた・forward = リアルタイムと同じ前向き・finishDeep = 見えなかった手を足した）
+  fallback: "" | "forward" | "finishDeep" = "";
+  // 調査用: confirmCheck で推定にした手の数と、印を付けた端の手のうち edgeTiming で時刻が確かにならないもの（端の確かさは今の流れのまま）
+  confirmChecked = 0;
+  confirmEdges = { start: false, end: false };
+
+  // 調査用: meetLost で推定にした手の数と、推定にした区間（時刻）
+  meetLostChecked = 0;
+  meetLostSpans: { from: number; to: number }[] = [];
+  // confirmCheck の fine: 1 回目の前向きの最良と答えの状態が違う観測が続く所の、前後の同じ観測の間（開いた区間 [from, to]）。
+  // 回している途中の観測は、その手の前と後のどちらの状態でもよい。1 回目の前向きは進めておいたもの（同じ観測なら）か、ここで通し直す
+  private unsupportedSpans(start: CubeState, ms: readonly DecodedMove[]): { from: number; to: number }[] {
+    const valid = this.engine.observationLog.filter((o) => o.faces.length);
+    const s0 = Uint8Array.from(this.input.state);
+    let pre = this.forward;
+    if (!pre?.covers(valid, s0, this.offlineOptions())) {
+      pre = new OfflineForward(s0, this.offlineOptions());
+      for (const o of valid) pre.feed(o);
+    }
+    const S: CubeState[] = [start];
+    for (const m of ms) S.push(applyMove(S[S.length - 1], m.move));
+    const agree = valid.map((o, k) => {
+      const best = pre!.F[k]?.hyps[0];
+      if (!best) return false;
+      let i0 = 0;
+      while (i0 < ms.length && ms[i0].t <= o.t) i0++;
+      let i1 = i0;
+      while (i1 < ms.length && (ms[i1].t0 ?? ms[i1].t) < o.t) i1++;
+      for (let i = i0; i <= i1; i++) if (statesEqual(S[i], best.state)) return true;
+      return false;
+    });
+    const spans: { from: number; to: number }[] = [];
+    for (let k = 0; k < valid.length; k++) {
+      if (agree[k]) continue;
+      let l = k;
+      while (l + 1 < valid.length && !agree[l + 1]) l++;
+      spans.push({ from: k > 0 ? valid[k - 1].t : Number.NEGATIVE_INFINITY, to: l + 1 < valid.length ? valid[l + 1].t : Number.POSITIVE_INFINITY });
+      k = l;
+    }
+    return spans;
+  }
   // onQuick: 1 回目でつながらず 2 回目（深い解き直し）に入るとき、その前に 1 回目の答えから作った結果（quick。手順は前向きの途中まで・
   // タイムの端は前向きの最初の手と後ろ向きに追えた最後の手）を先に渡す。本体はこれでタイムを先に出す（2 回目は数十秒かかることがある）
   result(target: CubeState | null = solvedState(), onPhase?: (phase: "decode" | "timing") => void, onQuick?: (r: RefineResult) => void): RefineResult {
@@ -609,17 +660,26 @@ export class Refiner {
   // 完成までつながっていなければ見えなかった手を足さず、後ろ向きに追えた最後の手でタイムの終わりを決める）
   private finish(off: OfflineResult, stage: RefineResult["decodeStage"], pieces: OfflineResult | null, target: CubeState | null, tick: (() => void) | undefined, onPhase: ((phase: "decode" | "timing") => void) | undefined, quick = false): RefineResult {
     const dec = this.engine.decoder;
+    // 1 回目の meet 以外の答え（1 回目の bridge・2 回目）の確定の手を確かめる（RefineInput.confirmCheck。省けば all）。印を付けるのは
+    // 手順・時刻・まとめ方が決まった後（下）: inferred は「見えなかった手」として端の時刻の決め方・まとめ方にも効くので、前に付けると
+    // 時刻と手順が変わる（全部を推定にすると、終わりを「完成が見え始めたフレーム」で決め直して始まりの近くになった）
+    this.confirmChecked = 0;
+    const mode = this.input.confirmCheck ?? "all";
+    const check = mode !== "off" && !pieces && off.reachedEnd && (stage === "deep" || off.method === "bridge") ? mode : undefined;
     let moves = off.moves;
     let solved = target ? off.reachedEnd && isSolved(target) : isSolved(dec.best().state);
     let forced = off.method === "forward-finish" ? off.moves.filter((m) => m.inferred && m.t === this.lastT).length : 0;
+    this.fallback = "";
     if (!off.reachedEnd) {
       // 再構成で終わりに届かなければ、リアルタイムと同じ前向きの結果に戻す
+      this.fallback = "forward";
       moves = dec.bestMoves();
       solved = isSolved(dec.best().state);
       forced = 0;
       if (target && !quick && !statesEqual(dec.best().state, target)) {
         const fixed = finishDeep(dec, target, this.lastT, tick);
         if (fixed) {
+          this.fallback = "finishDeep";
           forced = fixed.filter((m) => m.inferred && m.t === this.lastT).length;
           moves = fixed;
           solved = isSolved(target);
@@ -838,6 +898,43 @@ export class Refiner {
     this.edgeInfo = { startByLayer, endByLayer, endByLooks };
     for (let i = 0; i < lead0; i++) Object.assign(timed[i], { inferred: true, start: first.start, end: first.start, exact: false });
     const merged = mergeQuickRepeats(timed, undefined, undefined, separateMotions).map((m) => ({ move: m.move, orient: m.orient, start: m.start, end: Math.max(m.start, m.end), exact: m.exact, ...(m.inferred ? { inferred: true } : {}) }));
+    // confirmCheck: 時刻・手順は変えず、確定の手に推定の印を付ける（all: 全部・fine: 1 回目の前向きの最良と違う区間にかかる手）。端の手に
+    // 付けても、端の時刻の確かさは今の流れのまま（画素の差 refineEnd で確かになった端も確かのまま）。edgeTiming（側面のマスで層の動きを
+    // 見た）だけで決めると、7 本中 5 本で終わりが不確かになった（docs/history.md の「偽の確定の確かめ」）。調べるために、edgeTiming で
+    // 確かにならない端の手に印を付けた数を残す（confirmEdges）
+    this.confirmEdges = { start: false, end: false };
+    this.meetLostChecked = 0;
+    this.meetLostSpans = [];
+    const ml = this.input.meetLost === undefined ? MEET_LOST : this.input.meetLost === "off" ? null : this.input.meetLost;
+    if (ml && !pieces && off.method === "meet" && off.backLostT && merged.length) {
+      const joinAt = this.engine.observationLog.filter((o) => o.faces.length)[off.meetAt]?.t ?? Number.POSITIVE_INFINITY;
+      const T = off.backLostT;
+      const gap = ml.gap ?? 300;
+      const spans: { from: number; to: number }[] = [];
+      for (let i = 0; i < T.length; ) {
+        let j = i;
+        while (j + 1 < T.length && T[j + 1] - T[j] <= gap) j++;
+        if (j - i + 1 >= ml.run) spans.push({ from: T[i] - ml.ms, to: T[j] + ml.ms });
+        i = j + 1;
+      }
+      this.meetLostSpans = spans;
+      for (const m of merged)
+        if (!m.inferred && m.end >= joinAt && spans.some((x) => m.start < x.to && m.end > x.from)) {
+          (m as { inferred?: boolean }).inferred = true;
+          this.meetLostChecked++;
+        }
+    }
+    if (check && merged.length) {
+      const spans = check === "fine" ? this.unsupportedSpans(off.startState ?? Uint8Array.from(this.input.state), timed) : null;
+      const hit = (a: number, b: number) => !spans || spans.some((x) => a < x.to && b > x.from);
+      for (const m of merged)
+        if (!m.inferred && hit(m.start, m.end)) {
+          (m as { inferred?: boolean }).inferred = true;
+          this.confirmChecked++;
+        }
+      if (first && !first.inferred && !lead0 && hit(first.start, first.end)) this.confirmEdges.start = !edgeTiming(first, "start", timingOf).sure;
+      if (last && !last.inferred && gapEnd === null && hit(last.start, last.end)) this.confirmEdges.end = !edgeTiming(last, "end", timingOf).sure;
+    }
     return {
       moves: merged,
       solved,
@@ -855,8 +952,8 @@ export class Refiner {
       // 写らないなど）の手は、観測の時刻が数百 ms ずれることがある
       startUncertain: (!!first?.inferred && !startByLayer) || beforeWindow || !first?.exact || rawStartUnsure,
       endUncertain: gapEnd !== null ? !gapEndSure : endUncertain || (!!last && !last.inferred && !last.endExact) || rawEndUnsure,
-      startMoveInferred: !!first?.inferred,
-      endMoveInferred: !!last?.inferred,
+      startMoveInferred: !!first?.inferred || (!!merged.length && !!merged[0].inferred && !!check),
+      endMoveInferred: !!last?.inferred || (!!merged.length && !!merged[merged.length - 1].inferred && !!check),
       ...(stopCutInfo ? { stopCut: stopCutInfo } : {}),
       ...(endApproxMs !== undefined ? { endApproxMs } : {}),
       raw: timed.map((m) => ({ move: m.move, t0: m.t0, t: m.t, start: m.start, end: m.end, inferred: m.inferred })),
