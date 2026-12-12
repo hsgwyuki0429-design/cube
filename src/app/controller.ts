@@ -141,6 +141,9 @@ const LIVE_MIX = LIVE_Q.get("livemix") === "1";
 // ?liverot=1: 1 面だけ見えている間、センターのマーカーの回り方と合わない持ち替えにコストを足す（LiveStateOptions.rotBits 8。試すとき:
 // docs/history.md の「1 面だけの見分け」）
 const LIVE_ROT = LIVE_Q.get("liverot") === "1";
+// ?livefix=1: ライブの 3D が直接読めた ID と食い違い続けたら、1〜2 手足して読みに合う状態に塗り替える（表示だけ: src/ui/liveFix.ts。
+// 試すとき: docs/history.md の「ライブの手順と見えている面」）
+export const LIVE_FIX = LIVE_Q.get("livefix") === "1";
 // ?unslotted=1: 面の割り当てで捨てたフレームの面も、スロットなしの見え方としてソルブ中の推定に渡す（試し。既定では渡さない:
 // 35 通りの 3D の一致は 76.7 → 77.2% だが、停止の判定が 35 通り中 2 通りで 50〜100ms 動いた。docs/history.md の「読めた ID はどこで捨てられているか」）
 const UNSLOTTED = typeof location !== "undefined" && new URLSearchParams(location.search).get("unslotted") === "1";

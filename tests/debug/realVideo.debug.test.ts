@@ -15,6 +15,10 @@
 //     面の割り当てで捨てたフレームの面（unslotted）も）
 //   REAL_NOLIVE=1（ライブを省く）・REAL_STILL=1（精密解析で止まっているフレームを飛ばす。本体の録画の解析と同じ）・
 //   REAL_ENDS=1（精密解析の最初・最後の手の時刻の詳しい内容）
+//   高い fps を調べる（docs/history.md の「高い fps で何が変わるか」・scripts/fps/README.md）:
+//   REAL_CAPTURE_FPS=240（スロー撮影を 30fps のスロー再生として書き出した動画: 時刻にファイルの fps / 撮影した fps を掛けて実際の時間にする。
+//     本体の「動画を解析」の撮影した fps と同じ。撮ったままの 240fps の動画は時刻がもう実際の時間なので要らない）・
+//   REAL_REFINE_FPS=30（精密解析に実際の時間で 1 秒 N 枚までだけ渡す。間引いたときの正確さ。REAL_REFINE_EVERY と違い元の fps によらない）
 //   REAL_START_FILE=ファイル（始まりの状態: JSON の startState か start）
 //   REAL_RREADINGS=ファイル（精密解析が精密に処理したフレームの読み: betweenMoves.debug.test.ts）
 //   REAL_OBS=ファイル（精密解析の観測を書き出す: obsReplay.debug.test.ts で解き直しだけを測る）・REAL_OBS_ONLY=1（書き出したら解き直さない）
@@ -211,6 +215,14 @@ it("実際のプレイ動画", async () => {
           .stdout.trim()
           .split("\n")
           .map((l) => Number.parseFloat(l)); // 行の終わりに "," が付く
+  // REAL_CAPTURE_FPS=240: スロー再生の動画（ファイルは 30fps）を実際の時間に（controller.analyzeVideo の captureFps と同じ）
+  if (!exp && process.env.REAL_CAPTURE_FPS) {
+    const [n, d] = spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate", "-of", "csv=p=0", file], { encoding: "utf8" }).stdout.trim().split("/").map(Number);
+    const fileFps = n / (d || 1);
+    const scale = fileFps / Number(process.env.REAL_CAPTURE_FPS);
+    for (let i = 0; i < times.length; i++) times[i] *= scale;
+    process.stdout.write(`# 時刻をファイルの ${fileFps.toFixed(2)}fps / 撮影した ${process.env.REAL_CAPTURE_FPS}fps 倍（${scale.toFixed(4)}）にした\n`);
+  }
   const from = Number(process.env.REAL_FROM ?? (exp ? -Infinity : 0));
   const to = Number(process.env.REAL_TO ?? Infinity);
   const seekK = seek ? Math.max(0, times.findIndex((x) => x >= from)) : 0;
@@ -444,6 +456,16 @@ it("実際のプレイ動画", async () => {
   }
   Object.assign(liveStats, { tracked: 0, gridded: 0, partial: 0, detected: 0, last: "" });
   const REFINE_EVERY = Number(process.env.REAL_REFINE_EVERY ?? 1); // 精密解析に N 枚に 1 枚だけ渡す（間引いたときの正確さを見る）
+  // REAL_REFINE_FPS=30: 精密解析に実際の時間で 1 秒 N 枚までだけ渡す（1000/N ms の区切りごとに最初のフレーム。元の fps・揺れによらない）
+  const REFINE_FPS = Number(process.env.REAL_REFINE_FPS ?? 0);
+  let refineBin = -Infinity;
+  const refineKeep = (t: number) => {
+    if (!REFINE_FPS) return true;
+    const b = Math.floor((t * REFINE_FPS) / 1000);
+    if (b === refineBin) return false;
+    refineBin = b;
+    return true;
+  };
   const SOLVE_FROM = plan ? -Infinity : Number(process.env.REAL_SOLVE_FROM ?? -Infinity);
   if (refiner && Number.isFinite(SOLVE_FROM)) refiner.setInspectUntil(SOLVE_FROM * 1000);
   if (refiner && plan?.inspectUntil !== undefined) refiner.setInspectUntil(plan.inspectUntil);
@@ -585,7 +607,7 @@ it("実際のプレイ動画", async () => {
     const inspecting = plan ? t < plan.thinBefore(t) : t < SOLVE_FROM * 1000;
     if (inspecting && t - lastInspect < 60) return;
     if (inspecting) lastInspect = t;
-    if (refiner && frames % REFINE_EVERY === 0) {
+    if (refiner && frames % REFINE_EVERY === 0 && refineKeep(t)) {
       refineFrames++;
       const b = performance.now();
       // REAL_STILL=1: 本体の録画の解析と同じく、止まっているフレームを飛ばす（vision.worker.ts の streamFrame の StillSkipper）
@@ -802,6 +824,9 @@ it("実際のプレイ動画", async () => {
         writeFileSync(process.env.REAL_EDGE_FRAMES, JSON.stringify({ start: a, end: b, first: res.moves[0], last: res.moves[res.moves.length - 1], frames: edgeFrames.filter((f) => Math.abs(f.t - a) < 800 || Math.abs(f.t - b) < 800) }));
       }
     }
+    // ふつうの動画（スロー撮影など）でも REAL_OUT に 1 行（本体の結果はないので app* はなし。fps 別の比べ: scripts/fps/）
+    if (!exp && refiner && process.env.REAL_OUT)
+      appendFileSync(process.env.REAL_OUT, `${JSON.stringify({ file, solved: res.solved, method: res.method, moves: res.moves.length, inferred: res.moves.filter((m) => m.inferred).length, movesList: res.moves.map((m) => ({ m: MOVE_NAMES[m.move], s: Math.round(m.start), e: Math.round(m.end), i: !!m.inferred })), start: res.start, end: res.end, startUncertain: res.startUncertain, endUncertain: res.endUncertain, stage: res.decodeStage ?? null, readMs: Math.round(refineMs), solveMs: Math.round(performance.now() - r0), refined: refiner.frames, recog: recogStats(), deepUsed: refiner.deepUsed, refineEvery: REFINE_EVERY, refineFps: REFINE_FPS || null, captureFps: Number(process.env.REAL_CAPTURE_FPS ?? 0) || null })}\n`);
     // 書き出した録画: 録画の設定と、本体の結果との比べ
     if (exp) {
       const a = exp.analysis;
@@ -820,7 +845,7 @@ it("実際のプレイ動画", async () => {
         const diff = compareResults(a.result, res);
         // REAL_OUT=ファイル: 1 行の JSON（アプリの結果と同じか・手元の結果。scripts/real-table.mjs が読む）
         // 時間（Node）: 認識（精密解析に渡したフレームの処理）・解き直し（result）。段は 1 回目・深い解き直し（decodeStage）
-        if (process.env.REAL_OUT) appendFileSync(process.env.REAL_OUT, `${JSON.stringify({ file, sameAsApp: sameAsApp ? diff.length === 0 : null, diff, solved: res.solved, method: res.method, moves: res.moves.length, inferred: res.moves.filter((m) => m.inferred).length, start: res.start, end: res.end, stage: res.decodeStage ?? null, appStage: a.result.decodeStage ?? null, readMs: Math.round(refineMs), solveMs: Math.round(performance.now() - r0), refined: refiner.frames, appRefined: a.result.decodeInfo?.refined ?? null, recog: recogStats(), cfg: process.env.REAL_REFINE_CFG ?? null, deepUsed: refiner.deepUsed, appSolved: a.result.solved, appInferred: a.result.moves.filter((m) => m.inferred).length })}\n`);
+        if (process.env.REAL_OUT) appendFileSync(process.env.REAL_OUT, `${JSON.stringify({ file, sameAsApp: sameAsApp ? diff.length === 0 : null, diff, solved: res.solved, method: res.method, moves: res.moves.length, inferred: res.moves.filter((m) => m.inferred).length, start: res.start, end: res.end, stage: res.decodeStage ?? null, appStage: a.result.decodeStage ?? null, readMs: Math.round(refineMs), solveMs: Math.round(performance.now() - r0), refined: refiner.frames, appRefined: a.result.decodeInfo?.refined ?? null, recog: recogStats(), cfg: process.env.REAL_REFINE_CFG ?? null, deepUsed: refiner.deepUsed, appSolved: a.result.solved, appInferred: a.result.moves.filter((m) => m.inferred).length, appMoves: a.result.moves.length, appStart: a.result.start, appEnd: a.result.end, startUncertain: res.startUncertain, endUncertain: res.endUncertain, refineEvery: REFINE_EVERY, refineFps: REFINE_FPS || null, movesList: res.moves.map((m) => ({ m: MOVE_NAMES[m.move], s: Math.round(m.start), e: Math.round(m.end), i: !!m.inferred })), appMovesList: a.result.moves.map((m) => ({ m: MOVE_NAMES[m.move], s: Math.round(m.start), e: Math.round(m.end), i: !!m.inferred })) })}\n`);
         out.push(sameAsApp ? `アプリの結果と同じ: ${diff.length ? "いいえ" : "はい"}` : `アプリの結果との違い（条件を変えたので参考）: ${diff.length ? "" : "なし"}`);
         for (const d of diff) out.push(`  ${d}`);
         if (process.env.REAL_EXPECT_SAME && diff.length) {

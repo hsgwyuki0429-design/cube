@@ -40,6 +40,8 @@
   - **ライブで層を回して見せるのは、その手の層が動いたのをフレームで見た手だけ**（`MoveTiming.moved`。見せ方は `src/ui/liveShow.ts`、追跡の状態は
     変えない）。見ていない手・推定した手・カメラを向いた面の手・隠れた層の手は順番が来たら回さずに塗り替える。ソルブ中も同じ。候補がそろうまで
     待つ見せ方（`agreeWait`・`TrackUpdate.agreed`・`AGREE_WAIT_MS`）は残してあるが既定では使わない。作り変えはソルバーを通さずその場で塗る
+  - 試すときだけ（既定はオフ）: `?livefix=1` は 3D が直接読めた ID（`FrameMessage.sight`）と食い違い続けたら 1〜2 手で読みに合う状態に塗り替える
+    （表示だけ。回している手があるときは 400ms 続いてから: `src/ui/liveFix.ts`）
   - **向きはカメラの映像と全く同じ**（キューブ固定 → カメラ = 傾き R · 持ち方。鏡像のプレビューなら 3D も CSS で鏡像）。揺れだけならす（`src/ui/gyro.ts`）。
     定点の表示は少し上・右から見下ろす（`setEye(false)`）。縦長の枠ではどう傾いてもキューブが横に収まるだけ画角を広げる（`FIT_R`）
 
@@ -458,7 +460,7 @@ history の「ステッカーの動きの方程式による解き直し」「表
   `decodeBench`（書き出した観測で解き直しを比べる。正解づくりの `buildTruth`・確認役 `tests/debug/lib/exact.ts`）・`betweenMoves`（手と手の間の状態が読めたか）・
   `liveLog`・`piecesBench`（`PB_TIMELINE`）・`refinerCompare`（`REAL_METHODS`・`REAL_METHODS_STOP`）・`islandBound`・`idFunnel`（`REAL_FUNNEL`・`LIVE_FUNNEL`。
   正解は `buildTruth`）・`markerFirst`・`markerFirst2`・`oracleBound`（`tests/debug/lib/oracleTap.ts`・`scripts/real/oracle-bound.mjs`）・`edgeTable`
-  （`REAL_EDGES_OUT`・`REAL_EDGE_VARIANTS` → `scripts/bench/edgesum.py`・`edges-real.sh`・`edges-bench.sh`）・`liveMiss`
+  （`REAL_EDGES_OUT`・`REAL_EDGE_VARIANTS` → `scripts/bench/edgesum.py`・`edges-real.sh`・`edges-bench.sh`）・`liveMiss`・fps 別の比べ（`scripts/fps/`: `REAL_REFINE_FPS`・`REAL_CAPTURE_FPS`・`seqBench` の `FPS`）
 
 ---
 

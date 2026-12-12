@@ -32,6 +32,14 @@ export class SimScene implements ShowScene {
     this.queue = moves.map((move, i) => ({ move, instant: !!instant?.[i] }));
   }
 
+  pending(): number[] {
+    return [...(this.turn ? [this.turn.move] : []), ...this.queue.map((q) => q.move)];
+  }
+
+  getState(): Uint8Array {
+    return this.state;
+  }
+
   waiting(): number {
     return this.queue.length;
   }
