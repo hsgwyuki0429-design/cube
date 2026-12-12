@@ -206,6 +206,11 @@ export class CubeScene {
     return !!this.turn;
   }
 
+  // 回している手と待っている手（この順に）
+  pending(): number[] {
+    return [...(this.turn ? [this.turn.move] : []), ...this.queue.map((q) => q.move)];
+  }
+
   // 待っている手の数（回している手は含まない）
   waiting(): number {
     return this.queue.length;
