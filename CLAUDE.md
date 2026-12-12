@@ -288,7 +288,8 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 - **停止**（`src/app/stopDetect.ts`）: 読めたステッカーが全部「揃ったときの自分の場所」にいる（`solvedView`）見え方が 10 枚以上で 0.2 秒続いたら。追跡が
   揃ったときは、見え方が揃いと食い違わない（5 枚以上・1 面でもよい）ときだけ。PLL の途中は止めない。**1 面しか見えないと ID の停止は効かない**（追跡の
   揃いだけが頼り: README・使い方に書いた）。始めた・止めた理由は `Solve.edges` に残す。追跡の揃いの見え方が 1 面だけなら 400ms 待つ
-  （`oneFaceMs`。`?stopone=0` で外す）。試すときだけの設定（既定はオフ）: タイムの終わりを揃いが落ち着いて見え始めたフレームに寄せる `?stopsettle=1`（`StopDetector.settledAt`）。
+  （`oneFaceMs`。`?stopone=0` で外す）。止めたときのタイムの終わりは揃いが落ち着いて見え始めたフレーム（`StopDetector.settledAt`。止める判定・精密解析の
+  入力は変えない。`?stopsettle=0` で外す）。
   アプリが処理したフレームで停止を通し直すのは `scripts/real/app-readings.mjs` → timerEdges
 - **GAN タイマー**（`src/app/ganTimer.ts`、Web Bluetooth）をつないでいれば、タイムはタイマーのもの（実機ではまだ試していない）
 - **録画**（`src/vision/recorder.ts`）: 精密解析を始めたときから WebCodecs で圧縮して保持。H.264 Baseline（ハードウェア優先）・**5Mbps**（`BITRATES`）。
