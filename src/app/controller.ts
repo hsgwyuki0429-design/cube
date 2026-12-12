@@ -33,11 +33,13 @@ import { beginShow } from "./stopShow";
 // 画面: プレイ・データ（グラフと履歴）・1 回の記録（リザルト画面と同じ）・解析（スロー動画・ArUco の画面）・設定（使い方も）
 export type Screen = "play" | "data" | "solve" | "analyze" | "settings";
 // 解析の画面のタブ
-export type AnalyzeTab = "timer-video" | "free-video" | "aruco";
+export type AnalyzeTab = "timer-video" | "free-video" | "aruco" | "bench";
 
 // aruco.html（移動するだけのページ）や #aruco で開かれたら ArUco の画面から始める。古い Service Worker が
 // aruco.html への移動に本体の index.html を返したときも、URL を見て ArUco の画面を開く
 const openedAruco = () => typeof location !== "undefined" && (/aruco\.html$/.test(location.pathname) || location.hash === "#aruco");
+// 測るモード（src/app/bench.ts）: #bench か ?bench=run で開く
+const openedBench = () => typeof location !== "undefined" && (location.hash === "#bench" || new URLSearchParams(location.search).get("bench") === "run");
 export type Panel = "free" | "timer";
 
 export interface CubeSetup {
@@ -141,8 +143,8 @@ const UNSLOTTED = typeof location !== "undefined" && new URLSearchParams(locatio
 
 class Controller {
   readonly store = createStore<AppState>({
-    screen: openedAruco() ? "analyze" : "play",
-    analyzeTab: openedAruco() ? "aruco" : "timer-video",
+    screen: openedAruco() || openedBench() ? "analyze" : "play",
+    analyzeTab: openedAruco() ? "aruco" : openedBench() ? "bench" : "timer-video",
     solveId: null,
     panel: "timer",
     camera: "off",
