@@ -17,6 +17,8 @@ class MainViewController: CAPBridgeViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-cvFrameSelfTest") { note("viewDidAppear \(args)") }
         if !selfTested, ProcessInfo.processInfo.arguments.contains("-cvFrameSelfTest") {
             selfTested = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.frameSelfTest(tries: 10) }
