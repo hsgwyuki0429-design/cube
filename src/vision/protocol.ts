@@ -99,6 +99,8 @@ export type FromWorker =
   | { type: "refine-progress"; id: number; done: number; total: number }
   | { type: "refine-phase"; id: number; phase: "flush" | "decode" | "timing" }
   | { type: "refine-result"; id: number; result: RefineResult }
+  // 2 回目（深い解き直し）に入る前に先に出す結果（RefineResult.quick。タイムを先に出す: src/app/timer.ts）。この後に refine-result が来る
+  | { type: "refine-quick"; id: number; result: RefineResult }
   | { type: "refine-error"; id: number; message: string }
   | { type: "stream-partial"; id: number; partial: StreamPartial }
   | { type: "video-info"; id: number; info: VideoFileInfo; analyzedFrames: number }

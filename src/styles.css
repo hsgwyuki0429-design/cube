@@ -2955,6 +2955,7 @@ button.mv {
   min-height: 30px;
   display: flex;
   justify-content: center;
+  gap: 8px;
   margin-top: 2px;
   animation: rise 0.4s var(--ease-out) both;
 }

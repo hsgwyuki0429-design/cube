@@ -369,6 +369,13 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   }
   // 前後どちらも、隠れていた同じ区間で見失った: 隠れる前の前向きの仮説と、隠れた後の後ろ向きの仮説を短い手順でつなぐ
   const late = over;
+  // 後ろ向きが終わりから続けて追えていた所までの手順
+  const tailOf = (): { tail?: DecodedMove[] } => {
+    let kT = valid.length;
+    while (kT > 0 && !lostAt(kT - 1)) kT--;
+    const tb = kT < valid.length ? B[kT].hyps[0] : undefined;
+    return tb ? { tail: backMoves(tb) } : {};
+  };
   const endState: CubeState = end;
   const fallback = (): OfflineResult => {
     options.onSearch?.({ dir: "bridge" });
@@ -381,10 +388,7 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     lap("finishMs");
     if (fixed) return { moves: fixed, method: "forward-finish", meetAt: -1, cost: fwd.costOffset, reachedEnd: true };
     // 届かない: 後ろ向きが終わりから続けて追えていた所までの手順を付ける（タイムの終わりは決められる）
-    let kT = valid.length;
-    while (kT > 0 && !lostAt(kT - 1)) kT--;
-    const tb = kT < valid.length ? B[kT].hyps[0] : undefined;
-    return { ...forwardBest(), ...(tb ? { tail: backMoves(tb) } : {}), ...(late() ? { timedOut: true } : {}) };
+    return { ...forwardBest(), ...tailOf(), ...(late() ? { timedOut: true } : {}) };
   };
   if (options.defer) {
     let done: OfflineResult | null = null;
@@ -395,7 +399,7 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
       }
       return done;
     };
-    return { ...forwardBest(), reachedEnd: false, resume };
+    return { ...forwardBest(), ...tailOf(), reachedEnd: false, resume };
   }
   return fallback();
 }
