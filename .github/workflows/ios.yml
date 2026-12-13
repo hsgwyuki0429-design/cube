@@ -87,7 +87,7 @@ jobs:
         run: |
           set -e
           xcrun simctl list runtimes
-          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; ios=sorted([k for k in d if "iOS" in k]); print(next(x["udid"] for k in reversed(ios) for x in d[k] if x["name"].startswith("iPhone")))')
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; ios=sorted([k for k in d if "iOS-18" in k]) or sorted([k for k in d if "iOS" in k]); print(next(x["udid"] for k in reversed(ios) for x in d[k] if x["name"].startswith("iPhone")))')
           echo "UDID=$UDID"
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
@@ -97,6 +97,11 @@ jobs:
           xcrun simctl launch "$UDID" "$BID" -cvFrameSelfTest
           DATA=$(xcrun simctl get_app_container "$UDID" "$BID" data)
           for i in $(seq 1 90); do test -f "$DATA/Documents/frame-selftest.json" && break; sleep 2; done
+          cat "$DATA/Documents/frame-selftest.log" || true
+          if ! test -f "$DATA/Documents/frame-selftest.json"; then
+            xcrun simctl spawn "$UDID" log show --last 6m --style compact --predicate 'process == "App"' | tail -n 150 || true
+            exit 1
+          fi
           cat "$DATA/Documents/frame-selftest.json"
           echo
           python3 - "$DATA/Documents/frame-selftest.json" <<'PY'
