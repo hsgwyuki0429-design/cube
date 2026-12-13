@@ -102,7 +102,7 @@ jobs:
           echo "--- stderr"; grep -v "^\s*$" app-err.txt | tail -n 80 || true
           if ! test -f "$DATA/Documents/frame-selftest.json"; then
             xcrun simctl spawn "$UDID" log show --last 8m --style compact --predicate 'process == "App"' > applog.txt || true
-            grep -n -i "CVSELFTEST\|Unknown class\|MainViewController\|cvframe\|Load failed\|⚡️\|error" applog.txt | head -n 200 || true
+            grep -n -i "CVSELFTEST\|CVVC\|Unknown class\|MainViewController\|cvframe\|Load failed" applog.txt | head -n 100 || true
             exit 1
           fi
           cat "$DATA/Documents/frame-selftest.json"

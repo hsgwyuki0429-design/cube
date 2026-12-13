@@ -15,13 +15,14 @@ class MainViewController: CAPBridgeViewController {
         return c
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
+    override func capacitorDidLoad() {
+        super.capacitorDidLoad()
         let args = ProcessInfo.processInfo.arguments
-        if args.contains("-cvFrameSelfTest") { note("viewDidAppear \(args)") }
-        if !selfTested, ProcessInfo.processInfo.arguments.contains("-cvFrameSelfTest") {
+        NSLog("CVVC capacitorDidLoad args=%@", args.joined(separator: " "))
+        if !selfTested, args.contains("-cvFrameSelfTest") {
             selfTested = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.frameSelfTest(tries: 10) }
+            note("start \(args)")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { self.frameSelfTest(tries: 10) }
         }
     }
 
