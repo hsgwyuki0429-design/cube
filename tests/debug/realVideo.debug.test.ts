@@ -26,11 +26,13 @@
 //   REAL_DEEP_ALWAYS_BACK=0（そのうち後ろ向きだけ: RefineInput.firstDeepAlwaysBack）
 //   REAL_START_FILE=ファイル（始まりの状態: JSON の startState か start）
 //   REAL_RREADINGS=ファイル（精密解析が精密に処理したフレームの読み: betweenMoves.debug.test.ts）
+//   REAL_SHAPES=ファイル（精密解析が処理したフレームの層の動きの追跡の読み MotionFrame: motionBench.debug.test.ts の MB_FILES に）
 //   REAL_OBS=ファイル（精密解析の観測を書き出す: obsReplay.debug.test.ts で解き直しだけを測る）・REAL_OBS_ONLY=1（書き出したら解き直さない）
 //   REAL_REF=ファイル（精密解析の結果を書き出す。REAL_REFINE=0 なら読み込んで、ライブの一致だけ測る: ライブを直して何度も測るとき）
 //   REAL_DESIGN=standard（ステッカーのマーカーの配置。書き出した録画は撮ったときの配置: lib/recording.ts の exportLayout）
 //   REAL_SEEK=1（長い動画の一部だけ: REAL_FROM へシークして読む。時刻はパケットの pts から。2 台目のカメラ: scripts/real/cam2-truth.mjs）
 //   REAL_PIECES=1（精密解析の解き直しをステッカーの動きの方程式で: RefineInput.pieces。表の AND 版。REAL_PIECES=v1 は最初の版）
+//   REAL_MOTION=1（精密解析の解き直しを層の動きの追跡で: RefineInput.motion。REAL_METHODS=old,motion で同じ読みから両方）
 //   REAL_CONFIRM=all・fine・off（bridge と 2 回目の答えの確定の手の確かめ: RefineInput.confirmCheck。既定は all。confirmCheck を持たない書き出しは
 //   既定が all になる前のアプリなので off で通す: アプリの結果と同じにするため）
 //   REAL_MEETLOST=off・'{"ms":1000,"run":1}'（1 回目の meet の後ろ向きが合わない所の前後を推定に: RefineInput.meetLost。既定は前後 1 秒。meetLost を
@@ -96,6 +98,7 @@ import { CarryTap } from "./lib/skinCarry";
 import { OracleTap, type OracleTruth } from "./lib/oracleTap";
 import { wrongByState, wrongSure } from "./piecesBench.debug.test";
 import { canonical } from "../../src/track/pieces/decode";
+import { type MotionFrame, motionFrame } from "../../src/track/motion/types";
 import { type FrameResult, frameReading, processFrame } from "../../src/vision/pipeline";
 import { StillSkipper } from "../../src/vision/motion";
 import { sightFrame } from "../../src/track/sight";
@@ -393,7 +396,11 @@ it("実際のプレイ動画", async () => {
   // REAL_LIVE_WORKERS=2: ライブの認識を Worker 2 つで交互に処理したとき（フレームの間で引き継ぐものは Worker ごと）
   const liveMemories = Array.from({ length: Number(process.env.REAL_LIVE_WORKERS ?? 1) }, () => ({}));
   let liveTurn = 0;
-  const pieces = process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {};
+  // REAL_MOTION=1（または REAL_METHODS に motion）: 層の動きの追跡の材料を集め、精密解析の解き直しをそれで（RefineInput.motion。
+  // REAL_MOTION='{"decode":{…},"segment":{…}}' で設定。REAL_METHODS=old,motion なら方法ごとに切り替える）
+  const motionCfg = process.env.REAL_MOTION && process.env.REAL_MOTION !== "1" ? JSON.parse(process.env.REAL_MOTION) : true;
+  const motionOn = !!process.env.REAL_MOTION || !!process.env.REAL_METHODS?.split(",").some((m) => m.startsWith("motion"));
+  const pieces = { ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(motionOn ? { motion: motionCfg } : {}) };
   const refineEngine = JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}");
   // 確定の手の確かめ（RefineInput.confirmCheck）: REAL_CONFIRM=all・fine・off で上書き。なければ書き出しの値（持たない書き出しは off）か既定（all）
   // 読みが薄い観測だけ広げる（RefineInput.thin）: REAL_THINMODE=off・light・on で上書き。なければ書き出しの値（持たない書き出しは off）か既定（light）
@@ -427,7 +434,9 @@ it("実際のプレイ動画", async () => {
             // thin を持たない書き出しは、既定が "light" になる前のアプリ（広げない）: アプリの結果と同じにするため false
             thin: thinOf(plan.input.thin ?? false),
           })
-        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...refineEngine, timing: setTiming({ ...REFINE_TIMING, ...refineEngine.timing }), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") }, confirmCheck: confirmOf(undefined), meetLost: meetLostOf(undefined), thin: thinOf(undefined) });
+        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...pieces, ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...refineEngine, timing: setTiming({ ...REFINE_TIMING, ...refineEngine.timing }), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") }, confirmCheck: confirmOf(undefined), meetLost: meetLostOf(undefined), thin: thinOf(undefined) });
+  // REAL_METHODS に motion があるだけ（REAL_MOTION なし）: 材料は集めるが、ふだんの結果は今の解き直しのまま
+  if (refiner && motionOn && !process.env.REAL_MOTION) (refiner as unknown as { input: { motion?: unknown } }).input.motion = false;
   // REAL_RFRAMES=22.1-23.0: 精密解析が精密に処理したフレームの面
   // 精密解析が精密に処理したフレームの読み（ID が読めたマスの数。認識の良し悪し）
   const rstat = { frames: 0, faces: 0, ids: 0, empty: 0 };
@@ -483,6 +492,8 @@ it("実際のプレイ動画", async () => {
     if (log.length > robsLen && Number.isFinite(robsT)) robs.push({ t: robsT, obs: log.slice(robsLen).map((o) => ({ t: o.t, faces: o.faces.map((f) => ({ slot: f.slot, ids: Array.from(f.ids ?? []) })) })) });
     robsLen = log.length;
   };
+  // REAL_SHAPES=ファイル: 精密解析が処理したフレームの層の動きの追跡の読み（MotionFrame: 面の ID・回転途中の形で測った層の角度。motionBench.debug.test.ts の材料）
+  const shapesOut: MotionFrame[] | null = process.env.REAL_SHAPES ? [] : null;
   if (refiner && !process.env.REAL_RFRAMES)
     refiner.onFrame = (_t, r: FrameResult) => {
       flushObs();
@@ -491,6 +502,7 @@ it("実際のプレイ動画", async () => {
         statFrames.push(statFrame(_t, r.faces));
         if (r.faces.length) statSights.push(sightFrame(_t, r));
       }
+      if (shapesOut) shapesOut.push(motionFrame(_t, r));
       if (process.env.REAL_RREADINGS) {
         // rot・held: ピースの時刻表（src/track/pieces）の材料（マーカーの向き・1 列だけの面）
         const sf = new Map(sightFrame(_t, r).faces.map((f) => [f.slot, f]));
@@ -697,6 +709,7 @@ it("実際のプレイ動画", async () => {
   if (process.env.REAL_READINGS) writeFileSync(process.env.REAL_READINGS, JSON.stringify({ start: Array.from(start), readings }));
   applyEnd(); // 止めた知らせが最後のフレームの後だった
   if (process.env.REAL_RREADINGS) writeFileSync(process.env.REAL_RREADINGS, JSON.stringify({ start: Array.from(start), readings: rreadings }));
+  if (shapesOut && process.env.REAL_SHAPES) writeFileSync(process.env.REAL_SHAPES, JSON.stringify({ start: Array.from(start), frames: shapesOut }));
   if (unreadOut && unread) {
     writeFileSync(unreadOut, JSON.stringify({ start: Array.from(start), size: [W, H], ms: unread.ms, frames: unread.frames }));
     Object.assign(idFunnel, { on: false, frames: [], tap: null });
@@ -968,7 +981,11 @@ it("実際のプレイ動画", async () => {
         const isThin = head.startsWith("thin");
         const tkey = head.slice(4);
         const cap = caps[head];
-        inp.pieces = head === "old" || head === "light" || isThin || cap ? false : (head as "v1" | "and");
+        // motion: 層の動きの追跡（RefineInput.motion）。REAL_MOTIONS='{"motionB":{…}}' でその名前の設定
+        const isMotion = head.startsWith("motion");
+        // motiontime: 手順は今のまま、時刻だけ層の動きに（RefineInput.motion = "timing"）
+        (inp as { motion?: unknown }).motion = head === "motiontime" ? "timing" : isMotion ? (JSON.parse(process.env.REAL_MOTIONS ?? "{}")[head] ?? motionCfg) : false;
+        inp.pieces = head === "old" || head === "light" || isThin || cap || isMotion ? false : (head as "v1" | "and");
         // old は広げない（"light" が既定になる前の流れ）・light は今の既定（THIN_LIGHT）
         (inp as { thin?: unknown }).thin = isThin ? (JSON.parse(process.env.REAL_THINS ?? "{}")[tkey] ?? JSON.parse(process.env.REAL_THIN ?? "true")) : head === "light" ? "light" : false;
         (inp as { deep?: boolean }).deep = m.endsWith("-nodeep") ? false : undefined;
@@ -1019,6 +1036,8 @@ it("実際のプレイ動画", async () => {
           oldEndUncertain: r.endUncertain || (e.endByLayer && !e.endByLooks),
           ms: reused ? mainMs : Math.round(performance.now() - t0),
           piecesMs: Math.round(refiner.piecesMs),
+          motionMs: Math.round(refiner.motionMs),
+          motionInfo: refiner.motionInfo,
           // まとめ（tests/debug/refinerCompare.debug.test.ts）の材料: 時刻つきの手・始まりの状態・打ち切り・完成の補い
           timed: r.moves.map((x) => ({ move: x.move, start: x.start, end: x.end, ...(x.inferred ? { inferred: true } : {}) })),
           startState: r.startState ?? null,

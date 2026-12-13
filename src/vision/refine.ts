@@ -1,12 +1,15 @@
 // ソルブ後の精密解析: 録画した全フレームを1枚ずつ、リアルタイムより重い設定で認識・追跡し直す。
 // 手順と、各手の開始・終了時刻（フレームの記録から求めた、誤差はフレーム間隔の半分程度）を出す。
 // OpenCV のオブジェクトは呼び出し側が渡すので、Worker でもテスト（Node）でも同じコードが動く。
-import { type CubeState, OPPOSITE, applyMove, isSolved, moveFace, solvedState, statesEqual } from "../cube/model";
+import { type CubeState, OPPOSITE, applyMove, cubeFaceAt, isSolved, moveFace, solvedState, statesEqual } from "../cube/model";
 import { type EngineOptions, TrackerEngine } from "../track/engine";
 import { mergeQuickRepeats, separateMotions, simplifyMoves } from "../track/merge";
 import { DEFAULT_DECODER } from "../track/decoder";
 import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type OfflineStats, type SearchStep, THIN_LIGHT, THIN_OFFLINE, type ThinOptions, decodeOffline, finishDeep } from "../track/offline";
 import type { SearchStage, ShowRef } from "./showProtocol";
+import { type MotionDecodeOptions, decodeMotions } from "../track/motion/decode";
+import { type SegmentOptions, segmentMotions } from "../track/motion/segment";
+import { type LayerMotion, type MotionFrame, motionFrame } from "../track/motion/types";
 import { type DecodeOptions as PiecesDecodeOptions, decodePieces } from "../track/pieces/decode";
 import { type SolveOptions as PiecesSolveOptions, solvePieces } from "../track/pieces/solve";
 import { PERM, TOUCH, piecesOf } from "../track/pieces/model";
@@ -47,6 +50,12 @@ export interface RefineInput {
   // （decodeOffline）に戻す。CLAUDE.md の「ステッカーの動きの方程式による解き直し」。true・"and" = 区間を表の AND で解く版（solve.ts）、
   // "v1" = 最初の版（ビームで手を 1 つずつ足す: decode.ts。比べるため）
   pieces?: boolean | "and" | "v1";
+  // 層の動きの追跡（src/track/motion。240fps 前提の新しい設計: docs/history.md の「層の動きを直接測る」）で先に解き直す（既定 false。比べるため:
+  // URL の ?motion=1・realVideo の REAL_METHODS=motion）。回転途中の形で測った層の角度から手を立て、測れなかった所だけつじつまを合わせる。
+  // 完成までつながらなければ、これまでの解き直し（decodeOffline）に戻す。測った手の時刻は層の動き（回し始め・回し終わり）から。
+  // 材料（フレームごとの読み）は作ったときに motion が偽でなければ集める。
+  // "timing"（または timing: true）: 手順はこれまでの解き直しのまま、測った層の動きと同じ面・同じ量で時刻の重なる手の時刻だけを層の動きにする
+  motion?: boolean | "timing" | { segment?: Partial<SegmentOptions>; decode?: Partial<MotionDecodeOptions>; timing?: boolean };
   // 1 回目の解き直しで、読みが薄い観測（とその後しばらく）だけ候補の数・深く探す仮説の数を広げる（src/track/offline.ts の ThinOptions。
   // 省くか "light" は THIN_LIGHT（既定）、true は THIN_OFFLINE（URL の ?thin=1）、false は広げない（前の通り: ?thin=0）。オブジェクトは THIN_OFFLINE に上書き）
   thin?: boolean | "light" | Partial<ThinOptions>;
@@ -199,19 +208,21 @@ export interface RefineResult {
   stopCut?: { how: "prefix" | "decode"; dropped: number };
   // 打ち切った最後の手の回し終わりをフレームから決められず、回し始めと止めた時刻の真ん中にした（近似。確定のまま）: その間の長さ（ms）
   endApproxMs?: number;
-  raw?: { move: number; t0?: number; t: number; start: number; end: number; inferred?: boolean }[]; // まとめる前の手（調査用）
+  raw?: { move: number; t0?: number; t: number; start: number; end: number; inferred?: boolean; orient?: number }[]; // まとめる前の手（調査用）
   // 録画を復号した様子と、精密に処理したフレーム（refined）・軽い検査で飛ばしたフレーム（gated）の数（調査用。録画を解析した Worker が足す）
   // stream: ソルブ中から進めた解析のとき、回し始めの知らせ（solvingAt）・止めた知らせ（endAt）が届いたときに最後に来ていたフレームの時刻と、
   // 最後の間引きの境（fullFrom）。手元で同じフレームを同じように処理し直すため（tests/debug/realVideo.debug.test.ts）
   decodeInfo?: DecodeInfo & { refined: number; gated: number; stream?: { solvingAt: number | null; endAt: number | null; fullFrom: number } };
   // 解き直しの段（調査用。開発用の書き出しの要約）: first = 1 回目の答え / deep-tried = 深い解き直しもしたが 1 回目を使った /
   // deep = 深い解き直し（DEEP_DECODER）の答え / pieces = ステッカーの動きの方程式（RefineInput.pieces）の答え
-  decodeStage?: "first" | "deep-tried" | "deep" | "pieces";
+  decodeStage?: "first" | "deep-tried" | "deep" | "pieces" | "motion";
 }
 
 const EDGE_NOISE_MAX = 8; // 最初・最後の「それだけで打ち消し合う手の並び」として除く長さの上限
 // まとめる前の端の手の観測が、まとめた後の端の手の時刻からこれより外なら、その手の時刻をフレームから決められないときタイムの端を不確かにする
 const RAW_SLACK_MS = 100;
+// motion = "timing": 答えの手と層の動きを対応させる時刻の余裕（手の t0〜t の前後）
+const MOTION_MATCH_MS = 120;
 
 // インスペクション中（回し始めの判定より前）の手で、その後これより長く止まったものは、タイムの端にしない（下の isolatedLead）
 export const EARLY_GAP_MS = 600;
@@ -330,6 +341,13 @@ export class Refiner {
   // ステッカーの動きの方程式の材料（フレームごとの読み: 面・ID・マーカーの向き・外枠。1 フレーム数百バイト）。pieces のときだけ
   private sights: SightFrame[] = [];
   piecesMs = 0; // 調査用: ステッカーの動きの方程式の解き直しにかかった時間（使わなければ 0）
+  // 層の動きの追跡の材料（フレームごとの読み: 面の ID と回している層の角度）。motion のときだけ
+  private motionFrames: MotionFrame[] | null = null;
+  // 層の動きから決めた手の回し始め・回し終わり（DecodedMove の t0・t がこの値の手は、時刻を層の動きのまま使う）
+  private motionTimes: { starts: Set<number>; ends: Set<number> } | null = null;
+  motionMs = 0; // 調査用: 層の動きの追跡の解き直しにかかった時間（使わなければ 0）
+  // 調査用: 層の動き（区切った数・手にした数）と、つじつま合わせで足した手・別の量にした手の数
+  motionInfo: { motions: number; used: number; measured: number; alt: number; inserted: number; skipped: number; reached: boolean } | null = null;
   // 調査用: タイムの端を、inferred の端の手の層の動きで確かにした（startByLayer・endByLayer）。endByLooks: 完成して見え始めたフレームでも
   // 終わりを決められた（前の決まり「端の手が inferred なら時刻も不確か」で何本が「一部推定」だったかを数えるため）
   edgeInfo = { startByLayer: false, endByLayer: false, endByLooks: false };
@@ -353,6 +371,7 @@ export class Refiner {
     // ソルブ後の解析は時間をかけてよいので、二値化の窓を細かく試し、読めなかったマスは全部読み直す。
     // 直前のフレームのマーカーの周りだけで検出する（縁の近くに見つかったら全体でやり直す）
     this.config = { ...DEFAULT_PIPELINE, ...REFINE_PIPELINE, ...input.pipeline, arucoThorough: true, arucoRegion: true };
+    if (input.motion) this.motionFrames = [];
   }
 
   // インスペクションの終わり（リアルタイムが回し始めたと判定した少し前）。それより前のフレームは間引いて渡されている
@@ -455,6 +474,7 @@ export class Refiner {
     const r = processFrame(this.cv, img, t, this.config, this.memory, detected);
     this.onFrame?.(t, r);
     if (this.input.pieces && r.faces.length) this.sights.push(sightFrame(t, r));
+    if (this.motionFrames) this.motionFrames.push(motionFrame(t, r));
     this.sure.push(t, r.faces.map((f) => ({ slot: f.slot, ids: f.ids, w: f.weight })));
     // 基準: この格子で、処理に回したいちばん新しいフレームの色（1 か所で処理するときは、このフレーム）
     const latest = this.picked && this.picked.t > t ? this.picked.img : img;
@@ -504,6 +524,87 @@ export class Refiner {
   // m と同じ時刻・姿勢で、同じ軸の反対の面を回す手（その層の動きを調べるため）
   private opposite(m: { move: number; t0?: number; t: number; orient: number }) {
     return { move: OPPOSITE[moveFace(m.move)] * 3, t0: m.t0, t: m.t, orient: m.orient };
+  }
+
+  // 測った層の動き（src/track/motion/segment.ts）
+  private layerMotions(): LayerMotion[] {
+    const frames = this.motionFrames ?? [];
+    const o = typeof this.input.motion === "object" ? this.input.motion : {};
+    // フレームの間隔（中央）: 跳びの許しを決める
+    const gaps: number[] = [];
+    for (let i = 1; i < frames.length; i++) gaps.push(frames[i].t - frames[i - 1].t);
+    gaps.sort((a, b) => a - b);
+    const frameMs = gaps.length ? gaps[gaps.length >> 1] : 1000 / 60;
+    return segmentMotions(frames, o.segment, frameMs);
+  }
+
+  // motion = "timing": これまでの解き直しの答えの手のうち、同じ面（その手の姿勢でのカメラの面）・同じ量の層の動きが時刻の重なる所で
+  // 測れた手の時刻を、層の動き（回し始め・回し終わり）にする。手順・推定の印は変えない
+  private attachMotionTimes(moves: DecodedMove[]): DecodedMove[] {
+    if (!this.motionFrames?.length) return moves;
+    const began = performance.now();
+    const motions = this.layerMotions().filter((m) => m.quarters !== 0);
+    const used = new Set<LayerMotion>();
+    const starts = new Set<number>();
+    const ends = new Set<number>();
+    let hit = 0;
+    const out = moves.map((m) => {
+      const face = moveFace(m.move);
+      let slot = -1;
+      for (let s = 0; s < 6; s++) if (cubeFaceAt(m.orient, s) === face) slot = s;
+      const q = [-1, 2, 1][(m.move % 3)];
+      const a = (m.t0 ?? m.t) - MOTION_MATCH_MS;
+      const b = m.t + MOTION_MATCH_MS;
+      let best: LayerMotion | null = null;
+      let bestD = Number.POSITIVE_INFINITY;
+      for (const x of motions) {
+        if (used.has(x) || x.slot !== slot || (((x.quarters - q) % 4) + 4) % 4 !== 0 || x.end < a || x.start > b) continue;
+        const d = Math.abs((x.start + x.end) / 2 - ((m.t0 ?? m.t) + m.t) / 2);
+        if (d < bestD) {
+          bestD = d;
+          best = x;
+        }
+      }
+      if (!best) return m;
+      used.add(best);
+      hit++;
+      starts.add(best.start);
+      ends.add(best.end);
+      return { ...m, t0: best.start, t: best.end };
+    });
+    this.motionTimes = { starts, ends };
+    this.motionMs = performance.now() - began;
+    this.motionInfo = { motions: motions.length, used: hit, measured: hit, alt: 0, inserted: 0, skipped: motions.length - hit, reached: true };
+    return out;
+  }
+
+  // 層の動きの追跡（src/track/motion）で解き直す。完成までつながらなければ null
+  private decodeByMotion(target: CubeState): OfflineResult | null {
+    const frames = this.motionFrames;
+    if (!frames?.length) return null;
+    const began = performance.now();
+    const o = typeof this.input.motion === "object" ? this.input.motion : {};
+    const motions = this.layerMotions();
+    const r = decodeMotions(frames, motions, Uint8Array.from(this.input.state), target, o.decode);
+    this.motionMs = performance.now() - began;
+    this.motionInfo = { motions: motions.filter((m) => m.quarters !== 0).length, used: r.motions, ...r.stats, reached: r.reachedEnd };
+    if (!r.reachedEnd) return null;
+    const measured = r.moves.filter((m) => m.motion >= 0);
+    this.motionTimes = { starts: new Set(measured.map((m) => m.start)), ends: new Set(measured.map((m) => m.end)) };
+    const moves: DecodedMove[] = r.moves.map((m) => ({ move: m.move, t0: m.start, t: m.end, orient: m.orient, ...(m.inferred ? { inferred: true } : {}) }));
+    // 足した手（層の動きを測れなかった）の時刻の手がかり: 側面のずれで層が動いたのが見え、前後の手の間に収まれば、その間にする（推定のまま。
+    // 時刻を確かにはしない）
+    moves.forEach((m, i) => {
+      if (r.moves[i].motion >= 0) return;
+      const tm = this.engine.timing({ ...m, inferred: false });
+      const lo = i > 0 ? moves[i - 1].t - 20 : Number.NEGATIVE_INFINITY;
+      const hi = i + 1 < moves.length ? (moves[i + 1].t0 ?? moves[i + 1].t) + 20 : Number.POSITIVE_INFINITY;
+      if (tm?.moved && tm.exact && tm.endExact && tm.start >= lo && tm.end <= hi && tm.end > tm.start) {
+        m.t0 = tm.start;
+        m.t = tm.end;
+      }
+    });
+    return { moves, method: "meet", meetAt: -1, cost: r.cost, reachedEnd: true };
   }
 
   // ステッカーの動きの方程式（src/track/pieces）で解き直す。完成までつながらなければ null。tick: 進み具合の知らせ（STALL_MS の見張り）
@@ -624,8 +725,15 @@ export class Refiner {
     this.deepTimedOut = false;
     // 前向き（スクランブル後から）と後ろ向き（完成から）の両方で解き直し、辻褄の合う所でつなぐ
     // ステッカーの動きの方程式（RefineInput.pieces）: 完成までつながらなければ、これまでの解き直しに戻す
-    const pieces = target && this.input.pieces ? this.decodeByPieces(target, tick) : null;
-    let stage: RefineResult["decodeStage"] = pieces ? "pieces" : "first";
+    this.motionMs = 0;
+    this.motionInfo = null;
+    this.motionTimes = null;
+    const mIn = this.input.motion;
+    const timingOnly = mIn === "timing" || (typeof mIn === "object" && !!mIn.timing);
+    const motion = target && mIn && !timingOnly && !this.input.pieces ? this.decodeByMotion(target) : null;
+    // pieces・motion: これまでの解き直しの代わりの答え（確かめ・2 回目はしない）
+    const pieces = motion ?? (target && this.input.pieces ? this.decodeByPieces(target, tick) : null);
+    let stage: RefineResult["decodeStage"] = motion ? "motion" : pieces ? "pieces" : "first";
     this.stats = { first: { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 } };
     // 2 回目に入るなら、1 回目の橋渡し・前向きを補う所は 2 回目の後に回す（defer。2 回目が推定なしでつながれば省く）
     const deepOn = !pieces && !!target && this.input.deep !== false;
@@ -743,14 +851,23 @@ export class Refiner {
         }
       }
     }
-    this.method = pieces ? (this.input.pieces === "v1" ? "pieces-v1" : "pieces") : off.method;
+    this.method = motion ? "motion" : pieces ? (this.input.pieces === "v1" ? "pieces-v1" : "pieces") : off.method;
+    // motion = "timing": 手順は今のまま、時刻だけ測った層の動きに
+    if (timingOnly && moves.length) moves = this.attachMotionTimes(moves);
     // 届かなかったとき、後ろ向きが終わりから追えていた最後の手（タイムの終わりに使う）
     const tailLast = !solved && off.tail?.length ? off.tail[off.tail.length - 1] : null;
     onPhase?.("timing");
+    const mt = this.motionTimes as { starts: Set<number>; ends: Set<number> } | null; // decodeByMotion が書く
     const timeOf = <T extends DecodedMove>(m: T) => {
       const tm = this.engine.timing(m);
-      return { ...m, start: tm?.start ?? m.t0 ?? m.t, end: tm?.end ?? m.t, exact: !!tm?.exact, endExact: !!tm?.endExact, moved: !!tm?.moved };
+      const r = { ...m, start: tm?.start ?? m.t0 ?? m.t, end: tm?.end ?? m.t, exact: !!tm?.exact, endExact: !!tm?.endExact, moved: !!tm?.moved };
+      // 層の動きで測った手: 時刻は層の角度の動き（回し始め・回し終わりの 90° の倍数まで伸ばしたもの）のまま
+      if (mt && m.t0 !== undefined && mt.starts.has(m.t0)) Object.assign(r, { start: m.t0, exact: true, moved: true });
+      if (mt?.ends.has(m.t)) Object.assign(r, { end: m.t, endExact: true, moved: true });
+      return r;
     };
+    // 層の動きで測った端は、画素の差で詰め直さない
+    const byMotion = (m: DecodedMove | undefined, side: "start" | "end") => !!mt && !!m && (side === "start" ? m.t0 !== undefined && mt.starts.has(m.t0) : mt.ends.has(m.t));
     // 分かれて読まれた手をまとめ、打ち消し合う手（回転途中の見え方・指の誤読から出た雑音）を除く。状態は変わらない。
     // ただし、どちらも層が動いたのを見つけていて間で止まっていた 2 手は、本当に回した手（無駄な動きも）として残す（separateMotions）
     // 最初・最後にある、それだけで打ち消し合って消える手の並び（U U' など）は、回し始める前・完成した後の読み違い（持ち替えを
@@ -814,14 +931,16 @@ export class Refiner {
     const timingOf = (x: DecodedMove) => this.engine.timing(x);
     let startByLayer = false;
     let endByLayer = false;
-    if (first?.inferred && !rawStart) {
+    // 層の動きの追跡（motion）の答えで端の手が推定（層の動きを測れなかった）なら、側面のずれで時刻を確かにしない: 同じ層の前の手の動きを
+    // 拾って、確かとした終わりが 50ms ずれた（合成の 1 場面）
+    if (first?.inferred && !rawStart && !motion) {
       const e = edgeTiming(first, "start", timingOf);
       if (e.sure && e.tm) {
         Object.assign(first, { start: refineStart(this.patches, first, e.tm.start, refs) ?? e.tm.start, exact: true, moved: true });
         startByLayer = true;
       }
     }
-    if (last?.inferred && !rawEnd) {
+    if (last?.inferred && !rawEnd && !motion) {
       const e = edgeTiming(last, "end", timingOf);
       if (e.sure && e.tm) {
         Object.assign(last, { end: refineEnd(this.patches, last, e.tm.end, refs) ?? e.tm.end, endExact: true, moved: true });
@@ -830,11 +949,11 @@ export class Refiner {
       }
     }
     // 色の読みで静止フレームが見つからなかった（指で層が隠れていた）ときも、観測の時刻を手がかりに画素の差で探す
-    if (first && !first.inferred && !rawStart) {
+    if (first && !first.inferred && !rawStart && !byMotion(first, "start")) {
       const s = refineStart(this.patches, first, first.start, refs);
       if (s !== null) Object.assign(first, { start: s, exact: true });
     }
-    if (last && !last.inferred && !rawEnd) {
+    if (last && !last.inferred && !rawEnd && !byMotion(last, "end")) {
       const e = refineEnd(this.patches, last, last.end, refs);
       if (e !== null) Object.assign(last, { end: e, endExact: true });
     }
@@ -955,7 +1074,7 @@ export class Refiner {
       endMoveInferred: !!last?.inferred || (!!merged.length && !!merged[merged.length - 1].inferred && !!check),
       ...(stopCutInfo ? { stopCut: stopCutInfo } : {}),
       ...(endApproxMs !== undefined ? { endApproxMs } : {}),
-      raw: timed.map((m) => ({ move: m.move, t0: m.t0, t: m.t, start: m.start, end: m.end, inferred: m.inferred })),
+      raw: timed.map((m) => ({ move: m.move, t0: m.t0, t: m.t, start: m.start, end: m.end, inferred: m.inferred, orient: m.orient })),
     };
   }
 }

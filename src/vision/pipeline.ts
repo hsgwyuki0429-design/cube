@@ -10,6 +10,7 @@ import type { CV, PixelSource } from "./image";
 import type { FrameReading } from "../track/observer";
 import type { SightFace } from "../track/sight";
 import type { TurnSnapshot } from "../track/types";
+import type { TurnShape } from "../aruco/turn";
 
 export interface PipelineConfig {
   // ステッカーの符号の種類（src/aruco/codes.ts）。unique54: 3×3 の 54 種類（マスごとに違う）、aruco12: 3×3 の 12 種類、
@@ -92,9 +93,21 @@ export interface FrameResult {
   faces: DetectedFace[];
   quads: Pt[][]; // 検出したマーカーの四隅（デバッグ表示用）
   turn?: TurnSnapshot; // 回転途中の形で見えた層の回転（前のフレームからのつながり）
+  // 回転途中の形の、このフレームだけの結果（つなぐ前）: 本体（回していない 2 層）の姿勢と、回している層・角度。回転途中の形を使う設定
+  // （arucoTurn）で本体の姿勢が求まったときだけ。層の動きの追跡（src/track/motion）が使う。今までの追跡は使わない
+  shape?: FrameShape;
   // 面の割り当てで捨てたフレームの面（arucoUnslotted のときだけ）。スロットは当てにならないので、置き方をセンターの ID と面の接し方で
   // 決める読み（ソルブ中のライブの状態の推定）だけに使う
   unslotted?: SightFace[];
+}
+
+export interface FrameShape {
+  R: number[]; // 本体の姿勢（src/vision/pose.ts の Pose.R: カメラフレームに揃ったキューブ → カメラ。+x 右・+y 上・+z カメラ側）
+  t: number[]; // キューブの中心（カメラ座標。単位はマスの間隔）
+  err: number; // 姿勢の再投影誤差（px）
+  turn: TurnShape | null; // 回している層と角度（-45°〜45°。90° ごとの区別はない）
+  markers: number; // 照らしたマーカーの数
+  unexplained: number; // 本体にも回している層にも合わなかったマーカー
 }
 
 // memory: フレームの間で引き継ぐもの（キューブの傾き・ID なし追跡・直前のマーカーの範囲）の入れ物。同じ映像には同じものを渡す

@@ -19,7 +19,7 @@ import { ARUCO_REFS } from "../aruco/palette";
 import { type RereadMemory, rereadFaces } from "../aruco/reread";
 import type { Lab } from "./color";
 import { type Mat3, type Pt, applyH, cornerCenter, cornerPoints, invertH, mulH } from "./homography";
-import type { DetectedFace, FrameResult } from "./pipeline";
+import type { DetectedFace, FrameResult, FrameShape } from "./pipeline";
 import type { CV } from "./image";
 import type { PixelSource } from "./image";
 
@@ -620,6 +620,7 @@ export function processAruco(
     trace = null;
   }
   const turn = tr ? turnSnapshot(tr, t, memory) : undefined;
+  const shape: FrameShape | undefined = tr?.pose ? { R: tr.pose.R, t: tr.pose.t, err: tr.pose.err, turn: tr.turn, markers: markers.length, unexplained: tr.unexplained } : undefined;
   const shifts = scheme === "unique54" ? r.faces.map((f) => cellShifts(f, markers, design)) : null;
   const quads: Pt[][] = markers.map((m) => cornerPoints(m.corners));
   const faces: DetectedFace[] = r.faces.map((f, fi) => {
@@ -659,11 +660,11 @@ export function processAruco(
     if (opts.unslotted && (faces.length || jumped?.length)) {
       const list = faces.length ? faces : unslottedFaces(jumped!, scheme);
       const sf = sightFrame(t, { faces: list, quads }).faces.filter((f) => !f.held && f.rot.some((x) => x >= 0));
-      if (sf.length) return { faces: [], quads, turn, unslotted: sf };
+      if (sf.length) return { faces: [], quads, turn, unslotted: sf, ...(shape ? { shape } : {}) };
     }
-    return { faces: [], quads, turn };
+    return { faces: [], quads, turn, ...(shape ? { shape } : {}) };
   }
-  return { faces: [front, ...faces.filter((f) => f !== front)], quads, turn };
+  return { faces: [front, ...faces.filter((f) => f !== front)], quads, turn, ...(shape ? { shape } : {}) };
 }
 
 // 面の割り当ての入れ替わりで捨てた面（組み立てたまま）の、同じステッカーを 1 か所にした写し（dedupeStickers は面を書き換えるので写しで）
