@@ -19,7 +19,7 @@ const line = (r: FrameProbeResult) => {
     `撮れた ${capFps}fps（落ち ${n.dropped ?? 0}${r.want.record ? `・書けた ${n.written ?? 0}/${n.captured ?? 0}` : ""}）・` +
     `JS が受けた ${r.pulledFps}fps・1 枚 ${r.fetchMs.p50}ms（90% ${r.fetchMs.p90}ms）` +
     (r.frameMs ? `・VideoFrame ${r.frameMs.mean}ms` : "") +
-    `・${r.mbPerSec}MB/s${r.error ? `・エラー ${r.error}` : ""}`
+    `・${r.mbPerSec}MB/s・受け口 ${r.base ?? "なし"}${r.error ? `・エラー ${r.error}` : ""}`
   );
 };
 
