@@ -112,7 +112,11 @@ describe("offline reconstruction (forward + backward meet)", () => {
     const d = decodeOffline(s.obs, s.start, solvedState(), s.lastT, { ...opts, defer: true });
     expect(d.reachedEnd).toBe(false);
     expect(d.resume).toBeDefined();
+    // 続ける前から、後ろ向きに追えた最後の手（タイムの終わりを先に出す: Refiner.result の onQuick）は付いている
+    const tail = d.tail ?? [];
+    expect(tail.length).toBeGreaterThan(0);
     const b = d.resume!();
+    expect([tail[tail.length - 1].move, tail[tail.length - 1].t]).toEqual([b.moves[b.moves.length - 1].move, b.moves[b.moves.length - 1].t]);
     expect(b.method).toBe(a.method);
     expect(b.moves.map((m) => [m.move, m.t, m.inferred])).toEqual(a.moves.map((m) => [m.move, m.t, m.inferred]));
     expect(d.resume!()).toBe(b);

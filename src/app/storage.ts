@@ -29,6 +29,8 @@ export interface Solve {
   // （「手が分からない」）は moves の inferred で、時刻とは別: 端の手が inferred でも層の動きが見えていれば時刻は確か
   liveEdges?: ("start" | "end")[];
   provisionalMs?: number; // 解析前の速報値
+  // 解析中（pending）だが、タイムは 2 回目（深い解き直し）に入る前の結果で両端をフレームから決めた値（RefineResult.quick）。手順はまだ速報値
+  quickTime?: boolean;
   video?: boolean; // 動画ファイル（スロー撮影など）を読み込んで解析した記録
   // GAN タイマー（Bluetooth）で計った: ms = タイマーのタイム（timeMs と同じ）・visionMs = 精密解析のタイム（最初の手の回し始め〜最後の手の
   // 回し終わり）・lead = 手を離してから回し始めるまで・tail = 回し終えてから手を置くまで（解析で両端が決まったときだけ）

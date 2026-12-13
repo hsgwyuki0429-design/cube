@@ -207,6 +207,8 @@ export interface RefineResult {
   // 解き直しの段（調査用。開発用の書き出しの要約）: first = 1 回目の答え / deep-tried = 深い解き直しもしたが 1 回目を使った /
   // deep = 深い解き直し（DEEP_DECODER）の答え / pieces = ステッカーの動きの方程式（RefineInput.pieces）の答え
   decodeStage?: "first" | "deep-tried" | "deep" | "pieces";
+  // 2 回目の前に先に出した結果（Refiner.result の onQuick）。完成までつながっていないことが多い（solved: false・gapped）
+  quick?: boolean;
 }
 
 const EDGE_NOISE_MAX = 8; // 最初・最後の「それだけで打ち消し合う手の並び」として除く長さの上限
@@ -616,8 +618,9 @@ export class Refiner {
     }
     return spans;
   }
-  result(target: CubeState | null = solvedState(), onPhase?: (phase: "decode" | "timing") => void): RefineResult {
-    const dec = this.engine.decoder;
+  // onQuick: 1 回目でつながらず 2 回目（深い解き直し）に入るとき、その前に 1 回目の答えから作った結果（quick。手順は前向きの途中まで・
+  // タイムの端は前向きの最初の手と後ろ向きに追えた最後の手）を先に渡す。本体はこれでタイムを先に出す（2 回目は数十秒かかることがある）
+  result(target: CubeState | null = solvedState(), onPhase?: (phase: "decode" | "timing") => void, onQuick?: (r: RefineResult) => void): RefineResult {
     const tick = onPhase ? () => onPhase("decode") : undefined;
     this.piecesMs = 0;
     this.startVerdict = null;
@@ -634,6 +637,7 @@ export class Refiner {
     const joinT = (r: OfflineResult) => (r.method === "meet" || r.method === "bridge") && r.meetAt >= 0 ? (this.engine.observationLog.filter((o) => o.faces.length)[r.meetAt]?.t ?? null) : null;
     this.passes = { first: off.resume ? "deferred" : off.method, firstJoinT: joinT(off) };
     if (deepOn && target && off.method !== "meet" && off.method !== "backward") {
+      if (onQuick) onQuick(this.finish(off, stage, null, target, tick, undefined, true));
       const base = this.offlineOptions();
       const verdict = this.startVerdict as StartVerdict | null; // 1 回目の解き直しの中で書き換わる
       const rejected = verdict !== null && !verdict.ok;
@@ -659,6 +663,13 @@ export class Refiner {
       this.deepUsed = off === deep;
       stage = off === deep ? "deep" : "deep-tried";
     }
+    return this.finish(off, stage, pieces, target, tick, onPhase);
+  }
+
+  // 解き直しの答え（off）から結果を作る（タイムの端・まとめ・止めた時刻での打ち切り）。quick: 2 回目の前に先に出す結果（RefineResult.quick。
+  // 完成までつながっていなければ見えなかった手を足さず、後ろ向きに追えた最後の手でタイムの終わりを決める）
+  private finish(off: OfflineResult, stage: RefineResult["decodeStage"], pieces: OfflineResult | null, target: CubeState | null, tick: (() => void) | undefined, onPhase: ((phase: "decode" | "timing") => void) | undefined, quick = false): RefineResult {
+    const dec = this.engine.decoder;
     // 1 回目の meet 以外の答え（1 回目の bridge・2 回目）の確定の手を確かめる（RefineInput.confirmCheck。省けば all）。印を付けるのは
     // 手順・時刻・まとめ方が決まった後（下）: inferred は「見えなかった手」として端の時刻の決め方・まとめ方にも効くので、前に付けると
     // 時刻と手順が変わる（全部を推定にすると、終わりを「完成が見え始めたフレーム」で決め直して始まりの近くになった）
@@ -675,7 +686,7 @@ export class Refiner {
       moves = dec.bestMoves();
       solved = isSolved(dec.best().state);
       forced = 0;
-      if (target && !statesEqual(dec.best().state, target)) {
+      if (target && !quick && !statesEqual(dec.best().state, target)) {
         const fixed = finishDeep(dec, target, this.lastT, tick);
         if (fixed) {
           this.fallback = "finishDeep";
@@ -956,6 +967,7 @@ export class Refiner {
       ...(stopCutInfo ? { stopCut: stopCutInfo } : {}),
       ...(endApproxMs !== undefined ? { endApproxMs } : {}),
       raw: timed.map((m) => ({ move: m.move, t0: m.t0, t: m.t, start: m.start, end: m.end, inferred: m.inferred })),
+      ...(quick ? { quick: true } : {}),
     };
   }
 }

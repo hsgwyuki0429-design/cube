@@ -769,7 +769,9 @@ it("実際のプレイ動画", async () => {
       refiner!.setStop({ at: s0[0], until: s0[1] ?? s0[0] });
     }
     const mainT0 = performance.now();
-    const res = cached ?? refiner!.result(end);
+    // 2 回目の前に先に出す結果（Refiner.result の onQuick）と、それが出るまでの時間
+    let mainQuick: { ms: number; r: RefineResult } | null = null;
+    const res = cached ?? refiner!.result(end, undefined, (q) => (mainQuick = { ms: Math.round(performance.now() - mainT0), r: q }));
     const mainMs = Math.round(performance.now() - mainT0);
     if (oracle && oracleTruth && process.env.REAL_ORACLE_OUT) {
       const tm = oracleTruth.moves;
@@ -1000,12 +1002,15 @@ it("実際のプレイ動画", async () => {
         } else rf.forward = baseForward;
         const t0 = performance.now();
         const reused = reuse && m === "old";
-        const r = reused ? res : refiner.result(end);
+        let quick: { ms: number; r: RefineResult } | null = reused ? mainQuick : null;
+        const r = reused ? res : refiner.result(end, undefined, (q) => (quick = { ms: Math.round(performance.now() - t0), r: q }));
+        const qr = quick as { ms: number; r: RefineResult } | null;
         const e = refiner.edgeInfo;
         const row = {
           name: process.env.REAL_NAME ?? file,
           method: m,
           used: r.method,
+          quick: qr ? { ms: qr.ms, solved: qr.r.solved, gapped: !!qr.r.gapped, start: qr.r.start, end: qr.r.end, startUncertain: qr.r.startUncertain, endUncertain: qr.r.endUncertain, n: qr.r.moves.length } : null,
           solved: r.solved,
           moves: r.moves.map((x) => `${MOVE_NAMES[x.move]}${x.inferred ? "?" : ""}`).join(" "),
           inferred: r.inferred,
