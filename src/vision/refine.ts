@@ -4,7 +4,8 @@
 import { type CubeState, OPPOSITE, applyMove, isSolved, moveFace, solvedState, statesEqual } from "../cube/model";
 import { type EngineOptions, TrackerEngine } from "../track/engine";
 import { mergeQuickRepeats, separateMotions, simplifyMoves } from "../track/merge";
-import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type OfflineStats, type SearchStep, THIN_OFFLINE, type ThinOptions, decodeOffline, finishDeep } from "../track/offline";
+import { DEFAULT_DECODER } from "../track/decoder";
+import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type OfflineStats, type SearchStep, THIN_LIGHT, THIN_OFFLINE, type ThinOptions, decodeOffline, finishDeep } from "../track/offline";
 import type { SearchStage, ShowRef } from "./showProtocol";
 import { type DecodeOptions as PiecesDecodeOptions, decodePieces } from "../track/pieces/decode";
 import { type SolveOptions as PiecesSolveOptions, solvePieces } from "../track/pieces/solve";
@@ -47,8 +48,8 @@ export interface RefineInput {
   // "v1" = 最初の版（ビームで手を 1 つずつ足す: decode.ts。比べるため）
   pieces?: boolean | "and" | "v1";
   // 1 回目の解き直しで、読みが薄い観測（とその後しばらく）だけ候補の数・深く探す仮説の数を広げる（src/track/offline.ts の ThinOptions。
-  // true は THIN_OFFLINE。既定は使わない: URL の ?thin=1）
-  thin?: boolean | Partial<ThinOptions>;
+  // 省くか "light" は THIN_LIGHT（既定）、true は THIN_OFFLINE（URL の ?thin=1）、false は広げない（前の通り: ?thin=0）。オブジェクトは THIN_OFFLINE に上書き）
+  thin?: boolean | "light" | Partial<ThinOptions>;
   // false: 1 回目でつながらなくても 2 回目の深い解き直し（DEEP_DECODER）をしない（調査用: 比べるとき。省けば今まで通りする）
   deep?: boolean;
   // 2 回目の深い解き直しで評価してよい候補の数（前向き・後ろ向きの合計: src/track/offline.ts の maxEvals）。超えたら（後ろ向きを途中でやめて
@@ -70,6 +71,11 @@ export interface RefineInput {
   deepBackEvals?: number;
   // 2 回目の探す所（前向き・後ろ向き）の時間の上限（ms。省けば DEEP_MS。Infinity で上限なし）。過ぎたら橋渡し・前向きを補う所へ進む
   deepMs?: number;
+  // 1 回目の解き直しで、2 手までで観測が説明できたときも 3〜4 手まで探す仮説の数（DecoderOptions.deepAlways）。省けば FIRST_DEEP_ALWAYS。
+  // 0 で前の通り。試すときは URL の ?deepalways=16。2 回目（DEEP_DECODER）は変えない
+  firstDeepAlways?: number;
+  // 1 回目の後ろ向きだけの firstDeepAlways（省けば firstDeepAlways と同じ。比べるとき）
+  firstDeepAlwaysBack?: number;
   // 2 回目の探す所の量の上限（前向きと後ろ向きで評価した候補の数の合計。省けば上限なし。調査用: 時間の上限と比べる）
   deepSearchEvals?: number;
   // 解き直し（1 回目・2 回目・止めた時刻での解き直し）の打ち切り（src/track/offline.ts の OfflineOptions の backLostMs・bridgeSteps。どちらも量:
@@ -284,7 +290,10 @@ const BACKWARD_MS = 30000;
 // Node で 15〜25 秒かかるので、1 回目でつながったときは使わない
 // meetLost の既定: 後ろ向きが観測と合わない観測 1 つの前後 1 秒（RefineInput.meetLost）
 export const MEET_LOST: { ms: number; run: number; gap?: number } = { ms: 1000, run: 1 };
-export const DEEP_DECODER = { beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity };
+export const DEEP_DECODER = { beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity, deepAlways: DEFAULT_DECODER.deepAlways };
+// 1 回目で、2 手までで説明できても 3〜4 手まで探す仮説の数（RefineInput.firstDeepAlways。docs/history.md の「正しい道が切られるわけ」）。
+// 既定は 0（前の通り）: 16 で 1×1 の 24 本は 2 回目 6 → 1 本・止めた後の最大 75 → 40 秒だが、中央 2.1 → 5.4 秒・ソルブ中の前向きが 3 割重い
+export const FIRST_DEEP_ALWAYS = 0;
 const DEEP_BACKWARD_MS = 60000;
 // 2 回目の後ろ向きは、評価した候補がこれだけになっても前後がつながらなければやめて橋渡しへ（時間の DEEP_BACKWARD_MS と先に来た方）。
 // つながる本は 2 回目の後ろ向きが 0.3〜1.3M でつないでいた（実機 001936 が 1.34M でいちばん多い。1.0M ではつながらず推定 6 手の橋渡しになる）。
@@ -370,11 +379,12 @@ export class Refiner {
   private offlineOptions(): OfflineOptions {
     const th = this.input.thin;
     return {
-      decoder: { ...this.input.engine?.decoder, ...DEFAULT_OFFLINE.decoder },
+      decoder: { ...this.input.engine?.decoder, ...DEFAULT_OFFLINE.decoder, deepAlways: this.input.firstDeepAlways ?? FIRST_DEEP_ALWAYS },
       personal: this.input.engine?.personal,
+      ...(this.input.firstDeepAlwaysBack !== undefined ? { backDeepAlways: this.input.firstDeepAlwaysBack } : {}),
       backwardMs: BACKWARD_MS,
       startCheck: (s, until) => this.checkBackwardStart(s, until),
-      ...(th ? { thin: { ...THIN_OFFLINE, ...(typeof th === "object" ? th : {}) } } : {}),
+      ...(th === false ? {} : { thin: th === undefined || th === "light" ? THIN_LIGHT : { ...THIN_OFFLINE, ...(typeof th === "object" ? th : {}) } }),
       ...this.input.cap,
     };
   }

@@ -5,6 +5,7 @@
 // 材料（ライブの記録・要約）は精密解析が終わったとき（controller.onCaptureSettled）に作っておく: 押したらすぐ共有シートに渡す（iPhone は
 // 押してから時間がかかると共有シートを出せない）。ライブの記録は直近 120 秒しか残らないので、後で押しても同じソルブの分が入る。
 // 手元では realVideo・liveLog・fpsPhases・recordingStats・scripts/real-table.mjs がこの 1 つのファイルをそのまま読む
+import { Capacitor } from "@capacitor/core";
 import { STICKERS } from "../aruco/design";
 import { type SolveRecording, controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
@@ -49,12 +50,31 @@ export async function prepareBundle(cap: SolveRecording): Promise<void> {
     const text = JSON.stringify(live);
     const gz = await gzip(text);
     const liveBytes = gz ? new Uint8Array(await gz.arrayBuffer()) : new TextEncoder().encode(text);
-    cap.bundle = { live, liveBytes, liveGzip: !!gz, summary: summaryOf(cap, live) };
+    cap.bundle = { live, liveBytes, liveGzip: !!gz, summary: summaryOf(cap, live), native: (await nativeOf(cap)) ?? undefined };
   } catch (e) {
     console.warn("書き出しの材料を作れませんでした", e);
   } finally {
     preparing.delete(cap);
     bundleStore.set((s) => ({ rev: s.rev + 1 }));
+  }
+}
+
+// ネイティブのカメラで撮った同じソルブの録画（src/native/nativeCamera.ts）: ファイルを読んでおく（押したらすぐ共有シートへ）。
+// meta はアプリの時間軸に合わせる材料: offsetMs = 描いた時刻 − 撮影時刻（ms）のいちばん小さい値（描くまでの遅れがいちばん短いフレーム）。
+// アプリの時刻 ≒ 撮影時刻 × 1000 + offsetMs
+async function nativeOf(cap: SolveRecording): Promise<{ file: Blob; meta: Record<string, unknown> } | null> {
+  const n = cap.native ? await cap.native : null;
+  if (!n?.rec.path) return null;
+  try {
+    const res = await fetch(Capacitor.convertFileSrc(n.rec.path));
+    const file = await res.blob();
+    let offsetMs = Infinity;
+    for (const c of n.clock) offsetMs = Math.min(offsetMs, c.at - c.pts * 1000);
+    const { path: _path, ...rec } = n.rec;
+    return { file, meta: { ...rec, offsetMs: Number.isFinite(offsetMs) ? offsetMs : null, clock: n.clock.map((c) => [Math.round(c.pts * 1e6) / 1e6, Math.round(c.at * 10) / 10]) } };
+  } catch (e) {
+    console.warn("ネイティブの録画を読めませんでした", e);
+    return null;
   }
 }
 
@@ -112,7 +132,8 @@ export async function exportBundle(): Promise<void> {
     return;
   }
   const summary = summaryOf(cap);
-  const meta = { ...recordingMeta(cap), bundle: { version: BUNDLE_VERSION, liveLog: LIVE_LOG_UUID, liveGzip: cap.bundle.liveGzip }, summary, pair: pairOf(cap) };
+  const native = cap.bundle.native;
+  const meta = { ...recordingMeta(cap), bundle: { version: BUNDLE_VERSION, liveLog: LIVE_LOG_UUID, liveGzip: cap.bundle.liveGzip }, summary, pair: pairOf(cap), ...(native ? { native: native.meta } : {}) };
   let muxed: ReturnType<typeof muxRecording>;
   try {
     muxed = muxRecording(cap.recording, meta, [{ uuid: LIVE_LOG_UUID, data: cap.bundle.liveBytes }]);
@@ -123,5 +144,8 @@ export async function exportBundle(): Promise<void> {
   const solve = cap.live ? timerStore.get().solves.find((x) => x.id === cap.live!.solveId) : undefined;
   const name = bundleName(solve?.date ?? Date.now(), solve?.timeMs, solve?.penalty, solve?.analysis, solve?.stickers ?? STICKERS.arucoDesign);
   const file = new File(muxed.parts as BlobPart[], name, { type: "video/mp4" });
-  await shareOrSave(file, `書き出しました（${muxed.frames} フレーム・${(file.size / 1e6).toFixed(1)}MB）`);
+  // ネイティブの録画は同じ名前に -native<fps>.mov を付けた 2 つ目のファイル（手元の realVideo は REAL_NATIVE= で組にして読む）
+  const files = native ? [file, new File([native.file], name.replace(/\.mp4$/, `-native${Math.round(Number(native.meta.fps) || 0)}.mov`), { type: "video/quicktime" })] : [file];
+  const mb = files.reduce((n, f) => n + f.size, 0) / 1e6;
+  await shareOrSave(files, `書き出しました（${muxed.frames} フレーム・${mb.toFixed(1)}MB${native ? "・ネイティブの録画つき" : ""}）`);
 }

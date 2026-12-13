@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { controller } from "../app/controller";
 import { type Settings, settingsStore, updateSettings } from "../app/settings";
 import { connectPad, disconnectPad, padStore } from "../app/ganTimer";
@@ -7,6 +7,8 @@ import { HelpPage } from "./HelpPage";
 import { exportLiveLog } from "./liveLogExport";
 import { exportRecording } from "./recordingExport";
 import { isNative } from "../native/highFps";
+import { nativeCamOn, setNativeCamOn } from "../native/nativeCamera";
+import { FrameProbePanel } from "./FrameProbePanel";
 
 function Field(props: { label: string; desc?: string; children: preact.ComponentChildren }) {
   return (
@@ -103,6 +105,7 @@ function PadCard() {
 
 export function SettingsPage() {
   const info = useStore(controller.store, (s) => s.cameraInfo);
+  const [nativeOn, setNativeOn] = useState(nativeCamOn());
   const facing = useStore(settingsStore, (s) => s.facingMode);
   const cameraId = useStore(settingsStore, (s) => s.cameraId);
   useEffect(() => {
@@ -192,9 +195,34 @@ export function SettingsPage() {
             <p class="small muted" style={{ margin: "0 0 10px" }}>
               背面カメラを 240fps・120fps で撮って、そのまま解析します。撮った動画は写真にも保存します（開発用: fps ごとの比べに使います）。
             </p>
-            <button class="btn" onClick={() => controller.store.set({ screen: "analyze", analyzeTab: "free-video" })}>
-              撮って解析する
-            </button>
+            <div class="btn-row">
+              <button class="btn" onClick={() => controller.store.set({ screen: "analyze", analyzeTab: "free-video" })}>
+                撮って解析する
+              </button>
+              <button class="btn" onClick={() => controller.store.set({ screen: "analyze", analyzeTab: "bench" })}>
+                測るモード
+              </button>
+            </div>
+            <label class="field" style={{ marginTop: 12 }}>
+              <span>ネイティブのカメラを使う（背面）</span>
+              <span>
+                <input
+                  type="checkbox"
+                  checked={nativeOn}
+                  onChange={(e) => {
+                    const on = (e.target as HTMLInputElement).checked;
+                    setNativeCamOn(on);
+                    setNativeOn(on);
+                    if (controller.store.get().camera === "on") {
+                      controller.stopCamera();
+                      void controller.startCamera();
+                    }
+                  }}
+                />
+              </span>
+              <span class="desc">背面カメラをネイティブが 240fps で動かし、タイマーの録画も 240fps で残します（開発用の「書き出す」が 2 つのファイルになります）。映らない・おかしいときはオフにすると今までのカメラに戻ります</span>
+            </label>
+            <FrameProbePanel />
           </div>
         </div>
       )}

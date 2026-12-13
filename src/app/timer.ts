@@ -73,11 +73,12 @@ let recording = false;
 let replanKey = ""; // スクランブルの案内を作り直した追跡の状態（同じ状態で何度も作り直さない）
 const startDetector = new StartDetector(); // インスペクション中に回し始めたか（src/app/startDetect.ts）
 // 停止の案（docs/history.md の「止めた瞬間のタイムのずれと 1 面での早すぎる停止」）:
-//   ?stopsettle=1: 止めたときのタイムの終わりを、揃いが落ち着いて見え始めたフレーム（StopDetector.settledAt）にする（既定はオフ）
+//   止めたときのタイムの終わりを、揃いが落ち着いて見え始めたフレーム（StopDetector.settledAt）にする（既定。?stopsettle=0 でやめる:
+//   「止めた瞬間のタイム合わせを既定にした」）
 //   追跡の揃いの見え方が 1 面だけなら、2 面が揃って見えるか、揃いが落ち着いたまま STOP_ONE_MS たつまで止めない（既定。?stopone=0 でやめる。
 //   ライブの rotBits と組で既定にした: 「ライブの既定を決めた」）
 const STOP_Q = typeof location === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search);
-const STOP_SETTLE = STOP_Q.get("stopsettle") === "1";
+const STOP_SETTLE = STOP_Q.get("stopsettle") !== "0";
 const STOP_ONE_MS = 400;
 const stopDetector = new StopDetector({ oneFaceMs: STOP_Q.get("stopone") === "0" ? 0 : STOP_ONE_MS }); // 計測中に完成したか（src/app/stopDetect.ts）
 let startWhy: StartWhy | null = null; // 始めた理由（記録の Solve.edges）
@@ -311,7 +312,7 @@ function finish(u: TrackUpdate | null, how: StopReason, lookT?: number, pad?: Pa
   const moves = u ? liveTimed(u, s.startIndex) : [];
   const stopT = performance.now();
   const rawEnd = pad ? pad.stopT : how === "tracked" && moves.length ? moves[moves.length - 1].end : how === "look" && lookT !== undefined ? lookT : stopT;
-  // ?stopsettle: 揃いが落ち着いて見え始めたフレーム（回し始めより後のときだけ）
+  // 揃いが落ち着いて見え始めたフレーム（回し始めより後のときだけ。?stopsettle=0 で使わない）
   const settled = STOP_SETTLE && (how === "tracked" || how === "look") ? stopDetector.settledAt() : null;
   const endT = settled !== null && settled > s.startT ? settled : rawEnd;
   const timeMs = pad ? pad.ms : Math.max(0, endT - s.startT);
@@ -425,7 +426,9 @@ async function analyzeRecordingInner(live: LiveSpan, endT: number): Promise<void
     if (cur?.analysis !== "pending") return;
     updateSolve(id, { timeMs: q.end - q.start, quickTime: true });
   };
-  const pending = await controller.endAnalysis(to, solvedState(), (p) => timerStore.set({ analysisProgress: p }), live.stop, { solveId: id, startT: live.startT, endT, how }, onQuick);
+  // 既定はオフ（URL の ?quicktime=1 で使う）: 精密解析の調整は 240fps の新しい土台で測り直すまで保留（docs/history.md の「止めた後の解き直し全体を時間で打ち切る・タイムを先に出す」）
+  const quickOn = typeof location !== "undefined" && new URLSearchParams(location.search).get("quicktime") === "1";
+  const pending = await controller.endAnalysis(to, solvedState(), (p) => timerStore.set({ analysisProgress: p }), live.stop, { solveId: id, startT: live.startT, endT, how }, quickOn ? onQuick : undefined);
   // 調査用（E2E テストが読む）
   const debug: { recording: unknown; result?: RefineResult } = { recording: { frames: rec.frames, dropped: rec.dropped, bitrate: rec.bitrate } };
   (window as unknown as { __cubevisionAnalysis?: unknown }).__cubevisionAnalysis = debug;

@@ -9,6 +9,7 @@ import { FaceCapture, type ScanResult, type ScanStep, type ScannedFace, assemble
 import { analyzeState, type StateProblem } from "../cube/pattern";
 import type { EngineOptions, TrackUpdate } from "../track/engine";
 import { type CameraInfo, CameraSource, cameraErrorMessage, listCameras } from "../vision/camera";
+import { type NativeStream, discardNative, nativeRecStart, nativeRecStop, startNativeStream, useNativeCamera } from "../native/nativeCamera";
 import { type Lab, NAMED_COLORS } from "../vision/color";
 import type { PipelineConfig } from "../vision/pipeline";
 import type { FrameMessage, StreamPartial } from "../vision/protocol";
@@ -33,11 +34,13 @@ import { beginShow } from "./stopShow";
 // 画面: プレイ・データ（グラフと履歴）・1 回の記録（リザルト画面と同じ）・解析（スロー動画・ArUco の画面）・設定（使い方も）
 export type Screen = "play" | "data" | "solve" | "analyze" | "settings";
 // 解析の画面のタブ
-export type AnalyzeTab = "timer-video" | "free-video" | "aruco";
+export type AnalyzeTab = "timer-video" | "free-video" | "aruco" | "bench";
 
 // aruco.html（移動するだけのページ）や #aruco で開かれたら ArUco の画面から始める。古い Service Worker が
 // aruco.html への移動に本体の index.html を返したときも、URL を見て ArUco の画面を開く
 const openedAruco = () => typeof location !== "undefined" && (/aruco\.html$/.test(location.pathname) || location.hash === "#aruco");
+// 測るモード（src/app/bench.ts）: #bench か ?bench=run で開く
+const openedBench = () => typeof location !== "undefined" && (location.hash === "#bench" || new URLSearchParams(location.search).get("bench") === "run");
 export type Panel = "free" | "timer";
 
 export interface CubeSetup {
@@ -107,24 +110,28 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 
 // 精密解析の検出の Worker の数を URL で決める（?refinepool=0・1・2。比べるとき。省略時はコア数から: src/vision/detectPool.ts の poolSize）。
 // ?pieces=1: ステッカーの動きの方程式で先に解き直す（RefineInput.pieces。表の AND 版。?pieces=v1 は最初の版。比べるとき。既定は使わない）
-// ?thin=1: 1 回目の解き直しで、読みが薄い区間だけ候補を広げる（RefineInput.thin。比べるとき。既定は使わない）
+// ?thin=0: 読みが薄い観測だけ候補を広げるのをやめる（前の通り）。?thin=1: 広げ方を THIN_OFFLINE に（比べるとき）。既定は "light"
+// （RefineInput.thin。既定も入力に書く: 書き出しの解き直しが、この既定より前の書き出しと見分けられるように）
 // ?deepms=30: 2 回目（深い解き直し）の探す所を 30 秒で打ち切り、橋渡し・見えなかった手を足して完成させる（RefineInput.deepMs。比べるとき。
 // 既定は上限なし: どの上限でも実機 001936 の完成を失った。docs/history.md の「2 回目に時間の上限」）
 // ?confirmcheck=0: bridge と 2 回目の答えの確定の手を推定にする確かめをしない（RefineInput.confirmCheck = off。前の通り。比べるとき）。
 // 既定の all も入力に書く（書き出しの解き直しが、この設定より前の書き出しと見分けられるように: realVideo）
 // ?meetlost=0: 1 回目の meet の後ろ向きが観測と合わない所の前後を推定にする確かめをしない（RefineInput.meetLost = off。前の通り。比べるとき）。
 // 既定（MEET_LOST）も入力に書く（confirmCheck と同じ理由）
-function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost"> {
+// ?deepalways=16: 1 回目の解き直しで、2 手で説明できても上位 16 仮説は 3〜4 手まで探す（RefineInput.firstDeepAlways。比べるとき。既定は 0 =
+// 前の通り）。既定の値も入力に書く（confirmCheck と同じ理由）
+function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways"> {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   const v = q?.get("refinepool") ?? null;
   const p = q?.get("pieces");
   return {
     ...(v === null || !/^\d+$/.test(v) ? {} : { parallel: Number(v) }),
     ...(p === "1" || p === "and" ? { pieces: "and" as const } : p === "v1" ? { pieces: "v1" as const } : {}),
-    ...(q?.get("thin") === "1" ? { thin: true } : {}),
+    thin: q?.get("thin") === "1" ? true : q?.get("thin") === "0" ? false : ("light" as const),
     ...(/^\d+(\.\d+)?$/.test(q?.get("deepms") ?? "") ? { deepMs: Number(q!.get("deepms")) * 1000 } : {}),
     confirmCheck: q?.get("confirmcheck") === "0" ? "off" : "all",
     meetLost: q?.get("meetlost") === "0" ? "off" : { ms: 1000, run: 1 }, // refine.ts の MEET_LOST と同じ（本体のバンドルに refine.ts を入れない）
+    firstDeepAlways: /^\d+$/.test(q?.get("deepalways") ?? "") ? Number(q!.get("deepalways")) : 0, // 0 は refine.ts の FIRST_DEEP_ALWAYS と同じ
   };
 }
 
@@ -150,8 +157,8 @@ const UNSLOTTED = typeof location !== "undefined" && new URLSearchParams(locatio
 
 class Controller {
   readonly store = createStore<AppState>({
-    screen: openedAruco() ? "analyze" : "play",
-    analyzeTab: openedAruco() ? "aruco" : "timer-video",
+    screen: openedAruco() || openedBench() ? "analyze" : "play",
+    analyzeTab: openedAruco() ? "aruco" : openedBench() ? "bench" : "timer-video",
     solveId: null,
     panel: "timer",
     camera: "off",
@@ -171,6 +178,12 @@ class Controller {
     toast: null,
   });
   readonly camera = new CameraSource();
+  /** ネイティブ版の背面カメラ（src/native/nativeCamera.ts。null なら WebView のカメラ） */
+  native: NativeStream | null = null;
+  private stopNative(): void {
+    this.native?.stop();
+    this.native = null;
+  }
   vision: VisionClient | null = null;
   readonly recorder = new FrameRecorder(); // タイマー計測中の録画（ソルブ後の精密解析用）
   readonly perf = new PerfLog(); // 1 秒ごとの処理の様子（調査用: 書き出しに入れる）
@@ -388,7 +401,25 @@ class Controller {
     const s = settingsStore.get();
     this.store.set({ camera: "starting", cameraError: null });
     try {
-      const info = await this.camera.start({ deviceId: s.cameraId || undefined, facingMode: s.facingMode, height: s.resolution, frameRate: s.cameraFps });
+      const label = this.store.get().cameras.find((c) => c.id === s.cameraId)?.label ?? "";
+      const back = s.cameraId ? /背面|back|rear/i.test(label) : s.facingMode === "environment";
+      let info: CameraInfo;
+      this.stopNative();
+      let native: NativeStream | null = null;
+      if (useNativeCamera(back ? "environment" : "user")) {
+        // ネイティブ版の背面カメラ: ネイティブが 240fps で持ち、間引いた映像をここへ（src/native/nativeCamera.ts）。だめなら WebView のカメラ
+        native = await startNativeStream().catch((e) => {
+          this.toast(`ネイティブのカメラを使えませんでした（${errorText(e)}）`);
+          return null;
+        });
+      }
+      if (native) {
+        this.native = native;
+        info = { ...(await this.camera.attach(native.stream)), facingMode: "environment", label: `ネイティブ ${Math.round(native.fps)}fps` };
+        this.camera.info = info;
+      } else {
+        info = await this.camera.start({ deviceId: s.cameraId || undefined, facingMode: s.facingMode, height: s.resolution, frameRate: s.cameraFps });
+      }
       // カメラの向きから、鏡像と持ち方基準の表記の向きを決める（インカメラ: 鏡像・自分から見た向き。背面: そのまま・カメラから見た向き）
       const facing = facingOf(info, s.facingMode);
       this.store.set({ camera: "on", cameraInfo: info, mirror: facing === "user" });
@@ -408,6 +439,7 @@ class Controller {
   private async onCameraLost(): Promise<void> {
     if (this.store.get().demo || this.store.get().camera !== "on") return;
     this.camera.stop();
+    this.stopNative();
     const retry = performance.now() - this.lastRetry > 10000;
     this.lastRetry = performance.now();
     this.store.set({ camera: "error", cameraError: "カメラの映像が止まりました。他のアプリ（Zoom・Teams など）がカメラを使い始めたか、カメラが外れた可能性があります。" });
@@ -420,6 +452,7 @@ class Controller {
   stopCamera(): void {
     this.cancelAnalysis();
     this.camera.stop();
+    this.stopNative();
     this.store.set({ camera: "off" });
   }
 
@@ -429,6 +462,7 @@ class Controller {
     this.init();
     const { SyntheticCube } = await import("../synthetic/syntheticCube");
     this.camera.stop();
+    this.stopNative();
     this.synthetic?.stop();
     const syn = new SyntheticCube({ aruco: STICKERS.stickers, design: STICKERS.arucoDesign });
     this.synthetic = syn;
@@ -447,6 +481,7 @@ class Controller {
     this.synthetic.stop();
     this.synthetic = null;
     this.camera.stop();
+    this.stopNative();
     this.store.set({ demo: false, camera: "off" });
     this.applySettings(settingsStore.get());
   }
@@ -577,6 +612,7 @@ class Controller {
   // timed: タイマーの計測（止めたときに結果を使う）。keep: いまの追跡の手のうち、解析の前からある手の数
   async startAnalysis(opts: { state: ArrayLike<number>; refs?: Lab[]; keep: number; timed: boolean }): Promise<boolean> {
     this.cancelAnalysis();
+    void this.lastRecording?.native?.then((n) => n?.rec.path && discardNative(n.rec.path)); // ネイティブの録画（一時ファイル）も
     this.lastRecording = null; // 前のソルブの録画は、次の録画を始めるときに手放す（持ち方の上限は録画 1 回分のまま）
     const s = settingsStore.get();
     const refs = opts.refs ?? this.store.get().track?.refs ?? this.store.get().cube?.refs;
@@ -591,6 +627,8 @@ class Controller {
       return false;
     };
     if (!(await this.recorder.start(this.camera.video, s.workWidth, opts.timed ? 150000 : 20000)) || this.session !== session) return abandon();
+    // ネイティブのカメラなら、タイマーの録画をネイティブでも（撮ったままの fps・HEVC。書き出しに添える: src/native/nativeCamera.ts）
+    if (opts.timed && this.native) session.nativeRec = await nativeRecStart();
     session.from = performance.now();
     session.input = {
       state: Array.from(opts.state),
@@ -651,6 +689,8 @@ class Controller {
     this.store.set({ analysis: null });
     // ライブは録画の残りを圧縮し終えるのを待つ間から休む（精密解析を先に終わらせる。「次のソルブ」を押していたら休まない）
     const restSpan = this.liveRest.start(performance.now());
+    const nativeRec = session.nativeRec ? nativeRecStop() : null;
+    const nativeClock = session.nativeRec ? (this.native?.clock(session.from - 2000) ?? []) : [];
     await this.recorder.finish(to);
     if (session.id >= 0) this.feedAnalysis(session, to, true);
     // 解析が途中で失敗した（Worker が落ちた・例外・止まった）ときのために、録画全体を取っておく（圧縮した映像のかたまりを指すだけ）
@@ -690,6 +730,7 @@ class Controller {
         target: target ? Array.from(target) : null,
         ...(live ? { live } : {}),
         solveLoad: typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("solveload") ?? ""),
+        ...(nativeRec ? { native: nativeRec.then((rec) => (rec ? { rec, clock: nativeClock } : null)) } : {}),
       };
       this.lastRecording = cap;
       const endAt = performance.now();
@@ -762,6 +803,7 @@ class Controller {
     markPhase(null);
     clearInterval(session.timer);
     if (session.id >= 0) this.refiner.cancelStream(session.id);
+    if (session.nativeRec) void nativeRecStop().then((r) => r?.path && discardNative(r.path));
     this.session = null;
     this.recorder.clear();
     this.store.set({ analysis: null });
@@ -896,14 +938,17 @@ export interface SolveRecording {
   waitMs?: number; // 止めてから解析の結果が出るまで（ms。止めた後の待ち）
   quickMs?: number; // 2 回目に入る前の結果（タイムを先に出す: RefineResult.quick）が届くまで（ms。届かなければ無い）
   solveLoad?: string; // ソルブ中の重さの配り方（URL の ?solveload=）
+  // ネイティブのカメラで撮った同じソルブの録画（撮ったままの fps。src/native/nativeCamera.ts）と、アプリの時間軸に合わせる時刻の組
+  native?: Promise<{ rec: import("../native/highFps").NativeRecording; clock: import("../native/nativeCamera").ClockSample[] } | null>;
   // 開発用の「書き出す」の材料（解析が終わったときに src/app/devCapture.ts が足す）: ライブの記録（このソルブを通し直せる分）・要約
-  bundle?: { live: Record<string, unknown>; liveBytes: Uint8Array; liveGzip: boolean; summary: import("./solveSummary").SolveSummary };
+  bundle?: { live: Record<string, unknown>; liveBytes: Uint8Array; liveGzip: boolean; summary: import("./solveSummary").SolveSummary; native?: { file: Blob; meta: Record<string, unknown> } };
 }
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 interface AnalysisSession {
   id: number; // 解析 Worker の中の番号（始まるまで -1）
+  nativeRec?: boolean; // ネイティブの録画も始めた
   keep: number;
   timed: boolean;
   timer: number;

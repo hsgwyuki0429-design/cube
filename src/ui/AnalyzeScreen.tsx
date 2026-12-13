@@ -4,12 +4,14 @@ import { useEffect, useState } from "preact/hooks";
 import { controller, type AnalyzeTab } from "../app/controller";
 import { useStore } from "../app/store";
 import { ArucoScreen } from "./ArucoScreen";
+import { BenchPanel } from "./BenchPanel";
 import { VideoAnalysis } from "./VideoAnalysis";
 
 const TABS: [AnalyzeTab, string][] = [
   ["timer-video", "スロー動画から記録"],
   ["free-video", "動画を解析"],
   ["aruco", "ArUco"],
+  ["bench", "測る"],
 ];
 
 export function AnalyzeScreen({ active }: { active: boolean }) {
@@ -36,6 +38,11 @@ export function AnalyzeScreen({ active }: { active: boolean }) {
       {opened.has("free-video") && (
         <div class="page" style={{ display: tab === "free-video" ? undefined : "none" }}>
           <VideoAnalysis mode="free" />
+        </div>
+      )}
+      {opened.has("bench") && (
+        <div class="page" style={{ display: tab === "bench" ? undefined : "none" }}>
+          <BenchPanel />
         </div>
       )}
       <ArucoScreen active={active && tab === "aruco"} />

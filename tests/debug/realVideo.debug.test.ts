@@ -19,6 +19,11 @@
 //   REAL_CAPTURE_FPS=240（スロー撮影を 30fps のスロー再生として書き出した動画: 時刻にファイルの fps / 撮影した fps を掛けて実際の時間にする。
 //     本体の「動画を解析」の撮影した fps と同じ。撮ったままの 240fps の動画は時刻がもう実際の時間なので要らない）・
 //   REAL_REFINE_FPS=30（精密解析に実際の時間で 1 秒 N 枚までだけ渡す。間引いたときの正確さ。REAL_REFINE_EVERY と違い元の fps によらない）
+//   REAL_NATIVE=ファイル（ネイティブ版の書き出しに添えたネイティブの録画 …-native240.mov。REAL_VIDEO の書き出しと組で、精密解析とライブはこちらの
+//     フレームを撮ったままの fps で読む。時刻は書き出しの native.offsetMs でアプリの時間軸に: アプリの時刻 = (native.first + ファイルの時刻) × 1000 + offsetMs。
+//     REAL_NATIVE_OFFSET=ms で上書き。フレームは横のまま撮れているので時計回りに 90° 回す: src/native/nativeCamera.ts と同じ）
+//   REAL_DEEP_ALWAYS=0（1 回目の解き直しで、2 手で説明できても 3〜4 手まで探す仮説の数: RefineInput.firstDeepAlways。0 で前の通り）・
+//   REAL_DEEP_ALWAYS_BACK=0（そのうち後ろ向きだけ: RefineInput.firstDeepAlwaysBack）
 //   REAL_START_FILE=ファイル（始まりの状態: JSON の startState か start）
 //   REAL_RREADINGS=ファイル（精密解析が精密に処理したフレームの読み: betweenMoves.debug.test.ts）
 //   REAL_OBS=ファイル（精密解析の観測を書き出す: obsReplay.debug.test.ts で解き直しだけを測る）・REAL_OBS_ONLY=1（書き出したら解き直さない）
@@ -227,9 +232,48 @@ it("実際のプレイ動画", async () => {
   const to = Number(process.env.REAL_TO ?? Infinity);
   const seekK = seek ? Math.max(0, times.findIndex((x) => x >= from)) : 0;
   const allTimes: number[] = []; // 読んだフレームの時刻（ms。REAL_STATS_OUT の fps・抜け）
+  // REAL_NATIVE: ネイティブの録画（撮ったままの fps）を書き出しの時間軸で読む
+  const nativeFile = exp ? process.env.REAL_NATIVE : undefined;
+  const nativeMeta = (exp as unknown as { native?: { first: number; offsetMs: number | null; fps: number; width: number; height: number } } | null)?.native;
+  if (nativeFile && !nativeMeta) throw new Error("REAL_NATIVE: 書き出しにネイティブの録画の情報（native）がありません");
+  const nativeOffset = Number(process.env.REAL_NATIVE_OFFSET ?? nativeMeta?.offsetMs ?? Number.NaN);
+  if (nativeFile && !Number.isFinite(nativeOffset)) throw new Error("REAL_NATIVE: 時刻を合わせる offsetMs がありません（REAL_NATIVE_OFFSET=ms で渡す）");
+  const nativeTimes = nativeFile
+    ? spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts_time", "-of", "csv=p=0", nativeFile], { encoding: "utf8", maxBuffer: 1 << 26 })
+        .stdout.trim()
+        .split("\n")
+        .map((l) => (nativeMeta!.first + Number.parseFloat(l)) * 1000 + nativeOffset)
+    : [];
+  if (nativeFile) process.stdout.write(`# ネイティブの録画 ${nativeTimes.length} フレーム（${Math.round(nativeMeta!.fps)}fps・時刻のずれ ${nativeOffset.toFixed(1)}ms）\n`);
   // 動画を 1 フレームずつ読む（時刻 ms）
   const readFrames = async (each: (img: Img, t: number) => void, until = to) => {
     allTimes.length = 0;
+    if (nativeFile) {
+      // 横（センサーの向き）のまま書いてあるので、自動の回転を切って時計回りに 90° 回す
+      const nw = nativeMeta!.height;
+      const nh = nativeMeta!.width;
+      const proc = spawn("ffmpeg", ["-v", "error", "-noautorotate", "-i", nativeFile, "-vf", "transpose=1", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]);
+      const size = nw * nh * 4;
+      let buf = Buffer.alloc(0);
+      let k = 0;
+      for await (const chunk of proc.stdout) {
+        buf = Buffer.concat([buf, chunk as Buffer]);
+        while (buf.length >= size) {
+          const data = new Uint8ClampedArray(buf.subarray(0, size));
+          buf = buf.subarray(size);
+          const t = nativeTimes[k++] ?? Number.NaN;
+          if (!Number.isFinite(t)) continue;
+          allTimes.push(t);
+          if (t < from * 1000 || t > until * 1000) continue;
+          each({ data, width: nw, height: nh }, t);
+        }
+        if ((nativeTimes[k] ?? Infinity) > until * 1000) {
+          proc.kill();
+          break;
+        }
+      }
+      return;
+    }
     if (exp) {
       await readExportFrames(file, exp, (img, tUs) => {
         const t = tUs / 1000;
@@ -352,6 +396,11 @@ it("実際のプレイ動画", async () => {
   const pieces = process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {};
   const refineEngine = JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}");
   // 確定の手の確かめ（RefineInput.confirmCheck）: REAL_CONFIRM=all・fine・off で上書き。なければ書き出しの値（持たない書き出しは off）か既定（all）
+  // 読みが薄い観測だけ広げる（RefineInput.thin）: REAL_THINMODE=off・light・on で上書き。なければ書き出しの値（持たない書き出しは off）か既定（light）
+  const thinOf = (v: RefineInput["thin"]): RefineInput["thin"] => {
+    const m = process.env.REAL_THINMODE;
+    return m === "off" ? false : m === "light" ? "light" : m === "on" ? true : v;
+  };
   const meetLostOf = (v: RefineInputMeetLost): RefineInputMeetLost => (process.env.REAL_MEETLOST ? (process.env.REAL_MEETLOST === "off" ? "off" : JSON.parse(process.env.REAL_MEETLOST)) : v);
   const confirmOf = (v: "all" | "fine" | "off" | undefined) => (process.env.REAL_CONFIRM as "all" | "fine" | "off" | undefined) ?? v;
   // 書き出した録画: 本体が解析に渡した入力（認識・追跡の設定も）のまま。本体の解析の Worker は認識の設定を DEFAULT_PIPELINE に重ねる
@@ -366,14 +415,19 @@ it("実際のプレイ動画", async () => {
             ...(process.env.REAL_TO ? { to: to * 1000 } : {}),
             ...pieces,
             ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}),
+            // firstDeepAlways を持たない書き出しは、既定になる前のアプリ: アプリの結果と同じにするため 0（REAL_DEEP_ALWAYS で上書き）
+            ...(process.env.REAL_DEEP_ALWAYS_BACK ? { firstDeepAlwaysBack: Number(process.env.REAL_DEEP_ALWAYS_BACK) } : {}),
+            firstDeepAlways: process.env.REAL_DEEP_ALWAYS ? Number(process.env.REAL_DEEP_ALWAYS) : (plan.input.firstDeepAlways ?? 0),
             engine: { ...plan.input.engine, ...refineEngine, decoder: { ...plan.input.engine?.decoder, ...refineEngine.decoder }, timing: setTiming({ ...plan.input.engine?.timing, ...refineEngine.timing }) },
             pipeline: { ...DEFAULT_PIPELINE, ...plan.input.pipeline, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") },
             // confirmCheck を持たない書き出しは、既定が all になる前のアプリ（確かめなし）: アプリの結果と同じにするため off
             confirmCheck: confirmOf(plan.input.confirmCheck ?? "off"),
             // meetLost を持たない書き出しは、既定になる前のアプリ: アプリの結果と同じにするため off（REAL_MEETLOST=off・'{"ms":1000,"run":1}' で上書き）
             meetLost: meetLostOf(plan.input.meetLost ?? "off"),
+            // thin を持たない書き出しは、既定が "light" になる前のアプリ（広げない）: アプリの結果と同じにするため false
+            thin: thinOf(plan.input.thin ?? false),
           })
-        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...refineEngine, timing: setTiming({ ...REFINE_TIMING, ...refineEngine.timing }), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") }, confirmCheck: confirmOf(undefined), meetLost: meetLostOf(undefined) });
+        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...refineEngine, timing: setTiming({ ...REFINE_TIMING, ...refineEngine.timing }), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") }, confirmCheck: confirmOf(undefined), meetLost: meetLostOf(undefined), thin: thinOf(undefined) });
   // REAL_RFRAMES=22.1-23.0: 精密解析が精密に処理したフレームの面
   // 精密解析が精密に処理したフレームの読み（ID が読めたマスの数。認識の良し悪し）
   const rstat = { frames: 0, faces: 0, ids: 0, empty: 0 };
@@ -916,8 +970,9 @@ it("実際のプレイ動画", async () => {
         const isThin = head.startsWith("thin");
         const tkey = head.slice(4);
         const cap = caps[head];
-        inp.pieces = head === "old" || isThin || cap ? false : (head as "v1" | "and");
-        (inp as { thin?: unknown }).thin = isThin ? (JSON.parse(process.env.REAL_THINS ?? "{}")[tkey] ?? JSON.parse(process.env.REAL_THIN ?? "true")) : undefined;
+        inp.pieces = head === "old" || head === "light" || isThin || cap ? false : (head as "v1" | "and");
+        // old は広げない（"light" が既定になる前の流れ）・light は今の既定（THIN_LIGHT）
+        (inp as { thin?: unknown }).thin = isThin ? (JSON.parse(process.env.REAL_THINS ?? "{}")[tkey] ?? JSON.parse(process.env.REAL_THIN ?? "true")) : head === "light" ? "light" : false;
         (inp as { deep?: boolean }).deep = m.endsWith("-nodeep") ? false : undefined;
         (inp as { confirmCheck?: string }).confirmCheck = cc ?? cc0;
         // -eager: 1 回目の橋渡しを 2 回目の前に（RefineInput.defer: false。前の順番）
@@ -929,14 +984,16 @@ it("実際のプレイ動画", async () => {
         (inp as { deepSearchEvals?: number }).deepSearchEvals = sqM ? Number(sqM) * 1e6 : undefined;
         (inp as { cap?: unknown }).cap = cap;
         let fwdMs: number | null = null;
-        if (!isThin && !inp.pieces && oldFwdMs === null) {
+        // 前向き（本体ではソルブ中に進めておく分）は方法ごとの広げ方（thin）で通し直す（解き直しの時間に前向きを入れない）
+        const refeed = !inp.pieces;
+        if (!refeed && !inp.pieces && oldFwdMs === null) {
           const f0 = performance.now();
           const pre = new OfflineForward(Uint8Array.from(inp.state as number[]), rf.offlineOptions());
           for (const o of refiner.engine.observationLog) pre.feed(o);
           oldFwdMs = Math.round(performance.now() - f0);
         }
-        if (!isThin && !inp.pieces) fwdMs = oldFwdMs;
-        if (isThin) {
+        if (!refeed && !inp.pieces) fwdMs = oldFwdMs;
+        if (refeed) {
           const f0 = performance.now();
           const pre = new OfflineForward(Uint8Array.from(inp.state as number[]), rf.offlineOptions());
           for (const o of refiner.engine.observationLog) pre.feed(o);

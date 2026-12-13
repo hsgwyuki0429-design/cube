@@ -110,6 +110,9 @@ src/vision Vision             ← 映像 → マーカー → 見えている面
   `LIVE_LOG_UUID`）と、メタデータに要約（`summary`）・組の印（`pair`）を入れたもの。材料は解析が終わったときに作る（押したらすぐ共有シート）。
   手元の道具はこの 1 つをそのまま読む: `REAL_VIDEO=`・`LIVE_LOG=`（`LIVE_LOG_REC` を省ける）・`FPS_REC=`・`RS_FILES=`。まとめて表にするのは
   `node scripts/real-table.mjs フォルダ [--group stickers]`（`tests/debug/lib/layoutTable.ts`）。E2E は `E2E_MODE=timer E2E_BUNDLE=フォルダ E2E_EXPORT_CHECK=1`
+- **ネイティブ版（iOS）の背面カメラはネイティブが持つ**（`src/native/nativeCamera.ts`。`?nativecam=0` で WebView のカメラ）: 240fps で撮り、JS へは 60fps まで
+  `cvframe://` で渡して canvas の映像を今のカメラにつなぐ。タイマーの録画はネイティブでも撮ったままの fps で書き、「書き出す」は 2 つ目のファイル
+  `…-native240.mov`（手元は `REAL_NATIVE=`）。しくみは `docs/native.md`
 - 実機のライブの記録（設定画面の「ライブの記録を書き出す」・`src/track/liveLog.ts`）→ `LIVE_LOG=ファイル` で `tests/debug/liveLog.debug.test.ts` に通し直す
   （追跡は読みだけで決まる）。古い読みを捨てるときは区切りの始まりを追跡が落ち着いていた時点（`TrackerEngine.checkpoint`）に進める（版 2。版 1 は
   `LIVE_LOG_FROM=inspect`）。正解は `LIVE_LOG_REC=同じソルブの録画の書き出し` か書き出しの `analysis`（記録の `Solve.moves` の時刻は精密解析の回し始め
@@ -228,7 +231,7 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 | 検出 | 格子で追えれば省く。大きく映れば縮める（`SHRINK_SIDE`） | 毎フレーム・縮めない |
 | 回転途中の形・色で補う | 使わない | 使う |
 | 観測器 | `LIVE_OBSERVER`（ID の矛盾 2 倍・1 フレームで観測） | `ARUCO_OBSERVER`（1 枚だけ見えた状態も観測: `transient`） |
-| デコーダ | 手順の知識なし（`priorWeight: 0`）・`confirmMargin` 1.0・`bridgeDepth` 5・作り変え・`recover` | 手順の知識 + 自分のソルブ・候補 128・1 観測 4 手（深くは上位 16） |
+| デコーダ | 手順の知識なし（`priorWeight: 0`）・`confirmMargin` 1.0・`bridgeDepth` 5・作り変え・`recover` | 手順の知識 + 自分のソルブ・候補 128・1 観測 4 手（深くは上位 16。読みが薄い観測だけ 512・64: `THIN_LIGHT`） |
 | 向きを別に追う | 使う（`orient`・`trackedOrient: LIVE_TRACKED_ORIENT`） | 使わない |
 | 状態の推定（表の AND） | タイマーの計測中だけ（`pieces`: `controller.setLivePieces`） | 使わない |
 | 手の時刻 | 側面のずれだけ | 側面 + カメラを向いた面の回り方（`REFINE_TIMING`） |
@@ -288,7 +291,8 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 - **停止**（`src/app/stopDetect.ts`）: 読めたステッカーが全部「揃ったときの自分の場所」にいる（`solvedView`）見え方が 10 枚以上で 0.2 秒続いたら。追跡が
   揃ったときは、見え方が揃いと食い違わない（5 枚以上・1 面でもよい）ときだけ。PLL の途中は止めない。**1 面しか見えないと ID の停止は効かない**（追跡の
   揃いだけが頼り: README・使い方に書いた）。始めた・止めた理由は `Solve.edges` に残す。追跡の揃いの見え方が 1 面だけなら 400ms 待つ
-  （`oneFaceMs`。`?stopone=0` で外す）。試すときだけの設定（既定はオフ）: タイムの終わりを揃いが落ち着いて見え始めたフレームに寄せる `?stopsettle=1`（`StopDetector.settledAt`）。
+  （`oneFaceMs`。`?stopone=0` で外す）。止めたときのタイムの終わりは揃いが落ち着いて見え始めたフレーム（`StopDetector.settledAt`。止める判定・精密解析の
+  入力は変えない。`?stopsettle=0` で外す）。
   アプリが処理したフレームで停止を通し直すのは `scripts/real/app-readings.mjs` → timerEdges
 - **GAN タイマー**（`src/app/ganTimer.ts`、Web Bluetooth）をつないでいれば、タイムはタイマーのもの（実機ではまだ試していない）
 - **録画**（`src/vision/recorder.ts`）: 精密解析を始めたときから WebCodecs で圧縮して保持。H.264 Baseline（ハードウェア優先）・**5Mbps**（`BITRATES`）。
@@ -302,9 +306,11 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
     だめなら隠れた区間を橋渡し（bridge、10 秒まで）。後ろ向きは見失ったら打ち切り（`STOP_MARGIN`）、30 秒まで（`BACKWARD_MS`）
   - つながらなければ 2 回目に深く解き直す（`DEEP_DECODER`）。1 回目の橋渡し・前向きを補う所は 2 回目の後に回し、2 回目が推定なしでつながれば省く（`defer`）。
     2 回目の後ろ向きは 60 秒か評価した候補 150 万の先に来た方まで（`DEEP_BACK_EVALS`）。2 回目の時間の上限（`DEEP_MS`・`searchDeadline`）は既定でなし
-    （`?deepms=30` で試せる）。読みが薄い区間だけ候補を広げる `RefineInput.thin`（`?thin=1`）も試すときだけ
+    （`?deepms=30` で試せる）。**読みが薄い観測（ID 3 以下か前から 300ms 以上）だけ前向きの候補を 512・深く 64 に広げる**（`RefineInput.thin` の既定 `THIN_LIGHT`。
+    `?thin=0` で広げない・`?thin=1` はその後 300ms も広げる `THIN_OFFLINE`）。1 回目で 2 手で説明できても上位の仮説は
+    3〜4 手まで探す `RefineInput.firstDeepAlways`（`?deepalways=16`。→「正しい道が切られるわけ」）は試すときだけ
   - それでも届かなければ見えなかった手を足してつなぐ（`finishDeep`。足した手は inferred）
-  - **2 回目に入る前にタイムを先に出す**（`Refiner.result` の `onQuick`・Worker の `refine-quick`）: 1 回目の答え（前向きの最初の手・後ろ向きに終わりから
+  - **2 回目に入る前にタイムを先に出す**（`?quicktime=1` のときだけ。既定はオフ。`Refiner.result` の `onQuick`・Worker の `refine-quick`）: 1 回目の答え（前向きの最初の手・後ろ向きに終わりから
     追えた最後の手）で両端がフレームから決まっていれば、タイムだけ書き換える（`Solve.quickTime`。止めた後の画面に「タイム確定」。GAN タイマーは除く）。
     手順は 2 回目の後でいつも上書きし、完成に届かなければ速報値に戻す。止めた後の解き直しを時間で打ち切ると完成を失うので切らない →「止めた後の解き直し全体を時間で打ち切る・タイムを先に出す」
 - **後ろ向きだけの答え**（`backward`: 渡された始まりの状態と違う状態に着いた = スクランブルを間違えて回した）は、回し始める前（その答えの最初の手より前、
@@ -444,6 +450,8 @@ history の「ステッカーの動きの方程式による解き直し」「表
 - **実機の材料**（`scripts/real/README.md`・→「実機の材料 real-2026-12 と 2 台目のカメラの正解」）: `scripts/real/fetch.sh [タグ]`（全部取って `SHA256SUMS`）→
   `node scripts/real-table.mjs /home/user/real/real-2026-12 --group stickers`（ソルブごとの表）→ `node scripts/real/cam2-truth.mjs`（cam2 で正解
   `truth/<書き出し>.ref.json` を作る。cam2 が完成し、両方のカメラの確かな読みでアプリの答え以上に合うときだけ。**cam2 の答えは本当の手順とは限らない**）
+- **精密解析を通らない正解**: 手順が決まったテスト動画（`scripts/real/plans/README.md`。手順のセットどおりに回して撮り、`node scripts/real/plan-truth.mjs フォルダ` で
+  手の順番はそのまま・時刻だけ読みに合わせた正解と、アプリの答えとの比べ）
 - **本体の録画の画質でも確かめる**（`ffmpeg -vf scale=1280:-2 -r 60 -c:v libx264 -profile:v baseline -preset veryfast -tune zerolatency -b:v 5000k -maxrate 5000k -bufsize 2500k -g 60`）。
   元の画質だけでは実機で起きる問題が出ない
 - **実機の録画で確かめる**: 実機でソルブしたら止めた後の画面の「書き出す」（設定画面の「録画を書き出す」「ライブの記録を書き出す」も残してある）。録画の中身は
