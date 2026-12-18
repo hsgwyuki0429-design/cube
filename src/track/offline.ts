@@ -36,6 +36,8 @@ export interface OfflineOptions {
   stats?: OfflineStats;
   // 読みが薄い観測（とその後しばらく）だけ候補を広げる（ThinOptions。省けば今まで通り）
   thin?: ThinOptions;
+  // 読みの多い観測だけ候補を絞る（RichOptions。省けば今まで通り。薄い観測として広げる所は広げたまま）
+  rich?: RichOptions;
   // つなぐ所がまだ見つからないまま、後ろ向きの一番よい仮説が観測と合わない（矛盾 LOST_COST 以上）状態がこれだけ（ms・4 観測以上）続いたら、
   // 後ろ向きをそこでやめる（橋渡しへ進む）。省けば今まで通り最初の観測まで（または backwardMs まで）進める。見失った後ろ向きは最初の観測まで
   // 進んでも、後ろ向きだけの答え（見失いが 4 観測続くと認めない）にもならない
@@ -122,6 +124,36 @@ const idsOf = (o: Observation): number => {
   for (const f of o.faces) if (f.ids) for (let i = 0; i < f.ids.length; i++) if (f.ids[i] >= 0) n++;
   return n;
 };
+export interface RichOptions {
+  minIds: number; // 観測で読めた ID（マスの数）がこれ以上なら読みが多い
+  beamWidth: number;
+  deepHyps: number;
+  forward?: boolean; // 前向きも絞る（既定 false）
+  backward?: boolean; // 後ろ向きを絞る（既定 true: 止めた後の待ちはほぼ後ろ向き）
+}
+
+// thin（薄い観測を広げる）と rich（読みの多い観測を絞る）を合わせた、seq[j] を観測するときの候補の数など（どちらもなければ null）
+export function beamAt(
+  options: OfflineOptions,
+  seq: readonly Observation[],
+  j: number,
+  back = false,
+  hyps?: readonly Hypothesis[],
+): { beamWidth: number; deepHyps: number; maxMovesPerStep: number } | null {
+  const useThin = !!options.thin && (!back || options.thin.backward !== false);
+  const rich = options.rich && (back ? options.rich.backward !== false : !!options.rich.forward) ? options.rich : null;
+  if (!useThin && !rich) return null;
+  const base = {
+    beamWidth: options.decoder.beamWidth ?? DEFAULT_DECODER.beamWidth,
+    deepHyps: options.decoder.deepHyps ?? DEFAULT_DECODER.deepHyps,
+    maxMovesPerStep: options.decoder.maxMovesPerStep ?? DEFAULT_DECODER.maxMovesPerStep,
+  };
+  const r = useThin ? thinAt(options, seq, j, back, hyps) : base;
+  if (rich && r.beamWidth === base.beamWidth && r.deepHyps === base.deepHyps && idsOf(seq[j]) >= rich.minIds)
+    return { ...base, beamWidth: Math.min(base.beamWidth, rich.beamWidth), deepHyps: Math.min(base.deepHyps, rich.deepHyps) };
+  return r;
+}
+
 // seq[j] を観測するときの候補の数・深く探す仮説の数・1 観測の手の数（seq は時刻の順。後ろ向きは reversedObservations の順で back を true）。
 // hyps: その観測の前の候補（crowd を見るとき）。読みの量・間・候補の詰まり具合だけで決まり、計算時間には頼らない
 export function thinAt(
@@ -224,13 +256,17 @@ export class OfflineForward {
   feed(o: Observation): void {
     if (!o.faces.length) return;
     this.seen.push(o);
-    if (this.options.thin) this.fwd.setOptions(thinAt(this.options, this.seen, this.seen.length - 1, false, this.fwd.hypotheses()));
+    const bw = beamAt(this.options, this.seen, this.seen.length - 1, false, this.fwd.hypotheses());
+    if (bw) this.fwd.setOptions(bw);
     this.fwd.observe(o);
     this.F.push({ hyps: [...this.fwd.hypotheses()], offset: this.fwd.costOffset });
   }
   // valid と同じ観測をすべて通したか（options を渡せば、候補の広げ方 thin も同じか）
   covers(valid: Observation[], start: CubeState, options?: OfflineOptions): boolean {
     if (options && JSON.stringify(options.thin ?? null) !== JSON.stringify(this.options.thin ?? null)) return false;
+    // rich は前向きを絞るときだけ前向きの答えを変える
+    const fwdRich = (o: OfflineOptions) => (o.rich?.forward ? o.rich : null);
+    if (options && JSON.stringify(fwdRich(options)) !== JSON.stringify(fwdRich(this.options))) return false;
     return statesEqual(start, this.start) && valid.length === this.seen.length && valid.every((o, i) => o === this.seen[i]);
   }
 }
@@ -303,7 +339,8 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
       if (st) st.searchCut = "back";
       break;
     }
-    if (options.thin && options.thin.backward !== false) bwd.setOptions(thinAt(options, rev, j, true, bwd.hypotheses()));
+    const bw = beamAt(options, rev, j, true, bwd.hypotheses());
+    if (bw) bwd.setOptions(bw);
     bwd.observe(rev[j]);
     B[k] = { hyps: [...bwd.hypotheses()], offset: bwd.costOffset };
     const fm = new Map<string, Hypothesis>();

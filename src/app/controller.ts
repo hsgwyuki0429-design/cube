@@ -125,7 +125,7 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 // キューブ当てはめ（src/track/shape/lattice.ts）の読みを足し、見えた通りの 3D 再生の材料（RefineResult.motion）を作る: 既定は "one"（検出は今の認識の
 // ものを使う。2 本のスロー撮影で答えが読みによく合い、最後の手の終わりも動画に近かった → docs/history.md の「追跡の作り直し 2」。1 フレーム約 3 倍重い）。
 // ?lattice=0: 使わない（前の通り）・?lattice=1: 画像全体を別に検出する（ID なしの四角も使う）。既定も入力に書く（書き出しを通し直すとき、古い書き出しは前の通り）
-function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways" | "lattice" | "seenApart" | "slotCheck"> {
+function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways" | "lattice" | "seenApart" | "slotCheck" | "rich"> {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   const v = q?.get("refinepool") ?? null;
   const p = q?.get("pieces");
@@ -140,6 +140,7 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
     lattice: q?.get("lattice") === "0" ? false : q?.get("lattice") === "1" ? true : ("one" as const),
     seenApart: q?.get("seenapart") === "0" ? "off" : { minIds: 6, misses: 1, margin: 3, minObs: 2, minFaces: 2 }, // merge.ts の SEEN_APART と同じ（既定も入力に書く: meetLost と同じ理由）
     slotCheck: q?.get("slotcheck") !== "0", // 既定も入力に書く（書き出しを手元で通し直すとき、書いていない古い書き出しは前の通りにするため）
+    ...(q?.get("rich") === "1" ? { rich: true } : {}),
   };
 }
 

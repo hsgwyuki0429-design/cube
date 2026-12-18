@@ -5,7 +5,7 @@ import { type CubeState, OPPOSITE, applyMove, isSolved, moveFace, solvedState, s
 import { type EngineOptions, TrackerEngine } from "../track/engine";
 import { SEEN_APART, type SeenApartOptions, mergeQuickRepeats, seenApart, separateMotions, simplifyMoves } from "../track/merge";
 import { DEFAULT_DECODER } from "../track/decoder";
-import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type OfflineStats, type SearchStep, THIN_LIGHT, THIN_OFFLINE, type ThinOptions, decodeOffline, finishDeep } from "../track/offline";
+import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type OfflineStats, type RichOptions, type SearchStep, THIN_LIGHT, THIN_OFFLINE, type ThinOptions, decodeOffline, finishDeep } from "../track/offline";
 import type { SearchStage, ShowRef } from "./showProtocol";
 import { type DecodeOptions as PiecesDecodeOptions, decodePieces } from "../track/pieces/decode";
 import { type SolveOptions as PiecesSolveOptions, solvePieces } from "../track/pieces/solve";
@@ -57,6 +57,10 @@ export interface RefineInput {
   // 1 回目の解き直しで、読みが薄い観測（とその後しばらく）だけ候補の数・深く探す仮説の数を広げる（src/track/offline.ts の ThinOptions。
   // 省くか "light" は THIN_LIGHT（既定）、true は THIN_OFFLINE（URL の ?thin=1）、false は広げない（前の通り: ?thin=0）。オブジェクトは THIN_OFFLINE に上書き）
   thin?: boolean | "light" | Partial<ThinOptions>;
+  // 読みの多い観測だけ、後ろ向き（止めた後の待ちのほとんど）の候補を絞る（OfflineOptions.rich。試すときだけ: true は RICH、URL の ?rich=1。
+  // 省くか false で絞らない）。1 回目の解き直しだけで、つながらなければ絞らずに 1 回目をやり直す（2 回目の深い解き直しは絞らない）
+  // → docs/history.md の「止めた後の待ちを縮める（後ろ向きを絞る）」
+  rich?: boolean | RichOptions;
   // false: 1 回目でつながらなくても 2 回目の深い解き直し（DEEP_DECODER）をしない（調査用: 比べるとき。省けば今まで通りする）
   deep?: boolean;
   // 2 回目の深い解き直しで評価してよい候補の数（前向き・後ろ向きの合計: src/track/offline.ts の maxEvals）。超えたら（後ろ向きを途中でやめて
@@ -305,6 +309,8 @@ const BACKWARD_MS = 30000;
 // Node で 15〜25 秒かかるので、1 回目でつながったときは使わない
 // meetLost の既定: 後ろ向きが観測と合わない観測 1 つの前後 1 秒（RefineInput.meetLost）
 export const MEET_LOST: { ms: number; run: number; gap?: number } = { ms: 1000, run: 1 };
+// 読みの多い観測（ID 8 枚以上）の後ろ向きは候補 32・深く探す仮説 4（既定 128・16）。実物 10 本で答えは同じ、後ろ向きは約半分
+export const RICH: RichOptions = { minIds: 8, beamWidth: 32, deepHyps: 4 };
 export const DEEP_DECODER = { beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity, deepAlways: DEFAULT_DECODER.deepAlways };
 // 1 回目で、2 手までで説明できても 3〜4 手まで探す仮説の数（RefineInput.firstDeepAlways。docs/history.md の「正しい道が切られるわけ」）。
 // 既定は 0（前の通り）: 16 で 1×1 の 24 本は 2 回目 6 → 1 本・止めた後の最大 75 → 40 秒だが、中央 2.1 → 5.4 秒・ソルブ中の前向きが 3 割重い
@@ -401,6 +407,7 @@ export class Refiner {
       backwardMs: BACKWARD_MS,
       startCheck: (s, until) => this.checkBackwardStart(s, until),
       ...(th === false ? {} : { thin: th === undefined || th === "light" ? THIN_LIGHT : { ...THIN_OFFLINE, ...(typeof th === "object" ? th : {}) } }),
+      ...(this.input.rich ? { rich: this.input.rich === true ? RICH : this.input.rich } : {}),
       ...this.input.cap,
     };
   }
@@ -627,7 +634,7 @@ export class Refiner {
   stopTried = ""; // 調査用: 止めた時刻での打ち切りを試した結果（"" = 試さない・prefix・decode・decode-rejected: 理由）
   deepTimedOut = false; // 調査用: 2 回目が時間の上限で打ち切られた
   // 調査用: 1 回目・2 回目の解き直しの結果の形と、つないだ観測の時刻（meet: つないだ観測・bridge: 隠れた区間の始まり）
-  passes: { first: string; firstJoinT: number | null; deep?: string; deepJoinT?: number | null } = { first: "", firstJoinT: null };
+  passes: { first: string; firstJoinT: number | null; richRetry?: boolean; deep?: string; deepJoinT?: number | null } = { first: "", firstJoinT: null };
   // 調査用: 1 回目・2 回目の段ごとの時間と仕事の量（評価した候補・橋渡しで調べた観測）
   stats: { first: OfflineStats; deep?: OfflineStats } = { first: { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 } };
   // 調査用: 解き直しが終わりまで届かなかったときの答え（"" = 届いた・forward = リアルタイムと同じ前向き・finishDeep = 見えなかった手を足した）
@@ -687,8 +694,16 @@ export class Refiner {
     const deepOn = !pieces && !!target && this.input.deep !== false;
     const defer = deepOn && this.input.defer !== false;
     let off: OfflineResult = pieces ?? decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...this.offlineOptions(), tick, stats: this.stats.first, ...this.searchHook("first"), ...(defer ? { defer: true } : {}) }, this.forward ?? undefined);
+    // 読みの多い観測で候補を絞った（rich）1 回目がつながらなければ、絞らずに 1 回目をやり直してから 2 回目へ（絞ったせいで 2 回目に
+    // 入らないように: 実機 201953 で 2.1 → 22.9 秒になった）。前向きは絞らないので使い回す
+    const joined = (r: OfflineResult) => r.method === "meet" || r.method === "backward";
+    let richRetry = false;
+    if (!pieces && target && this.offlineOptions().rich && !joined(off)) {
+      richRetry = true;
+      off = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...this.offlineOptions(), rich: undefined, tick, stats: this.stats.first, ...this.searchHook("first"), ...(defer ? { defer: true } : {}) }, this.forward ?? undefined);
+    }
     const joinT = (r: OfflineResult) => (r.method === "meet" || r.method === "bridge") && r.meetAt >= 0 ? (this.engine.observationLog.filter((o) => o.faces.length)[r.meetAt]?.t ?? null) : null;
-    this.passes = { first: off.resume ? "deferred" : off.method, firstJoinT: joinT(off) };
+    this.passes = { first: off.resume ? "deferred" : off.method, firstJoinT: joinT(off), ...(richRetry ? { richRetry } : {}) };
     if (deepOn && target && off.method !== "meet" && off.method !== "backward") {
       if (onQuick) onQuick(this.finish(off, stage, null, target, tick, undefined, true));
       const base = this.offlineOptions();
@@ -696,7 +711,7 @@ export class Refiner {
       const rejected = verdict !== null && !verdict.ok;
       this.stats.deep = { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 };
       const deepMs = this.input.deepMs ?? DEEP_MS;
-      const deep = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...base, decoder: { ...base.decoder, ...DEEP_DECODER }, backwardMs: DEEP_BACKWARD_MS, backwardEvals: this.input.deepBackEvals ?? DEEP_BACK_EVALS, ...(Number.isFinite(deepMs) ? { searchDeadline: performance.now() + deepMs } : {}), ...(this.input.deepSearchEvals !== undefined ? { searchEvals: this.input.deepSearchEvals } : {}), tick, stats: this.stats.deep, ...this.searchHook("deep"), ...(rejected ? { deadline: performance.now() + DEEP_AFTER_REJECT_MS } : {}), ...(this.input.deepEvals !== undefined ? { maxEvals: this.input.deepEvals } : {}) });
+      const deep = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...base, rich: undefined, decoder: { ...base.decoder, ...DEEP_DECODER }, backwardMs: DEEP_BACKWARD_MS, backwardEvals: this.input.deepBackEvals ?? DEEP_BACK_EVALS, ...(Number.isFinite(deepMs) ? { searchDeadline: performance.now() + deepMs } : {}), ...(this.input.deepSearchEvals !== undefined ? { searchEvals: this.input.deepSearchEvals } : {}), tick, stats: this.stats.deep, ...this.searchHook("deep"), ...(rejected ? { deadline: performance.now() + DEEP_AFTER_REJECT_MS } : {}), ...(this.input.deepEvals !== undefined ? { maxEvals: this.input.deepEvals } : {}) });
       this.deepTimedOut = !!deep.timedOut;
       this.passes.deep = deep.method;
       this.passes.deepJoinT = joinT(deep);
