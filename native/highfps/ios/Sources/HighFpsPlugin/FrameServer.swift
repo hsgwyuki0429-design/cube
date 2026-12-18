@@ -2,8 +2,10 @@
 // iOS では WebView の getUserMedia とネイティブの AVCaptureSession が同じカメラを同時に使えないので、240fps で録画するには
 // ネイティブがカメラを持ち、JS のライブには間引いたフレームを渡す必要がある。ここではその費用を実機で測る:
 //   - AVCaptureVideoDataOutput で受けた全フレームを AVAssetWriter（HEVC）に書く（落ちた枚数を数える）
-//   - JS は cvframe://f/latest?after=通し番号 を fetch して、いちばん新しいフレームの NV12 を受け取る（WKURLSchemeHandler）
-// 受け口は App の MainViewController が WebView を作るときに登録する（ios/App/App/MainViewController.swift）。
+//   - JS は cvframe://localhost/latest?after=通し番号 を fetch して、いちばん新しいフレームの NV12 を受け取る（WKURLSchemeHandler）。
+//     受け口は App の MainViewController が WebView を作るときに登録する（ios/App/App/MainViewController.swift）。ホストは localhost にする
+//     （ページ capacitor://localhost が安全な文脈なのはホストが localhost だから。cvframe://f は iOS 18.7 の実機で Load failed: docs/history.md）
+//   - それでも受け取れない端末のために、127.0.0.1 だけで待つ小さな HTTP サーバー（LoopbackServer.swift）も同じ答えを返す
 import AVFoundation
 import Foundation
 import QuartzCore
@@ -17,7 +19,15 @@ public final class FrameServer: NSObject, WKURLSchemeHandler {
     private var latest: CVPixelBuffer?
     private var latestSeq = 0
     private var latestPts = 0.0
-    private(set) var served = 0
+    private var servedCount = 0
+    /// 受け口ごとに届いた問い合わせの数（実機で「届いていない」のか「返したのに JS で失敗した」のかを分ける）
+    private var hits: [String: Int] = [:]
+
+    var served: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return servedCount
+    }
 
     func publish(_ buf: CVPixelBuffer, seq: Int, pts: Double) {
         lock.lock()
@@ -33,27 +43,47 @@ public final class FrameServer: NSObject, WKURLSchemeHandler {
         lock.unlock()
     }
 
-    func resetServed() { served = 0 }
-
-    public func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
-        guard let url = task.request.url else { return }
-        let after = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }.flatMap { Int($0.value ?? "") } ?? -1
+    func resetServed() {
         lock.lock()
+        servedCount = 0
+        hits = [:]
+        lock.unlock()
+    }
+
+    /// 受け口ごとの問い合わせの数（scheme・loopback と、そのうちの OPTIONS）
+    public func requestCounts() -> [String: Int] {
+        lock.lock()
+        defer { lock.unlock() }
+        return hits
+    }
+
+    public struct Reply {
+        public let status: Int
+        public let headers: [String: String]
+        public let body: Data?
+    }
+
+    /// どの受け口（cvframe:// の WKURLSchemeHandler・127.0.0.1 の HTTP）でも同じ答え。
+    /// ページ（capacitor://localhost）から見ると別のオリジンなので、CORS の答えを付ける（OPTIONS の下見にも答える）
+    public func reply(method: String, query: [URLQueryItem], via: String) -> Reply {
+        var headers: [String: String] = [
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET, OPTIONS",
+            "Access-Control-Allow-Headers": "*",
+            "Access-Control-Allow-Private-Network": "true",
+            "Access-Control-Max-Age": "600",
+            "Access-Control-Expose-Headers": "X-Seq, X-Pts, X-Now, X-Width, X-Height",
+            "Cache-Control": "no-store",
+        ]
+        let after = query.first { $0.name == "after" }.flatMap { Int($0.value ?? "") } ?? -1
+        lock.lock()
+        hits[via, default: 0] += 1
+        if method == "OPTIONS" { hits[via + "Options", default: 0] += 1 }
         let buf = latest
         let seq = latestSeq
         let pts = latestPts
         lock.unlock()
-        var headers: [String: String] = [
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Expose-Headers": "X-Seq, X-Pts, X-Now, X-Width, X-Height",
-            "Cache-Control": "no-store",
-        ]
-        guard let b = buf, seq > after else {
-            let r = HTTPURLResponse(url: url, statusCode: 204, httpVersion: "HTTP/1.1", headerFields: headers)!
-            task.didReceive(r)
-            task.didFinish()
-            return
-        }
+        guard method != "OPTIONS", let b = buf, seq > after else { return Reply(status: 204, headers: headers, body: nil) }
         // NV12（Y の面の後に UV の面）を詰めて 1 つのバイト列にする
         CVPixelBufferLockBaseAddress(b, .readOnly)
         let w = CVPixelBufferGetWidth(b)
@@ -72,20 +102,40 @@ public final class FrameServer: NSObject, WKURLSchemeHandler {
         }
         CVPixelBufferUnlockBaseAddress(b, .readOnly)
         headers["Content-Type"] = "application/octet-stream"
-        headers["Content-Length"] = String(data.count)
         headers["X-Seq"] = String(seq)
         headers["X-Pts"] = String(format: "%.6f", pts)
         headers["X-Now"] = String(format: "%.6f", CACurrentMediaTime())
         headers["X-Width"] = String(w)
         headers["X-Height"] = String(h)
-        let r = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
-        task.didReceive(r)
-        task.didReceive(data)
+        lock.lock()
+        servedCount += 1
+        lock.unlock()
+        return Reply(status: 200, headers: headers, body: data)
+    }
+
+    public func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        guard let url = task.request.url else {
+            task.didFailWithError(URLError(.badURL))
+            return
+        }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let r = reply(method: task.request.httpMethod ?? "GET", query: items, via: "scheme")
+        var headers = r.headers
+        if let body = r.body { headers["Content-Length"] = String(body.count) }
+        let res = HTTPURLResponse(url: url, statusCode: r.status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        task.didReceive(res)
+        if let body = r.body { task.didReceive(body) }
         task.didFinish()
-        served += 1
     }
 
     public func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+
+    /// CI のシミュレーターでの確かめ用: 小さな NV12 のフレームを 1 枚出す（カメラがなくても 200 の答えを試せる）
+    public func publishTestFrame() {
+        var pb: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault, 64, 48, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, nil, &pb)
+        if let pb { publish(pb, seq: 1, pts: CACurrentMediaTime()) }
+    }
 }
 
 /// ネイティブのカメラ: 高い fps で受け、いちばん新しいフレームを FrameServer に出す。録画（HEVC）は recStart〜recStop の間だけ。
@@ -215,6 +265,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 r["frames"] = self.seq
                 r["dropped"] = self.dropped
                 r["served"] = FrameServer.shared.served
+                r["requests"] = FrameServer.shared.requestCounts()
                 r["seconds"] = self.firstPts < 0 ? 0 : self.lastPts - self.firstPts
                 completion(r)
             }

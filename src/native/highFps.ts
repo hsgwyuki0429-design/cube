@@ -26,6 +26,7 @@ interface HighFpsPlugin {
   recStart(options: { bitrate?: number }): Promise<void>;
   recStop(): Promise<NativeRecording | Record<string, never>>;
   removeFile(options: { path: string }): Promise<void>;
+  frameServer(): Promise<{ port: number; error?: string }>;
 }
 
 /** ネイティブの録画（撮影時刻はホストの時計の秒: first・last） */
@@ -64,6 +65,61 @@ export async function recordHighFps(fps: number): Promise<{ file: File; rec: Hig
   return { file: new File([blob], name, { type: "video/quicktime" }), rec };
 }
 
+/** フレームの受け口を 1 回試した結果 */
+export interface FrameTry {
+  base: string;
+  ok: boolean;
+  status?: number;
+  error?: string;
+  ms: number;
+}
+
+let fetchN = 0;
+/** いちばん新しいフレームを問い合わせる（after より新しいものがなければ 204）。毎回違う URL にして、cache の指定はしない
+ * （cache: "no-store" は Cache-Control・Pragma を足し、別オリジンへの CORS の下見を起こしうる） */
+export const fetchFrame = (base: string, after: number, signal?: AbortSignal): Promise<Response> =>
+  fetch(`${base}/latest?after=${after}&n=${++fetchN}`, { signal });
+
+/**
+ * フレームの受け口の候補。12/13 の実機（iOS 18.7）では cvframe://f が最初の問い合わせから TypeError: Load failed だった。
+ * ページ capacitor://localhost が安全な文脈なのはホストが localhost だからなので、受け口もホストを localhost にする。
+ * 予備に 127.0.0.1 だけで待つ HTTP（native/highfps の LoopbackServer.swift）。最後の cvframe://f は比べる用（試しの記録だけ）
+ */
+export async function frameBases(withOld = false): Promise<{ bases: string[]; loopError?: string }> {
+  const bases = ["cvframe://localhost"];
+  let loopError: string | undefined;
+  try {
+    const r = await HighFps.frameServer();
+    if (r.port) bases.push(`http://127.0.0.1:${r.port}`);
+    else loopError = r.error ?? "no port";
+  } catch (e) {
+    loopError = String(e);
+  }
+  if (withOld) bases.push("cvframe://f");
+  return { bases, loopError };
+}
+
+/** 受け口を 1 つずつ試す（200 か 204 が返れば使える）。最初に使えたものと、全部の結果 */
+export async function pickFrameBase(withOld = false): Promise<{ base: string | null; tries: FrameTry[]; loopError?: string }> {
+  const { bases, loopError } = await frameBases(withOld);
+  const tries: FrameTry[] = [];
+  for (const base of bases) {
+    const a = performance.now();
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 3000);
+    try {
+      const res = await fetchFrame(base, 1e12, ac.signal);
+      await res.arrayBuffer();
+      tries.push({ base, ok: res.status === 200 || res.status === 204, status: res.status, ms: Math.round(performance.now() - a) });
+    } catch (e) {
+      tries.push({ base, ok: false, error: String(e), ms: Math.round(performance.now() - a) });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return { base: tries.find((t) => t.ok)?.base ?? null, tries, loopError };
+}
+
 /** つなぎの試しの結果（ネイティブがカメラを持ち、JS へフレームを渡す費用。docs/native.md） */
 export interface FrameProbeResult {
   want: { fps: number; record: boolean; seconds: number };
@@ -81,6 +137,10 @@ export interface FrameProbeResult {
   /** 受け取ったフレームの番号が飛んだ合計（ネイティブの撮った枚数に対して受け取れなかった数） */
   skipped: number;
   mbPerSec: number;
+  /** 使った受け口と、試した受け口ごとの結果 */
+  base?: string | null;
+  tries?: FrameTry[];
+  loopError?: string;
   error?: string;
   ua: string;
 }
@@ -97,6 +157,7 @@ export async function runFrameProbe(
   opts: { fps: number; record: boolean; seconds: number },
   progress?: (text: string) => void,
 ): Promise<FrameProbeResult> {
+  const pick = await pickFrameBase(true);
   const camera = await HighFps.probeStart({ fps: opts.fps, record: opts.record });
   const fetchMs: number[] = [];
   const frameMs: number[] = [];
@@ -109,9 +170,10 @@ export async function runFrameProbe(
   const t0 = performance.now();
   const until = t0 + opts.seconds * 1000;
   try {
+    if (!pick.base) throw new Error("どの受け口からもフレームを受け取れません");
     while (performance.now() < until) {
       const a = performance.now();
-      const res = await fetch(`cvframe://f/latest?after=${last}`, { cache: "no-store" });
+      const res = await fetchFrame(pick.base, last);
       if (res.status === 204) {
         empty++;
         await new Promise((r) => setTimeout(r, 1));
@@ -155,6 +217,9 @@ export async function runFrameProbe(
     frameMs: frameMs.length ? { mean: r1(mean(frameMs)), p90: r1(pct(frameMs, 0.9)) } : null,
     skipped,
     mbPerSec: r1(bytes / secs / 1e6),
+    base: pick.base,
+    tries: pick.tries,
+    loopError: pick.loopError,
     error,
     ua: navigator.userAgent,
   };

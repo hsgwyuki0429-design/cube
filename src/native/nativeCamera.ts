@@ -1,11 +1,11 @@
 // ネイティブ版だけ: ネイティブがカメラを持つ「つなぎ」（docs/native.md の「240fps を前提にする設計」・2026-12-12 佑樹さんが選んだ）。
 // iOS では WebView の getUserMedia とネイティブの AVCaptureSession が同じカメラを同時に使えない。そこでネイティブが背面カメラを高い fps（既定 240）で
 // 動かし、タイマーの録画をネイティブで HEVC に書く（native/highfps の FrameServer.swift の NativeCamera）。アプリ（JS）には、いちばん新しいフレームを
-// cvframe:// から受け取って canvas に縦にして描き、canvas.captureStream() を今までのカメラ（Camera.attach）に渡す。ライブ・JS の録画・精密解析は今のまま
+// cvframe://localhost（だめなら 127.0.0.1 の HTTP: pickFrameBase）から受け取って canvas に縦にして描き、canvas.captureStream() を今までのカメラ（Camera.attach）に渡す。ライブ・JS の録画・精密解析は今のまま
 // この映像で動く（60fps まで）。ネイティブの録画は書き出しに添える（src/ui/bundleExport.ts）。
 // 時刻: フレームを描いたときの performance.now と、そのフレームの撮影時刻（ホストの時計の秒）の組を残す（clock）。手元でネイティブの録画をアプリの
 // 時間軸に合わせるのに使う（描くまでの遅れの分だけずれる: いちばん小さい差がいちばん近い）
-import { HighFps, type NativeRecording, isNative } from "./highFps";
+import { HighFps, type NativeRecording, fetchFrame, isNative, pickFrameBase } from "./highFps";
 
 export interface ClockSample {
   /** 撮影時刻（ホストの時計の秒） */
@@ -66,6 +66,10 @@ const pullFps = (): number => {
 };
 
 export async function startNativeStream(): Promise<NativeStream> {
+  // カメラを持つ前に受け口を確かめる。どれもだめなら投げて、呼んだ側が WebView のカメラに戻る（controller.startCamera）
+  const pick = await pickFrameBase();
+  const base = pick.base;
+  if (!base) throw new Error(`フレームの受け口がありません: ${pick.tries.map((t) => `${t.base} ${t.error ?? t.status}`).join("・")}`);
   const cam = await HighFps.camStart({ fps: nativeCamFps() });
   // 背面カメラのフレームは横（センサーの向き）。縦持ちに合わせて時計回りに 90° 回して描く
   const canvas = document.createElement("canvas");
@@ -90,7 +94,7 @@ export async function startNativeStream(): Promise<NativeStream> {
       const a = performance.now();
       let res: Response;
       try {
-        res = await fetch(`cvframe://f/latest?after=${last}`, { cache: "no-store" });
+        res = await fetchFrame(base, last);
       } catch {
         failed++;
         await new Promise((r) => setTimeout(r, 50));

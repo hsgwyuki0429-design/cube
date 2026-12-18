@@ -62,3 +62,58 @@ jobs:
         run: |
           gh release view ios-latest >/dev/null 2>&1 || gh release create ios-latest --prerelease --title "iOS（ネイティブ版・最新）" --notes "Windows の Sideloadly と無料の Apple ID で入れる。手順は docs/native.md"
           gh release upload ios-latest CubeVision.ipa --clobber
+
+  # シミュレーターで、ページ（capacitor://localhost）の JS からフレームの受け口（cvframe://localhost・127.0.0.1 の HTTP）を実際に fetch できるか確かめる。
+  # カメラはないので、ネイティブが小さな試しのフレームを 1 枚出す（MainViewController の -cvFrameSelfTest）。結果は Documents/frame-selftest.json
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx vite build
+      - run: npx cap sync ios
+      - name: 作る（シミュレーター）
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build | tail -n 40
+      - name: 受け口を試す
+        run: |
+          set -e
+          xcrun simctl list runtimes
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; ios=sorted([k for k in d if "iOS-18" in k]) or sorted([k for k in d if "iOS" in k]); print(next(x["udid"] for k in reversed(ios) for x in d[k] if x["name"].startswith("iPhone")))')
+          echo "UDID=$UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          APP=build/Build/Products/Debug-iphonesimulator/App.app
+          BID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch --stdout="$PWD/app-out.txt" --stderr="$PWD/app-err.txt" "$UDID" "$BID" -cvFrameSelfTest
+          DATA=$(xcrun simctl get_app_container "$UDID" "$BID" data)
+          for i in $(seq 1 90); do test -f "$DATA/Documents/frame-selftest.json" && break; sleep 2; done
+          cat "$DATA/Documents/frame-selftest.log" || true
+          echo "--- stdout"; tail -n 80 app-out.txt || true
+          echo "--- stderr"; grep -v "^\s*$" app-err.txt | tail -n 80 || true
+          if ! test -f "$DATA/Documents/frame-selftest.json"; then
+            xcrun simctl spawn "$UDID" log show --last 8m --style compact --predicate 'process == "App"' > applog.txt || true
+            grep -n -i "CVSELFTEST\|CVVC\|Unknown class\|MainViewController\|cvframe\|Load failed" applog.txt | head -n 100 || true
+            exit 1
+          fi
+          cat "$DATA/Documents/frame-selftest.json"
+          echo
+          python3 - "$DATA/Documents/frame-selftest.json" <<'PY'
+          import json, sys
+          r = json.load(open(sys.argv[1]))
+          for x in r.get("results", []):
+              print(x)
+          ok = [x for x in r["results"] if x["url"].startswith("cvframe://localhost/latest?after=-1") and x.get("status") == 200 and x.get("seq") == "1" and x.get("bytes") == 64 * 48 * 3 // 2]
+          assert ok, "cvframe://localhost で試しのフレームを受け取れない"
+          loop = [x for x in r["results"] if x["url"].startswith("http://127.0.0.1") and x["url"].endswith("after=-1") and x.get("status") == 200]
+          print("127.0.0.1:", "ok" if loop else "だめ", r.get("loopError"))
+          PY

@@ -8,7 +8,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = CAPBridgeViewController()
+        // MainViewController（cvframe:// の受け口を足す）。CAPBridgeViewController() のままだと受け口が登録されず、
+        // 12/13 の実機で fetch("cvframe://…") が全部 Load failed だった（Main.storyboard はシーンでは使われない）
+        window?.rootViewController = MainViewController()
         window?.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)

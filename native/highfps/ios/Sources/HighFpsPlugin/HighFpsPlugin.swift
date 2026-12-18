@@ -21,6 +21,7 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "recStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "removeFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "frameServer", returnType: CAPPluginReturnPromise),
     ]
     /// ネイティブのカメラ（1 つだけ）。cvframe:// でフレームを出す（FrameServer.swift）
     private var camera: NativeCamera?
@@ -94,6 +95,14 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func recStop(_ call: CAPPluginCall) {
         guard let c = camera else { return call.resolve([:]) }
         c.recStop { r in call.resolve(r) }
+    }
+
+    /// 2 つ目の受け口（127.0.0.1 の HTTP。LoopbackServer.swift）を始めてポートを返す（だめなら port 0 と理由）
+    @objc func frameServer(_ call: CAPPluginCall) {
+        let r = LoopbackServer.shared.start()
+        var out: [String: Any] = ["port": r.port]
+        if let e = r.error { out["error"] = e }
+        call.resolve(out)
     }
 
     /// 書き出しの後に一時ファイルを消す

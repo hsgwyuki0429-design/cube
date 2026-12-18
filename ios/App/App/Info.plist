@@ -4,6 +4,11 @@
 <dict>
   <key>CAPACITOR_DEBUG</key>
 	<string>$(CAPACITOR_DEBUG)</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>キューブを撮って回した手を読み取るためにカメラを使います。映像は端末の中で解析し、どこにも送りません。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
