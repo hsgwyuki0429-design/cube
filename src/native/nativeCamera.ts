@@ -52,6 +52,28 @@ export function useNativeCamera(facing: string | undefined): boolean {
   return true;
 }
 
+const LOCK_KEY = "cv-camlock";
+/**
+ * カメラの固定（ネイティブのカメラだけ。既定はしない）: シャッターの分母（1000 = 1/1000 秒）。0 = しない。設定の「カメラの固定」で端末に覚える。
+ * ?camlock=2000 で上書き（試す用）。固定するときはピントと色合い（ホワイトバランス）も止める（FrameServer.swift の lock）
+ */
+export const camLockDenom = (): number => {
+  const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("camlock");
+  if (q !== null && Number.isFinite(Number(q))) return Math.max(0, Number(q));
+  try {
+    return Math.max(0, Number(localStorage.getItem(LOCK_KEY) ?? 0) || 0);
+  } catch {
+    return 0;
+  }
+};
+export const setCamLockDenom = (n: number): void => {
+  try {
+    localStorage.setItem(LOCK_KEY, String(n));
+  } catch {
+    /* 覚えられなくても今回は効く */
+  }
+};
+
 export const nativeCamFps = (): number => {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("nativefps");
   const n = Number(q);
@@ -70,7 +92,8 @@ export async function startNativeStream(): Promise<NativeStream> {
   const pick = await pickFrameBase();
   const base = pick.base;
   if (!base) throw new Error(`フレームの受け口がありません: ${pick.tries.map((t) => `${t.base} ${t.error ?? t.status}`).join("・")}`);
-  const cam = await HighFps.camStart({ fps: nativeCamFps() });
+  const lock = camLockDenom();
+  const cam = await HighFps.camStart({ fps: nativeCamFps(), ...(lock > 0 ? { lockShutter: 1 / lock, lockFocus: true, lockWb: true } : {}) });
   // 背面カメラのフレームは横（センサーの向き）。縦持ちに合わせて時計回りに 90° 回して描く
   const canvas = document.createElement("canvas");
   canvas.width = cam.height;
