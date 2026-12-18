@@ -3,7 +3,19 @@
 import type { Series } from "../cube/solveStats";
 import { type Size, drawTimed, fitCanvas } from "./stopDraw";
 
+// 色（見た目ごと: ResultScreen の RESULT_INK）
+export interface ResultInk {
+  line: string; // TPS の曲線
+  fill: string; // その下の塗り
+  text: string; // これからの手
+  done: string; // 回し終えた手
+  now: string; // 今の手
+}
+
+export const DARK_INK: ResultInk = { line: "#8fb5ff", fill: "rgba(143,181,255,0.12)", text: "rgba(242,242,244,0.9)", done: "rgba(235,235,245,0.38)", now: "#ffd60a" };
+
 export interface TrackOptions {
+  ink?: ResultInk;
   tps: Series; // TPS（1 秒あたりの手）
   from: number; // 時間軸の始まり・終わり（ms）
   to: number;
@@ -35,9 +47,10 @@ export function drawTrack(canvas: HTMLCanvasElement, size: Size, o: TrackOptions
     area.lineTo(pts[pts.length - 1][0], top + ch);
     area.lineTo(pts[0][0], top + ch);
     area.closePath();
-    ctx.fillStyle = "rgba(143,181,255,0.12)";
+    const ink = o.ink ?? DARK_INK;
+    ctx.fillStyle = ink.fill;
     ctx.fill(area);
-    ctx.strokeStyle = "#8fb5ff";
+    ctx.strokeStyle = ink.line;
     ctx.lineWidth = 1.8;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
@@ -52,7 +65,7 @@ export interface TickerMove {
 }
 
 // 帯の上を流れる手順: 再生位置 t のまわり span ms の手を、時刻どおりの位置に（右から左へ流れる）。cur = 今の手（黄色で大きく）、それより前は薄く
-export function drawTicker(canvas: HTMLCanvasElement, size: Size, moves: TickerMove[], t: number, cur: number, span = 2400): void {
+export function drawTicker(canvas: HTMLCanvasElement, size: Size, moves: TickerMove[], t: number, cur: number, span = 2400, ink: ResultInk = DARK_INK): void {
   drawTimed(() => {
     const f = fitCanvas(canvas, size);
     if (!f) return;
@@ -64,8 +77,8 @@ export function drawTicker(canvas: HTMLCanvasElement, size: Size, moves: TickerM
       const x = ((moves[i].s - t) / span) * w + w / 2;
       if (x < -30 || x > w + 30) continue;
       const now = i === cur;
-      ctx.font = `${now ? 700 : 500} ${now ? 16 : 13}px ui-monospace, Menlo, monospace`;
-      ctx.fillStyle = now ? "#ffd60a" : i < cur ? "rgba(235,235,245,0.38)" : "rgba(242,242,244,0.9)";
+      ctx.font = `${now ? 800 : 600} ${now ? 20 : 14}px ui-monospace, Menlo, monospace`;
+      ctx.fillStyle = now ? ink.now : i < cur ? ink.done : ink.text;
       ctx.fillText(moves[i].label, x, y);
       if (moves[i].inferred) {
         // 推定の手: 点線の下線
