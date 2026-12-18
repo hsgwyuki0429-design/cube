@@ -4,6 +4,7 @@
 import { useEffect } from "preact/hooks";
 import { controller, type Screen } from "../app/controller";
 import { useStore } from "../app/store";
+import { settingsStore } from "../app/settings";
 import { AnalyzeScreen } from "./AnalyzeScreen";
 import { DataScreen } from "./DataScreen";
 import { DataIcon, PlayIcon, SettingsIcon } from "./icons";
@@ -30,8 +31,9 @@ export function App() {
   const current = screen === "solve" ? "data" : screen;
   // インスペクション・タイマーの計測中は下のバーを隠す
   const focus = useNavHidden() && screen === "play";
+  const look = useStore(settingsStore, (s) => s.look);
   return (
-    <div class={`shell${focus ? " focus" : ""}`} data-screen={screen}>
+    <div class={`shell${focus ? " focus" : ""}`} data-screen={screen} data-look={look}>
       <nav class="appnav" aria-label="画面" aria-hidden={focus || undefined}>
         {NAV.map(({ id, label, icon: Icon }) => (
           <button key={id} aria-label={label} tabIndex={focus ? -1 : undefined} aria-current={current === id ? "page" : undefined} onClick={() => controller.store.set({ screen: id })}>

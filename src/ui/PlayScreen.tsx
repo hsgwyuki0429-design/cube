@@ -114,7 +114,8 @@ function BandLine() {
         ))}
       </div>
     );
-  if (t.phase === "inspection" || t.phase === "solving") return null;
+  // 帯の高さはどの場面でも同じ（空でも 1 行ぶん取る）
+  if (t.phase === "inspection" || t.phase === "solving") return <div class="pl-line" />;
   const valid = solves.filter((s) => Number.isFinite(effectiveTime(s)));
   const best = valid.length ? Math.min(...valid.map(effectiveTime)) : null;
   const last = solves[0];
