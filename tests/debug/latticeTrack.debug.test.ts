@@ -49,6 +49,10 @@ it("格子の追跡", () => {
   }
   let k = 0;
   let tracked = 0;
+  let both = 0;
+  let same = 0;
+  let diffFrames = 0;
+  let extra = 0;
   let reads = 0;
   let placed = 0;
   let rest = 0;
@@ -68,6 +72,23 @@ it("格子の追跡", () => {
     const n = out.sight ? out.sight.reduce((acc, x) => acc + (x >= 0 ? 1 : 0), 0) : 0;
     const pl = new Set((f.f ?? []).flatMap((x) => x[2].filter((y) => y >= 0))).size;
     reads += n;
+    // 今の認識の置き方と同じマスか（同じ ID が両方にあるとき）。面のスロットの決め方が同じなら食い違わない
+    if (out.sight) {
+      const where = new Map<number, number>();
+      out.sight.forEach((id, c) => id >= 0 && where.set(id, c));
+      let fr = 0;
+      for (const [slot, , ids] of f.f ?? [])
+        ids.forEach((id, cell) => {
+          if (id < 0 || !where.has(id)) return;
+          both++;
+          if (where.get(id) === slot * 9 + cell) same++;
+          else fr++;
+        });
+      if (fr) diffFrames++;
+      // 今の認識にない読み（足せる分）
+      const have = new Set((f.f ?? []).flatMap((x) => x[2].filter((y) => y >= 0)));
+      extra += [...where.keys()].filter((id) => !have.has(id)).length;
+    }
     placed += pl;
     if (ref) {
       while (k < states.length && states[k].t1 <= f.t) k++;
@@ -101,6 +122,7 @@ it("格子の追跡", () => {
     `追えた ${((100 * tracked) / frames.length).toFixed(1)}%・1 フレーム 中央 ${ms[Math.floor(ms.length / 2)].toFixed(2)}ms・99% ${ms[Math.floor(ms.length * 0.99)].toFixed(2)}ms`,
     `読み: 1 フレームあたり ${(reads / frames.length).toFixed(2)}（今の認識が面に置いた ${(placed / frames.length).toFixed(2)}）`,
   ];
+  lines2.push(`今の認識と同じ ID: ${both} のうち同じマス ${((100 * same) / Math.max(1, both)).toFixed(1)}%・食い違うフレーム ${((100 * diffFrames) / frames.length).toFixed(1)}%・今の認識にない読み 1 フレームあたり ${(extra / frames.length).toFixed(2)}`);
   if (ref && rest) lines2.push(`答えの手の間（${rest} フレーム）: 読み ${(restReads / rest).toFixed(2)}・答えと食い違い ${(restMiss / rest).toFixed(2)}（今の認識 ${(restPlaced / rest).toFixed(2)}）`);
   if (ref) {
     const moves = ref.moves.filter((m) => m.start >= from && m.end <= to);

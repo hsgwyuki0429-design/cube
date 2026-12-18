@@ -20,6 +20,7 @@ import type { Lab } from "./color";
 import { type PatchFrame, facePatch, refineEnd, refineStart } from "./fineTiming";
 import type { CV, PixelSource } from "./image";
 import type { DecodeInfo } from "./videoDecoder";
+import { LatticeReader } from "../track/shape/latticeRead";
 import { DEFAULT_PIPELINE, type FrameResult, type PipelineConfig, frameReading, processFrame } from "./pipeline";
 import { type FaceLayer, cellH } from "../aruco/cube";
 import type { Marker } from "../aruco/detect";
@@ -47,6 +48,9 @@ export interface RefineInput {
   // （decodeOffline）に戻す。CLAUDE.md の「ステッカーの動きの方程式による解き直し」。true・"and" = 区間を表の AND で解く版（solve.ts）、
   // "v1" = 最初の版（ビームで手を 1 つずつ足す: decode.ts。比べるため）
   pieces?: boolean | "and" | "v1";
+  // 格子の追跡（src/track/shape/lattice.ts）の読みを、今の認識が面に置けなかった ID として足す（既定 false。比べるため: URL の ?lattice=1・
+  // realVideo の REAL_LATTICE=1）。画像全体を別に検出するので 1 フレームが重くなる
+  lattice?: boolean;
   // 1 回目の解き直しで、読みが薄い観測（とその後しばらく）だけ候補の数・深く探す仮説の数を広げる（src/track/offline.ts の ThinOptions。
   // 省くか "light" は THIN_LIGHT（既定）、true は THIN_OFFLINE（URL の ?thin=1）、false は広げない（前の通り: ?thin=0）。オブジェクトは THIN_OFFLINE に上書き）
   thin?: boolean | "light" | Partial<ThinOptions>;
@@ -313,6 +317,7 @@ const DEEP_MS = Number.POSITIVE_INFINITY;
 export class Refiner {
   readonly engine: TrackerEngine;
   private memory = {}; // フレームの間で引き継ぐもの（processFrame）
+  latticeReader: LatticeReader | null = null; // RefineInput.lattice
   private config: PipelineConfig;
   // 軽い検査
   private ref: CellSignature | null = null; // 最後に精密に処理したフレームのマスの色
@@ -454,7 +459,11 @@ export class Refiner {
 
   // 精密に処理する。detected: 別の Worker で検出しておいたマーカー
   full(img: PixelSource, t: number, detected?: Marker[]): void {
-    const r = processFrame(this.cv, img, t, this.config, this.memory, detected);
+    let r = processFrame(this.cv, img, t, this.config, this.memory, detected);
+    if (this.input.lattice) {
+      this.latticeReader ??= new LatticeReader(img.width, img.height);
+      r = this.latticeReader.read(img, t, r);
+    }
     this.onFrame?.(t, r);
     if (this.input.pieces && r.faces.length) this.sights.push(sightFrame(t, r));
     this.sure.push(t, r.faces.map((f) => ({ slot: f.slot, ids: f.ids, w: f.weight })));
