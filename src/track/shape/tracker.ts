@@ -71,6 +71,7 @@ export interface TrackerOptions {
   moveCost: number;
   turnFrameCost: number;
   abandonCost: number;
+  sliceCost: number; // 真ん中の層（M・E・S）を回し始めるときに足す（ソルブではまれ。外の層 2 つと全体の回転と見分けにくい）
 }
 export const DEFAULT_TRACKER: TrackerOptions = {
   fit: DEFAULT_FIT,
@@ -91,6 +92,7 @@ export const DEFAULT_TRACKER: TrackerOptions = {
   moveCost: 1.5,
   turnFrameCost: 0.05,
   abandonCost: 1,
+  sliceCost: 1.5,
 };
 
 const emptyOut = (t: number): ShapeOut => ({ t, status: "lost", pose: null, turn: null, inliers: 0, outliers: 0, quadHits: 0, err: 0, moves: [], ambiguous: false });
@@ -193,7 +195,7 @@ export class ShapeTracker {
       let score: number;
       if (beam) {
         // ビーム: 手を回し始めたら moveCost、回している間は 1 フレームごとに turnFrameCost、回し始めた層を手にせずに戻したら abandonCost
-        if (hyp) trans = fresh ? o.moveCost : o.turnFrameCost * hyp.free.length;
+        if (hyp) trans = fresh ? o.moveCost + (hyp.free.includes(0) ? o.sliceCost : 0) : o.turnFrameCost * hyp.free.length;
         else trans = this.hyp && !committed.length ? o.abandonCost : 0;
         score = cost.cost + trans;
       } else {
@@ -504,7 +506,7 @@ export const DEFAULT_BEAM: BeamOptions = { width: 8, perParent: 4 };
 const keyOf = (tr: ShapeTracker) => `${tr.state.join(",")}|${tr.hyp ? `${tr.hyp.axis}${tr.hyp.free.join("")}` : "-"}`;
 
 export class ShapeBeam {
-  private tracks: { tr: ShapeTracker; acc: number; out: ShapeOut }[];
+  tracks: { tr: ShapeTracker; acc: number; out: ShapeOut }[];
   readonly beam: BeamOptions;
   constructor(cam: Camera, state: ShapeState = solvedShape(), options: Partial<TrackerOptions> = {}, beam: Partial<BeamOptions> = {}) {
     // ビームでは決まった直し（repair）は使わない（並べた追跡で決める）

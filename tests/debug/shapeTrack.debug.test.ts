@@ -63,7 +63,7 @@ it("形の追跡", () => {
     const tr = single ?? beam!.best;
     // ST_DEBUG=開始,終了（秒）: その間のフレームの候補を出す
     const dbg = process.env.ST_DEBUG?.split(",").map((x) => Number(x) * 1000);
-    if (dbg)
+    if (dbg && !beam)
       tr.debug = (t, cs) => {
         if (t < dbg[0] || t > dbg[1]) return;
         const h = (x: (typeof cs)[0]) => (x.hyp ? `${AXIS[x.hyp.axis]}${x.hyp.free.join("")}:${x.th.map((a) => Math.round((a * 180) / Math.PI)).join(",")}` : "none");
@@ -100,6 +100,13 @@ it("形の追跡", () => {
       const quads = (f.q ?? []).map((m) => ({ side: m[0], corners: m.slice(1, 9) }));
       const a = performance.now();
       const r = (beam ?? single!).step({ t: f.t, markers, quads });
+      if (beam && dbg && f.t >= dbg[0] && f.t <= dbg[1])
+        process.stdout.write(
+          `${(f.t / 1000).toFixed(4)} ${beam.tracks
+            .slice(0, 6)
+            .map((x) => `${x.tr.hyp ? `${AXIS[x.tr.hyp.axis]}${x.tr.hyp.free.join("")}:${x.tr.th.map((a) => Math.round((a * 180) / Math.PI)).join(",")}` : "none"}#${x.tr.allMoves().length} ${x.acc.toFixed(2)} ${x.out.inliers}/${x.out.outliers}`)
+            .join(" | ")}\n`,
+        );
       ms.push(performance.now() - a);
       if (r.status === "track") tracked++;
       else if (r.status === "coast") coast++;

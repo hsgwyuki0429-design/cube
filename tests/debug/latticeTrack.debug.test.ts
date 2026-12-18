@@ -1,0 +1,142 @@
+// 格子の追跡（src/track/shape/lattice.ts）を markerDump の書き出しに通し、今の精密解析の答え（正解の代わり。本当の手順とは限らない）と比べる。
+//   LT_DUMP=書き出し.jsonl.gz LT_REF=答え.json [LT_FROM=秒 LT_TO=秒] [LT_OPT='{"freePenalty":0.3}'] [LT_LOG=ファイル]
+//   npx vitest run -c vitest.debug.config.ts tests/debug/latticeTrack.debug.test.ts --silent=false
+// 出すもの:
+// - 追えたフレームの割合・1 フレームの時間
+// - 読み: 1 フレームあたりの ID の数（今の認識が面に置いた数と並べる）。答えの手の間（回し終わりから 300ms 後〜次の回し始め）のフレームで、
+//   答えの状態をいちばん合う向きに置いたときに食い違う数
+// - 層の動き: 回し終えた層の数と、答えの手のうち、時刻が重なり（前後 60ms）・カメラから見た軸と側・1/4 回転の数が合う層の動きがあった割合
+import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
+import { it } from "vitest";
+import { NORMAL, ORIENTATIONS, VIEW, apply, moveAmount, moveFace } from "../../src/cube/model";
+import type { MarkerObs, QuadObs } from "../../src/track/shape/fit";
+import { DEFAULT_LATTICE, LatticeTracker, type LatticeOut } from "../../src/track/shape/lattice";
+import { type ShapeState, solvedShape, turnSlice } from "../../src/track/shape/model";
+import { stickerSlot } from "../../src/track/shape/repair";
+import type { RefineResult } from "../../src/vision/refine";
+
+const FACE_AXIS = [[1, 1], [0, 1], [2, 1], [1, -1], [0, -1], [2, -1]];
+
+it("格子の追跡", () => {
+  const dumpFile = process.env.LT_DUMP;
+  if (!dumpFile) return;
+  const lines = gunzipSync(readFileSync(dumpFile)).toString("utf8").split("\n").filter(Boolean);
+  const head = JSON.parse(lines[0]) as { width: number; height: number };
+  const all = lines.slice(1).map((l) => JSON.parse(l) as { t: number; mk: number[][]; q?: number[][]; f?: [number, boolean, number[]][]; pose?: { f: number } });
+  const fs = all.flatMap((f) => (f.pose ? [f.pose.f] : [])).sort((a, b) => a - b);
+  const cam = { f: fs[Math.floor(fs.length / 2)], cx: head.width / 2, cy: head.height / 2 };
+  const from = Number(process.env.LT_FROM ?? 0) * 1000;
+  const to = Number(process.env.LT_TO ?? 1e9) * 1000;
+  const frames = all.filter((f) => f.t >= from && f.t <= to);
+  const ref = process.env.LT_REF ? (JSON.parse(readFileSync(process.env.LT_REF, "utf8")) as RefineResult) : null;
+  const tr = new LatticeTracker(cam, { ...DEFAULT_LATTICE, ...JSON.parse(process.env.LT_OPT ?? "{}") });
+  const logFile = process.env.LT_LOG;
+  if (logFile) writeFileSync(logFile, "");
+  // 答えの状態の時間軸（形の状態: センター固定の面の手だけ）
+  const states: { t0: number; t1: number; s: ShapeState }[] = [];
+  if (ref) {
+    let s = solvedShape();
+    let prevEnd = -Infinity;
+    for (const m of ref.moves) {
+      states.push({ t0: prevEnd + 300, t1: m.start, s });
+      const [axis, layer] = FACE_AXIS[moveFace(m.move)];
+      const amt = moveAmount(m.move);
+      s = turnSlice(s, axis, layer, layer > 0 ? amt : -amt);
+      prevEnd = m.end;
+    }
+    states.push({ t0: prevEnd + 300, t1: Infinity, s });
+  }
+  let k = 0;
+  let tracked = 0;
+  let reads = 0;
+  let placed = 0;
+  let rest = 0;
+  let restReads = 0;
+  let restMiss = 0;
+  let restPlaced = 0;
+  const ms: number[] = [];
+  const ends: (NonNullable<LatticeOut["ended"]> & { o: number })[] = [];
+  let lastO = -1;
+  for (const f of frames) {
+    const markers: MarkerObs[] = f.mk.map((m) => ({ id: m[0], side: m[1], corners: m.slice(2, 10) }));
+    const quads: QuadObs[] = (f.q ?? []).map((m) => ({ side: m[0], corners: m.slice(1, 9) }));
+    const a = performance.now();
+    const out = tr.step(f.t, markers, quads);
+    ms.push(performance.now() - a);
+    if (out.status === "track") tracked++;
+    const n = out.sight ? out.sight.reduce((acc, x) => acc + (x >= 0 ? 1 : 0), 0) : 0;
+    const pl = new Set((f.f ?? []).flatMap((x) => x[2].filter((y) => y >= 0))).size;
+    reads += n;
+    placed += pl;
+    if (ref) {
+      while (k < states.length && states[k].t1 <= f.t) k++;
+      if (k < states.length && f.t >= states[k].t0 && out.sight) {
+        const s = states[k].s;
+        const idAt = new Int16Array(54).fill(-1);
+        for (let id = 0; id < 54; id++) idAt[stickerSlot(s, id).slot] = id;
+        let bm = Infinity;
+        let bo = 0;
+        for (let o = 0; o < 24; o++) {
+          let miss = 0;
+          for (let c = 0; c < 54; c++) if (out.sight[c] >= 0 && idAt[VIEW[o * 54 + c]] !== out.sight[c]) miss++;
+          if (miss < bm) {
+            bm = miss;
+            bo = o;
+          }
+        }
+        rest++;
+        restReads += n;
+        restMiss += bm;
+        restPlaced += pl;
+        if (n >= 4 && bm <= 1) lastO = bo;
+      }
+    }
+    if (out.ended) ends.push({ ...out.ended, o: lastO });
+    if (logFile) appendFileSync(logFile, `${JSON.stringify({ t: f.t, s: out.status[0], mk: markers.length, in: out.inliers, fh: out.freeHits, n, turn: out.turn ? [out.turn.axis, out.turn.layer, Math.round((out.turn.angle * 180) / Math.PI)] : null, end: out.ended })}\n`);
+  }
+  ms.sort((a, b) => a - b);
+  const lines2 = [
+    `## ${dumpFile}（${frames.length} フレーム・焦点距離 ${cam.f.toFixed(0)}px）`,
+    `追えた ${((100 * tracked) / frames.length).toFixed(1)}%・1 フレーム 中央 ${ms[Math.floor(ms.length / 2)].toFixed(2)}ms・99% ${ms[Math.floor(ms.length * 0.99)].toFixed(2)}ms`,
+    `読み: 1 フレームあたり ${(reads / frames.length).toFixed(2)}（今の認識が面に置いた ${(placed / frames.length).toFixed(2)}）`,
+  ];
+  if (ref && rest) lines2.push(`答えの手の間（${rest} フレーム）: 読み ${(restReads / rest).toFixed(2)}・答えと食い違い ${(restMiss / rest).toFixed(2)}（今の認識 ${(restPlaced / rest).toFixed(2)}）`);
+  if (ref) {
+    const moves = ref.moves.filter((m) => m.start >= from && m.end <= to);
+    let hit = 0;
+    let hitAxis = 0;
+    let sideOk = 0;
+    const used = new Set<number>();
+    for (const m of moves) {
+      const f = moveFace(m.move);
+      const amt = moveAmount(m.move) === 2 ? 2 : 1;
+      let any = false;
+      let full = false;
+      let axisOk = false;
+      ends.forEach((e, i) => {
+        if (used.has(i) || e.end < m.start - 60 || e.start > m.end + 60) return;
+        any = true;
+        if (e.o < 0) return;
+        const n = apply(ORIENTATIONS[e.o], NORMAL[f]);
+        const ax = n.findIndex((v) => v !== 0);
+        // 回っている層がカメラから見てどちら側か: 格子の層の符号 × 格子の軸のカメラでの向き（cameraAxis の符号）
+        const side = Math.sign(e.cameraAxis) * Math.sign(e.layer);
+        const q = Math.abs(e.quarters) % 4;
+        const dq = q === 3 ? 1 : q;
+        if (Math.abs(e.cameraAxis) - 1 === ax && side === n[ax]) {
+          axisOk = true;
+          if (dq === amt) {
+            full = true;
+            used.add(i);
+          }
+        }
+      });
+      if (any) hitAxis++;
+      if (full) hit++;
+      if (axisOk) sideOk++;
+    }
+    lines2.push(`層の動き: 回し終えた ${ends.length}（答えの手 ${moves.length}）・答えの手と時刻が重なる ${((100 * hitAxis) / moves.length).toFixed(1)}%・軸と側が合う ${((100 * sideOk) / moves.length).toFixed(1)}%・量まで合う ${((100 * hit) / moves.length).toFixed(1)}%`);
+  }
+  process.stdout.write(`${lines2.join("\n")}\n`);
+}, 3_600_000);
