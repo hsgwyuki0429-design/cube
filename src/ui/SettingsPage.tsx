@@ -143,6 +143,9 @@ export function SettingsPage() {
           <Field label="手順の表記" desc="持ち方基準: いまの持ち方で見た R・U。色基準: 白 = U・緑 = F で固定">
             <Select k="notation" options={[["relative", "持ち方基準"], ["absolute", "色基準"]]} />
           </Field>
+          <Field label="見た目" desc="プレイ画面の見た目。ブルータリズム: 白い地に黒い太い線。ターミナル風: 黒い地に細い等幅の文字">
+            <Select k="look" options={[["brutal", "ブルータリズム"], ["terminal", "ターミナル風"]]} />
+          </Field>
           <Field label="3D キューブの向き">
             <Select k="cube3dView" options={[["camera", "カメラの映像と同じ向き"], ["fixed", "固定（白上・緑前）"]]} />
           </Field>

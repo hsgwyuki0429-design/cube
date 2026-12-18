@@ -16,6 +16,7 @@ import { polygonPath } from "./canvas";
 import { SLOT_LABEL } from "./notation";
 import { cellH, type FaceLayer } from "../aruco/cube";
 import { cellReads } from "./readings";
+import { CropFollower, cropFor } from "./cubeCrop";
 
 // 面の格子のまとまり: ふだんは 3×3 の 1 つ。回している途中の層があれば、本体（残りの 2 列）と層（外側の 1 列）
 function blocksOf(face: { H: Mat3; layer?: FaceLayer }): { H: Mat3; rect: [number, number, number, number]; layer: boolean }[] {
@@ -86,13 +87,18 @@ function zoomOf(W: number, H: number, vw: number, vh: number): { s: number; zoom
   return { s, zoom: s / contain };
 }
 
-export function CameraView() {
+// crop: キューブの所だけを切り抜いて大きく映す（プレイ画面の 2 分割: src/ui/cubeCrop.ts）。読み取りの図も同じだけ拡大する
+export function CameraView({ crop = false }: { crop?: boolean } = {}) {
   const app = useStore(controller.store, (s) => ({ camera: s.camera, error: s.cameraError, demo: s.demo, scanning: !!s.scan && !s.scan.result, vision: s.vision }));
   const mirrored = useStore(controller.store, (s) => s.mirror);
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const backdrop = useRef<HTMLCanvasElement>(null);
   const hint = useRef<HTMLDivElement>(null);
+  const view = useRef<HTMLDivElement>(null);
+  const follower = useRef(new CropFollower());
+  const cropOn = useRef(crop);
+  cropOn.current = crop;
 
   useEffect(() => {
     const video = controller.camera.video;
@@ -124,6 +130,31 @@ export function CameraView() {
         drawBackdrop(c, video, el.clientWidth, el.clientHeight);
       } catch {
         /* 映像がまだ描けない */
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  // 切り抜き: なめらかに追い、映像・余白の絵・読み取りの図をまとめて拡大してずらす
+  useEffect(() => {
+    let raf = 0;
+    let last = performance.now();
+    let applied = "";
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      const dt = Math.min(100, now - last);
+      last = now;
+      const el = host.current;
+      const v = view.current;
+      if (!el || !v) return;
+      if (!cropOn.current) follower.current.reset();
+      else follower.current.step(now, dt, el.clientWidth, el.clientHeight);
+      const c = follower.current.shown;
+      const t = c.k === 1 && !c.tx && !c.ty ? "" : `translate(${c.tx.toFixed(1)}px, ${c.ty.toFixed(1)}px) scale(${c.k.toFixed(4)})`;
+      if (t !== applied) {
+        v.style.transform = t;
+        applied = t;
       }
     };
     raf = requestAnimationFrame(tick);
@@ -199,6 +230,11 @@ export function CameraView() {
       const oy = (H - m.height * s) / 2;
       const mirror = controller.store.get().mirror && !controller.store.get().demo;
       const map = ([x, y]: Pt): Pt => [mirror ? ox + (m.width - x) * s : ox + x * s, oy + y * s];
+      if (cropOn.current) {
+        const outline: Pt[] = [];
+        for (const f of m.faces) for (const [x, y] of [[0, 0], [3, 0], [3, 3], [0, 3]]) outline.push(map(applyH(f.H, x, y)));
+        follower.current.see(cropFor(outline, W, H), performance.now());
+      }
       const st = controller.store.get();
       const display = st.cube?.display ?? null;
       const debug = settingsStore.get().debug;
@@ -354,8 +390,10 @@ export function CameraView() {
 
   return (
     <div class="camera" ref={host}>
-      <canvas class="backdrop" ref={backdrop} aria-hidden="true" />
-      <canvas ref={canvas} />
+      <div class="cam-view" ref={view}>
+        <canvas class="backdrop" ref={backdrop} aria-hidden="true" />
+        <canvas ref={canvas} />
+      </div>
       <div class="hint" ref={hint} style={{ display: "none" }} />
       {app.camera !== "on" && (
         <div class="placeholder">

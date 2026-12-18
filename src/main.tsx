@@ -4,7 +4,11 @@ import { PHASE_LABEL, checkLastRun, markPhase } from "./app/crashGuard";
 import { lowerRecordBitrate } from "./vision/recorder";
 import { timerStore } from "./app/timer";
 import { reconnectPad } from "./app/ganTimer";
+import "@fontsource/archivo-black/latin-400.css";
+import "@fontsource/ibm-plex-mono/latin-300.css";
+import "@fontsource/ibm-plex-mono/latin-400.css";
 import "./styles.css";
+import "./split.css";
 import { App } from "./ui/App";
 import { trackViewport } from "./ui/viewport";
 

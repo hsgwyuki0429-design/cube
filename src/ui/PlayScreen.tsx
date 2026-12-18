@@ -1,7 +1,7 @@
-// プレイ画面: カメラを画面いっぱいに映し、その上にタイム・記録・回した手・3D キューブを重ねる（画面録画がそのまま縦動画になる）。
-// フリー（タイマーなしで回す）は 2026-11 に外した。上に認識の様子、タイム、記録（best・ao5・ao12・直近のタイム）。下に回す前はスクランブル、回した後は
-// 回した手、右下に 3D キューブ。タイマーの計測中は、タイムとカメラ・回した手だけを残して他を隠す（`focus`）
-import { useEffect, useRef } from "preact/hooks";
+// プレイ画面（2026-12 のデザインの一新: ブルータリズム）: 上に薄い帯（タイム・今の手・1 行）、その下を 2 つに分けて、カメラから
+// キューブの所だけを切り抜いた映像と、同じ大きさ・同じ向きのライブの 3D を並べる（縦持ちは上下・横持ちは左右）。画面録画がそのまま縦動画になる。
+// タイマーの計測中は帯の 1 行・下のバーを隠す（`focus`。下のバーはインスペクションでも隠す）
+import { useEffect } from "preact/hooks";
 import { controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
 import { averageOf, effectiveTime, formatTime } from "../app/storage";
@@ -16,120 +16,160 @@ import { seenMoves } from "./liveShow";
 import { StartCard } from "./playParts";
 import { moveLabel } from "./notation";
 import { ScanPanel } from "./ScanPanel";
-import { AnalysisBadge, bestGain, openSolve, useTicker } from "./solveUi";
+import { openSolve, useTicker } from "./solveUi";
 import { ADVICE_TEXT } from "../app/captureAdvice";
 import { StoppedScreen } from "./StoppedScreen";
 import { adviceStore } from "../app/captureGuide";
 
 // タイマーで計測している間（下のバー・切り替え・記録を隠す）
 export const useFocus = () => useStore(timerStore, (t) => t.phase === "solving");
+// 下のバーを隠す（インスペクション・ソルブ中）
+export const useNavHidden = () => useStore(timerStore, (t) => t.phase === "solving" || t.phase === "inspection");
 // 止めた後（done の間）: カメラの映像を隠し、真ん中にキューブを出す画面（src/ui/StoppedScreen.tsx）。カメラは止めない
 const useStopped = () => useStore(timerStore, (t) => t.phase === "done" && !!t.result);
 
-// ---- 上: タイム ----
+// ---- 上: 薄い帯（タイム・今の手・1 行） ----
 
-// 認識の様子（カメラの fps・追跡の状態・精密解析の遅れ）
+// 認識の様子（カメラの fps・追跡の状態・精密解析の遅れ）。帯の右上に小さく
 function StatusDot() {
   const s = useStore(controller.store, (x) => ({ camera: x.camera, fps: x.stats.camFps, proc: x.stats.procFps, status: x.track?.status, cube: !!x.cube, demo: x.demo, analysis: x.analysis }));
   const pad = useStore(padStore, (p) => p.status === "connected");
   const level = s.camera !== "on" ? "" : s.cube && s.status === "lost" ? "bad" : s.cube && s.status === "uncertain" ? "warn" : "ok";
   const text = s.camera !== "on" ? "カメラ停止" : `${s.demo ? "デモ・" : ""}${pad ? "タイマー・" : ""}${s.fps}fps・認識 ${s.proc}fps${s.analysis ? `・解析 ${s.analysis.behindMs < 500 ? "追従" : `${(s.analysis.behindMs / 1000).toFixed(1)}秒遅れ`}` : ""}`;
   return (
-    <span class={`status-dot glass ${level}`} title={text}>
+    <span class={`pl-status ${level}`} title={text}>
       <span class="dot" />
       <span class="txt">{text}</span>
     </span>
   );
 }
 
-function TimerTop() {
+// スクランブル: 今の手の後に出す手の数（帯の右。残りの全部は帯の下の行に小さく）
+const SCRAMBLE_NEAR = 2;
+
+// 帯の右: スクランブルなら 1 つ前・今の手（大きく黄色）・続く手、インスペクションなら始め方、ソルブ中なら回した手
+function BandSide() {
   const t = useStore(timerStore, (s) => s);
-  const inspection = useStore(settingsStore, (s) => s.inspection);
-  const now = useTicker(t.phase === "inspection" || t.phase === "solving");
-  let main = "0.00";
-  let label = "";
-  let cls = "";
-  if (t.phase === "preparing") {
-    cls = "idle";
-    label = "スクランブルを作っています…";
-  } else if (t.phase === "scrambling") {
-    cls = "idle";
-    label = t.recomputing ? "手順を計算しています…" : `スクランブル・残り ${Math.max(0, t.guide.length - t.guideDone)} 手`;
-  } else if (t.phase === "inspection") {
-    main = inspection ? String(Math.max(0, 15 - Math.floor(inspectionTick(now) / 1000))) : "Ready";
-    label = "インスペクション・最初の 1 手でスタート";
-    cls = "inspection";
-  } else if (t.phase === "solving") {
-    main = formatTime(now - t.startT);
-    label = `計測中・${t.liveMoves} 手`;
-    cls = "solving";
-  } else if (t.phase === "done" && t.result) {
-    main = formatTime(effectiveTime(t.result));
-    label = `${t.result.moves.length} 手・${t.result.tps.toFixed(2)} TPS${t.result.penalty === "+2" ? "・+2 込み" : ""}`;
-    cls = "done";
-  }
-  const r = t.phase === "done" ? t.result : null;
-  const gain = r ? bestGain(t.solves, r) : null;
-  return (
-    <div class={`time-main ${cls}`}>
-      <div class="time-label">{label}</div>
-      <div class="time-value" key={r ? `done-${r.id}` : "live"}>
-        {main}
-      </div>
-      {r && (
-        <div class="time-badges">
-          {gain !== null && (
-            <span class="pb-badge">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z" />
-              </svg>
-              自己ベスト −{(gain / 1000).toFixed(2)}
+  const pad = useStore(padStore, (p) => p.status === "connected");
+  if (t.phase === "scrambling") {
+    const fix = t.guideFix;
+    // ずれたら戻す手を先に（今の手として黄色に）
+    if (fix?.length)
+      return (
+        <div class="pl-moves fix" title="ずれています。先にこれを回して戻してください">
+          {fix.slice(0, 1 + SCRAMBLE_NEAR).map((m, i) => (
+            <span key={`f${i}`} class={`mv ${i === 0 ? "next" : "after"}`}>
+              {MOVE_NAMES[m]}
             </span>
-          )}
-          <AnalysisBadge solve={r} progress={t.analysisProgress} />
+          ))}
         </div>
+      );
+    const from = Math.max(0, t.guideDone - 1);
+    return (
+      <div class="pl-moves">
+        {t.guide.slice(from, t.guideDone + 1 + SCRAMBLE_NEAR).map((m, j) => {
+          const k = from + j - t.guideDone;
+          const state = k < 0 ? "gone" : k === 0 ? (t.guideHalf ? "next half" : "next") : "after";
+          return (
+            <span key={from + j} class={`mv ${state}`} title={state.includes("half") ? "半分（90°）回しました。もう 90°" : undefined}>
+              {MOVE_NAMES[m]}
+            </span>
+          );
+        })}
+      </div>
+    );
+  }
+  if (t.phase === "inspection") return <div class="pl-side-note">{pad ? <>タイマーから手を離すと<br />スタート</> : <>最初の 1 手で<br />スタート</>}</div>;
+  if (t.phase === "solving") return <LiveMoves from={t.startIndex} />;
+  return null;
+}
+
+// ライブで回した手（確かになった手だけ）。最後の 4 手を、いちばん新しい手を大きく
+function LiveMoves({ from }: { from: number }) {
+  const track = useStore(controller.store, (s) => s.track);
+  const settings = useStore(settingsStore, (s) => ({ notation: s.notation, viewpoint: s.viewpoint }));
+  const moves = simplifyMoves(mergeQuickRepeats((track?.moves ?? []).slice(from, Math.max(from, track?.confirmed ?? 0)))).slice(-4);
+  return (
+    <div class="pl-moves live">
+      {moves.map((m, i) => (
+        <span key={i} class={`mv ${i === moves.length - 1 ? "next" : "after"}`}>
+          {moveLabel(m, settings)}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+// 帯の下の 1 行: 回す前は best・ao5・ao12 と前回（押すとリザルト）。スクランブルを回し始めたら残りの手、ずれたら戻し方
+function BandLine() {
+  const t = useStore(timerStore, (s) => s);
+  const solves = t.solves;
+  if (t.phase === "scrambling" && t.guideFix === null) return <div class="pl-line warn">案内からずれました。キューブを案内の状態に戻してください</div>;
+  if (t.phase === "scrambling" && t.guideFix?.length) return <div class="pl-line warn">ずれています。帯の右の手を回して戻してください</div>;
+  if (t.phase === "scrambling" && (t.guideDone > 0 || t.guideHalf))
+    return (
+      <div class="pl-line rest">
+        {t.guide.slice(t.guideDone + 1 + SCRAMBLE_NEAR).map((m, i) => (
+          <span key={i}>{MOVE_NAMES[m]}</span>
+        ))}
+      </div>
+    );
+  // 帯の高さはどの場面でも同じ（空でも 1 行ぶん取る）
+  if (t.phase === "inspection" || t.phase === "solving") return <div class="pl-line" />;
+  const valid = solves.filter((s) => Number.isFinite(effectiveTime(s)));
+  const best = valid.length ? Math.min(...valid.map(effectiveTime)) : null;
+  const last = solves[0];
+  return (
+    <div class="pl-line">
+      <span>best {formatTime(best)}</span>
+      <span>ao5 {formatTime(averageOf(solves, 5))}</span>
+      <span>ao12 {formatTime(averageOf(solves, 12))}</span>
+      {last && (
+        <button class="pl-last" onClick={() => openSolve(last.id)} title={`${new Date(last.date).toLocaleString()}`}>
+          前回 {formatTime(effectiveTime(last))}
+          {last.penalty === "+2" ? "+" : ""} ›
+        </button>
       )}
     </div>
   );
 }
 
-// 記録: best・ao5・ao12 と直近のタイム（押すとその記録のリザルト画面）
-function Records() {
-  const solves = useStore(timerStore, (s) => s.solves);
-  // スクランブルを 1 手でも回したら、次のソルブが終わるまで記録は出さない（画面をすっきりさせる）
-  const busy = useStore(timerStore, (s) => (s.phase === "scrambling" && (s.guideDone > 0 || s.guideHalf)) || s.phase === "inspection" || s.phase === "solving");
-  if (busy) return null;
-  const valid = solves.filter((s) => Number.isFinite(effectiveTime(s)));
-  const best = valid.length ? Math.min(...valid.map(effectiveTime)) : null;
-  const bestId = valid.find((s) => effectiveTime(s) === best)?.id;
+function Band() {
+  const t = useStore(timerStore, (s) => s);
+  const inspection = useStore(settingsStore, (s) => s.inspection);
+  const now = useTicker(t.phase === "inspection" || t.phase === "solving");
+  let main = "0.00";
+  let label = "";
+  if (t.phase === "preparing") label = "スクランブルを作っています…";
+  else if (t.phase === "scrambling") label = t.recomputing ? "手順を計算しています…" : `スクランブル　残り ${Math.max(0, t.guide.length - t.guideDone)}`;
+  else if (t.phase === "inspection") {
+    main = inspection ? String(Math.max(0, 15 - Math.floor(inspectionTick(now) / 1000))) : "Ready";
+    label = "インスペクション";
+  } else if (t.phase === "solving") {
+    main = formatTime(now - t.startT);
+    label = `ソルブ中　${t.liveMoves} 手`;
+  } else if (t.phase === "done" && t.result) {
+    main = formatTime(effectiveTime(t.result));
+    label = `${t.result.moves.length} 手・${t.result.tps.toFixed(2)} TPS`;
+  }
   return (
-    <div class="records chrome">
-      <dl class="rec-stats">
-        <div>
-          <dt>best</dt>
-          <dd>{formatTime(best)}</dd>
-        </div>
-        <div>
-          <dt>ao5</dt>
-          <dd>{formatTime(averageOf(solves, 5))}</dd>
-        </div>
-        <div>
-          <dt>ao12</dt>
-          <dd>{formatTime(averageOf(solves, 12))}</dd>
-        </div>
-      </dl>
-      <ol class="rec-times" aria-label="直近のタイム">
-        {solves.slice(0, 50).map((s, i) => (
-          <li key={s.id}>
-            <button class={s.id === bestId ? "best" : ""} onClick={() => openSolve(s.id)} title={`${solves.length - i} 回目・${new Date(s.date).toLocaleString()}`}>
-              {formatTime(effectiveTime(s))}
-              {s.penalty === "+2" ? "+" : ""}
-            </button>
-          </li>
-        ))}
-        {!solves.length && <li class="empty">まだ記録がありません</li>}
-      </ol>
-    </div>
+    <header class={`pl-band ${t.phase}`}>
+      <div class="pl-band-top">
+        <span class="pl-label">{label}</span>
+        {t.phase === "solving" ? (
+          <button class="pl-stop" onClick={stopManually}>
+            止める <span class="kbd">Space</span>
+          </button>
+        ) : (
+          <StatusDot />
+        )}
+      </div>
+      <div class="pl-band-row">
+        <div class="pl-time">{main}</div>
+        <BandSide />
+      </div>
+      <BandLine />
+    </header>
   );
 }
 
@@ -138,27 +178,9 @@ function CaptureAdvice() {
   const key = useStore(adviceStore, (a) => a.key);
   if (!key) return null;
   return (
-    <p class="capture-advice glass" role="status" key={key}>
+    <p class="capture-advice" role="status" key={key}>
       {ADVICE_TEXT[key]}
     </p>
-  );
-}
-
-function TopBar({ stopped }: { stopped: boolean }) {
-  return (
-    <header class="stage-top">
-      <div class="stage-bar chrome">
-        <StatusDot />
-      </div>
-      {/* 止めた後はタイムの下に（StoppedScreen が並べる） */}
-      {!stopped && <CaptureAdvice />}
-      {!stopped && (
-        <div class="stage-time">
-          <TimerTop />
-          <Records />
-        </div>
-      )}
-    </header>
   );
 }
 
@@ -208,122 +230,24 @@ function CubeInset() {
   );
 }
 
-// ---- 下: スクランブル / 回した手 ----
+// ---- 3D の半分: 始め方・スキャンの板 ----
 
-function MoveStrip({ labels, empty }: { labels: { text: string; cls?: string }[]; empty: string }) {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (box.current) box.current.scrollLeft = box.current.scrollWidth;
-  }, [labels.length]);
-  return (
-    <div class="move-strip" ref={box}>
-      {labels.length ? labels.map((l, i) => <span key={i} class={`mv ${l.cls ?? ""}`}>{l.text}</span>) : <span class="strip-empty">{empty}</span>}
-    </div>
-  );
-}
-
-// ライブで回した手（確かになった手だけ）
-function LiveMoves({ from }: { from: number }) {
-  const track = useStore(controller.store, (s) => s.track);
-  const settings = useStore(settingsStore, (s) => ({ notation: s.notation, viewpoint: s.viewpoint }));
-  const moves = simplifyMoves(mergeQuickRepeats((track?.moves ?? []).slice(from, Math.max(from, track?.confirmed ?? 0))));
-  return <MoveStrip labels={moves.map((m, i) => ({ text: moveLabel(m, settings), cls: i === moves.length - 1 ? "latest" : "" }))} empty="回した手がここに出ます" />;
-}
-
-// スクランブル: 今の手の後にふつうの大きさで出す手の数（その先は小さく薄く）
-const SCRAMBLE_NEAR = 3;
-
-function ScrambleGuide() {
-  const t = useStore(timerStore, (s) => s);
-  // スクランブルの表記はいつも白上・緑前（キューブ固定の手）。持ち方基準の表記の設定には従わない
-  const label = (m: number) => MOVE_NAMES[m];
-  const fix = t.guideFix;
-  return (
-    <div class="strip-block">
-      <div class="strip-head">
-        <span>スクランブル</span>
-        <span class="strip-note">白上・緑前</span>
-      </div>
-      {fix === null ? (
-        <div class="fix-note">案内からずれました。キューブを案内の状態に戻してください</div>
-      ) : fix.length > 0 ? (
-        <div class="fix-note">
-          ずれています。先にこれを回して戻してください:
-          {fix.map((m, i) => (
-            <span key={i} class={`mv fix ${i === 0 ? "next" : ""}`}>
-              {label(m)}
-            </span>
-          ))}
-        </div>
-      ) : null}
-      {/* 今回す手を大きく、続く 3 手をふつうに、その先は小さく薄く。回すたびに左へ流れる（回し終えた手は縮んで消える）。
-          key を手の番号にして、同じ要素の大きさ・色を移ろわせる */}
-      <div class="move-strip scramble-moves">
-        {t.guide.slice(Math.max(0, t.guideDone - 1)).map((m, j) => {
-          const i = Math.max(0, t.guideDone - 1) + j;
-          const k = i - t.guideDone;
-          const state = k < 0 ? "gone" : k === 0 ? (fix?.length ? "after" : t.guideHalf ? "next half" : "next") : k <= SCRAMBLE_NEAR ? "after" : "far";
-          const fade = k > SCRAMBLE_NEAR ? { opacity: Math.max(0.12, 0.5 - (k - SCRAMBLE_NEAR - 1) * 0.09) } : undefined;
-          return (
-            <span key={i} class={`mv ${state}`} style={fade} title={state.includes("half") ? "半分（90°）回しました。もう 90°" : undefined}>
-              {label(m)}
-            </span>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function TimerStrip() {
-  const phase = useStore(timerStore, (s) => s.phase);
-  const startIndex = useStore(timerStore, (s) => s.startIndex);
-  const pad = useStore(padStore, (p) => p.status === "connected");
-  if (phase === "scrambling") return <ScrambleGuide />;
-  if (phase === "preparing") return <div class="strip-block strip-note">スクランブルを作っています…</div>;
-  if (phase === "inspection")
-    return (
-      <div class="strip-block">
-        <div class="strip-head">
-          <span class="rise">スクランブル完了・準備ができたら回してください</span>
-        </div>
-        <p class="strip-note">{pad ? "タイマーから手を離すと始まり、タイマーで止めると止まります。" : "最初の 1 手でタイマーが始まり、揃った瞬間に止まります。"}</p>
-      </div>
-    );
-  if (phase === "solving")
-    return (
-      <div class="strip-block">
-        <LiveMoves from={startIndex} />
-        <div class="strip-head">
-          <span class="spacer" />
-          <button class="pill" onClick={stopManually}>
-            止める <span class="kbd">Space</span>
-          </button>
-        </div>
-      </div>
-    );
-  // 止めた後は StoppedScreen（結果カードに「次のソルブ」・+2・DNF・削除・共有）
-  return null;
-}
-
-function BottomStrip() {
+function Sheet() {
   const app = useStore(controller.store, (s) => ({ scan: !!s.scan, cube: !!s.cube, camera: s.camera }));
   const idle = useStore(timerStore, (t) => t.phase === "idle");
   // スクランブルは最初から出す（「スクランブルを出す」を押さなくてよい）: キューブがあってタイマーが何もしていなければ作る
   useEffect(() => {
     if (idle && app.cube && !app.scan && app.camera === "on") newScramble();
   }, [idle, app.cube, app.scan, app.camera]);
-  // カメラを開始する前は、カメラの「カメラを開始」だけにする（始め方の案内はカメラが動いてから）
-  if (!app.scan && !app.cube && app.camera !== "on") return null;
-  // スキャン・始め方は文字が多いので、すりガラスの板に載せる
-  const sheet = app.scan || !app.cube;
-  return (
-    <section class={`play-strip${sheet ? " sheet glass" : ""}`}>
-      {app.scan ? <ScanPanel /> : !app.cube ? <StartCard /> : <TimerStrip />}
-    </section>
-  );
+  // カメラを開始する前は、カメラの「カメラを開始」だけ。キューブを始めたら板はない
+  if (app.camera !== "on" && !app.scan) return null;
+  if (!app.scan && app.cube) return null;
+  return <section class="pl-sheet">{app.scan ? <ScanPanel /> : <StartCard />}</section>;
 }
 
+// プレイ画面: 上に薄い帯、その下を 2 つに分ける（縦持ちは上下・横持ちは左右）。片方はカメラからキューブの所だけを切り抜いた映像、
+// もう片方は同じ大きさ・同じ向きのライブの 3D（src/ui/cubeCrop.ts）。下のバー（プレイ・データ・設定）は 3D の上に文字だけ（横持ちは左の列）。
+// インスペクション・ソルブ中はバーを隠す
 export function PlayScreen() {
   const focus = useFocus();
   const stopped = useStopped();
@@ -340,17 +264,18 @@ export function PlayScreen() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   return (
-    <div class={`play stage${focus ? " focus" : ""}${scanning ? " scanning" : ""}${stopped ? " stopped" : ""}`}>
-      <div class="stage-cam">
-        <CameraView />
-      </div>
-      <div class="stage-scrim top" aria-hidden="true" />
-      <div class="stage-scrim bottom" aria-hidden="true" />
-      <TopBar stopped={stopped} />
-      {/* 止めた後はライブの 3D を隠す（外さない: 次のソルブでそのまま続ける） */}
-      <div class="stage-bottom" aria-hidden={stopped ? "true" : undefined}>
-        <BottomStrip />
-        <CubeInset />
+    <div class={`play stage split${focus ? " focus" : ""}${scanning ? " scanning" : ""}${stopped ? " stopped" : ""}`}>
+      {!stopped && <Band />}
+      <div class="pl-halves" aria-hidden={stopped ? "true" : undefined}>
+        <div class="pl-cam">
+          <CameraView crop={!scanning} />
+          {!stopped && <CaptureAdvice />}
+        </div>
+        <div class="pl-rule" aria-hidden="true" />
+        <div class="pl-3d">
+          <CubeInset />
+          <Sheet />
+        </div>
       </div>
       {stopped && <StoppedScreen advice={<CaptureAdvice />} />}
     </div>

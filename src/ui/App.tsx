@@ -4,10 +4,11 @@
 import { useEffect } from "preact/hooks";
 import { controller, type Screen } from "../app/controller";
 import { useStore } from "../app/store";
+import { settingsStore } from "../app/settings";
 import { AnalyzeScreen } from "./AnalyzeScreen";
 import { DataScreen } from "./DataScreen";
 import { DataIcon, PlayIcon, SettingsIcon } from "./icons";
-import { PlayScreen, useFocus } from "./PlayScreen";
+import { PlayScreen, useNavHidden } from "./PlayScreen";
 import { SettingsPage } from "./SettingsPage";
 import { SolveScreen } from "./SolveScreen";
 
@@ -28,10 +29,11 @@ export function App() {
     if (location.pathname + location.hash !== want) history.replaceState(null, "", want + location.search);
   }, [screen, tab]);
   const current = screen === "solve" ? "data" : screen;
-  // タイマーの計測中は下のバーを隠す（プレイ画面の focus）
-  const focus = useFocus() && screen === "play";
+  // インスペクション・タイマーの計測中は下のバーを隠す
+  const focus = useNavHidden() && screen === "play";
+  const look = useStore(settingsStore, (s) => s.look);
   return (
-    <div class={`shell${focus ? " focus" : ""}`} data-screen={screen}>
+    <div class={`shell${focus ? " focus" : ""}`} data-screen={screen} data-look={look}>
       <nav class="appnav" aria-label="画面" aria-hidden={focus || undefined}>
         {NAV.map(({ id, label, icon: Icon }) => (
           <button key={id} aria-label={label} tabIndex={focus ? -1 : undefined} aria-current={current === id ? "page" : undefined} onClick={() => controller.store.set({ screen: id })}>
