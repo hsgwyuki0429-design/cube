@@ -1,0 +1,423 @@
+/* ===================== プレイ画面の 2 分割（2026-12 のデザインの一新: ブルータリズム。src/ui/PlayScreen.tsx） =====================
+   上に薄い帯（タイム・今の手・1 行）、その下を縦持ちは上下・横持ちは左右に分けて、カメラから切り抜いたキューブとライブの 3D を並べる。
+   白い地・黒い太い線・太い文字。アクセントの黄色（--stage-accent）は今回す手・今の画面だけ。止めた後の画面は今までどおり（暗い地） */
+.stage.split {
+  --pl-ink: #000;
+  --pl-paper: #fff;
+  --pl-rule: 3px;
+  --pl-num: "Archivo Black", "Arial Black", var(--font);
+  display: flex;
+  flex-direction: column;
+}
+.stage.split:not(.stopped) {
+  --text: #000;
+  --muted: rgba(0, 0, 0, 0.55);
+  --card: #fff;
+  --card-2: #eee;
+  --line: #000;
+  color-scheme: light;
+  background: var(--pl-paper);
+  color: var(--pl-ink);
+}
+
+/* ---- 上の帯 ---- */
+.pl-band {
+  flex: none;
+  position: relative;
+  z-index: 2;
+  padding: max(8px, env(safe-area-inset-top)) 14px 8px;
+  background: var(--pl-paper);
+  border-bottom: var(--pl-rule) solid var(--pl-ink);
+}
+.pl-band-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+}
+.pl-label {
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.pl-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 10px;
+  font-weight: 700;
+  color: rgba(0, 0, 0, 0.5);
+}
+.pl-status .txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pl-status .dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: rgba(0, 0, 0, 0.3);
+}
+.pl-status.ok .dot {
+  background: #1fb35f;
+}
+.pl-status.warn .dot {
+  background: #ff9f0a;
+}
+.pl-status.bad .dot {
+  background: #ff3b30;
+}
+.pl-stop {
+  border: var(--pl-rule) solid var(--pl-ink);
+  border-radius: 0;
+  background: var(--pl-paper);
+  color: var(--pl-ink);
+  font: 900 12px var(--font);
+  padding: 1px 8px;
+  cursor: pointer;
+}
+.pl-stop .kbd {
+  font-size: 10px;
+  opacity: 0.5;
+}
+.pl-band-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pl-time {
+  font-family: var(--pl-num);
+  font-size: clamp(48px, 16vw, 64px);
+  letter-spacing: -0.04em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pl-band.preparing .pl-time,
+.pl-band.scrambling .pl-time,
+.pl-band.idle .pl-time {
+  opacity: 0.18;
+}
+.pl-moves {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  padding-bottom: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.pl-moves .mv {
+  font-family: var(--pl-num);
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 1.1;
+  color: var(--pl-ink);
+  background: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  min-width: 0;
+  transition:
+    font-size 0.25s var(--ease-out),
+    color 0.25s var(--ease-out);
+}
+.pl-moves .mv.gone {
+  color: rgba(0, 0, 0, 0.3);
+}
+.pl-moves .mv.next {
+  font-size: 30px;
+  color: var(--pl-ink);
+  box-shadow: none;
+  background: var(--stage-accent);
+  padding: 0 6px;
+}
+/* 半回転の手を半分だけ回した: 黄色を半分に */
+.pl-moves .mv.next.half {
+  background: linear-gradient(90deg, var(--stage-accent) 50%, transparent 50%);
+  outline: var(--pl-rule) solid var(--stage-accent);
+  outline-offset: -3px;
+}
+.pl-moves.fix .mv.next {
+  background: var(--pl-ink);
+  color: var(--pl-paper);
+}
+.pl-side-note {
+  padding-bottom: 6px;
+  font-size: 13px;
+  font-weight: 900;
+  text-align: right;
+  line-height: 1.3;
+}
+.pl-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.pl-line.rest {
+  gap: 7px;
+  font-family: var(--pl-num);
+  font-weight: 400;
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.4);
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.pl-line.warn {
+  display: block;
+  white-space: normal;
+  background: var(--pl-ink);
+  color: var(--pl-paper);
+  padding: 3px 8px;
+}
+.pl-last {
+  margin-left: auto;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+/* ---- 2 つの半分 ---- */
+.pl-halves {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pl-cam,
+.pl-3d {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.pl-rule {
+  flex: none;
+  height: var(--pl-rule);
+  background: var(--pl-ink);
+}
+.pl-cam .camera {
+  position: absolute;
+  inset: 0;
+  aspect-ratio: auto;
+  border-radius: 0;
+  background: #1b1b1b;
+}
+/* 切り抜き: 映像・余白の絵・読み取りの図をまとめて拡大してずらす（src/ui/cubeCrop.ts） */
+.cam-view {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+.pl-cam .camera .hint {
+  border-radius: 0;
+  background: var(--pl-ink);
+  font-weight: 700;
+}
+.pl-cam .camera .placeholder {
+  color: rgba(255, 255, 255, 0.7);
+}
+.pl-cam .capture-advice {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  top: 10px;
+  transform: translateX(-50%);
+  margin: 0;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  border-radius: 0;
+  background: var(--pl-ink);
+  color: var(--pl-paper);
+  font-size: 12px;
+  font-weight: 900;
+  padding: 4px 10px;
+}
+.pl-3d {
+  background: var(--pl-paper);
+}
+/* ライブの 3D は半分いっぱいに（キューブの大きさは切り抜いた映像と同じくらい） */
+.stage.split .cube-inset {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  aspect-ratio: auto;
+  align-self: auto;
+  filter: none;
+}
+.stage.split .cube-inset .cube3d .loading {
+  color: rgba(0, 0, 0, 0.45);
+}
+.stage.split .celebrate {
+  inset: 0;
+}
+
+/* 始め方・スキャンの板（3D の半分の上に） */
+.pl-sheet {
+  position: absolute;
+  z-index: 2;
+  left: 12px;
+  right: 12px;
+  top: 12px;
+  max-height: calc(100% - 24px - 56px - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  padding: 12px 14px;
+  background: var(--pl-paper);
+  border: var(--pl-rule) solid var(--pl-ink);
+  color: var(--pl-ink);
+}
+.stage.split:not(.stopped) .btn {
+  border: var(--pl-rule) solid var(--pl-ink);
+  border-radius: 0;
+  background: var(--pl-paper);
+  color: var(--pl-ink);
+  font-weight: 900;
+  box-shadow: none;
+}
+.stage.split:not(.stopped) .btn.primary {
+  background: var(--stage-accent);
+}
+.stage.split:not(.stopped) .btn:disabled {
+  opacity: 0.4;
+}
+
+/* スキャン中は映像を全部（切り抜かない）。帯は小さく */
+.stage.split.scanning .pl-line {
+  display: none;
+}
+
+/* 止めた後は今までの画面（暗い地）を重ねる。2 分割は隠す */
+.stage.split.stopped .pl-halves {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* ---- 下のバー: プレイの上では文字だけ（縦持ちは 3D の下・横持ちはカメラの左の列）。インスペクション・ソルブ中は隠す ---- */
+.shell[data-screen="play"] .appnav {
+  left: 50%;
+  top: auto;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  width: auto;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+.shell[data-screen="play"] .appnav button {
+  width: auto;
+  height: auto;
+  padding: 4px 0 2px;
+  border-radius: 0;
+  background: none;
+  color: var(--pl-ink, #000);
+  opacity: 0.45;
+  font-size: 14px;
+  font-weight: 900;
+  border-bottom: 4px solid transparent;
+}
+.shell[data-screen="play"] .appnav button span {
+  display: inline;
+}
+.shell[data-screen="play"] .appnav button svg {
+  display: none;
+}
+.shell[data-screen="play"] .appnav button[aria-current="page"] {
+  opacity: 1;
+  background: none;
+  border-bottom-color: var(--stage-accent);
+}
+.shell[data-screen="play"]:has(.stage.stopped) .appnav button {
+  color: #fff;
+}
+.shell.focus[data-screen="play"] .appnav {
+  opacity: 0;
+  transform: translate(-50%, 16px);
+  pointer-events: none;
+}
+
+/* ---- 横持ち: 帯は横長に 1 行、その下を左右に ---- */
+@media (orientation: landscape) {
+  .pl-band {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: max(4px, env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 4px calc(14px + env(safe-area-inset-left));
+  }
+  .pl-band-top {
+    order: 3;
+    margin-left: auto;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+  }
+  .pl-band-row {
+    align-items: center;
+    gap: 18px;
+  }
+  .pl-time {
+    font-size: clamp(34px, 9dvh, 48px);
+  }
+  .pl-moves,
+  .pl-side-note {
+    padding-bottom: 0;
+  }
+  .pl-line {
+    margin: 0;
+    flex-wrap: nowrap;
+    overflow: hidden;
+    min-width: 0;
+  }
+  .pl-halves {
+    flex-direction: row;
+  }
+  .pl-rule {
+    width: var(--pl-rule);
+    height: auto;
+  }
+  .shell[data-screen="play"] .appnav {
+    left: calc(16px + env(safe-area-inset-left));
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%);
+    flex-direction: column;
+    gap: 22px;
+  }
+  .shell[data-screen="play"] .appnav button {
+    color: #fff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+    opacity: 0.6;
+  }
+  .shell[data-screen="play"] .appnav button[aria-current="page"] {
+    opacity: 1;
+  }
+  .shell.focus[data-screen="play"] .appnav {
+    transform: translate(-16px, -50%);
+  }
+  .pl-sheet {
+    max-height: calc(100% - 24px);
+  }
+}

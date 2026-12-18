@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@capacitor/core": "^8.7.1",
+    "@fontsource/archivo-black": "^5.3.1",
     "cubevision-highfps": "file:native/highfps",
     "cubing": "^0.66.1",
     "mp4box": "^2.4.1",

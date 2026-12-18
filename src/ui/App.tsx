@@ -7,7 +7,7 @@ import { useStore } from "../app/store";
 import { AnalyzeScreen } from "./AnalyzeScreen";
 import { DataScreen } from "./DataScreen";
 import { DataIcon, PlayIcon, SettingsIcon } from "./icons";
-import { PlayScreen, useFocus } from "./PlayScreen";
+import { PlayScreen, useNavHidden } from "./PlayScreen";
 import { SettingsPage } from "./SettingsPage";
 import { SolveScreen } from "./SolveScreen";
 
@@ -28,8 +28,8 @@ export function App() {
     if (location.pathname + location.hash !== want) history.replaceState(null, "", want + location.search);
   }, [screen, tab]);
   const current = screen === "solve" ? "data" : screen;
-  // タイマーの計測中は下のバーを隠す（プレイ画面の focus）
-  const focus = useFocus() && screen === "play";
+  // インスペクション・タイマーの計測中は下のバーを隠す
+  const focus = useNavHidden() && screen === "play";
   return (
     <div class={`shell${focus ? " focus" : ""}`} data-screen={screen}>
       <nav class="appnav" aria-label="画面" aria-hidden={focus || undefined}>
