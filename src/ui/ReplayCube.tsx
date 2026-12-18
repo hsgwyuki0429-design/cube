@@ -21,6 +21,7 @@ import { Quaternion, Vector3 } from "three";
 import { type F2LStep, f2lLook, slotDir } from "../cube/f2l";
 import { type CubeState, type Mat3, MOVE_NAMES, NORMAL, OPPOSITE, ORIENTATIONS, ROTATION, apply, applyMove, mul, parseMoves, solvedState } from "../cube/model";
 import { CubeScene, approach, matToQuat } from "./cubeScene";
+import { curveEase } from "../track/shape/latticeMotion";
 
 export interface ReplayMove {
   move: number; // キューブ固定の手
@@ -123,6 +124,8 @@ export interface ReplayCubeProps {
   moves: ReplayMove[];
   from: number;
   poses?: number[][];
+  // 見えた通りの 3D 再生（exact だけ。Solve.motion）: 向きは格子の追跡が見た向きをそのまま、層の進みが取れた手はその通りに回す
+  motion?: { poses: number[][]; curves: { i: number; pts: number[][] }[] };
   onTurn?: () => void;
   mirror?: boolean; // camera の見え方で鏡像にする（カメラのプレビューが鏡像だった: インカメラ。ライブの 3D と同じ）
   solverFlip?: boolean; // 解いた人はカメラの反対側から見ていた（インカメラ）: 手前・奥と左右をカメラから見たのと逆にする
@@ -158,7 +161,7 @@ interface Playback {
   t0: number;
   from: number;
   next: number;
-  sched: { at: number; len: number; real: number }[];
+  sched: { at: number; len: number; real: number; ease?: (u: number) => number }[];
   real0: number;
   end: number;
 }
@@ -219,11 +222,22 @@ export function ReplayCube(props: ReplayCubeProps) {
   const track = useMemo(() => new PoseTrack(cleanPoses(props.poses ?? [], props.moves.filter((m) => m.t > m.s))), [props.poses, props.moves]);
   const trackRef = useRef(track);
   trackRef.current = track;
+  // 見えた通り: 格子の追跡が見た向き（ならさない）と、手ごとの層の進み
+  const seen = useMemo(() => {
+    const m = props.motion;
+    if (!m) return null;
+    const ps: Pose[] = m.poses.map((p) => ({ t: p[0], q: new Quaternion(p[1], p[2], p[3], p[4]).normalize() }));
+    const curves = new Map(m.curves.filter((c) => c.pts.length >= 2).map((c) => [c.i, c.pts]));
+    return { poses: ps, curves };
+  }, [props.motion]);
+  const seenRef = useRef(seen);
+  seenRef.current = seen;
 
   // 実際の時刻 t の、カメラから見えていた向き（記録がなければ手ごとの向き）。カメラに映ったのと同じ向き
   const cameraQuat = (t: number, k: number): Quaternion => {
     const p = propsRef.current;
-    const q = p.exact ? trackRef.current.at(t) : poseAt(poses.current, t);
+    const sp = seenRef.current?.poses;
+    const q = p.exact ? (sp?.length ? poseAt(sp, t) : trackRef.current.at(t)) : poseAt(poses.current, t);
     return q ?? matToQuat(ORIENTATIONS[p.moves[Math.min(k, p.moves.length - 1)]?.orient ?? 0]);
   };
 
@@ -323,6 +337,16 @@ export function ReplayCube(props: ReplayCubeProps) {
       const next = ms[i + 1];
       const span = m.t > m.s ? m.t - m.s : UNKNOWN_TURN_MS;
       const len = Math.max(exact ? EXACT_MIN_MS : MIN_TURN_MS, (next && next.s > m.s ? Math.min(span, next.s - m.s) : span) * slow);
+      // 見えた通り（exact で層の進みが取れた手）: 層が実際に回り始めた時刻から、実際に回った長さと進み方で
+      const pts = exact ? seenRef.current?.curves.get(i) : undefined;
+      if (pts) {
+        const c0 = pts[0][0];
+        const at = (c0 - real0) * slow;
+        const len2 = Math.max(16, (pts[pts.length - 1][0] - c0) * slow);
+        sched.push({ at, len: len2, real: c0, ease: curveEase(pts) });
+        prevEnd = at + len2;
+        continue;
+      }
       // exact: 計測した回し始めの時刻どおり（前の手との間をあけない）
       const at = exact ? (m.s - real0) * slow : Math.max((m.s - real0) * slow, prevEnd + GAP_MS);
       sched.push({ at, len, real: m.s });
@@ -361,7 +385,7 @@ export function ReplayCube(props: ReplayCubeProps) {
         while (p.next < p.sched.length && p.sched[p.next].at <= tp) {
           const i = p.from + p.next;
           const m = propsRef.current.moves[i];
-          if (propsRef.current.exact) s.enqueue(m.move, p.sched[p.next].len, p.t0 + p.sched[p.next].at, true);
+          if (propsRef.current.exact) s.enqueue(m.move, p.sched[p.next].len, p.t0 + p.sched[p.next].at, true, p.sched[p.next].ease);
           else s.enqueue(m.move, p.sched[p.next].len);
           propsRef.current.onTurn?.();
           setShown({ i, label: propsRef.current.labels[i] ?? MOVE_NAMES[m.move] });

@@ -66,6 +66,7 @@ interface Turn {
   axis: Vector3;
   angle: number;
   smooth?: boolean;
+  ease?: (u: number) => number; // 時間の割合 → 回した割合（見えた通りの 3D 再生: 層が実際に回った進み）
   u?: number; // 描いた進み（0〜1。smooth の手は 1 フレームに MAX_STEP までしか進めない）
 }
 
@@ -85,7 +86,7 @@ export class CubeScene {
   private mats: MeshStandardMaterial[];
   private state: CubeState = solvedState();
   private turn: Turn | null = null;
-  private queue: { move: number; dur: number; instant?: boolean; at?: number; smooth?: boolean }[] = [];
+  private queue: { move: number; dur: number; instant?: boolean; at?: number; smooth?: boolean; ease?: (u: number) => number }[] = [];
   private dimMats: MeshStandardMaterial[];
   private mask: PieceMask | null = null;
   // 手を回し始めたとき（instant: 回さずに塗り替えた）
@@ -190,9 +191,10 @@ export class CubeScene {
 
   // 手を回す（前の手を回し終えてから）。dur（ms）を渡せばその長さで、なければ決まった速さ（溜まっていれば速める）。
   // at: 回し始める時刻（performance.now() の時間軸。前の手が回し終わっていればその時刻から: 実際の時刻どおりに回す）・
-  // smooth: 行き過ぎて戻る動きをせずに、なめらかに動き出して止まる（実際の手の動きに合わせる）
-  enqueue(move: number, dur = 0, at?: number, smooth?: boolean): void {
-    this.queue.push({ move, dur, at, smooth });
+  // smooth: 行き過ぎて戻る動きをせずに、なめらかに動き出して止まる（実際の手の動きに合わせる）・
+  // ease: smooth の手の回し方を、時間の割合 → 回した割合で決める（見えた通りの 3D 再生: 層が実際に回った進み）
+  enqueue(move: number, dur = 0, at?: number, smooth?: boolean, ease?: (u: number) => number): void {
+    this.queue.push({ move, dur, at, smooth, ...(ease ? { ease } : {}) });
   }
 
   // ピースごとの見せ方（null = 全部ふつう）。ピースはステッカーの色の組で見分ける（センターは 1 色）
@@ -268,7 +270,7 @@ export class CubeScene {
     const angle = amount === 1 ? -Math.PI / 2 : amount === 2 ? -Math.PI : Math.PI / 2;
     const dur = next.dur > 0 ? next.dur : turnMs(amount, this.queue.filter((q) => !q.instant).length);
     for (const c of this.cubies) if (c.pos[0] * n[0] + c.pos[1] * n[1] + c.pos[2] * n[2] === 1) this.pivot.add(c.group);
-    this.turn = { move: next.move, start: next.at !== undefined ? Math.max(next.at, this.turnEnd) : now, dur, axis: new Vector3(...n), angle, smooth: next.smooth };
+    this.turn = { move: next.move, start: next.at !== undefined ? Math.max(next.at, this.turnEnd) : now, dur, axis: new Vector3(...n), angle, smooth: next.smooth, ease: next.ease };
     this.onTurn?.(next.move, false);
   }
 
@@ -305,7 +307,7 @@ export class CubeScene {
       }
       if (this.turn) {
         const u = this.turn.u ?? 0;
-        const k = this.turn.smooth ? smoothEase(u) : turnEase(u);
+        const k = this.turn.smooth ? (this.turn.ease ?? smoothEase)(u) : turnEase(u);
         this.pivot.quaternion.setFromAxisAngle(this.turn.axis, this.turn.angle * k);
       }
       this.dirty = true;

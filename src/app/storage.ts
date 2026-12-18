@@ -21,6 +21,9 @@ export interface Solve {
   splits?: { name: string; t: number; moves: number }[];
   // カメラから見えたキューブの連続的な向き（計測開始からの ms と四元数 x y z w。1 秒 10 回ほど）。リザルト画面の 3D（実際の向き）で使う
   poses?: number[][];
+  // 見えた通りの 3D 再生（?lattice=1 のときだけ。src/track/shape/latticeMotion.ts）: 格子の追跡が見たキューブの向き（計測開始からの ms と
+  // 四元数 x y z w。約 60 回/秒）と、手ごとに層が実際に回った進み（i = moves の番号、pts = [計測開始からの ms, 0〜1]）
+  motion?: { poses: number[][]; curves: { i: number; pts: number[][] }[] };
   tracked: boolean; // カメラ追跡で計測したか（手動停止なら false）
   // 録画の精密解析: pending = 解析中（表示は速報値）/ done = 全フレームから確定 / failed = 解析できず速報値のまま
   // partial = 解析で手順は確定したが、タイムの端の一部はリアルタイムの値（端の手が写っていない・手動で止めた）

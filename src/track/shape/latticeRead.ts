@@ -9,6 +9,7 @@ import type { DetectedFace, FrameResult } from "../../vision/pipeline";
 import { FocalTracker } from "../../vision/pose";
 import { type Camera, type Pose, projectPt } from "./fit";
 import { LatticeTracker, type LatticeOut, SLOTS, cameraSlots } from "./lattice";
+import type { LatticeFrame } from "./latticeMotion";
 
 // MAP[o][s]: 格子のマス s を、全体の向き o（ORIENTATIONS）でカメラから見たマス（デコーダのカメラフレームの facelet 番号）にしたもの
 const MAP: Uint8Array[] = ORIENTATIONS.map((Q) => Uint8Array.from(SLOTS, (sl) => faceletAt(apply(Q, sl.pos), apply(Q, sl.n))));
@@ -52,6 +53,7 @@ export class LatticeReader {
   readonly tracker: LatticeTracker;
   readonly stats: LatticeReadStats = { frames: 0, added: 0, newFaces: 0, rotated: 0, conflicts: 0, skipped: 0 };
   last: LatticeOut | null = null;
+  readonly log: LatticeFrame[] = []; // 見えた通りの 3D 再生の材料（latticeMotion.ts）
   private n = 0;
   private lastO: { o: number; R: number[] } | null = null;
   constructor(width: number, height: number) {
@@ -72,6 +74,12 @@ export class LatticeReader {
     this.last = out;
     this.stats.frames++;
     if (!out.sight || !out.pose) return r;
+    {
+      const snap = cameraSlots(out.pose);
+      const sight = new Int16Array(54);
+      for (let s = 0; s < 54; s++) sight[s] = out.sight[snap[s]];
+      this.log.push({ t, R: out.pose.R, turn: out.turn, sight });
+    }
     // 読めたマーカーのうち格子に合わないものが多いフレームは足さない（姿勢か回っている層を取り違えている）
     if (out.outliers > Math.max(1, 0.25 * markers.length)) {
       this.stats.skipped++;

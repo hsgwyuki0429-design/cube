@@ -320,6 +320,8 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 - **1 回目の meet 以外の答え（1 回目の bridge・2 回目の答え）の確定の手は全部推定にする**（`RefineInput.confirmCheck` = `all`。手順・時刻・端の確かさは変えない。`?confirmcheck=0` で確かめない）
 - **1 回目の meet の答えも、つないだ所より後ろで後ろ向きの最良が観測と合わなかった観測の前後 1 秒にかかる確定の手は推定にする**（`RefineInput.meetLost` = `MEET_LOST`。
   手順・時刻・端の確かさは変えない。`?meetlost=0` でしない）
+- **格子の追跡**（`src/track/shape`。試すときだけ: `?lattice=1`・`RefineInput.lattice`・`REAL_LATTICE=1`）: 状態を持たない格子の追跡の読みを解き直しに足し、
+  見えた通りの 3D の材料（`RefineResult.motion` → `Solve.motion`。リザルト画面の 3D がその向き・層の進みでなぞる）を出す →「追跡の作り直し」
 - **必ず結果を出す**: 30 秒（`STALL_MS`）進みが届かなければ Worker を作り直して録画全体をやり直す（設定は軽くしない）。解析中に落ちたら段階を端末に残す
   （`src/app/crashGuard.ts`）が、次からも同じ設定で解析する。端が決まらなければその端だけリアルタイムの時刻で「確定（一部推定）」（`Solve.analysis = "partial"`）。
   「速報値」（failed）は完成に届かなかったときだけ

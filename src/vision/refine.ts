@@ -20,6 +20,7 @@ import type { Lab } from "./color";
 import { type PatchFrame, facePatch, refineEnd, refineStart } from "./fineTiming";
 import type { CV, PixelSource } from "./image";
 import type { DecodeInfo } from "./videoDecoder";
+import { type MotionTrack, buildMotion } from "../track/shape/latticeMotion";
 import { LatticeReader } from "../track/shape/latticeRead";
 import { DEFAULT_PIPELINE, type FrameResult, type PipelineConfig, frameReading, processFrame } from "./pipeline";
 import { type FaceLayer, cellH } from "../aruco/cube";
@@ -204,6 +205,7 @@ export interface RefineResult {
   // 打ち切った最後の手の回し終わりをフレームから決められず、回し始めと止めた時刻の真ん中にした（近似。確定のまま）: その間の長さ（ms）
   endApproxMs?: number;
   raw?: { move: number; t0?: number; t: number; start: number; end: number; inferred?: boolean }[]; // まとめる前の手（調査用）
+  motion?: MotionTrack; // 見えた通りの 3D 再生の材料（RefineInput.lattice のときだけ: src/track/shape/latticeMotion.ts）
   // 録画を復号した様子と、精密に処理したフレーム（refined）・軽い検査で飛ばしたフレーム（gated）の数（調査用。録画を解析した Worker が足す）
   // stream: ソルブ中から進めた解析のとき、回し始めの知らせ（solvingAt）・止めた知らせ（endAt）が届いたときに最後に来ていたフレームの時刻と、
   // 最後の間引きの境（fullFrom）。手元で同じフレームを同じように処理し直すため（tests/debug/realVideo.debug.test.ts）
@@ -988,6 +990,8 @@ export class Refiner {
       ...(endApproxMs !== undefined ? { endApproxMs } : {}),
       raw: timed.map((m) => ({ move: m.move, t0: m.t0, t: m.t, start: m.start, end: m.end, inferred: m.inferred })),
       ...(quick ? { quick: true } : {}),
+      // 格子の追跡（RefineInput.lattice）があれば、見えた通りの 3D 再生の材料
+      ...(this.latticeReader ? { motion: buildMotion(this.latticeReader.log, merged, off.startState ?? this.input.state) } : {}),
     };
   }
 }

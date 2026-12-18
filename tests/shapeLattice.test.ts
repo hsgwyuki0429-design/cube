@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { VIEW, type Vec3 } from "../src/cube/model";
 import { type Camera, type MarkerObs, type Pose, expRot, facingCos, mulRR, projectPt, rotDiff } from "../src/track/shape/fit";
 import { LatticeTracker } from "../src/track/shape/lattice";
+import { cleanCurve, curveEase } from "../src/track/shape/latticeMotion";
 import { type ShapeState, type SliceAngles, rotateAxis, solvedShape, stickerCorners, stickerLayer, stickerNormal, turnSlice } from "../src/track/shape/model";
 
 const cam: Camera = { f: 1100, cx: 640, cy: 360 };
@@ -71,5 +72,48 @@ describe("格子の追跡", () => {
     const last = tr.step((t += 4), render(s, pose0, null), []);
     expect(last.outliers).toBe(0);
     expect(rotDiff(last.pose!.R, pose0.R) % (Math.PI / 2)).toBeLessThan(0.02);
+  });
+});
+
+describe("見えた通りの 3D の層の進み（cleanCurve・curveEase）", () => {
+  it("山より後を捨て、0 で始まり 1 で終わる減らない曲線にする", () => {
+    const c = cleanCurve([
+      [0, 0.3],
+      [4, 0.02],
+      [8, 0.2],
+      [12, 0.5],
+      [16, 0.45],
+      [20, 0.8],
+      [24, 0.9],
+      [28, 0.1],
+      [32, 0.3],
+    ])!;
+    expect(c[0]).toEqual([4, 0]);
+    expect(c[c.length - 1][1]).toBe(1);
+    expect(c[c.length - 1][0]).toBeGreaterThan(24);
+    for (let j = 1; j < c.length; j++) expect(c[j][1]).toBeGreaterThanOrEqual(c[j - 1][1]);
+    expect(c.length).toBe(7);
+  });
+  it("回し始めが写っていなければ前に延ばす・山が 0.5 未満なら使わない", () => {
+    const c = cleanCurve([
+      [100, 0.3],
+      [104, 0.5],
+      [108, 0.7],
+      [112, 1],
+    ])!;
+    expect(c[0][1]).toBe(0);
+    expect(c[0][0]).toBeCloseTo(94, 0);
+    expect(cleanCurve([[0, 0], [4, 0.2], [8, 0.4]])).toBeNull();
+  });
+  it("curveEase は時間の割合で曲線をなぞる", () => {
+    const e = curveEase([
+      [0, 0],
+      [10, 0.8],
+      [20, 1],
+    ]);
+    expect(e(0)).toBe(0);
+    expect(e(0.25)).toBeCloseTo(0.4);
+    expect(e(0.75)).toBeCloseTo(0.9);
+    expect(e(1)).toBe(1);
   });
 });

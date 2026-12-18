@@ -3,7 +3,7 @@
 // 画素のパッチを持たないので、タイムの端を画素で詰める所だけは本体と違う。比べる相手は LR_REF（精密解析の答え: 本当の手順とは限らない）
 //   LR_FRAMES=frames.jsonl.gz LR_DUMP=dump.jsonl.gz [LR_REF=答え.json] [LR_MODE=base|lattice] [LR_GATE='{"rest":true,"outShare":0.25}']
 //   [LR_SOLVE=29（この秒より後の手を「ソルブ」として数える）] npx vitest run -c vitest.debug.config.ts tests/debug/latticeReplay.debug.test.ts --silent=false
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { it } from "vitest";
 import { stickerPipelineOf } from "../../src/aruco/design";
@@ -11,7 +11,8 @@ import { ARUCO_REFS } from "../../src/aruco/palette";
 import { MOVE_NAMES, solvedState } from "../../src/cube/model";
 import { ARUCO_OBSERVER } from "../../src/track/observer";
 import type { MarkerObs, QuadObs } from "../../src/track/shape/fit";
-import { LatticeTracker, type LatticeOut } from "../../src/track/shape/lattice";
+import { LatticeTracker, type LatticeOut, cameraSlots } from "../../src/track/shape/lattice";
+import { type LatticeFrame, buildMotion } from "../../src/track/shape/latticeMotion";
 import { type LatticeReadStats, mergeSight } from "../../src/track/shape/latticeRead";
 import { REFINE_TIMING } from "../../src/track/timing";
 import type { FrameResult } from "../../src/vision/pipeline";
@@ -56,12 +57,17 @@ it("格子の読みで解き直しだけ", () => {
   });
   const stats: LatticeReadStats = { frames: 0, added: 0, newFaces: 0, rotated: 0, conflicts: 0, skipped: 0 };
   let keep: { o: number; R: number[] } | null = null;
+  const motionFrames: LatticeFrame[] = [];
   let ids = 0;
   let noFace = 0;
   for (const f of frames) {
     let r: FrameResult = { faces: f.faces, quads: [], ...(f.turn ? { turn: f.turn } : {}) };
     const out = lat.get(Math.round(f.t * 0.24));
     if (out?.sight && out.pose) {
+      const snap = cameraSlots(out.pose);
+      const sg = new Int16Array(54);
+      for (let k = 0; k < 54; k++) sg[k] = out.sight[snap[k]];
+      motionFrames.push({ t: f.t, R: out.pose.R, turn: out.turn, sight: sg });
       stats.frames++;
       const mk = out.inliers + out.outliers;
       if (out.outliers > Math.max(1, gate.outShare * mk) || (gate.rest && out.turn)) stats.skipped++;
@@ -79,6 +85,14 @@ it("格子の読みで解き直しだけ", () => {
   const res = refiner.result(solvedState());
   const ms = performance.now() - a;
   const solveFrom = Number(process.env.LR_SOLVE ?? 0) * 1000;
+  if (motionFrames.length) {
+    const mo = buildMotion(motionFrames, res.moves, solvedState());
+    const solveIdx = res.moves.map((m, i) => (m.start >= solveFrom ? i : -1)).filter((i) => i >= 0);
+    const withCurve = solveIdx.filter((i) => mo.curves.some((c) => c.i === i));
+    const full = mo.curves.filter((c) => c.pts[c.pts.length - 1][1] >= 0.8).length;
+    process.stdout.write(`見えた通りの 3D: 向き ${mo.poses.length}・層の進みが取れた手 ${withCurve.length}/${solveIdx.length}（ソルブ）・最後まで追えた ${full}/${mo.curves.length}\n`);
+    if (process.env.LR_MOTION_OUT) writeFileSync(process.env.LR_MOTION_OUT, JSON.stringify({ motion: mo, moves: res.moves.map((m) => ({ move: m.move, start: m.start, end: m.end })) }));
+  }
   const fmt = (r: RefineResult) => {
     const sol = r.moves.filter((m) => m.start >= solveFrom);
     return `${r.moves.length} 手（推定 ${r.moves.filter((m) => m.inferred).length}）・${r.method}・完成 ${r.solved ? "○" : "×"}・ソルブ ${sol.length} 手（推定 ${sol.filter((m) => m.inferred).length}）・開始 ${((r.start ?? Number.NaN) / 1000).toFixed(3)}・終了 ${((r.end ?? Number.NaN) / 1000).toFixed(3)}`;

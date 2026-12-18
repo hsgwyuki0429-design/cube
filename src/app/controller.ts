@@ -120,7 +120,8 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 // 既定（MEET_LOST）も入力に書く（confirmCheck と同じ理由）
 // ?deepalways=16: 1 回目の解き直しで、2 手で説明できても上位 16 仮説は 3〜4 手まで探す（RefineInput.firstDeepAlways。比べるとき。既定は 0 =
 // 前の通り）。既定の値も入力に書く（confirmCheck と同じ理由）
-function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways"> {
+// ?lattice=1: 格子の追跡（src/track/shape/lattice.ts）の読みを足し、見えた通りの 3D 再生の材料（RefineResult.motion）を作る（比べるとき。既定はオフ）
+function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways" | "lattice"> {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   const v = q?.get("refinepool") ?? null;
   const p = q?.get("pieces");
@@ -132,6 +133,7 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
     confirmCheck: q?.get("confirmcheck") === "0" ? "off" : "all",
     meetLost: q?.get("meetlost") === "0" ? "off" : { ms: 1000, run: 1 }, // refine.ts の MEET_LOST と同じ（本体のバンドルに refine.ts を入れない）
     firstDeepAlways: /^\d+$/.test(q?.get("deepalways") ?? "") ? Number(q!.get("deepalways")) : 0, // 0 は refine.ts の FIRST_DEEP_ALWAYS と同じ
+    ...(q?.get("lattice") === "1" ? { lattice: true } : {}),
   };
 }
 

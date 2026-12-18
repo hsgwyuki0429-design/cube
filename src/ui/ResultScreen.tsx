@@ -473,6 +473,7 @@ function ResultBody({
             moves={rmoves}
             from={0}
             poses={r.poses}
+            {...(r.motion ? { motion: r.motion } : {})}
             onTurn={() => controller.turnSound()}
             mirror={mirror && !demo}
             solverFlip={selfView}
