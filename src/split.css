@@ -221,19 +221,35 @@
   height: var(--pl-rule);
   background: var(--pl-ink);
 }
+.pl-cam {
+  container-type: size;
+}
+/* カメラは正方形（半分の短い辺）で真ん中に。拡大はせず、はみ出した向きだけキューブに合わせてずらす（src/ui/cubeCrop.ts の panFor） */
 .pl-cam .camera {
   position: absolute;
-  inset: 0;
+  left: 50%;
+  top: 50%;
+  width: min(100cqw, 100cqh);
+  height: min(100cqw, 100cqh);
+  transform: translate(-50%, -50%);
   aspect-ratio: auto;
   border-radius: 0;
   background: #1b1b1b;
+  overflow: hidden;
 }
-/* 切り抜き: 映像・余白の絵・読み取りの図をまとめて拡大してずらす（src/ui/cubeCrop.ts） */
+/* 切り抜き: 映像・余白の絵・読み取りの図をまとめてずらす */
 .cam-view {
   position: absolute;
   inset: 0;
   transform-origin: 50% 50%;
   will-change: transform;
+}
+/* 読み取りの図は映像のはみ出した分まで広げて描く（CameraView の --spill-x・--spill-y） */
+.cam-view canvas:not(.backdrop) {
+  left: calc(-1 * var(--spill-x, 0px));
+  top: calc(-1 * var(--spill-y, 0px));
+  width: calc(100% + 2 * var(--spill-x, 0px));
+  height: calc(100% + 2 * var(--spill-y, 0px));
 }
 .pl-cam .camera .hint {
   border-radius: 0;
@@ -546,4 +562,268 @@
 }
 .shell[data-look="terminal"][data-screen="play"] .appnav button[aria-current="page"] {
   color: var(--stage-accent);
+}
+
+/* ===================== 止めた後の画面（読む・探す。src/ui/StoppedScreen.tsx）: プレイと同じ見た目 =====================
+   上に速報のタイムの帯、真ん中に録画の早送り（読む）か探索の木（探す）、下にカウンター。リザルト画面はまだ今までの見た目 */
+.stage.split.stopped:has(.st-screen) {
+  background: var(--pl-paper);
+  color: var(--pl-ink);
+  color-scheme: var(--pl-scheme, light);
+}
+.shell[data-screen="play"]:has(.stage.split.stopped .st-screen) .appnav button {
+  color: var(--pl-ink);
+}
+.stop-screen.st-screen {
+  inset: 0;
+  gap: 0;
+  font-family: var(--font);
+}
+.st-band {
+  flex: none;
+  padding: max(8px, env(safe-area-inset-top)) 14px 8px;
+  border-bottom: var(--pl-rule) solid var(--pl-ink);
+}
+.st-band-top {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 900;
+}
+.st-band-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  height: clamp(48px, 16vw, 64px);
+}
+.st-time {
+  font-family: var(--pl-num);
+  font-size: clamp(48px, 16vw, 64px);
+  letter-spacing: -0.04em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.st-time small {
+  font-size: 0.4em;
+}
+.st-tag {
+  padding-bottom: 6px;
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+  animation: rise 0.35s var(--ease-out);
+}
+.st-screen .capture-advice {
+  margin: 6px auto 0;
+  border-radius: 0;
+  background: var(--pl-ink);
+  color: var(--pl-paper);
+  font-weight: 900;
+  font-size: 12px;
+}
+.st-media {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+.st-media .sp-iso {
+  position: absolute;
+  inset: 12px;
+  width: auto;
+  height: auto;
+  max-width: none;
+}
+/* 録画の早送り */
+.st-ff {
+  position: absolute;
+  inset: 0;
+  background: #1b1b1b;
+}
+.st-ff-view {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+.st-ff video,
+.st-ff canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.st-ff-tag {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  padding: 2px 7px;
+  background: var(--pl-ink);
+  color: var(--pl-paper);
+  font-size: 11px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+/* 探索の木 */
+.st-tree canvas {
+  position: absolute;
+  inset: 8px;
+  width: calc(100% - 16px);
+  height: calc(100% - 16px);
+  display: block;
+}
+.st-tree-label {
+  position: absolute;
+  font-size: 10px;
+  font-weight: 900;
+  opacity: 0.6;
+}
+.st-tree-label.start {
+  left: 12px;
+  bottom: 8px;
+}
+.st-tree-label.end {
+  right: 12px;
+  top: 8px;
+}
+/* カウンター */
+.st-count {
+  flex: none;
+  padding: 12px 16px calc(60px + env(safe-area-inset-bottom));
+  border-top: var(--pl-rule) solid var(--pl-ink);
+}
+.st-big {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.st-big b {
+  font-family: var(--pl-num);
+  font-weight: 400;
+  font-size: clamp(36px, 12vw, 48px);
+  letter-spacing: -0.03em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.st-big span {
+  font-size: 13px;
+  font-weight: 900;
+}
+.st-sub,
+.st-done {
+  margin: 6px 0 0;
+  font-size: 11px;
+  font-weight: 900;
+}
+.st-done {
+  opacity: 0.6;
+}
+.st-strip-head {
+  margin-top: 12px;
+  font-size: 10px;
+  font-weight: 900;
+}
+.st-strip {
+  position: relative;
+  height: 52px;
+  margin-top: 4px;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+}
+.st-strip i {
+  flex: 1;
+  background: var(--pl-ink);
+  transition: height 0.3s var(--ease-out);
+}
+.st-strip i.later {
+  opacity: 0.22;
+}
+.st-strip i.none {
+  background: none;
+  border-bottom: 2px solid currentColor;
+  opacity: 0.3;
+}
+.st-strip em {
+  position: absolute;
+  top: -4px;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #ff3b1f;
+}
+.st-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 3px;
+  font-size: 10px;
+  font-weight: 900;
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+}
+.st-screen .sp-dev {
+  position: absolute;
+  right: 12px;
+  bottom: calc(52px + env(safe-area-inset-bottom));
+  opacity: 0.6;
+}
+.st-screen .dev-export {
+  color: inherit;
+}
+
+/* ターミナル風 */
+.shell[data-look="terminal"] .st-band {
+  border-bottom: 0;
+}
+.shell[data-look="terminal"] .st-band-top,
+.shell[data-look="terminal"] .st-tag,
+.shell[data-look="terminal"] .st-sub,
+.shell[data-look="terminal"] .st-done,
+.shell[data-look="terminal"] .st-strip-head,
+.shell[data-look="terminal"] .st-axis,
+.shell[data-look="terminal"] .st-big span,
+.shell[data-look="terminal"] .st-tree-label {
+  font-weight: 400;
+  color: var(--pl-dim);
+  opacity: 1;
+}
+.shell[data-look="terminal"] .st-screen {
+  font-family: "IBM Plex Mono", var(--mono), var(--font);
+}
+.shell[data-look="terminal"] .st-time {
+  font-weight: 300;
+  color: var(--stage-accent);
+  letter-spacing: -0.02em;
+}
+.shell[data-look="terminal"] .st-big b {
+  font-weight: 300;
+  color: #3dff9a;
+}
+.shell[data-look="terminal"] .st-count {
+  border-top: 0;
+}
+.shell[data-look="terminal"] .st-strip i {
+  background: #3dff9a;
+}
+.shell[data-look="terminal"] .st-strip em {
+  background: var(--stage-accent);
+}
+.shell[data-look="terminal"] .st-ff {
+  background: #000;
+}
+.shell[data-look="terminal"] .st-ff-tag {
+  background: none;
+  color: #3dff9a;
+  font-weight: 400;
+}
+.shell[data-look="terminal"] .st-screen .capture-advice {
+  background: none;
+  color: var(--stage-accent);
+  font-weight: 400;
 }

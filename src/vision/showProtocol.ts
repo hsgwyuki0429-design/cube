@@ -23,6 +23,8 @@ export interface ReadShow {
   // 読み終えたフレーム（解析の範囲の録画のうち、処理か飛ばすかを決め終えたもの）と、受け取った録画のフレームの数
   done: number;
   total: number;
+  // そのフレームで直接読めたマーカーの四隅（録画の画素の座標）: [ID, x0, y0, x1, y1, x2, y2, x3, y3] を並べたもの（録画の早送りの上に枠を描く）
+  marks?: number[];
 }
 
 // 前向き・後ろ向きのどちらかの探索の様子
@@ -32,6 +34,10 @@ export interface DirShow {
   near: number; // 一番よい仮説とコストの差が NEAR_COST 以内の仮説（有力な枝）
   dropped: number; // ここまでに落とした仮説（次の観測で子が 1 つも残らなかったもの）の数
   steps: number; // 進めた観測の数
+  seen: number; // ここまでに調べた仮説の数（観測ごとの仮説の数の合計）
+  // 探索の木: コストのよい仮説（TREE_TOP 本）の最近の手（TREE_DEPTH 手まで）。[節の番号, 親の番号（-1 = それより前）, 手, 有力なら 1] を並べたもの。
+  // 節の番号は同じ解き直しの中で同じ手の節なら同じ（本体が前の知らせと突き合わせて、消えた枝を薄く残す）
+  tree?: number[];
 }
 
 // 解き直しの段: 1 回目（first）・つながらなかったときの深い 2 回目（deep）・止めた時刻で打ち切るときの解き直し（stop）
@@ -50,4 +56,6 @@ export interface SearchShow {
 export type ShowMessage = ReadShow | SearchShow;
 
 export const SHOW_EVERY_MS = 100; // 1 秒 10 回まで
+export const TREE_TOP = 12;
+export const TREE_DEPTH = 8;
 export const NEAR_COST = 3; // 有力な枝: 1 手（1）+ マスの矛盾 1 つ（1.5）ほど

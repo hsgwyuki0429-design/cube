@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CROP_FILL, CROP_MAX, CropFollower, cropFor } from "../src/ui/cubeCrop";
+import { CROP_FILL, CROP_MAX, CropFollower, cropFor, panFor } from "../src/ui/cubeCrop";
 
 describe("cubeCrop", () => {
   it("キューブを囲む四角を真ん中に CROP_FILL の大きさで映す", () => {
@@ -32,5 +32,20 @@ describe("cubeCrop", () => {
     expect(f.shown.k).toBeCloseTo(c.k);
     for (let t = 2000; t < 8000; t += 16) f.step(t, 16, 400, 400);
     expect(f.shown.k).toBeCloseTo(1);
+  });
+
+  it("拡大しない切り抜き: はみ出した向きだけキューブに合わせてずらす", () => {
+    // 400×400 の正方形の枠に、左右に 150 ずつはみ出した横長の映像。キューブは右寄り（x 450〜530）
+    const c = panFor([[450, 150], [530, 150], [530, 230], [450, 230]], 400, 400, 150, 0)!;
+    expect(c.k).toBe(1);
+    expect(c.tx).toBe(-150); // 真ん中（490）まではずらせない。はみ出した分まで
+    expect(c.ty).toBe(0); // 上下ははみ出していないのでずらさない
+    const d = panFor([[200, 100], [260, 100], [260, 160], [200, 160]], 400, 400, 150, 0)!;
+    expect(d.tx).toBeCloseTo(-30);
+    const f = new CropFollower();
+    f.see(d, 0);
+    for (let t = 16; t < 2000; t += 16) f.step(t, 16, 400, 400, 150, 0);
+    expect(f.shown.k).toBe(1);
+    expect(f.shown.tx).toBeCloseTo(-30);
   });
 });
