@@ -40,6 +40,7 @@ import {
   tpsCurve,
 } from "../cube/solveStats";
 import { optimalXCross } from "../cube/solver";
+import { countMoves, groupLabels, joinedMoves } from "../cube/wideMoves";
 import { DevExport } from "./DevExport";
 import { type ReplayApi, ReplayCube } from "./ReplayCube";
 import { replayMoves } from "./replayMoves";
@@ -224,7 +225,7 @@ function ResultTop({ r, gain, saved, solves }: { r: Solve; gain: number | null; 
         {gain !== null && <span class="rs-pb">自己ベスト −{(gain / 1000).toFixed(2)}</span>}
       </div>
       <div class="rs-sub">
-        <span>{r.moves.length} 手</span>
+        <span>{countMoves(r.moves.length, r.motion?.wide)} 手</span>
         <span>
           {r.tps.toFixed(2)} TPS
           {r.penalty === "+2" ? "（+2 込み）" : ""}
@@ -283,7 +284,12 @@ function ResultBody({
   const [glow, setGlow] = usePref<boolean>("f2lGlow", true);
   const plan = useMemo(() => f2lPlan(d.start, d.ids, d.face), [r.id]);
   const rmoves = useMemo(() => replayMoves(r.moves, d.ids), [r.id, r.moves]);
-  const labels = r.moves.map((m) => (notation === "relative" ? m.r : m.m));
+  // 2 層回し・中層回しは 1 手で（中層回しの 2 手目は空: src/cube/wideMoves.ts）
+  const labels = groupLabels(
+    r.moves.map((m) => (notation === "relative" ? m.r : m.m)),
+    r.motion?.wide,
+  );
+  const joined = useMemo(() => joinedMoves(r.moves.length, r.motion?.wide), [r.id, r.motion]);
   const ticker = useMemo(
     () =>
       r.moves.map((m, i) => ({
@@ -324,6 +330,8 @@ function ResultBody({
   const curMove = (t: number) => {
     let k = -1;
     while (k + 1 < rmoves.length && rmoves[k + 1].s <= t) k++;
+    // 中層回しの 2 手目は 1 手目と一緒
+    while (k > 0 && joined[k]) k--;
     return k;
   };
   const blockAt = (t: number) => {

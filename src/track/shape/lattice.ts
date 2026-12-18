@@ -6,8 +6,8 @@
 // 出すもの: 姿勢・回っている層と回し始めからの角度・そのフレームでどの ID がカメラから見てどのマスにいたか（読み）。
 // 手順はこの読みと層の動きから探索で決める（読めない区間の探索）。DOM もカメラも知らない
 import { type Vec3, COLDIR, NORMAL, ORIENTATIONS, ROWDIR, apply, faceletAt, faceletGeometry } from "../../cube/model";
-import { type Camera, DEFAULT_FIT, type FitOptions, type MarkerObs, type Pose, type QuadObs, expRot, facingCos, mulRR, orthonormal, projectPt } from "./fit";
-import { MARKER_SIDE, rotateAxis } from "./model";
+import { type Camera, DEFAULT_FIT, type FitOptions, type MarkerObs, type Pose, type QuadObs, expRot, mulRR, orthonormal } from "./fit";
+import { MARKER_SIDE } from "./model";
 
 // マス（格子の facelet 番号）の真ん中・法線・マーカーの四隅（向き r: 左上がどの角か）・種類（0 角・1 辺・2 センター）
 interface Slot {
@@ -39,12 +39,61 @@ export interface LatticeTurn {
   angle: number;
 }
 
-// マスの今の位置（回っている層なら回した後）
-function slotPts(s: number, turn: LatticeTurn | null): { c: Vec3; n: Vec3; corners: Vec3[][]; free: boolean } {
-  const sl = SLOTS[s];
-  if (!turn || sl.pos[turn.axis] !== turn.layer) return { c: sl.c, n: sl.n, corners: sl.corners, free: false };
-  const R = (p: Vec3) => rotateAxis(turn.axis, turn.angle, p);
-  return { c: R(sl.c), n: R(sl.n), corners: sl.corners.map((cs) => cs.map(R)), free: true };
+// マスを画像に写したもの（54 マス × 真ん中と四隅の 5 点）。回っていない層のマスは層の角度によらないので、角度だけ変えて何度も
+// 合わせるとき（scanTurn）は 1 回だけ写して使い回す（数の計算は 1 マスずつ写すのと全く同じ）
+export class SlotProj {
+  ok = new Uint8Array(54); // 0 = 見えない・1 = 見える
+  free = new Uint8Array(54);
+  p = new Float64Array(54 * 10); // 真ん中 u,v・四隅 u,v（ステッカーの左上から）
+}
+const BASE_PTS: Vec3[][] = SLOTS.map((sl) => sl.corners[0]);
+// which: 0 = 全部・1 = 回っている層のマスだけ・2 = 回っていない層のマスだけ
+export function projectSlots(cam: Camera, pose: Pose, turn: LatticeTurn | null, P: SlotProj, which = 0): void {
+  const R = pose.R;
+  const t = pose.t;
+  const cs = turn ? Math.cos(turn.angle) : 1;
+  const sn = turn ? Math.sin(turn.angle) : 0;
+  const rot = (v: Vec3): Vec3 => {
+    // rotateAxis と同じ計算
+    if (turn!.axis === 0) return [v[0], cs * v[1] - sn * v[2], sn * v[1] + cs * v[2]];
+    if (turn!.axis === 1) return [cs * v[0] + sn * v[2], v[1], -sn * v[0] + cs * v[2]];
+    return [cs * v[0] - sn * v[1], sn * v[0] + cs * v[1], v[2]];
+  };
+  const out = P.p;
+  for (let s = 0; s < 54; s++) {
+    const sl = SLOTS[s];
+    const free = !!turn && sl.pos[turn.axis] === turn.layer;
+    if ((which === 1 && !free) || (which === 2 && free)) continue;
+    P.free[s] = free ? 1 : 0;
+    const c = free ? rot(sl.c) : sl.c;
+    const n = free ? rot(sl.n) : sl.n;
+    // facingCos と同じ計算
+    const p0 = R[0] * c[0] + R[1] * c[1] + R[2] * c[2] + t[0];
+    const p1 = R[3] * c[0] + R[4] * c[1] + R[5] * c[2] + t[1];
+    const p2 = R[6] * c[0] + R[7] * c[1] + R[8] * c[2] + t[2];
+    const n0 = R[0] * n[0] + R[1] * n[1] + R[2] * n[2];
+    const n1 = R[3] * n[0] + R[4] * n[1] + R[5] * n[2];
+    const n2 = R[6] * n[0] + R[7] * n[1] + R[8] * n[2];
+    P.ok[s] = 0;
+    if (-(n0 * p0 + n1 * p1 + n2 * p2) / Math.hypot(p0, p1, p2) < 0.05) continue;
+    const o = s * 10;
+    // projectPt と同じ計算
+    if (!proj1(cam, R, t, c, out, o)) continue;
+    const bp = BASE_PTS[s];
+    let ok = true;
+    for (let k = 0; k < 4 && ok; k++) ok = proj1(cam, R, t, free ? rot(bp[k]) : bp[k], out, o + 2 + 2 * k);
+    if (ok) P.ok[s] = 1;
+  }
+}
+function proj1(cam: Camera, R: number[], t: Vec3, X: readonly number[], out: Float64Array, o: number): boolean {
+  const c0 = R[0] * X[0] + R[1] * X[1] + R[2] * X[2];
+  const c1 = R[3] * X[0] + R[4] * X[1] + R[5] * X[2];
+  const c2 = R[6] * X[0] + R[7] * X[1] + R[8] * X[2];
+  const z = c2 + t[2];
+  if (z < 0.5) return false;
+  out[o] = cam.cx + (cam.f * (c0 + t[0])) / z;
+  out[o + 1] = cam.cy + (cam.f * (c1 + t[1])) / z;
+  return true;
 }
 
 export interface LatticeMatch {
@@ -56,43 +105,40 @@ export interface LatticeMatch {
   free: boolean;
 }
 
-// 姿勢と回っている層から、観測をマスに当てる（同じマスには 1 つだけ。ずれの小さい順に決める）
-export function matchLattice(cam: Camera, pose: Pose, turn: LatticeTurn | null, markers: MarkerObs[], quads: QuadObs[], o: FitOptions = DEFAULT_FIT, wide = 1): LatticeMatch[] {
-  const proj: ({ c: [number, number]; k: [number, number][][]; free: boolean } | null)[] = SLOTS.map((_, s) => {
-    const p = slotPts(s, turn);
-    if (facingCos(pose, p.c, p.n) < 0.05) return null;
-    const c = projectPt(cam, pose, p.c);
-    if (!c) return null;
-    const k: [number, number][][] = [];
-    for (const cs of p.corners) {
-      const q = cs.map((x) => projectPt(cam, pose, x));
-      if (q.some((x) => !x)) return null;
-      k.push(q as [number, number][]);
-    }
-    return { c, k, free: p.free };
-  });
+// 姿勢と回っている層から、観測をマスに当てる（同じマスには 1 つだけ。ずれの小さい順に決める）。P を渡せばそれを写したものとして使う
+export function matchLattice(cam: Camera, pose: Pose, turn: LatticeTurn | null, markers: MarkerObs[], quads: QuadObs[], o: FitOptions = DEFAULT_FIT, wide = 1, P?: SlotProj): LatticeMatch[] {
+  if (!P) {
+    P = new SlotProj();
+    projectSlots(cam, pose, turn, P);
+  }
+  const pp = P.p;
   const cand: LatticeMatch[] = [];
   markers.forEach((m, i) => {
     const kind = markerKind(m.id);
     const tol = Math.max(o.tolMin, o.tol * m.side) * wide;
     const mx = (m.corners[0] + m.corners[4]) / 2;
     const my = (m.corners[1] + m.corners[5]) / 2;
+    const lim = (m.side * 1.5 + tol) ** 2;
+    const mc = m.corners;
     for (let s = 0; s < 54; s++) {
-      const P = proj[s];
-      if (!P || SLOTS[s].kind !== kind) continue;
-      if ((P.c[0] - mx) ** 2 + (P.c[1] - my) ** 2 > (m.side * 1.5 + tol) ** 2) continue;
+      if (!P!.ok[s] || SLOTS[s].kind !== kind) continue;
+      const b = s * 10;
+      if ((pp[b] - mx) ** 2 + (pp[b + 1] - my) ** 2 > lim) continue;
       let bd = Infinity;
       let br = 0;
       for (let r = 0; r < 4; r++) {
         let d = 0;
-        for (let k = 0; k < 4; k++) d += (P.k[r][k][0] - m.corners[2 * k]) ** 2 + (P.k[r][k][1] - m.corners[2 * k + 1]) ** 2;
+        for (let k = 0; k < 4; k++) {
+          const j = b + 2 + 2 * ((k + r) % 4);
+          d += (pp[j] - mc[2 * k]) ** 2 + (pp[j + 1] - mc[2 * k + 1]) ** 2;
+        }
         if (d < bd) {
           bd = d;
           br = r;
         }
       }
       bd /= 4;
-      if (bd < tol * tol) cand.push({ obs: i, slot: s, rot: br, d2: bd, tol, free: P.free });
+      if (bd < tol * tol) cand.push({ obs: i, slot: s, rot: br, d2: bd, tol, free: !!P!.free[s] });
     }
   });
   quads.forEach((q, i) => {
@@ -100,10 +146,9 @@ export function matchLattice(cam: Camera, pose: Pose, turn: LatticeTurn | null, 
     const qx = (q.corners[0] + q.corners[2] + q.corners[4] + q.corners[6]) / 4;
     const qy = (q.corners[1] + q.corners[3] + q.corners[5] + q.corners[7]) / 4;
     for (let s = 0; s < 54; s++) {
-      const P = proj[s];
-      if (!P) continue;
-      const d = (P.c[0] - qx) ** 2 + (P.c[1] - qy) ** 2;
-      if (d < tol * tol) cand.push({ obs: markers.length + i, slot: s, rot: 0, d2: d, tol, free: P.free });
+      if (!P!.ok[s]) continue;
+      const d = (pp[s * 10] - qx) ** 2 + (pp[s * 10 + 1] - qy) ** 2;
+      if (d < tol * tol) cand.push({ obs: markers.length + i, slot: s, rot: 0, d2: d, tol, free: !!P!.free[s] });
     }
   });
   cand.sort((a, b) => a.d2 / (a.tol * a.tol) - b.d2 / (b.tol * b.tol));
@@ -127,8 +172,8 @@ export interface LatticeCost {
   freeHits: number; // 回っている層で合ったマーカー・四角
   bodyHits: number;
 }
-export function latticeCost(cam: Camera, pose: Pose, turn: LatticeTurn | null, markers: MarkerObs[], quads: QuadObs[], o: FitOptions = DEFAULT_FIT): LatticeCost {
-  const matches = matchLattice(cam, pose, turn, markers, quads, o);
+export function latticeCost(cam: Camera, pose: Pose, turn: LatticeTurn | null, markers: MarkerObs[], quads: QuadObs[], o: FitOptions = DEFAULT_FIT, P?: SlotProj): LatticeCost {
+  const matches = matchLattice(cam, pose, turn, markers, quads, o, 1, P);
   let cost = markers.length;
   let inliers = 0;
   let quadHits = 0;
@@ -156,32 +201,71 @@ export function refineLattice(cam: Camera, pose0: Pose, turn0: LatticeTurn | nul
   let pose = { R: [...pose0.R], t: [...pose0.t] as Vec3 };
   const turn = turn0 ? { ...turn0 } : null;
   const np = 6 + (turn ? 1 : 0);
-  const e = turn ? ([0, 1, 2].map((k) => (k === turn.axis ? 1 : 0)) as Vec3) : ([0, 0, 0] as Vec3);
   for (let it = 0; it < o.iterations; it++) {
     const wide = WIDEN[it] ?? 1;
     const matches = matchLattice(cam, pose, turn, markers, quads, o, wide);
     if (!matches.length) break;
-    const A = Array.from({ length: np }, () => new Array(np).fill(0));
+    // 正規方程式（A は対称なので上半分を足して写す。掛け算の順番は入れ替えても同じ値）
+    const Af = new Float64Array(np * np);
     const b = new Array(np).fill(0);
+    const R = pose.R;
+    const t = pose.t;
+    const cs = turn ? Math.cos(turn.angle) : 1;
+    const sn = turn ? Math.sin(turn.angle) : 0;
+    const ju = new Float64Array(7);
+    const jv = new Float64Array(7);
     const addPoint = (X0: Vec3, free: boolean, u: number, v: number, w: number) => {
-      const X = free && turn ? rotateAxis(turn.axis, turn.angle, X0) : X0;
-      const a = mulRV(pose.R, X);
-      const pc = [a[0] + pose.t[0], a[1] + pose.t[1], a[2] + pose.t[2]];
-      const z = pc[2];
+      let x0 = X0[0];
+      let x1 = X0[1];
+      let x2 = X0[2];
+      if (free && turn) {
+        // rotateAxis と同じ計算
+        if (turn.axis === 0) [x1, x2] = [cs * X0[1] - sn * X0[2], sn * X0[1] + cs * X0[2]];
+        else if (turn.axis === 1) [x0, x2] = [cs * X0[0] + sn * X0[2], -sn * X0[0] + cs * X0[2]];
+        else [x0, x1] = [cs * X0[0] - sn * X0[1], sn * X0[0] + cs * X0[1]];
+      }
+      const a0 = R[0] * x0 + R[1] * x1 + R[2] * x2;
+      const a1 = R[3] * x0 + R[4] * x1 + R[5] * x2;
+      const a2 = R[6] * x0 + R[7] * x1 + R[8] * x2;
+      const pc0 = a0 + t[0];
+      const pc1 = a1 + t[1];
+      const z = a2 + t[2];
       if (z < 0.5) return;
-      const pu = cam.cx + (cam.f * pc[0]) / z;
-      const pv = cam.cy + (cam.f * pc[1]) / z;
-      const du = [cam.f / z, 0, (-cam.f * pc[0]) / (z * z)];
-      const dv = [0, cam.f / z, (-cam.f * pc[1]) / (z * z)];
-      const cols: Vec3[] = [[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]];
-      if (turn) cols.push(free ? mulRV(pose.R, cross(e, X)) : [0, 0, 0]);
-      const ju = cols.map((c) => du[0] * c[0] + du[1] * c[1] + du[2] * c[2]);
-      const jv = cols.map((c) => dv[0] * c[0] + dv[1] * c[1] + dv[2] * c[2]);
+      const pu = cam.cx + (cam.f * pc0) / z;
+      const pv = cam.cy + (cam.f * pc1) / z;
+      const du0 = cam.f / z;
+      const du1 = 0;
+      const du2 = (-cam.f * pc0) / (z * z);
+      const dv0 = 0;
+      const dv1 = cam.f / z;
+      const dv2 = (-cam.f * pc1) / (z * z);
+      const col = (i: number, c0: number, c1: number, c2: number) => {
+        ju[i] = du0 * c0 + du1 * c1 + du2 * c2;
+        jv[i] = dv0 * c0 + dv1 * c1 + dv2 * c2;
+      };
+      col(0, 0, -a2, a1);
+      col(1, a2, 0, -a0);
+      col(2, -a1, a0, 0);
+      col(3, 1, 0, 0);
+      col(4, 0, 1, 0);
+      col(5, 0, 0, 1);
+      if (turn) {
+        if (free) {
+          // mulRV(pose.R, cross(e, X))
+          const e0 = turn.axis === 0 ? 1 : 0;
+          const e1 = turn.axis === 1 ? 1 : 0;
+          const e2 = turn.axis === 2 ? 1 : 0;
+          const k0 = e1 * x2 - e2 * x1;
+          const k1 = e2 * x0 - e0 * x2;
+          const k2 = e0 * x1 - e1 * x0;
+          col(6, R[0] * k0 + R[1] * k1 + R[2] * k2, R[3] * k0 + R[4] * k1 + R[5] * k2, R[6] * k0 + R[7] * k1 + R[8] * k2);
+        } else col(6, 0, 0, 0);
+      }
       const ru = u - pu;
       const rv = v - pv;
       for (let i = 0; i < np; i++) {
         b[i] += w * (ju[i] * ru + jv[i] * rv);
-        for (let j = 0; j < np; j++) A[i][j] += w * (ju[i] * ju[j] + jv[i] * jv[j]);
+        for (let j = i; j < np; j++) Af[i * np + j] += w * (ju[i] * ju[j] + jv[i] * jv[j]);
       }
     };
     for (const m of matches) {
@@ -194,6 +278,7 @@ export function refineLattice(cam: Camera, pose0: Pose, turn0: LatticeTurn | nul
         addPoint(sl.c, m.free, (q.corners[0] + q.corners[2] + q.corners[4] + q.corners[6]) / 4, (q.corners[1] + q.corners[3] + q.corners[5] + q.corners[7]) / 4, 4 * o.quadWeight);
       }
     }
+    const A = Array.from({ length: np }, (_, i) => Array.from({ length: np }, (_, j) => (i <= j ? Af[i * np + j] : Af[j * np + i])));
     for (let i = 0; i < np; i++) A[i][i] = A[i][i] * 1.0001 + 1e-6;
     const d = solveLin(A, b);
     if (!d) break;
@@ -281,8 +366,13 @@ function planePose(cam: Camera, X: Vec3[], uv: number[]): Pose | null {
 function scanTurn(cam: Camera, pose: Pose, axis: number, layer: number, around: number, span: number, step: number, markers: MarkerObs[], quads: QuadObs[], o: FitOptions): number {
   let best = around;
   let bc = Infinity;
+  // 回っていない層のマスは角度によらないので 1 回だけ写す
+  const P = new SlotProj();
+  projectSlots(cam, pose, { axis, layer, angle: 0 }, P, 2);
   for (let a = around - span; a <= around + span + 1e-9; a += step) {
-    const c = latticeCost(cam, pose, { axis, layer, angle: a }, markers, quads, o).cost;
+    const turn = { axis, layer, angle: a };
+    projectSlots(cam, pose, turn, P, 1);
+    const c = latticeCost(cam, pose, turn, markers, quads, o, P).cost;
     if (c < bc - 1e-9 || (Math.abs(c - bc) < 1e-9 && Math.abs(a - around) < Math.abs(best - around))) {
       bc = c;
       best = a;

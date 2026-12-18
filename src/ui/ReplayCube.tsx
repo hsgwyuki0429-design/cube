@@ -19,6 +19,7 @@ import { PoseTrack, cleanPoses } from "./poseTrack";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Quaternion, Vector3 } from "three";
 import { type F2LStep, f2lLook, slotDir } from "../cube/f2l";
+import { joinedMoves } from "../cube/wideMoves";
 import { type CubeState, type Mat3, MOVE_NAMES, NORMAL, OPPOSITE, ORIENTATIONS, ROTATION, apply, applyMove, mul, parseMoves, solvedState } from "../cube/model";
 import { CubeScene, approach, matToQuat } from "./cubeScene";
 import { curveEase } from "../track/shape/latticeMotion";
@@ -125,7 +126,8 @@ export interface ReplayCubeProps {
   from: number;
   poses?: number[][];
   // 見えた通りの 3D 再生（exact だけ。Solve.motion）: 向きは格子の追跡が見た向きをそのまま、層の進みが取れた手はその通りに回す
-  motion?: { poses: number[][]; curves: { i: number; pts: number[][] }[] };
+  // wide: 2 層回し・中層回しの組（中層回しの 2 手は一緒に回す: src/cube/wideMoves.ts）
+  motion?: { poses: number[][]; curves: { i: number; pts: number[][] }[]; wide?: { i: number; n: 1 | 2 }[] };
   onTurn?: () => void;
   mirror?: boolean; // camera の見え方で鏡像にする（カメラのプレビューが鏡像だった: インカメラ。ライブの 3D と同じ）
   solverFlip?: boolean; // 解いた人はカメラの反対側から見ていた（インカメラ）: 手前・奥と左右をカメラから見たのと逆にする
@@ -199,6 +201,9 @@ export function ReplayCube(props: ReplayCubeProps) {
   const drag = useRef({ on: false, x: 0, y: 0, q: new Quaternion() });
   const propsRef = useRef(props);
   propsRef.current = props;
+  // 中層回しの 2 手目（前の手と一緒に回す）
+  const joinedRef = useRef<boolean[]>([]);
+  joinedRef.current = useMemo(() => joinedMoves(props.moves.length, props.motion?.wide), [props.moves, props.motion]);
 
   // k 手回した後の状態
   const states = useMemo(() => {
@@ -322,6 +327,8 @@ export function ReplayCube(props: ReplayCubeProps) {
   // realStart: 再生を始める実際の時刻（省略時はその手の回し始めの少し前）
   const play = (k0: number, realStart?: number) => {
     const ms = propsRef.current.moves;
+    // 中層回しの 2 手目からは始めない（1 手目と一緒に回す）
+    if (joinedRef.current[k0]) k0--;
     const slow = slowRef.current; // 外から作った api からも、いまの速さで
     const from = k0 >= ms.length ? 0 : k0;
     jump(from);
@@ -385,15 +392,19 @@ export function ReplayCube(props: ReplayCubeProps) {
         while (p.next < p.sched.length && p.sched[p.next].at <= tp) {
           const i = p.from + p.next;
           const m = propsRef.current.moves[i];
-          if (propsRef.current.exact) s.enqueue(m.move, p.sched[p.next].len, p.t0 + p.sched[p.next].at, true, p.sched[p.next].ease);
-          else s.enqueue(m.move, p.sched[p.next].len);
+          // 中層回し: 次の手（反対の面）を一緒に回す
+          const join = p.next + 1 < p.sched.length && joinedRef.current[i + 1];
+          const together = join ? propsRef.current.moves[i + 1].move : undefined;
+          if (propsRef.current.exact) s.enqueue(m.move, p.sched[p.next].len, p.t0 + p.sched[p.next].at, true, p.sched[p.next].ease, together);
+          else s.enqueue(m.move, p.sched[p.next].len, undefined, undefined, undefined, together);
           propsRef.current.onTurn?.();
           setShown({ i, label: propsRef.current.labels[i] ?? MOVE_NAMES[m.move] });
-          p.next++;
-          atRef.current = i + 1;
-          setAt(i + 1);
-          setMask(i + 1);
-          propsRef.current.onAt?.(i + 1);
+          p.next += join ? 2 : 1;
+          const k1 = i + (join ? 2 : 1);
+          atRef.current = k1;
+          setAt(k1);
+          setMask(k1);
+          propsRef.current.onAt?.(k1);
         }
         k = p.from + p.next;
         real = realAt(p, tp);
