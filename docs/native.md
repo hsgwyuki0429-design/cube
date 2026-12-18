@@ -88,6 +88,32 @@ iOS では WebView の getUserMedia とネイティブの AVCaptureSession が�
   ネイティブに届いた問い合わせの数 `native.requests` も入る）。受け口は CI のシミュレーターでも確かめる（`ios.yml` の `simulator`: 起動の引数
   `-cvFrameSelfTest` でページの JS から fetch し、`Documents/frame-selftest.json` に書く）
 
+## スマートキューブ（2026-12-18。実機ではまだ確かめていない → history の「スマートキューブの読み取り」）
+
+MoYu のスマートキューブ（Super WeiLong V2 AI・WeiLong V10/V11 AI など、名前が `WCU_MY…`）を Bluetooth でつなぎ、回した手と時刻を記録して、
+動画の「精密解析を通らない正解」にする。iOS の WebView には Web Bluetooth がないので、Bluetooth の出入りだけ Swift（`native/highfps` の
+`SmartCubePlugin.swift`。JS では `SmartCube`）、暗号と読み方は JS（`src/smartcube`）。Web 版でも Bluetooth に対応したブラウザ（Chrome・Bluefy）なら同じものが動く。
+つないでもアプリの読み取り・追跡・タイマーは変わらない。
+
+**届いたらやること**（佑樹さん）:
+1. キューブを充電し、WCU のアプリで一度つないで動くことを確かめたら、**WCU のアプリを閉じる**（ほかのアプリとつながっているとつなげない）
+2. ネイティブ版を入れ直す（`ios-latest` の新しい .ipa）。初めてのとき Bluetooth の許可を聞かれるので「許可」
+3. 設定 →「開発用の書き出し」をオン →「スマートキューブ（開発用）」の「キューブをつなぐ」。キューブを回して起こしておく。
+   「（形 5・MAC CF:30:16:…）」と出ればつながった。だめなら出た文をそのまま送る（「記録を書き出す」のファイルもあると原因が分かる）
+4. **揃えたキューブでつなぐ**（キューブは自分の状態を覚えていて、ずれていると手順はよくても始まりの状態が合わない）
+5. つないだまま、いつもどおりタイマーでソルブ → 止めた後の「書き出す」。ファイル名はいつもどおりで、中にキューブの記録が入る（共有の文に「スマートキューブの記録つき」）
+6. 書き出しをリリース（例 `smartcube-1`）に上げる。手元: `scripts/real/fetch.sh smartcube-1` → `node scripts/real/smartcube-truth.mjs /home/user/real/smartcube-1`
+   （正解 `truth/*.ref.json` と、アプリの答えとの比べの表 `smartcube.md`）
+
+しくみ:
+- つなぐ: 名前の末尾 4 桁と広告から MAC の候補を作り、候補ごとに名前の問い合わせを送って、返事が読めた鍵に決める（`session.ts`）。状態を受けて通し番号を合わせる。
+  落ちた知らせは履歴で取り寄せ、500ms で届かなければ状態から数え直す（その間の手は「取り戻せなかった抜け」として記録に残り、その書き出しは正解にしない）
+- 記録（`record.ts` の `SmartCubeLog`）は暗号のままのパケット + JS が受けた時刻 t（performance.now = アプリの時間軸）+ ネイティブ版は Swift が受けた時刻 h
+  （`CACurrentMediaTime`。ネイティブのカメラと同じ時計）。読み方を後で直しても同じ記録から読み直せる。書き出しには uuid ボックス `cubevision-cub01`（gzip した JSON）・
+  メタデータの `smartcube`。設定の「記録を書き出す」は今つないでいる（切れた直後の）記録全体の .json
+- 時刻合わせ: キューブの時計（手と手の間の ms）→ 受けた時刻のいちばん早いものに合わせてアプリの時間軸へ（`fitClock`）→ 正解を作るときに映像の読みの範囲で
+  1 つのずらしを決める（`smartcubeTruth`。±40ms ほどは決まらないので、手の時刻の正解は映像の start・end の範囲）
+
 ## まだのこと
 
 - 実機での確かめ（受け渡しの費用・プレビューの遅れ・タイムの端の時刻のずれ）。`REAL_NATIVE` も実物ではまだ通していない

@@ -12,7 +12,8 @@ import { settingsStore } from "../app/settings";
 import { type SolveSummary, summarizeSolve } from "../app/solveSummary";
 import { createStore } from "../app/store";
 import { timerStore } from "../app/timer";
-import { LIVE_LOG_UUID, muxRecording } from "../vision/mp4Mux";
+import { smartCubeLogBetween } from "../app/smartCube";
+import { LIVE_LOG_UUID, SMARTCUBE_UUID, muxRecording } from "../vision/mp4Mux";
 import { gzip, liveLogData } from "./liveLogExport";
 import { recordingMeta, shareOrSave } from "./recordingExport";
 
@@ -50,7 +51,7 @@ export async function prepareBundle(cap: SolveRecording): Promise<void> {
     const text = JSON.stringify(live);
     const gz = await gzip(text);
     const liveBytes = gz ? new Uint8Array(await gz.arrayBuffer()) : new TextEncoder().encode(text);
-    cap.bundle = { live, liveBytes, liveGzip: !!gz, summary: summaryOf(cap, live), native: (await nativeOf(cap)) ?? undefined };
+    cap.bundle = { live, liveBytes, liveGzip: !!gz, summary: summaryOf(cap, live), native: (await nativeOf(cap)) ?? undefined, smartcube: (await smartCubeOf(cap)) ?? undefined };
   } catch (e) {
     console.warn("書き出しの材料を作れませんでした", e);
   } finally {
@@ -76,6 +77,15 @@ async function nativeOf(cap: SolveRecording): Promise<{ file: Blob; meta: Record
     console.warn("ネイティブの録画を読めませんでした", e);
     return null;
   }
+}
+
+// スマートキューブ（src/app/smartCube.ts）をつないでいたら、録画の始まりの少し前から今まで（解析が終わった時点）の記録
+async function smartCubeOf(cap: SolveRecording): Promise<{ bytes: Uint8Array; gzip: boolean; meta: Record<string, unknown> } | null> {
+  const log = smartCubeLogBetween(cap.input.from - LIVE_LEAD_MS, performance.now());
+  if (!log) return null;
+  const text = JSON.stringify(log);
+  const gz = await gzip(text);
+  return { bytes: gz ? new Uint8Array(await gz.arrayBuffer()) : new TextEncoder().encode(text), gzip: !!gz, meta: { name: log.name, mac: log.mac, format: log.format, packets: log.packets.length } };
 }
 
 controller.onCaptureSettled = (cap) => {
@@ -133,10 +143,11 @@ export async function exportBundle(): Promise<void> {
   }
   const summary = summaryOf(cap);
   const native = cap.bundle.native;
-  const meta = { ...recordingMeta(cap), bundle: { version: BUNDLE_VERSION, liveLog: LIVE_LOG_UUID, liveGzip: cap.bundle.liveGzip }, summary, pair: pairOf(cap), ...(native ? { native: native.meta } : {}) };
+  const cube = cap.bundle.smartcube;
+  const meta = { ...recordingMeta(cap), bundle: { version: BUNDLE_VERSION, liveLog: LIVE_LOG_UUID, liveGzip: cap.bundle.liveGzip }, summary, pair: pairOf(cap), ...(native ? { native: native.meta } : {}), ...(cube ? { smartcube: { ...cube.meta, uuid: SMARTCUBE_UUID, gzip: cube.gzip } } : {}) };
   let muxed: ReturnType<typeof muxRecording>;
   try {
-    muxed = muxRecording(cap.recording, meta, [{ uuid: LIVE_LOG_UUID, data: cap.bundle.liveBytes }]);
+    muxed = muxRecording(cap.recording, meta, [{ uuid: LIVE_LOG_UUID, data: cap.bundle.liveBytes }, ...(cube ? [{ uuid: SMARTCUBE_UUID, data: cube.bytes }] : [])]);
   } catch (e) {
     controller.toast(`書き出せませんでした（${(e as Error).message}）`);
     return;
@@ -147,5 +158,5 @@ export async function exportBundle(): Promise<void> {
   // ネイティブの録画は同じ名前に -native<fps>.mov を付けた 2 つ目のファイル（手元の realVideo は REAL_NATIVE= で組にして読む）
   const files = native ? [file, new File([native.file], name.replace(/\.mp4$/, `-native${Math.round(Number(native.meta.fps) || 0)}.mov`), { type: "video/quicktime" })] : [file];
   const mb = files.reduce((n, f) => n + f.size, 0) / 1e6;
-  await shareOrSave(files, `書き出しました（${muxed.frames} フレーム・${mb.toFixed(1)}MB${native ? "・ネイティブの録画つき" : ""}）`);
+  await shareOrSave(files, `書き出しました（${muxed.frames} フレーム・${mb.toFixed(1)}MB${native ? "・ネイティブの録画つき" : ""}${cube ? "・スマートキューブの記録つき" : ""}）`);
 }

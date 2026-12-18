@@ -46,10 +46,12 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/App.app Payload/
           zip -qry CubeVision.ipa Payload
           ls -l CubeVision.ipa
-          # 中身: Web アプリ（public）と、高い fps のプラグインが登録されていること
+          # 中身: Web アプリ（public）と、高い fps・スマートキューブのプラグインが登録されていること
           test -f Payload/App.app/public/index.html
           grep -q HighFpsPlugin Payload/App.app/capacitor.config.json
+          grep -q SmartCubePlugin Payload/App.app/capacitor.config.json
           plutil -extract NSCameraUsageDescription raw Payload/App.app/Info.plist
+          plutil -extract NSBluetoothAlwaysUsageDescription raw Payload/App.app/Info.plist
           du -sh Payload/App.app Payload/App.app/public
       - uses: actions/upload-artifact@v4
         with:

@@ -9,6 +9,7 @@ import { exportRecording } from "./recordingExport";
 import { isNative } from "../native/highFps";
 import { nativeCamOn, setNativeCamOn } from "../native/nativeCamera";
 import { FrameProbePanel } from "./FrameProbePanel";
+import { SmartCubeCard } from "./SmartCubeCard";
 
 function Field(props: { label: string; desc?: string; children: preact.ComponentChildren }) {
   return (
@@ -108,6 +109,7 @@ export function SettingsPage() {
   const [nativeOn, setNativeOn] = useState(nativeCamOn());
   const facing = useStore(settingsStore, (s) => s.facingMode);
   const cameraId = useStore(settingsStore, (s) => s.cameraId);
+  const devOn = useStore(settingsStore, (s) => s.debug || s.devExport);
   useEffect(() => {
     controller.refreshCameras();
   }, []);
@@ -164,6 +166,8 @@ export function SettingsPage() {
       </div>
 
       <PadCard />
+
+      {devOn && <SmartCubeCard />}
 
       <div class="card" style={{ marginTop: 12 }}>
         <div class="card-head">ライブの記録</div>
