@@ -9,6 +9,9 @@ import { MOVE_NAMES, type Vec3, moveIndex, solvedState } from "../../src/cube/mo
 import { ARUCO_OBSERVER } from "../../src/track/observer";
 import { REFINE_TIMING } from "../../src/track/timing";
 import { Refiner } from "../../src/vision/refine";
+import { axisTurn, groupLabels, moveQuarters } from "../../src/cube/wideMoves";
+import { ORIENTATIONS, mul } from "../../src/cube/model";
+import { type LatticeFrame, bodyRotOf } from "../../src/track/shape/latticeMotion";
 import { type TurnLayers, applyMoveStickers, renderArucoCube, solvedStickers } from "../arucoCube";
 import { loadTestOpenCv } from "../cv";
 
@@ -87,6 +90,37 @@ it("2 層回し・中層回しの答えと見えた通りの 3D", async () => {
       } else last = q;
     }
     lines.push(`キューブ全体の向きが 30° 以上変わった所: ${turns.join("・") || "なし"}`);
+    // 隣り合う向きの間でいちばん大きく跳んだ所（なめらかなら数度）
+    let jump = 0;
+    let jt = 0;
+    for (let j = 1; j < mo.poses.length; j++) {
+      const a = mo.poses[j - 1];
+      const b = mo.poses[j];
+      const dot = Math.abs(a[1] * b[1] + a[2] * b[2] + a[3] * b[3] + a[4] * b[4]);
+      const ang = (2 * Math.acos(Math.min(1, dot)) * 180) / Math.PI;
+      if (ang > jump) {
+        jump = ang;
+        jt = b[0];
+      }
+    }
+    lines.push(`隣り合う向きのいちばん大きな跳び: ${jump.toFixed(1)}°（${(jt / 1000).toFixed(2)} 秒）`);
+    const names = r.moves.map((m) => MOVE_NAMES[m.move]);
+    lines.push(`1 手にまとめた組: ${JSON.stringify(mo.wide ?? [])} → ${groupLabels(names, mo.wide).filter(Boolean).join(" ")}`);
+  }
+  // 手ごとの向きと、その手の間にキューブ全体（格子の姿勢）が回った回転
+  const log = (refiner as unknown as { latticeReader?: { log: LatticeFrame[] } }).latticeReader?.log;
+  if (log) {
+    const rot = bodyRotOf(log);
+    for (let i = 0; i < r.moves.length; i++) {
+      const m = r.moves[i];
+      const D = rot(m.start - 80, m.end + 80);
+      const th = D ? (Math.acos(Math.min(1, Math.max(-1, (D[0] + D[4] + D[8] - 1) / 2))) * 180) / Math.PI : Number.NaN;
+      const w = D && th > 1 ? [D[7] - D[5], D[2] - D[6], D[3] - D[1]].map((v) => v.toFixed(2)).join(",") : "-";
+      const prev = i ? r.moves[i - 1].orient : -1;
+      const q = moveQuarters(m.move);
+      const ok = i ? ORIENTATIONS[m.orient].every((v, k) => v === mul(ORIENTATIONS[prev], axisTurn(q.axis, -q.q))[k]) : false;
+      lines.push(`  手 ${i} ${MOVE_NAMES[m.move]} 向き ${prev}→${m.orient}（2 層回しの向き ${ok ? "合う" : "×"}）・全体の回転 ${th.toFixed(0)}° 軸 ${w}`);
+    }
   }
   process.stdout.write(`${lines.join("\n")}\n`);
 }, 3_600_000);

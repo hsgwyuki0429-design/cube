@@ -71,7 +71,9 @@ function shortGap(moves: TickerMove[]): number {
   let g = tickGap.get(moves);
   if (g === undefined) {
     const gaps: number[] = [];
-    for (let i = 1; i < moves.length; i++) gaps.push(moves[i].s - moves[i - 1].s);
+    // 表記のない手（中層回しの 2 手目: 前の手と 1 手で出す）は数えない
+    const shown = moves.filter((m) => m.label);
+    for (let i = 1; i < shown.length; i++) gaps.push(shown[i].s - shown[i - 1].s);
     gaps.sort((a, b) => a - b);
     g = gaps.length ? Math.max(40, gaps[Math.floor(gaps.length * 0.2)]) : 300;
     tickGap.set(moves, g);
@@ -94,6 +96,7 @@ export function drawTicker(canvas: HTMLCanvasElement, size: Size, moves: TickerM
     // 見える範囲の手の位置（前の手から TICK_MIN_PX 以上あける。今の手はずらさず、前の手を左へ寄せる）
     const xs = new Map<number, number>();
     for (let i = 0; i < moves.length; i++) {
+      if (!moves[i].label) continue;
       const x = ((moves[i].s - t) / sp) * w + w / 2;
       if (x < -60 || x > w + 60) continue;
       xs.set(i, x);

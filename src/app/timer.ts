@@ -4,6 +4,7 @@
 // 止めた瞬間はリアルタイムの追跡からの速報値を出し、計測中に録画しておいた全フレームを別の Worker で
 // 1枚ずつ解析し直して、数秒〜数十秒後に時間と手順を確定する（リアルタイムでは処理が追いつかないフレームも使う）。
 import { cfopSplits } from "../cube/analysis";
+import { type WideGroup, countMoves } from "../cube/wideMoves";
 import { type CubeState, MOVE_NAMES, applyMoves, invertMoves, isSolved, moveFace, movesToString, parseMoves, relativeMove, rotateOrientation, solvedState, statesEqual } from "../cube/model";
 import { randomScramble, solveBetween, solveState } from "../cube/solver";
 import { STICKERS } from "../aruco/design";
@@ -261,8 +262,9 @@ function splitsOf(start: CubeState, moves: TimedMove[], startT: number): Solve["
 }
 
 // 手順から決まる記録の項目（手・TPS・分割タイム）
-function solveFields(start: CubeState, moves: TimedMove[], startT: number, timeMs: number): Pick<Solve, "moves" | "tps" | "splits"> {
-  return { moves: solveMoves(moves, startT), tps: moves.length / Math.max(0.001, timeMs / 1000), splits: splitsOf(start, moves, startT) };
+// wide: 2 層回し・中層回しの組（中層回しは 1 手に数える）
+function solveFields(start: CubeState, moves: TimedMove[], startT: number, timeMs: number, wide?: WideGroup[]): Pick<Solve, "moves" | "tps" | "splits"> {
+  return { moves: solveMoves(moves, startT), tps: countMoves(moves.length, wide) / Math.max(0.001, timeMs / 1000), splits: splitsOf(start, moves, startT) };
 }
 
 function solveMoves(moves: TimedMove[], startT: number): Solve["moves"] {
@@ -285,7 +287,11 @@ function motionOf(m: MotionTrack, begin: number): NonNullable<Solve["motion"]> {
     last = p[0];
     poses.push([Math.round(p[0] - begin), ...p.slice(1).map((v) => Math.round(v * 1000) / 1000)]);
   }
-  return { poses, curves: m.curves.map((c) => ({ i: c.i, pts: c.pts.map((p) => [Math.round(p[0] - begin), Math.round(p[1] * 1000) / 1000]) })) };
+  return {
+    poses,
+    curves: m.curves.map((c) => ({ i: c.i, pts: c.pts.map((p) => [Math.round(p[0] - begin), Math.round(p[1] * 1000) / 1000]) })),
+    ...(m.wide?.length ? { wide: m.wide.map((g) => ({ i: g.i, n: g.n })) } : {}),
+  };
 }
 
 // 計測中の向き（controller.poseLog）を 100ms ごとに 1 つ、計測開始からの時刻で
@@ -520,7 +526,7 @@ async function analyzeRecordingInner(live: LiveSpan, endT: number): Promise<void
     ...(liveEdges.length ? { liveEdges } : {}),
     timeMs,
     ...padPatch,
-    ...solveFields(from, result.moves, begin, timeMs),
+    ...solveFields(from, result.moves, begin, timeMs, result.motion?.wide),
     ...(result.motion ? { motion: motionOf(result.motion, begin) } : {}),
     ...(scramble !== undefined ? { scramble } : {}),
     ...(result.method ? { refineMethod: result.method } : {}),
@@ -545,7 +551,7 @@ export function addVideoSolve(result: RefineResult, scramble: number[]): { solve
     scramble: movesToString(scramble),
     timeMs,
     penalty: "",
-    ...solveFields(start, result.moves, begin, timeMs),
+    ...solveFields(start, result.moves, begin, timeMs, result.motion?.wide),
     ...(result.motion ? { motion: motionOf(result.motion, begin) } : {}),
     tracked: true,
     analysis: "done",

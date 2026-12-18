@@ -4,6 +4,7 @@ import { type Solve, averageOf, effectiveTime, formatTime } from "../app/storage
 import { useStore } from "../app/store";
 import { downloadText } from "../lib/util";
 import { replaceSolves, timerStore } from "../app/timer";
+import { countMoves, groupLabels } from "../cube/wideMoves";
 import { CHART_KINDS, Chart, type ChartKind } from "./charts";
 import { ChevronIcon } from "./icons";
 import { AnalysisBadge, openSolve } from "./solveUi";
@@ -72,7 +73,7 @@ export function DataScreen() {
     input.click();
   };
   const csv = () =>
-    ["date,time_ms,penalty,moves,tps,scramble,solution", ...solves.map((s) => [new Date(s.date).toISOString(), Math.round(s.timeMs), s.penalty, s.moves.length, s.tps.toFixed(2), `"${s.scramble}"`, `"${s.moves.map((m) => m.r).join(" ")}"`].join(","))].join("\n");
+    ["date,time_ms,penalty,moves,tps,scramble,solution", ...solves.map((s) => [new Date(s.date).toISOString(), Math.round(s.timeMs), s.penalty, countMoves(s.moves.length, s.motion?.wide), s.tps.toFixed(2), `"${s.scramble}"`, `"${groupLabels(s.moves.map((m) => m.r), s.motion?.wide).filter(Boolean).join(" ")}"`].join(","))].join("\n");
 
   const stats: { k: string; v: string; hl?: boolean }[] = [
     { k: "best", v: formatTime(best), hl: best !== null },
@@ -115,7 +116,7 @@ export function DataScreen() {
                       {formatTime(effectiveTime(s))}
                       {s.penalty === "+2" && <small> +2</small>}
                     </span>
-                    <span class="m">{s.moves.length ? `${s.moves.length} 手・${s.tps.toFixed(2)} TPS` : "手順なし"}</span>
+                    <span class="m">{s.moves.length ? `${countMoves(s.moves.length, s.motion?.wide)} 手・${s.tps.toFixed(2)} TPS` : "手順なし"}</span>
                   </span>
                   <span class="side">
                     <AnalysisBadge solve={s} />
