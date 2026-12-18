@@ -7,12 +7,17 @@
 // いちばん多く合う向きで決める。DOM もカメラも知らない
 import { type CubeState, NORMAL, ORIENTATIONS, apply, applyMove, faceletAt, faceletGeometry, moveAmount, moveFace } from "../../cube/model";
 import { stickerIds } from "../../cube/stickers";
+import type { Camera, MarkerObs, Pose } from "./fit";
+import { latticeCost, refineLattice } from "./lattice";
 
 export interface LatticeFrame {
   t: number;
   R: number[]; // 格子 → カメラ（画像処理の向き: x 右・y 下・z 奥）
   turn: { axis: number; layer: number; angle: number } | null; // 角度は回し始めからの合計（格子の軸のまわりに右手）
   sight: Int16Array; // 格子のマス → ID（-1 = なし）
+  // 層の進みを答えの手の層に絞って測り直すとき（fillCurves）: そのフレームの格子の姿勢と、読めたマーカー
+  pose?: Pose;
+  markers?: MarkerObs[];
 }
 
 export interface MotionTrack {
@@ -69,10 +74,14 @@ const TO_LATTICE: Uint8Array[] = ORIENTATIONS.map((Q) =>
 export interface MotionOptions {
   every: number; // poses の間隔（ms）
   minAgree: number; // 向きを決めるのに要る、答えの状態と合う ID の数
+  // 格子の追跡が層の回転を見つけられなかった答えの手を、その手の層だけに絞って測り直す（fillCurves。カメラがあるときだけ）。
+  // 回していない層のマーカーで姿勢を、回した層に見えているマーカーでその層の角度を決める（佑樹さん 12/18）
+  fill: boolean;
+  fillGain: number; // 回っているとした方が、回っていないとしたときよりこれだけ合う（latticeCost の単位: 合わないマーカー 1 枚 = 1）
 }
-export const DEFAULT_MOTION: MotionOptions = { every: 8, minAgree: 3 };
+export const DEFAULT_MOTION: MotionOptions = { every: 8, minAgree: 3, fill: true, fillGain: 0.3 };
 
-export function buildMotion(frames: LatticeFrame[], moves: { move: number; start: number; end: number }[], start: CubeState | number[], o: MotionOptions = DEFAULT_MOTION): MotionTrack {
+export function buildMotion(frames: LatticeFrame[], moves: { move: number; start: number; end: number }[], start: CubeState | number[], o: MotionOptions = DEFAULT_MOTION, cam?: Camera): MotionTrack {
   // k 手回した後の、ID → キューブ固定のマス
   const where: Int16Array[] = [];
   let st = Uint8Array.from(start) as CubeState;
@@ -88,6 +97,7 @@ export function buildMotion(frames: LatticeFrame[], moves: { move: number; start
   let k = 0;
   let lastO = -1;
   let lastT = -Infinity;
+  const frameO: number[] = []; // フレームごとの格子 ↔ キューブ固定の向き（-1 = まだ決まらない）
   for (const fr of frames) {
     // 回し終えた手の数（回している間は回す前の状態。回っている層の読みは 1/4 回転の倍数の近くだけなので、多くは合う）
     while (k < moves.length && moves[k].end <= fr.t) k++;
@@ -109,6 +119,7 @@ export function buildMotion(frames: LatticeFrame[], moves: { move: number; start
       }
     }
     if (bn >= o.minAgree && bn >= 0.6 * n) lastO = bo;
+    frameO.push(lastO);
     if (lastO < 0) continue;
     const L = ORIENTATIONS[lastO];
     if (fr.t - lastT >= o.every) {
@@ -138,7 +149,55 @@ export function buildMotion(frames: LatticeFrame[], moves: { move: number; start
     const c = cleanCurve(pts);
     if (c) out.push({ i, pts: c });
   }
+  if (cam && o.fill) {
+    const have = new Set(out.map((c) => c.i));
+    for (let i = 0; i < moves.length; i++) {
+      if (have.has(i)) continue;
+      const c = fillCurve(frames, frameO, moves[i], cam, o);
+      if (c) out.push({ i, pts: c });
+    }
+  }
   return { poses, curves: out.sort((a, b) => a.i - b.i) };
+}
+
+// 答えの手 m の層だけが回っているとして、回し始め〜回し終わりの前後のフレームで層の角度を測る（fill）。1/4 回転の倍数の近くは
+// 格子が同じ形で 0 と 1 を分けられないので、はっきり途中（0.1〜0.9）の所だけ点にし、cleanCurve で 0〜1 の曲線にする
+const STEPS = Array.from({ length: 9 }, (_, k) => 0.1 + (0.8 * k) / 8);
+function fillCurve(frames: LatticeFrame[], frameO: number[], m: { move: number; start: number; end: number }, cam: Camera, o: MotionOptions): number[][] | null {
+  const amt = moveAmount(m.move);
+  const pts: number[][] = [];
+  for (let j = 0; j < frames.length; j++) {
+    const fr = frames[j];
+    if (fr.t < m.start - 60) continue;
+    if (fr.t > m.end + 60) break;
+    if (!fr.pose || !fr.markers?.length || frameO[j] < 0) continue;
+    const n2 = apply(ORIENTATIONS[frameO[j]], NORMAL[moveFace(m.move)]);
+    const axis = n2.findIndex((v) => v !== 0);
+    const sign = n2[axis];
+    const base = latticeCost(cam, fr.pose, null, fr.markers, []);
+    // 回っていないとして全部のマーカーが合う: 回した層に途中の角度のマーカーが見えていない（測れない）
+    if (base.inliers >= fr.markers.length) continue;
+    const c0 = base.cost;
+    // 外向きの法線のまわりの角度 = 進み × 手の角度（半回転はどちら向きでも）
+    const dirs = amt === 2 ? [-Math.PI, Math.PI] : [amt === 1 ? -Math.PI / 2 : Math.PI / 2];
+    let best: { u: number; cost: number; free: number } | null = null;
+    for (const full of dirs)
+      for (const u of STEPS) {
+        const turn = { axis, layer: sign, angle: sign * u * full };
+        const r = latticeCost(cam, fr.pose, turn, fr.markers, []);
+        if (!best || r.cost < best.cost) best = { u, cost: r.cost, free: r.freeHits };
+      }
+    if (!best || best.u < 0.1 || best.u > 0.9 || !best.free) continue;
+    // 姿勢と角度を一緒に合わせ直す（回していない層のマーカーで姿勢、回した層のマーカーで角度）
+    const full = amt === 2 ? Math.PI : amt === 1 ? -Math.PI / 2 : Math.PI / 2;
+    const r = refineLattice(cam, fr.pose, { axis, layer: sign, angle: sign * best.u * full }, fr.markers, []);
+    const cost = latticeCost(cam, r.pose, r.turn, fr.markers, []);
+    if (!r.turn || !cost.freeHits || !cost.bodyHits || cost.cost + o.fillGain > c0) continue;
+    const u = amt === 2 ? Math.abs(r.turn.angle) / Math.PI : (sign * r.turn.angle) / full;
+    if (u < 0.1 || u > 0.9) continue;
+    pts.push([Math.round(fr.t * 10) / 10, Math.round(u * 1000) / 1000]);
+  }
+  return pts.length >= 2 ? cleanCurve(pts) : null;
 }
 
 // 1 手の進みの点を、0 で始まり 1 で終わる、時刻とともに減らない曲線にする（見えた通りの 3D 再生でそのまま使う）。

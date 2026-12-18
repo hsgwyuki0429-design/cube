@@ -31,10 +31,13 @@
 //   REAL_DESIGN=standard（ステッカーのマーカーの配置。書き出した録画は撮ったときの配置: lib/recording.ts の exportLayout）
 //   REAL_SEEK=1（長い動画の一部だけ: REAL_FROM へシークして読む。時刻はパケットの pts から。2 台目のカメラ: scripts/real/cam2-truth.mjs）
 //   REAL_FRAMES_OUT=ファイル（精密に処理したフレームの認識の結果: latticeReplay.debug.test.ts で解き直しだけ回す）
-//   REAL_LATTICE=1（格子の追跡の読みを足す: RefineInput.lattice。ふつうの動画のとき）
+//   REAL_LATTICE=0・1・one（キューブ当てはめの読みを足す: RefineInput.lattice。one は検出を今の認識と同じもの = アプリの既定。ふつうの動画は
+//   指定したときだけ使う。書き出しは入力のまま、なければ使わない）
 //   REAL_PIECES=1（精密解析の解き直しをステッカーの動きの方程式で: RefineInput.pieces。表の AND 版。REAL_PIECES=v1 は最初の版）
 //   REAL_CONFIRM=all・fine・off（bridge と 2 回目の答えの確定の手の確かめ: RefineInput.confirmCheck。既定は all。confirmCheck を持たない書き出しは
 //   既定が all になる前のアプリなので off で通す: アプリの結果と同じにするため）
+//   REAL_SEENAPART=off・on（同じ面の 2 手の間の状態を観測が見ていたらまとめない: RefineInput.seenApart。既定は入れる。書き出しは入力のまま、なければ off）
+//   REAL_SLOTCHECK=off・on（スロットがありえないフレームを捨てる: RefineInput.slotCheck。既定は入れる。書き出しは入力のまま、なければ off）
 //   REAL_MEETLOST=off・'{"ms":1000,"run":1}'（1 回目の meet の後ろ向きが合わない所の前後を推定に: RefineInput.meetLost。既定は前後 1 秒。meetLost を
 //   持たない書き出しは off で通す）。REAL_METHODS の名前の後ろに -ml1w1000・-mloff
 //   REAL_CARRY=ファイル（ID なし追跡が引き継いだ ID と、ライブの masked の数を書き出す: skinCarry.debug.test.ts。指の判定の案を切り替えた
@@ -427,10 +430,16 @@ it("実際のプレイ動画", async () => {
             confirmCheck: confirmOf(plan.input.confirmCheck ?? "off"),
             // meetLost を持たない書き出しは、既定になる前のアプリ: アプリの結果と同じにするため off（REAL_MEETLOST=off・'{"ms":1000,"run":1}' で上書き）
             meetLost: meetLostOf(plan.input.meetLost ?? "off"),
+            // seenApart を持たない書き出しは、既定になる前のアプリ（同じ面の手をまとめていた）: off（REAL_SEENAPART=on で既定に）
+            seenApart: process.env.REAL_SEENAPART === "on" ? undefined : process.env.REAL_SEENAPART === "off" ? "off" : (plan.input.seenApart ?? "off"),
+            // slotCheck を持たない書き出しも既定になる前のアプリ: false（REAL_SLOTCHECK=on で既定に）
+            slotCheck: process.env.REAL_SLOTCHECK === "on" ? true : process.env.REAL_SLOTCHECK === "off" ? false : (plan.input.slotCheck ?? false),
+            // lattice を持たない書き出しはキューブ当てはめを使っていなかった（REAL_LATTICE=0・1・one で変える）
+            lattice: process.env.REAL_LATTICE === "0" ? false : process.env.REAL_LATTICE === "1" ? true : process.env.REAL_LATTICE === "one" ? "one" : (plan.input.lattice ?? false),
             // thin を持たない書き出しは、既定が "light" になる前のアプリ（広げない）: アプリの結果と同じにするため false
             thin: thinOf(plan.input.thin ?? false),
           })
-        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_LATTICE === "1" ? { lattice: true } : {}), ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...refineEngine, timing: setTiming({ ...REFINE_TIMING, ...refineEngine.timing }), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") }, confirmCheck: confirmOf(undefined), meetLost: meetLostOf(undefined), thin: thinOf(undefined) });
+        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_LATTICE === "1" ? { lattice: true } : process.env.REAL_LATTICE === "one" ? { lattice: "one" as const } : {}), ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...refineEngine, timing: setTiming({ ...REFINE_TIMING, ...refineEngine.timing }), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") }, confirmCheck: confirmOf(undefined), meetLost: meetLostOf(undefined), thin: thinOf(undefined), ...(process.env.REAL_SEENAPART === "off" ? { seenApart: "off" as const } : {}), ...(process.env.REAL_SLOTCHECK === "off" ? { slotCheck: false } : {}) });
   // REAL_RFRAMES=22.1-23.0: 精密解析が精密に処理したフレームの面
   // 精密解析が精密に処理したフレームの読み（ID が読めたマスの数。認識の良し悪し）
   const rstat = { frames: 0, faces: 0, ids: 0, empty: 0 };
@@ -1092,6 +1101,10 @@ it("実際のプレイ動画", async () => {
     }
     if (rstat.frames) out.push(`精密解析の読み: 精密に処理した ${rstat.frames} 枚・面なし ${((100 * rstat.empty) / rstat.frames).toFixed(1)}%・平均 ${(rstat.faces / rstat.frames).toFixed(2)} 面・ID が読めたマス 平均 ${(rstat.ids / rstat.frames).toFixed(2)}`);
     out.push(`精密解析${cached ? "（書き出した結果）" : ""} ${(refineMs / frames).toFixed(1)}ms/フレーム（渡した ${refineFrames} 枚・計 ${(refineMs / 1000).toFixed(1)} 秒）・解き直し ${(performance.now() - r0).toFixed(0)}ms・${res.method}${refiner?.deepUsed ? "（2 回目の深い解き直し）" : ""}・${res.solved ? "完成まで" : "完成に届かない"}・推定した手 ${res.moves.filter((m) => m.inferred).length}${process.env.REAL_SHOW === "1" ? `・知らせ ${show.posts} 回 ${show.ms.toFixed(1)}ms` : ""}`);
+    if (refiner?.stageMs.frames) {
+      const sm = refiner.stageMs;
+      out.push(`精密に処理した 1 フレームの内訳（${sm.frames} 枚）: 認識 ${(sm.recognize / sm.frames).toFixed(2)}ms・キューブ当てはめ ${(sm.lattice / sm.frames).toFixed(2)}ms・追跡（前向きの探索を含む） ${(sm.track / sm.frames).toFixed(2)}ms`);
+    }
     out.push(`精密解析の手順（${res.moves.length} 手） ${res.moves.map((m) => `${MOVE_NAMES[m.move]}${m.inferred ? "?" : ""}`).join(" ")}`);
     if (process.env.REAL_ENDS) out.push(`端の手: 最初 ${JSON.stringify(res.moves.slice(0, 3))} raw ${JSON.stringify(res.raw?.slice(0, 3))} / 最後 ${JSON.stringify(res.moves.slice(-2))} raw ${JSON.stringify(res.raw?.slice(-2))}`);
     out.push(`精密解析の時刻 開始 ${res.start === null ? "-" : (res.start / 1000).toFixed(3)}s${res.startUncertain ? "（不確か）" : ""}・終了 ${res.end === null ? "-" : (res.end / 1000).toFixed(3)}s${res.endUncertain ? "（不確か）" : ""}`);

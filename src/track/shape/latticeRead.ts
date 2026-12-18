@@ -7,7 +7,7 @@ import { QuadDetector } from "../../aruco/quadDetect";
 import { ORIENTATIONS, apply, faceletAt } from "../../cube/model";
 import type { DetectedFace, FrameResult } from "../../vision/pipeline";
 import { FocalTracker } from "../../vision/pose";
-import { type Camera, type Pose, projectPt } from "./fit";
+import { type Camera, type MarkerObs, type Pose, projectPt } from "./fit";
 import { LatticeTracker, type LatticeOut, SLOTS, cameraSlots } from "./lattice";
 import type { LatticeFrame } from "./latticeMotion";
 
@@ -61,15 +61,15 @@ export class LatticeReader {
     this.tracker = new LatticeTracker(this.cam);
   }
 
-  // img: RGBA。r: 今の認識の結果（書き換えたものを返す）
-  read(img: { data: Uint8ClampedArray | Uint8Array; width: number; height: number }, t: number, r: FrameResult): FrameResult {
+  // img: RGBA。r: 今の認識の結果（書き換えたものを返す）。markers: 今の認識が検出したマーカー（渡せば検出し直さない。ID なしの四角は使わない）
+  read(img: { data: Uint8ClampedArray | Uint8Array; width: number; height: number }, t: number, r: FrameResult, given?: MarkerObs[]): FrameResult {
     // 焦点距離は今の認識の面から（30 フレームに 1 回）
     if (this.n++ % 30 === 0 && r.faces.length) {
       this.focal.estimate(r.faces, img.width, img.height);
       this.cam.f = this.focal.focal;
     }
-    const markers = this.det.detect(img);
-    const quads = this.det.unread.map((u) => ({ corners: u.corners, side: u.side }));
+    const markers = given ?? this.det.detect(img);
+    const quads = given ? [] : this.det.unread.map((u) => ({ corners: u.corners, side: u.side }));
     const out = this.tracker.step(t, markers, quads);
     this.last = out;
     this.stats.frames++;
@@ -78,7 +78,7 @@ export class LatticeReader {
       const snap = cameraSlots(out.pose);
       const sight = new Int16Array(54);
       for (let s = 0; s < 54; s++) sight[s] = out.sight[snap[s]];
-      this.log.push({ t, R: out.pose.R, turn: out.turn, sight });
+      this.log.push({ t, R: out.pose.R, turn: out.turn, sight, pose: out.pose, markers: markers.map((mk) => ({ id: mk.id, corners: mk.corners, side: mk.side })) });
     }
     // 読めたマーカーのうち格子に合わないものが多いフレームは足さない（姿勢か回っている層を取り違えている）
     if (out.outliers > Math.max(1, 0.25 * markers.length)) {

@@ -1,9 +1,9 @@
 // 格子の追跡（src/track/shape/lattice.ts）: キューブの状態を持たずに、姿勢・回っている層・角度と、カメラから見たマスの ID が出ること
 import { describe, expect, it } from "vitest";
-import { VIEW, type Vec3 } from "../src/cube/model";
+import { VIEW, type Vec3, moveIndex, solvedState } from "../src/cube/model";
 import { type Camera, type MarkerObs, type Pose, expRot, facingCos, mulRR, projectPt, rotDiff } from "../src/track/shape/fit";
-import { LatticeTracker } from "../src/track/shape/lattice";
-import { cleanCurve, curveEase } from "../src/track/shape/latticeMotion";
+import { LatticeTracker, cameraSlots } from "../src/track/shape/lattice";
+import { type LatticeFrame, buildMotion, cleanCurve, curveEase } from "../src/track/shape/latticeMotion";
 import { type ShapeState, type SliceAngles, rotateAxis, solvedShape, stickerCorners, stickerLayer, stickerNormal, turnSlice } from "../src/track/shape/model";
 
 const cam: Camera = { f: 1100, cx: 640, cy: 360 };
@@ -115,5 +115,33 @@ describe("見えた通りの 3D の層の進み（cleanCurve・curveEase）", ()
     expect(e(0.25)).toBeCloseTo(0.4);
     expect(e(0.75)).toBeCloseTo(0.9);
     expect(e(1)).toBe(1);
+  });
+});
+
+describe("見えた通りの 3D: 層の回転を見つけられなかった手を、その手の層に絞って測り直す（fill）", () => {
+  it("U を回している間、格子の追跡が層の回転を出さなくても、答えの手 U の層の角度を測って曲線にする", () => {
+    const tr = new LatticeTracker(cam);
+    const still = tr.step(0, render(solvedShape(), pose0, null), []);
+    const snap = cameraSlots(still.pose!);
+    const sight = new Int16Array(54);
+    for (let k = 0; k < 54; k++) sight[k] = still.sight![snap[k]];
+    const frames: LatticeFrame[] = [];
+    // 0〜100ms 止まって、100〜280ms で U を 1/4（右手で −90°）、その後止まる。追跡の層の回転は出さない（turn: null）
+    for (let t = 0; t <= 400; t += 8) {
+      const u = Math.min(1, Math.max(0, (t - 100) / 180));
+      const turn: SliceAngles | null = u > 0 && u < 1 ? { axis: 1, angle: [0, 0, (-u * Math.PI) / 2] } : null;
+      frames.push({ t, R: still.pose!.R, turn: null, sight, pose: still.pose!, markers: render(solvedShape(), pose0, turn) });
+    }
+    const moves = [{ move: moveIndex("U"), start: 100, end: 280 }];
+    const without = buildMotion(frames, moves, solvedState());
+    expect(without.curves.length).toBe(0);
+    const mo = buildMotion(frames, moves, solvedState(), undefined, cam);
+    expect(mo.curves.length).toBe(1);
+    const c = mo.curves[0].pts;
+    // 回し始め・回し終わりが 1 フレーム（8ms）程度のずれで出る
+    expect(Math.abs(c[0][0] - 100)).toBeLessThan(25);
+    expect(Math.abs(c[c.length - 1][0] - 280)).toBeLessThan(25);
+    // 真ん中で半分くらい
+    expect(Math.abs(curveEase(c)(0.5) - 0.5)).toBeLessThan(0.1);
   });
 });

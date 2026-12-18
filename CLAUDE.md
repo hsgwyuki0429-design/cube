@@ -208,7 +208,8 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 - **色で補う**（`src/aruco/colorFill.ts`）: マーカーの黒い枠のすぐ外側だけで色を測る。**ライブでは使わない**
 - **ID なし追跡**（`src/aruco/idTrack.ts`）・**回転途中の形**（`src/aruco/turn.ts`。**精密解析だけ**: `arucoTurn`）
 - **面の割り当ての入れ替わり**（`slotJump`）・**スロットがありえないフレーム**（`src/track/slotCheck.ts`。センターの ID と面の接し方から決まる置き方に
-  合わないフレームは、ライブの追跡に「何も見えなかった」として渡す。見え方は `src/track/sight.ts`）。それらの面をスロットなしの見え方
+  合わないフレームは、ライブの追跡に「何も見えなかった」として渡す。見え方は `src/track/sight.ts`。精密解析は反対の面が同時に見えたことになる
+  フレームだけを捨てる: `RefineInput.slotCheck`・`?slotcheck=0` で外す）。それらの面をスロットなしの見え方
   （`FrameResult.unslotted`・`arucoUnslotted`）としてソルブ中の推定に渡すのは `?unslotted=1` のときだけ
 - 読めた ID が各段でどれだけ残ったかは `tests/debug/idFunnel.debug.test.ts`（調査用の `idFunnel`・`setFaceTrace` は本体では使わない）
 - 読み直し（`src/aruco/reread.ts`、`arucoReread`）はライブ・精密解析とも使わない
@@ -276,7 +277,9 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
   フレームと、ぶれ・向きが変わったフレームの境で、1 手の長さ以内。側面から決まらなかった端と、側面の回し始めより面の回し始めが後のときに使う →「タイムの端」
 - **回転途中の形の手がかり**（`Observation.turns`・`turnHint`）: 量が合わなければ `turnCost`、軸がなければ `turnAxisCost` を足すだけ
 - 結果を整える `simplifyMoves`（`merge.ts`）: 同じ面の手をまとめ、打ち消し合えば除く。ただし層が止まったのをフレームで見た無駄な動きは残す
-  （`separateMotions`）。**`RefineResult.raw` もまとめた後**なので、正解として使うときは途中の状態が読みと合わないことに注意
+  （`separateMotions`）。精密解析は、同じ面の 2 手の間の状態を 2 面以上見えた観測がはっきり見ていれば、まとめずに残す（`seenApart`・
+  `RefineInput.seenApart`。L を 0.5 秒あけて 2 回回したのを L2 にしない。`?seenapart=0` で前の通り）。**`RefineResult.raw` もまとめた後**なので、
+  正解として使うときは途中の状態が読みと合わないことに注意
 
 ---
 
@@ -320,8 +323,10 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 - **1 回目の meet 以外の答え（1 回目の bridge・2 回目の答え）の確定の手は全部推定にする**（`RefineInput.confirmCheck` = `all`。手順・時刻・端の確かさは変えない。`?confirmcheck=0` で確かめない）
 - **1 回目の meet の答えも、つないだ所より後ろで後ろ向きの最良が観測と合わなかった観測の前後 1 秒にかかる確定の手は推定にする**（`RefineInput.meetLost` = `MEET_LOST`。
   手順・時刻・端の確かさは変えない。`?meetlost=0` でしない）
-- **格子の追跡**（`src/track/shape`。試すときだけ: `?lattice=1`・`RefineInput.lattice`・`REAL_LATTICE=1`）: 状態を持たない格子の追跡の読みを解き直しに足し、
-  見えた通りの 3D の材料（`RefineResult.motion` → `Solve.motion`。リザルト画面の 3D がその向き・層の進みでなぞる）を出す →「追跡の作り直し」
+- **キューブ当てはめ（格子の追跡）**（`src/track/shape`。アプリの既定は `RefineInput.lattice = "one"`。`?lattice=0` で使わない・`?lattice=1` は画像全体を
+  別に検出。`RefineInput` を直接作る所・ふつうの動画の realVideo は指定したときだけ: `REAL_LATTICE`）: 状態を持たない格子の当てはめの読みを解き直しに足し、
+  見えた通りの 3D の材料（`RefineResult.motion` → `Solve.motion`。リザルト画面の 3D がその向き・層の進みでなぞる）を出す。検出は今の認識と同じもの
+  （`markersOf`）。層の回転を見つけられなかった答えの手は、その手の層に絞って角度を測り直す（`fillCurve`）→「追跡の作り直し」「追跡の作り直し 2」
 - **必ず結果を出す**: 30 秒（`STALL_MS`）進みが届かなければ Worker を作り直して録画全体をやり直す（設定は軽くしない）。解析中に落ちたら段階を端末に残す
   （`src/app/crashGuard.ts`）が、次からも同じ設定で解析する。端が決まらなければその端だけリアルタイムの時刻で「確定（一部推定）」（`Solve.analysis = "partial"`）。
   「速報値」（failed）は完成に届かなかったときだけ
