@@ -58,6 +58,7 @@ it("格子の追跡", () => {
   let rest = 0;
   let restReads = 0;
   let restMiss = 0;
+  let restMissCur = 0;
   let restPlaced = 0;
   const ms: number[] = [];
   const ends: (NonNullable<LatticeOut["ended"]> & { o: number })[] = [];
@@ -106,6 +107,27 @@ it("格子の追跡", () => {
             bo = o;
           }
         }
+        // 今の認識の読みも同じように
+        const curSight = new Int16Array(54).fill(-1);
+        for (const [slot, , ids] of f.f ?? []) ids.forEach((id, cell) => id >= 0 && (curSight[slot * 9 + cell] = id));
+        let cm = Infinity;
+        for (let o = 0; o < 24; o++) {
+          let miss = 0;
+          for (let c = 0; c < 54; c++) if (curSight[c] >= 0 && idAt[VIEW[o * 54 + c]] !== curSight[c]) miss++;
+          cm = Math.min(cm, miss);
+        }
+        restMissCur += cm;
+        // LT_SHOW=1: 格子の読みだけが答えと食い違う ID を出す（いちばん合う向きで）
+        if (process.env.LT_SHOW && bm > 0) {
+          const bad: string[] = [];
+          for (let c = 0; c < 54; c++) {
+            const id = out.sight[c];
+            if (id < 0 || idAt[VIEW[bo * 54 + c]] === id) continue;
+            const inCur = curSight.indexOf(id);
+            bad.push(`${id}@${c}${inCur >= 0 ? `(今の認識 ${inCur})` : ""}`);
+          }
+          process.stdout.write(`食い違い ${(f.t / 1000).toFixed(3)} ${bad.join(" ")}\n`);
+        }
         rest++;
         restReads += n;
         restMiss += bm;
@@ -123,7 +145,7 @@ it("格子の追跡", () => {
     `読み: 1 フレームあたり ${(reads / frames.length).toFixed(2)}（今の認識が面に置いた ${(placed / frames.length).toFixed(2)}）`,
   ];
   lines2.push(`今の認識と同じ ID: ${both} のうち同じマス ${((100 * same) / Math.max(1, both)).toFixed(1)}%・食い違うフレーム ${((100 * diffFrames) / frames.length).toFixed(1)}%・今の認識にない読み 1 フレームあたり ${(extra / frames.length).toFixed(2)}`);
-  if (ref && rest) lines2.push(`答えの手の間（${rest} フレーム）: 読み ${(restReads / rest).toFixed(2)}・答えと食い違い ${(restMiss / rest).toFixed(2)}（今の認識 ${(restPlaced / rest).toFixed(2)}）`);
+  if (ref && rest) lines2.push(`答えの手の間（${rest} フレーム）: 読み ${(restReads / rest).toFixed(2)}・答えと食い違い ${(restMiss / rest).toFixed(2)}（今の認識 ${(restPlaced / rest).toFixed(2)}・食い違い ${(restMissCur / rest).toFixed(2)}）`);
   if (ref) {
     const moves = ref.moves.filter((m) => m.start >= from && m.end <= to);
     let hit = 0;

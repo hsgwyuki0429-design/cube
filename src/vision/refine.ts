@@ -464,16 +464,27 @@ export class Refiner {
       this.latticeReader ??= new LatticeReader(img.width, img.height);
       r = this.latticeReader.read(img, t, r);
     }
+    this.take(t, r, img);
+  }
+
+  // 認識の済んだフレームを通す（調査用: 書き出した認識の結果で解き直しだけ回す。画素のパッチ・軽い検査の基準は作らない）
+  replay(t: number, r: FrameResult): void {
+    this.take(t, r, null);
+  }
+
+  private take(t: number, r: FrameResult, img: PixelSource | null): void {
     this.onFrame?.(t, r);
     if (this.input.pieces && r.faces.length) this.sights.push(sightFrame(t, r));
     this.sure.push(t, r.faces.map((f) => ({ slot: f.slot, ids: f.ids, w: f.weight })));
     // 基準: この格子で、処理に回したいちばん新しいフレームの色（1 か所で処理するときは、このフレーム）
-    const latest = this.picked && this.picked.t > t ? this.picked.img : img;
-    // 見えている面が減ったフレーム（回している途中・指）の後は、続けて精密に処理する: 残った面だけを基準にすると、回している面
-    // そのもの（揃った面は回しても真ん中あたりの色が変わらない）だけが残ったとき、回している間のフレームを「同じ」とみて飛ばす
-    const before = this.ref?.faces.length ?? 0;
-    this.ref = signatureOf(latest, r.faces);
-    if ((this.ref?.faces.length ?? 0) < before) this.tail = Math.max(this.tail, GATE_TAIL);
+    if (img) {
+      const latest = this.picked && this.picked.t > t ? this.picked.img : img;
+      // 見えている面が減ったフレーム（回している途中・指）の後は、続けて精密に処理する: 残った面だけを基準にすると、回している面
+      // そのもの（揃った面は回しても真ん中あたりの色が変わらない）だけが残ったとき、回している間のフレームを「同じ」とみて飛ばす
+      const before = this.ref?.faces.length ?? 0;
+      this.ref = signatureOf(latest, r.faces);
+      if ((this.ref?.faces.length ?? 0) < before) this.tail = Math.max(this.tail, GATE_TAIL);
+    }
     const reading = frameReading(t, r);
     this.engine.push(reading);
     if (this.forward) {
@@ -486,7 +497,7 @@ export class Refiner {
       }
     }
     this.looks.push({ t, solved: reading.faces.length > 0 && this.engine.looksSolved(reading) });
-    this.patches.push({ t, faces: r.faces.map((f) => facePatch(img, { ...f, labs: f.labs })) });
+    if (img) this.patches.push({ t, faces: r.faces.map((f) => facePatch(img, { ...f, labs: f.labs })) });
     this.prunePatches(t);
     this.frames++;
     this.lastT = t;

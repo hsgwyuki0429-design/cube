@@ -30,6 +30,7 @@
 //   REAL_REF=ファイル（精密解析の結果を書き出す。REAL_REFINE=0 なら読み込んで、ライブの一致だけ測る: ライブを直して何度も測るとき）
 //   REAL_DESIGN=standard（ステッカーのマーカーの配置。書き出した録画は撮ったときの配置: lib/recording.ts の exportLayout）
 //   REAL_SEEK=1（長い動画の一部だけ: REAL_FROM へシークして読む。時刻はパケットの pts から。2 台目のカメラ: scripts/real/cam2-truth.mjs）
+//   REAL_FRAMES_OUT=ファイル（精密に処理したフレームの認識の結果: latticeReplay.debug.test.ts で解き直しだけ回す）
 //   REAL_LATTICE=1（格子の追跡の読みを足す: RefineInput.lattice。ふつうの動画のとき）
 //   REAL_PIECES=1（精密解析の解き直しをステッカーの動きの方程式で: RefineInput.pieces。表の AND 版。REAL_PIECES=v1 は最初の版）
 //   REAL_CONFIRM=all・fine・off（bridge と 2 回目の答えの確定の手の確かめ: RefineInput.confirmCheck。既定は all。confirmCheck を持たない書き出しは
@@ -54,6 +55,7 @@
 // （手を回している間とその後 300ms は数えない）
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { it, vi } from "vitest";
 
 // 精密解析の認識の 1 フレームの時間（processFrame だけ。追跡・解き直しは入らない）: Refiner が呼ぶ processFrame を包んで測る
@@ -568,6 +570,16 @@ it("実際のプレイ動画", async () => {
       edgeFrames.push({ t, faces: r.faces.map((f) => ({ slot: f.slot, H: Array.from(f.H), ids: Array.from(f.ids ?? []), masked: [...f.masked], shift: f.shift ? f.shift.map((x) => (x ? [x[0], x[1]] : null)) : null, ...(f.held ? { held: true } : {}) })) });
     };
   }
+  // REAL_FRAMES_OUT=ファイル: 精密に処理したフレームの認識の結果（FrameResult の面と回転途中の形）を gzip した JSONL で書き出す
+  // （latticeReplay.debug.test.ts で、認識をやり直さずに解き直しだけ回す）
+  const framesOut: string[] = [];
+  if (refiner && process.env.REAL_FRAMES_OUT) {
+    const prev = refiner.onFrame;
+    refiner.onFrame = (t, r) => {
+      prev?.(t, r);
+      framesOut.push(JSON.stringify({ t, faces: r.faces.map((f) => ({ ...f, H: Array.from(f.H) })), turn: r.turn }));
+    };
+  }
   let refineMs = 0;
   let frames = 0;
   let processed = 0;
@@ -698,6 +710,7 @@ it("実際のプレイ動画", async () => {
   if (process.env.REAL_READINGS) writeFileSync(process.env.REAL_READINGS, JSON.stringify({ start: Array.from(start), readings }));
   applyEnd(); // 止めた知らせが最後のフレームの後だった
   if (process.env.REAL_RREADINGS) writeFileSync(process.env.REAL_RREADINGS, JSON.stringify({ start: Array.from(start), readings: rreadings }));
+  if (process.env.REAL_FRAMES_OUT) writeFileSync(process.env.REAL_FRAMES_OUT, gzipSync(framesOut.join("\n")));
   if (unreadOut && unread) {
     writeFileSync(unreadOut, JSON.stringify({ start: Array.from(start), size: [W, H], ms: unread.ms, frames: unread.frames }));
     Object.assign(idFunnel, { on: false, frames: [], tap: null });
