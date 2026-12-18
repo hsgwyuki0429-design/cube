@@ -91,6 +91,8 @@
 - ネイティブの受け渡しが Load failed（2026-12-13。つなぎの受け口が登録されていなかった。`SceneDelegate.swift`・`LoopbackServer.swift`・CI の `simulator`）
 - 追跡の作り直し: 格子の追跡と見えた通りの 3D・推定の手のわけ（2026-12-18。`src/track/shape`・`?lattice=1`・`REAL_LATTICE=1`。既定はオフ）
 - 追跡の作り直し 2: 同じ層を分けた手・ありえない置き方・2 層回し・見えた通りの 3D のずれ・時間の内訳（2026-12-18 夜。キューブ当てはめを精密解析の既定に）
+- スマートキューブの読み取り（2026-12-18。MoYu の通信・暗号・正解の道具。`src/smartcube`・`SmartCubePlugin.swift`・`smartcubeTruth`。実機は未確認）
+- ワンタップで送る・カメラの固定（2026-12-18。`src/native/upload.ts`・`UploadPlugin.swift`・`NativeCamera.lock`。実機は未確認）
 - 練習の数字（2026-11-28。`src/cube/solveStats.ts`。画面に出したのは 2026-11-29 のリザルト画面: 下の「リザルト画面をタイムライン中心にする」）
 - VideoFrame の向き（2026-12-05。`src/vision/frameTurn.ts`）
 - 3D の傾き（`src/vision/pose.ts`）
@@ -5333,6 +5335,53 @@ x264 crf 12 に縮めてから通す（`REAL_END=solved`・揃った状態から
 - **前向きだけ近道を外す**（後ろ向きは今のまま: `RefineInput.firstDeepAlwaysBack` = 0・realVideo の `REAL_DEEP_ALWAYS_BACK`。#176 の後の main）は 5 本だけで止めた
   （精密解析の細かい調整は、確かな正解と 240fps の土台ができるまで保留: 12/12 利用者）。201630 2.5Mbps は 2 回目 28.6 → 1 回目 1.7 秒、1 回目でつながる 3 本は止めた後が
   同じ（1.0〜2.6 秒）で読む間だけ 3〜4 割重い。201953 元の画質は 2 回目の橋渡しのまま（76 秒）: 後ろ向きも近道を外さないとつながらない。土台ができたら測り直す
+
+## スマートキューブの読み取り（2026-12-18。`src/smartcube`・`native/highfps/…/SmartCubePlugin.swift`・`tests/debug/smartcubeTruth.debug.test.ts`。実機は未確認）
+
+目的: 動画と同時にスマートキューブでソルブし、手順と各手の時刻を「精密解析を通らない正解」にする。キューブは MoYu Super WeiLong V2 AI（佑樹さんが買う。
+2026-12-18 時点で手元にない）。**実機で 1 回も通していない**ので、下の「分からないこと」を届いた日に確かめる。
+
+調べたこと（公開の実装から。どれも Web Bluetooth）:
+- MoYu の今のキューブ（名前 `WCU_MY32_xxxx`・`WCU_MY33_xxxx`。WeiLong V10 AI・V11 AI）はサービス `0783b03e-…-cb0`（知らせ `…cb1`・書き込み `…cb2`）。
+  暗号は AES-128 で、基の鍵・IV（csTimer の `moyu32cube.js` の LZString を開いた値 = btcube-web の `constants.ts`）の先頭 6 バイトに MAC を逆順に足して 255 で割った余り。
+  20 バイトのパケットは先頭 16 バイトと末尾 16 バイトを別々に「IV と XOR → AES」（GAN の 2・3 世代と同じ形）
+- MAC は広告のメーカーのデータの末尾 6 バイト（逆順）か、名前の末尾 4 桁から `CF:30:16:0v:XX:YY`。v は機種で違う: csTimer は 00 だけ、CubeDesk は 02・00・01、
+  btcube-web は MY33 なら 02・01・00、ほかは 01・00・02。**Super WeiLong V2 AI は csTimer で「つながるが手が来ない」と報告がある**（csTimer の issue #488、
+  2025。対応なし）。CubeFlow・cuberoot.me は同じ形（MoYu32）で動いたと書いている → csTimer が 00 しか試さないのが原因とみて、候補を全部試す（返事の名前が
+  読めた鍵に決める）。鍵が合っても形が違う場合に備え、btcube-web の版 4（6 手・ピースで状態・中層の手あり）も読む
+- 間違った鍵で暗号にした問い合わせをキューブが復号すると、別の命令（0xA2 = 状態を書き換える など）になりうる → 末尾 2 バイトを変えて、ほかの候補の鍵では
+  0x80 未満になる形で送る（btcube-web の考え）。こちらから状態を書き換える命令は送らない
+- 手の知らせ（0xA5）は新しい順に 5 手と、それぞれ前の手からの ms（キューブの時計）と通し番号（0〜255）。落ちたら履歴（0xA8）で取り寄せる。
+  V11 は問い合わせを 2 回送らないと黙ることがある（CubeDesk）
+- iOS の WKWebView には Web Bluetooth がない → 探す・つなぐ・書く・知らせを受けるだけ Swift（CoreBluetooth）で、暗号と読み方は JS（Vitest で確かめられる）
+
+作ったもの:
+- `src/smartcube/aes.ts`（AES の 1 ブロック）・`moyu.ts`（形・暗号・MAC の候補）・`tracker.ts`（通し番号で並べる・中層をセンター基準に）・`record.ts`
+  （記録 = 暗号のままのパケット + 受けた時刻。読み直し・時計合わせ）・`session.ts`（鍵を決める・状態・抜けの取り寄せ）・`linkWeb.ts`・`linkNative.ts`
+- 設定の「スマートキューブ（開発用）」（開発用の書き出しがオンのときだけ出る。`src/ui/SmartCubeCard.tsx`・`src/app/smartCube.ts`）。つないでも認識・追跡・
+  タイマーには何も渡さない。開発用の「書き出す」に、録画の始まりの 2 秒前から解析が終わるまでの記録を uuid ボックス `SMARTCUBE_UUID` で入れる
+- 時刻: 記録の t は performance.now（アプリの時間軸）、ネイティブ版は Swift が受けた時刻 h（`CACurrentMediaTime`。ネイティブのカメラの撮影時刻と同じ時計）も。
+  キューブの時計 → アプリの時間軸は、同じ時計のつながり（run）の中で「受けた時刻 − キューブの時計」のいちばん小さい値（`fitClock`）
+- 正解: `smartcubeTruth`（`scripts/real/smartcube-truth.mjs`）。手の順番はキューブのまま、映像の読みで手ごとの切り替わりの範囲を出し（`planAlign`）、
+  いちばん多くの手が範囲に入る 1 つのずらしでキューブの時刻を映像に合わせる。面の名前が違えば 24 通りの付け替えから選ぶ。キューブの記録に取り戻せない抜けが
+  ある・確かな読みと 2% より多く食い違うときは書かない
+
+確かめたこと（`tests/smartcubeMoyu.test.ts`）: AES が Node の aes-128-ecb と同じ・パケットの暗号が btcube-web（aes-js）で作った値と同じ・基の鍵が csTimer の値と同じ・
+csTimer のビットの位置で組み立てた手と状態が読める・中層の H-perm（M2 U M2 U2 M2 U M2）が面の H-perm と同じ状態・キューブのまね（正しい鍵にだけ答える。
+知らせを落とす）で鍵を見つけ、抜けを取り戻し・取り戻せない抜けを状態から数え直し、記録だけから同じ手を読み直せる。合成の読み（3 面・回している間は読めない）と
+合成の記録で `smartcubeTruth` が 10 手全部を範囲に入れた。**ずらしは範囲の幅（1 手 80ms + 前後のフレーム）の真ん中に置くので ±40ms ほどは決まらない**
+（キューブがどの角度で知らせるか分からない）。時刻の正解は start・end の範囲の方
+
+分からないこと（届いたら確かめる）: Super WeiLong V2 AI の名前（`WCU_MY3…` か）・どの MAC の候補で返事が来るか・形の版・知らせの遅れの揺れ・向きの知らせ（0xAB）が
+何回来るか（記録は 20 万パケットで古いものから捨てる）・キューブが知らせる角度（回し始め・回し終わりのどこか）・iOS で広告のメーカーのデータが読めるか（読めなくても名前の候補で試す）
+
+## ワンタップで送る・カメラの固定（2026-12-18。`src/native/upload.ts`・`UploadPlugin.swift`・`FrameServer.swift` の `NativeCamera.lock`。実機は未確認）
+
+- ワンタップで送る: 今までは共有シート →「ファイルに保存」→ Safari でリリースに添付（240fps の録画は数百 MB で手間がかかる）。止めた後の画面の「送る」で
+  リリースに直接上げる。`uploads.github.com` はブラウザからの CORS が当てにならないので、API も上げるのも Swift の URLSession。鍵（リポジトリ 1 つの Contents だけの
+  細かい権限のトークン）はキーチェーン。使い方は docs/native.md の「ワンタップで送る」
+- カメラの固定: 速い回転のぶれ・手が入ったときのピントと色の揺れを減らすねらい。既定はしない（効くか・暗くならないかを実機で比べてから決める）。
+  決めた値は書き出しの `native.lock`。使い方は docs/native.md の「カメラの固定」
 
 ## 3D の傾き（`src/vision/pose.ts`）
 

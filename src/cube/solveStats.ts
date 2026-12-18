@@ -535,7 +535,9 @@ export interface TimelineBlock {
   phase?: PhaseStat; // フェーズのとき
 }
 
-export function timelineBlocks(input: StatsInput, stats: SolveStats, minGapMs = 150): TimelineBlock[] {
+// gaps: "block" = フェーズの間の回していなかった minGapMs 以上の時間を「間」のブロックにする。"next" = 間は作らず、次のフェーズの時間と止まりに入れる
+// （2026-12 のデザインの一新のリザルト画面: ブロックはクロス・F2L・OLL・PLL だけで隙間なく並ぶ）
+export function timelineBlocks(input: StatsInput, stats: SolveStats, minGapMs = 150, gaps: "block" | "next" = "block"): TimelineBlock[] {
   const moves = input.stopAt === undefined ? input.moves : input.moves.filter((m) => m.end <= input.stopAt!);
   const sure = (m: StatsMove) => !m.inferred && m.exact !== false;
   const out: TimelineBlock[] = [];
@@ -544,16 +546,17 @@ export function timelineBlocks(input: StatsInput, stats: SolveStats, minGapMs = 
     if (p.to <= p.from) continue;
     const first = moves[p.from];
     const last = moves[p.to - 1];
-    if (prev && first.start - prev.end >= minGapMs) {
+    if (gaps === "block" && prev && first.start - prev.end >= minGapMs) {
       const ms = first.start - prev.end;
       out.push({ kind: "gap", name: `${prev.name}→${p.name}`, t0: prev.end, t1: first.start, ms, moves: 0, tps: 0, idleMs: ms, uncertain: !sure(prev.last) || !sure(first) });
     }
-    const t0 = prev ? Math.max(first.start, Math.min(prev.end, first.start)) : first.start;
+    const t0 = gaps === "next" && prev ? Math.min(prev.end, first.start) : prev ? Math.max(first.start, Math.min(prev.end, first.start)) : first.start;
     const t1 = Math.max(t0, last.end);
-    let idle = 0;
+    let idle = first.start - t0; // 次のフェーズに入れた間（"next" のときだけ 0 より大きい）
+    const gapUnsure = idle > 0 && !!prev && (!sure(prev.last) || !sure(first));
     for (let i = p.from; i + 1 < p.to; i++) idle += Math.max(0, moves[i + 1].start - moves[i].end);
     const ms = t1 - t0;
-    out.push({ kind: "phase", name: p.name, t0, t1, ms, moves: p.moves, tps: ms > 0 ? p.moves / (ms / 1000) : 0, idleMs: idle, uncertain: p.uncertain, phase: p });
+    out.push({ kind: "phase", name: p.name, t0, t1, ms, moves: p.moves, tps: ms > 0 ? p.moves / (ms / 1000) : 0, idleMs: idle, uncertain: p.uncertain || gapUnsure, phase: p });
     prev = { name: p.name, end: t1, last };
   }
   return out;

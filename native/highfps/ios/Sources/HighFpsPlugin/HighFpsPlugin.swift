@@ -70,7 +70,14 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// アプリのカメラとして動かす（録画は recStart〜recStop）
     @objc func camStart(_ call: CAPPluginCall) {
-        startCamera(call) { c in call.resolve(["width": c.chosen.width, "height": c.chosen.height, "fps": c.chosen.fps]) }
+        startCamera(call) { c in
+            // カメラの固定（既定はしない）: lockShutter 秒（0 = シャッターは自動のまま）・lockFocus・lockWb
+            let shutter = call.getDouble("lockShutter") ?? 0
+            let focus = call.getBool("lockFocus") ?? false
+            let wb = call.getBool("lockWb") ?? false
+            if shutter > 0 || focus || wb { c.lock(shutter: shutter, focus: focus, whiteBalance: wb, after: call.getDouble("lockAfter") ?? 1.5) }
+            call.resolve(["width": c.chosen.width, "height": c.chosen.height, "fps": c.chosen.fps])
+        }
     }
 
     @objc func camStop(_ call: CAPPluginCall) {
