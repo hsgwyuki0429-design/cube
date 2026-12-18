@@ -819,7 +819,7 @@
 }
 .shell[data-look="terminal"] .st-ff-tag {
   background: none;
-  color: #3dff9a;
+  color: var(--stage-accent);
   font-weight: 400;
 }
 .shell[data-look="terminal"] .st-screen .capture-advice {
@@ -1816,5 +1816,140 @@
   }
   .shell[data-look="magazine"] .pl-halves {
     padding: 10px 14px;
+  }
+}
+
+/* ===================== ターミナル風をもっとターミナルらしく（12/19 佑樹さん） =====================
+   文字の光（蛍光体のにじみ）・走査線・プロンプト記号（$ と >）・点滅するブロックのカーソル・[ ] で囲んだメニューとボタン・点線の区切り */
+.shell[data-look="terminal"] {
+  --term-glow: 0 0 6px color-mix(in srgb, currentColor 45%, transparent);
+}
+.shell[data-look="terminal"] :is(.stage, .page, .appnav) {
+  text-shadow: var(--term-glow);
+}
+/* 走査線と画面の端の暗さ（ブラウン管）。押せるものの邪魔はしない */
+.shell[data-look="terminal"]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  pointer-events: none;
+  background:
+    radial-gradient(130% 100% at 50% 50%, transparent 62%, rgba(0, 0, 0, 0.45)),
+    repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 0 1px, transparent 1px 3px);
+}
+/* プロンプト: 場面の名前・見出しの前に $ */
+.shell[data-look="terminal"] :is(.pl-label, .st-band-top > span, .rs-top-label > span)::before {
+  content: "$ ";
+  color: var(--stage-accent);
+}
+.shell[data-look="terminal"] :is(.st-tag, .rs-phase-head h2, .card-head, .page-title h1, .page > h2)::before {
+  content: "> ";
+  color: var(--stage-accent);
+}
+/* 点滅するカーソル: タイムの後ろ（ソルブ中・インスペクション・止めた後）と画面の見出しの後ろ */
+@keyframes term-blink {
+  50% {
+    opacity: 0;
+  }
+}
+.shell[data-look="terminal"] :is(.pl-band.solving .pl-time, .pl-band.inspection .pl-time, .st-time, .page-title h1, .page > h2)::after {
+  content: "";
+  display: inline-block;
+  width: 0.45em;
+  height: 0.72em;
+  margin-left: 0.08em;
+  vertical-align: -0.05em;
+  background: currentColor;
+  box-shadow: var(--term-glow);
+  animation: term-blink 1.06s steps(1) infinite;
+}
+.shell[data-look="terminal"] :is(.page-title h1, .page > h2)::after {
+  color: var(--stage-accent);
+}
+/* 区切りは点線 */
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) :is(.card, .tile),
+.shell[data-look="terminal"] .sp-is-result .rs-phase,
+.shell[data-look="terminal"] .st-count {
+  border-top: 1px dashed var(--pl-dim);
+}
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav {
+  border-top-style: dashed;
+}
+.shell[data-look="terminal"] .pl-band {
+  border-bottom: 1px dashed var(--pl-dim);
+}
+/* メニュー: [プレイ] のように括弧。今の画面は反転 */
+.shell[data-look="terminal"] .appnav button,
+.shell[data-look="terminal"] .appnav button span {
+  white-space: nowrap;
+}
+.shell[data-look="terminal"] .appnav button span::before {
+  content: "[";
+  opacity: 0.6;
+}
+.shell[data-look="terminal"] .appnav button span::after {
+  content: "]";
+  opacity: 0.6;
+}
+.shell[data-look="terminal"] .appnav button[aria-current="page"] span {
+  background: var(--stage-accent);
+  color: #000;
+  text-shadow: none;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--stage-accent) 60%, transparent);
+}
+.shell[data-look="terminal"] .appnav button[aria-current="page"] {
+  border-bottom-color: transparent;
+}
+/* ボタン: 枠ではなく [ ] で囲む */
+.shell[data-look="terminal"] .stage .sp-is-result .btn.primary.rs-next {
+  border: 0;
+  background: none;
+}
+.shell[data-look="terminal"] .stage .sp-is-result .btn.primary.rs-next::before {
+  content: "[ ";
+}
+.shell[data-look="terminal"] .stage .sp-is-result .btn.primary.rs-next::after {
+  content: " ]";
+}
+.shell[data-look="terminal"] .stage .sp-is-result .btn.primary.rs-next:hover {
+  background: var(--stage-accent);
+  color: #000;
+  text-shadow: none;
+}
+/* 今の手・自己ベストは反転（ブロックのカーソルと同じ） */
+.shell[data-look="terminal"] .pl-moves .mv.next {
+  background: var(--stage-accent);
+  color: #000;
+  padding: 0 4px;
+  text-shadow: none;
+}
+.shell[data-look="terminal"] .pl-moves .mv.next.half {
+  background: linear-gradient(90deg, var(--stage-accent) 50%, transparent 50%);
+  color: var(--pl-ink);
+  text-decoration: none;
+  outline: 1px solid var(--stage-accent);
+}
+.shell[data-look="terminal"] .sp-is-result .rs-pb {
+  background: var(--stage-accent);
+  color: #000;
+  padding: 0 4px;
+  text-shadow: none;
+}
+/* 止めた後の数字も同じ琥珀色に（緑はやめて色をそろえる） */
+.shell[data-look="terminal"] .st-big b {
+  color: var(--stage-accent);
+}
+.shell[data-look="terminal"] .st-strip i {
+  background: var(--stage-accent);
+  opacity: 0.85;
+}
+/* 日本語も等幅で（ある端末だけ） */
+.shell[data-look="terminal"] :is(.stage, .page, .appnav) {
+  font-family: "IBM Plex Mono", "Osaka-Mono", "MS Gothic", "Noto Sans Mono CJK JP", var(--mono), monospace;
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell[data-look="terminal"] *::after {
+    animation: none !important;
   }
 }

@@ -280,7 +280,7 @@ function SearchStage({ startT, total }: { startT: number; total: number }) {
     if (!c) return;
     const colors =
       look === "terminal"
-        ? { ink: "#3dff9a", faint: "rgba(61,255,154,0.35)", accent: accentColor(look, accent), label: "#9fd8b8" }
+        ? { ink: "#d8e6dd", faint: "rgba(216,230,221,0.3)", accent: accentColor(look, accent), label: "#d8e6dd" }
         : look === "magazine"
           ? { ink: "#1a1a1a", faint: "rgba(26,26,26,0.25)", accent: accentColor(look, accent), label: "#1a1a1a" }
           : { ink: "#000", faint: "rgba(0,0,0,0.3)", accent: "#ff3b1f", label: "#000" };
