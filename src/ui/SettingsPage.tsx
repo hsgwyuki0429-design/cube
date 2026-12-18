@@ -7,8 +7,10 @@ import { HelpPage } from "./HelpPage";
 import { exportLiveLog } from "./liveLogExport";
 import { exportRecording } from "./recordingExport";
 import { isNative } from "../native/highFps";
-import { nativeCamOn, setNativeCamOn } from "../native/nativeCamera";
+import { camLockDenom, nativeCamOn, setCamLockDenom, setNativeCamOn } from "../native/nativeCamera";
 import { FrameProbePanel } from "./FrameProbePanel";
+import { SmartCubeCard } from "./SmartCubeCard";
+import { UploadCard } from "./UploadCard";
 
 function Field(props: { label: string; desc?: string; children: preact.ComponentChildren }) {
   return (
@@ -106,8 +108,10 @@ function PadCard() {
 export function SettingsPage() {
   const info = useStore(controller.store, (s) => s.cameraInfo);
   const [nativeOn, setNativeOn] = useState(nativeCamOn());
+  const [lockDenom, setLockDenom] = useState(camLockDenom());
   const facing = useStore(settingsStore, (s) => s.facingMode);
   const cameraId = useStore(settingsStore, (s) => s.cameraId);
+  const devOn = useStore(settingsStore, (s) => s.debug || s.devExport);
   useEffect(() => {
     controller.refreshCameras();
   }, []);
@@ -165,6 +169,9 @@ export function SettingsPage() {
 
       <PadCard />
 
+      {devOn && <SmartCubeCard />}
+      {devOn && isNative() && <UploadCard />}
+
       <div class="card" style={{ marginTop: 12 }}>
         <div class="card-head">ライブの記録</div>
         <div class="card-body">
@@ -221,6 +228,29 @@ export function SettingsPage() {
                 />
               </span>
               <span class="desc">背面カメラをネイティブが 240fps で動かし、タイマーの録画も 240fps で残します（開発用の「書き出す」が 2 つのファイルになります）。映らない・おかしいときはオフにすると今までのカメラに戻ります</span>
+            </label>
+            <label class="field" style={{ marginTop: 12 }}>
+              <span>カメラの固定（ネイティブのカメラ）</span>
+              <span>
+                <select
+                  value={String(lockDenom)}
+                  onChange={(e) => {
+                    const n = Number((e.target as HTMLSelectElement).value);
+                    setCamLockDenom(n);
+                    setLockDenom(n);
+                    if (controller.store.get().camera === "on") {
+                      controller.stopCamera();
+                      void controller.startCamera();
+                    }
+                  }}
+                >
+                  <option value="0">しない（自動）</option>
+                  <option value="500">1/500 秒</option>
+                  <option value="1000">1/1000 秒</option>
+                  <option value="2000">1/2000 秒</option>
+                </select>
+              </span>
+              <span class="desc">カメラが動き出して 1.5 秒後に、シャッターをこの速さに・ピントと色合いをその時の値で止めます（速い回転のぶれを減らす。開発用）。明るさは ISO を上げて合わせるので、暗い所では画面がざらつく・暗くなります。固定した値は書き出しの native.lock に入ります</span>
             </label>
             <FrameProbePanel />
           </div>

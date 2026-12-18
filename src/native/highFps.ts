@@ -21,7 +21,7 @@ interface HighFpsPlugin {
   record(options: { fps: number; minWidth?: number }): Promise<HighFpsRecording>;
   probeStart(options: { fps: number; minWidth?: number; record?: boolean }): Promise<{ width: number; height: number; fps: number }>;
   probeStop(): Promise<Record<string, unknown>>;
-  camStart(options: { fps: number; minWidth?: number }): Promise<{ width: number; height: number; fps: number }>;
+  camStart(options: { fps: number; minWidth?: number; lockShutter?: number; lockFocus?: boolean; lockWb?: boolean; lockAfter?: number }): Promise<{ width: number; height: number; fps: number }>;
   camStop(): Promise<Record<string, unknown>>;
   recStart(options: { bitrate?: number }): Promise<void>;
   recStop(): Promise<NativeRecording | Record<string, never>>;

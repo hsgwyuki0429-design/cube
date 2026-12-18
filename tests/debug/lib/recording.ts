@@ -14,7 +14,7 @@ import { CENTER_SLOT, bitsOf, buildTable } from "../../../src/track/pieces/table
 import type { SightFrame } from "../../../src/track/sight";
 import { planesToRgba } from "../../../src/vision/framePixels";
 import { gunzipSync } from "node:zlib";
-import { LIVE_LOG_UUID, readRecordingMeta, readUuidBox } from "../../../src/vision/mp4Mux";
+import { LIVE_LOG_UUID, SMARTCUBE_UUID, readRecordingMeta, readUuidBox } from "../../../src/vision/mp4Mux";
 import type { SolveSummary } from "../../../src/app/solveSummary";
 import type { RefineInput, RefineResult } from "../../../src/vision/refine";
 
@@ -72,6 +72,21 @@ export function loadBundleLive(file: string): Record<string, any> | null {
   if (!body) return null;
   const raw = body[0] === 0x1f && body[1] === 0x8b ? gunzipSync(body) : Buffer.from(body);
   return JSON.parse(raw.toString("utf8"));
+}
+
+// まとめたファイルに入っているスマートキューブの記録（src/smartcube/record.ts の SmartCubeLog）か、設定画面の「記録を書き出す」の .json。なければ null
+export function loadSmartCubeLog(file: string): Record<string, any> | null {
+  let buf: Buffer;
+  try {
+    buf = readFileSync(file);
+  } catch {
+    return null;
+  }
+  const body = /\.(mp4|mov)$/i.test(file) ? readUuidBox(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), SMARTCUBE_UUID) : new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  if (!body) return null;
+  const raw = body[0] === 0x1f && body[1] === 0x8b ? gunzipSync(body) : Buffer.from(body);
+  const j = JSON.parse(raw.toString("utf8"));
+  return j?.kind === "cubevision-smartcube" ? j : null;
 }
 
 // ライブの記録を読む: .json・.json.gz（「ライブの記録を書き出す」）か、まとめたファイル（.mp4）
