@@ -7,7 +7,7 @@
 //   REAL_K=4（実機のライブのように、処理している間（Node の処理時間 × K）に来たフレームは捨て、空いたら待っている 3 枚のうち動きのいちばん
 //     小さいものを処理する: vision.worker.ts の pickFrame。省略時は全フレーム）・
 //   REAL_FPS=6（1 秒 6 枚に固定して処理する。処理時間によらないので、設定を比べるときにぶれない）・REAL_LIVE_DEC='{"beamWidth":16}'（ライブのデコーダ）・
-//   REAL_PROFILE=1（ライブが処理したフレームで関数ごとの時間）・REAL_REFINE_PROFILE=1（読む間の関数ごとの時間。精密解析だけなら REAL_NOLIVE=1）・
+//   REAL_PROFILE=1（ライブが処理したフレームで関数ごとの時間）・REAL_RESULT_PROFILE=1（止めた後の解き直しだけの関数ごとの時間）・REAL_REFINE_PROFILE=1（読む間の関数ごとの時間。精密解析だけなら REAL_NOLIVE=1）・
 //   REAL_DUMP=1（フレームごとの読み・合わない観測・作り変え）・REAL_REFINE=0（精密解析を省く）・REAL_SAVE=フォルダ（REAL_SAVE_AT 秒の
 //   フレームを PNG で）・REAL_REFINE_CFG='{"arucoColorFill":false}' など（精密解析の認識の設定を上書き）・REAL_LIVE='{"arucoColorFill":true}' など（ライブの認識の設定を上書き）・
 //   REAL_REFINE_GATE=0（精密解析の軽い検査で飛ばさない）・REAL_REFINE_ENGINE='{"decoder":{"priorWeight":0}}' など（精密解析の追跡の設定）
@@ -37,6 +37,7 @@
 //   REAL_CONFIRM=all・fine・off（bridge と 2 回目の答えの確定の手の確かめ: RefineInput.confirmCheck。既定は all。confirmCheck を持たない書き出しは
 //   既定が all になる前のアプリなので off で通す: アプリの結果と同じにするため）
 //   REAL_SEENAPART=off・on（同じ面の 2 手の間の状態を観測が見ていたらまとめない: RefineInput.seenApart。既定は入れる。書き出しは入力のまま、なければ off）
+//   REAL_RICH=off・on（読みの多い観測だけ後ろ向きの候補を絞る: RefineInput.rich。試すときだけ。書き出しは入力のまま、なければ off）
 //   REAL_SLOTCHECK=off・on（スロットがありえないフレームを捨てる: RefineInput.slotCheck。既定は入れる。書き出しは入力のまま、なければ off）
 //   REAL_MEETLOST=off・'{"ms":1000,"run":1}'（1 回目の meet の後ろ向きが合わない所の前後を推定に: RefineInput.meetLost。既定は前後 1 秒。meetLost を
 //   持たない書き出しは off で通す）。REAL_METHODS の名前の後ろに -ml1w1000・-mloff
@@ -434,12 +435,14 @@ it("実際のプレイ動画", async () => {
             seenApart: process.env.REAL_SEENAPART === "on" ? undefined : process.env.REAL_SEENAPART === "off" ? "off" : (plan.input.seenApart ?? "off"),
             // slotCheck を持たない書き出しも既定になる前のアプリ: false（REAL_SLOTCHECK=on で既定に）
             slotCheck: process.env.REAL_SLOTCHECK === "on" ? true : process.env.REAL_SLOTCHECK === "off" ? false : (plan.input.slotCheck ?? false),
+            // rich を持たない書き出しも既定になる前のアプリ: false（REAL_RICH=on で既定に）
+            rich: process.env.REAL_RICH === "on" ? true : process.env.REAL_RICH === "off" ? false : (plan.input.rich ?? false),
             // lattice を持たない書き出しはキューブ当てはめを使っていなかった（REAL_LATTICE=0・1・one で変える）
             lattice: process.env.REAL_LATTICE === "0" ? false : process.env.REAL_LATTICE === "1" ? true : process.env.REAL_LATTICE === "one" ? "one" : (plan.input.lattice ?? false),
             // thin を持たない書き出しは、既定が "light" になる前のアプリ（広げない）: アプリの結果と同じにするため false
             thin: thinOf(plan.input.thin ?? false),
           })
-        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_LATTICE === "1" ? { lattice: true } : process.env.REAL_LATTICE === "one" ? { lattice: "one" as const } : {}), ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...refineEngine, timing: setTiming({ ...REFINE_TIMING, ...refineEngine.timing }), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") }, confirmCheck: confirmOf(undefined), meetLost: meetLostOf(undefined), thin: thinOf(undefined), ...(process.env.REAL_SEENAPART === "off" ? { seenApart: "off" as const } : {}), ...(process.env.REAL_SLOTCHECK === "off" ? { slotCheck: false } : {}) });
+        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_LATTICE === "1" ? { lattice: true } : process.env.REAL_LATTICE === "one" ? { lattice: "one" as const } : {}), ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...refineEngine, timing: setTiming({ ...REFINE_TIMING, ...refineEngine.timing }), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") }, confirmCheck: confirmOf(undefined), meetLost: meetLostOf(undefined), thin: thinOf(undefined), ...(process.env.REAL_SEENAPART === "off" ? { seenApart: "off" as const } : {}), ...(process.env.REAL_SLOTCHECK === "off" ? { slotCheck: false } : {}), ...(process.env.REAL_RICH === "on" ? { rich: true } : {}) });
   // REAL_RFRAMES=22.1-23.0: 精密解析が精密に処理したフレームの面
   // 精密解析が精密に処理したフレームの読み（ID が読めたマスの数。認識の良し悪し）
   const rstat = { frames: 0, faces: 0, ids: 0, empty: 0 };
@@ -794,8 +797,14 @@ it("実際のプレイ動画", async () => {
     const mainT0 = performance.now();
     // 2 回目の前に先に出す結果（Refiner.result の onQuick）と、それが出るまでの時間
     let mainQuick: { ms: number; r: RefineResult } | null = null;
+    // REAL_RESULT_PROFILE=1: 止めた後の解き直し（Refiner.result）だけの関数ごとの時間
+    const resultProf = process.env.REAL_RESULT_PROFILE && !cached ? await startProfile() : null;
     const res = cached ?? refiner!.result(end, undefined, (q) => (mainQuick = { ms: Math.round(performance.now() - mainT0), r: q }));
     const mainMs = Math.round(performance.now() - mainT0);
+    if (resultProf) {
+      const p = await resultProf();
+      process.stdout.write(`止めた後の解き直しの関数ごとの時間（${mainMs}ms）\n${summarize(p.nodes, p.interval, 1, Number(process.env.TOP ?? 40))}\n`);
+    }
     if (oracle && oracleTruth && process.env.REAL_ORACLE_OUT) {
       const tm = oracleTruth.moves;
       const want = canonical(tm.map((m) => m.move));
