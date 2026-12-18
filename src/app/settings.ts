@@ -21,7 +21,7 @@ export interface Settings {
   rotationCost: number;
   showReadings: boolean; // 読み取りを表示（カメラの映像の上に面の格子・マス・面の札。既定はオフ: src/ui/CameraView.tsx）
   captureAdvice: boolean; // 撮り方の案内（近づける・明るく・真ん中に…）を出す（src/app/captureAdvice.ts）
-  look: "brutal" | "terminal"; // プレイ画面の見た目（2026-12 のデザインの一新: src/split.css）
+  look: "brutal" | "terminal" | "magazine"; // プレイ画面の見た目（2026-12 のデザインの一新: src/split.css）
   accent: string; // アクセントの色（src/ui/accent.ts の ACCENTS。auto は見た目ごとの既定）
   devExport: boolean; // 開発用の書き出し: 止めた後の画面に「書き出す」と最後のソルブの様子を出す（?debug でも出る: src/ui/DevExport.tsx）
 }

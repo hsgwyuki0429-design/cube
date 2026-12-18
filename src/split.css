@@ -1519,3 +1519,302 @@
 .shell[data-screen="data"] .viz:has(> .viz-empty) {
   min-height: 0;
 }
+
+/* ===================== 雑誌（設定の「見た目」: .shell[data-look="magazine"]。12/19 佑樹さんが 3 つ目に） =====================
+   生成りの紙・大きなセリフ体の数字（DM Serif Display）・明朝の見出し・細い罫線・赤ひとつ（--stage-accent は文字と下線に使う）。
+   カメラと止めた後の録画は白黒の写真のように。下地はブルータリズムの形のまま、色・線・文字だけ差し替える */
+.shell[data-look="magazine"] {
+  --pl-ink: #1a1a1a;
+  --pl-paper: #fbf8f1;
+  --pl-dim: #6f6a60;
+  --pl-rule: 1px;
+  --pl-num: "DM Serif Display", "Hiragino Mincho ProN", "Yu Mincho", serif;
+  --pl-serif: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif;
+  --stage-accent: #d11f2a;
+}
+.shell[data-look="magazine"] .stage.split:not(.stopped) {
+  --text: #1a1a1a;
+  --muted: #6f6a60;
+  --card: #fbf8f1;
+  --card-2: #f1ece0;
+  --line: #1a1a1a;
+}
+/* 細い字: 太字は明朝の見出しだけ */
+.shell[data-look="magazine"] :is(.pl-label, .pl-line, .pl-status, .pl-side-note, .pl-stop, .st-tag, .st-sub, .st-done, .st-strip-head, .st-axis, .st-tree-label, .st-big span, .st-ff-tag, .rs-top-label, .rs-nums small, .rs-note, .rs-ovl button, .rs-links .sp-text) {
+  font-weight: 500;
+}
+/* 上の帯: 2 本線の見出し行（場面の名前は赤）と、下に 1 本線 */
+.shell[data-look="magazine"] :is(.pl-band, .st-band) {
+  border-bottom: 1px solid var(--pl-ink);
+}
+.shell[data-look="magazine"] :is(.pl-band-top, .st-band-top) {
+  border-bottom: 2px solid var(--pl-ink);
+  padding-bottom: 3px;
+  margin-bottom: 4px;
+}
+.shell[data-look="magazine"] :is(.pl-label, .st-tag) {
+  color: var(--stage-accent);
+  font-weight: 700;
+}
+.shell[data-look="magazine"] .pl-status,
+.shell[data-look="magazine"] .pl-line,
+.shell[data-look="magazine"] .pl-line.rest {
+  color: var(--pl-dim);
+}
+.shell[data-look="magazine"] .pl-line {
+  border-top: 1px solid var(--pl-ink);
+  padding-top: 3px;
+}
+.shell[data-look="magazine"] .pl-status .dot {
+  border-radius: 50%;
+}
+.shell[data-look="magazine"] :is(.pl-time, .st-time, .rs-time) {
+  font-weight: 400;
+  letter-spacing: -0.03em;
+}
+.shell[data-look="magazine"] .pl-band.inspection .pl-time {
+  color: var(--stage-accent);
+}
+.shell[data-look="magazine"] .pl-band:is(.preparing, .scrambling, .idle) .pl-time {
+  opacity: 0.25;
+}
+/* 手: 今の手は赤の下線 */
+.shell[data-look="magazine"] .pl-moves .mv.gone {
+  color: var(--pl-dim);
+}
+.shell[data-look="magazine"] .pl-moves .mv.next {
+  font-size: 28px;
+  background: none;
+  color: var(--stage-accent);
+  padding: 0;
+  border-bottom: 2px solid var(--stage-accent);
+}
+.shell[data-look="magazine"] .pl-moves .mv.next.half {
+  background: none;
+  outline: 0;
+  border-bottom-style: dashed;
+}
+.shell[data-look="magazine"] .pl-moves.fix .mv.next {
+  background: none;
+  color: var(--pl-ink);
+  border-bottom-color: var(--pl-ink);
+}
+.shell[data-look="magazine"] .pl-side-note {
+  font-family: var(--pl-serif);
+}
+.shell[data-look="magazine"] .pl-line.warn {
+  background: none;
+  color: var(--stage-accent);
+  padding: 3px 0 0;
+}
+.shell[data-look="magazine"] .pl-last {
+  font-family: var(--pl-num);
+  font-style: italic;
+  font-size: 12px;
+  color: var(--stage-accent);
+  text-decoration: none;
+}
+.shell[data-look="magazine"] .pl-stop {
+  border-width: 1px;
+}
+/* 2 つの半分: 紙の余白の中に図版として置く。カメラは白黒 */
+.shell[data-look="magazine"] .pl-halves {
+  padding: 10px 14px 0;
+  gap: 10px;
+}
+.shell[data-look="magazine"] .pl-rule {
+  display: none;
+}
+.shell[data-look="magazine"] .pl-cam .camera :is(video, canvas.backdrop) {
+  filter: grayscale(1) contrast(1.1);
+}
+.shell[data-look="magazine"] .pl-cam .capture-advice {
+  background: var(--pl-paper);
+  color: var(--pl-ink);
+  border: 1px solid var(--pl-ink);
+  font-weight: 500;
+  font-family: var(--pl-serif);
+}
+.shell[data-look="magazine"] .pl-sheet {
+  border-width: 2px 0 1px;
+  font-family: var(--pl-serif);
+}
+.shell[data-look="magazine"] .stage.split:not(.stopped) .btn {
+  border-width: 1px;
+  font-weight: 500;
+}
+.shell[data-look="magazine"] .stage.split:not(.stopped) .btn.primary {
+  background: var(--pl-ink);
+  color: var(--pl-paper);
+}
+/* 下のバー: 斜体のセリフ、今の画面は赤 */
+.shell[data-look="magazine"] .appnav button {
+  font-family: "DM Serif Display", var(--pl-serif);
+  font-style: italic;
+  font-weight: 400;
+  font-size: 15px;
+}
+.shell[data-look="magazine"] .appnav button[aria-current="page"] {
+  color: var(--stage-accent);
+  border-bottom-color: transparent;
+}
+
+/* 止めた後: 白黒の録画に赤い枠（StoppedScreen）。数字は大きなセリフ体 */
+.shell[data-look="magazine"] .st-ff video {
+  filter: grayscale(1) contrast(1.1);
+}
+.shell[data-look="magazine"] .st-ff-tag {
+  background: var(--pl-paper);
+  color: var(--pl-ink);
+}
+.shell[data-look="magazine"] .st-count {
+  border-top-width: 2px;
+}
+.shell[data-look="magazine"] .st-big b {
+  font-weight: 400;
+}
+.shell[data-look="magazine"] .st-strip em {
+  background: var(--stage-accent);
+}
+.shell[data-look="magazine"] :is(.st-sub, .st-done, .st-strip-head) {
+  font-family: var(--pl-serif);
+}
+
+/* リザルト: 1 本の記事のように */
+.shell[data-look="magazine"] .sp-is-result .rs-pb {
+  background: none;
+  color: var(--stage-accent);
+  padding: 0 0 1px;
+  border-bottom: 2px solid var(--stage-accent);
+  font-weight: 500;
+}
+.shell[data-look="magazine"] .sp-is-result .rs-ovl button {
+  font-family: "DM Serif Display", var(--pl-serif);
+  font-style: italic;
+  font-weight: 400;
+}
+.shell[data-look="magazine"] .sp-is-result .rs-block {
+  box-shadow: none;
+  opacity: 0.45;
+}
+.shell[data-look="magazine"] .sp-is-result .rs-block span {
+  color: #fff;
+  font-weight: 600;
+}
+.shell[data-look="magazine"] .sp-is-result .rs-block.on {
+  opacity: 1;
+  box-shadow: none;
+  outline: 2px solid var(--pl-ink);
+  outline-offset: 1px;
+  z-index: 1;
+}
+.shell[data-look="magazine"] .sp-is-result .rs-phase {
+  border-top-width: 2px;
+}
+.shell[data-look="magazine"] .sp-is-result .rs-phase-head h2 {
+  font-family: var(--pl-serif);
+}
+.shell[data-look="magazine"] .sp-is-result .rs-nums {
+  border-width: 1px 0;
+}
+.shell[data-look="magazine"] .sp-is-result .rs-nums > div + div {
+  border-left: 1px solid #cfc8b8;
+}
+.shell[data-look="magazine"] .sp-is-result .rs-nums b {
+  font-weight: 400;
+}
+.shell[data-look="magazine"] .sp-is-result .rs-tip {
+  border: 0;
+  border-left: 2px solid var(--stage-accent);
+  font-family: var(--pl-serif);
+}
+.shell[data-look="magazine"] .stage .sp-is-result .btn.primary.rs-next {
+  background: none;
+  color: var(--stage-accent);
+  border: 0;
+  border-top: 1px solid var(--pl-ink);
+  border-bottom: 1px solid var(--pl-ink);
+  font-family: "DM Serif Display", var(--pl-serif);
+  font-style: italic;
+  font-weight: 400;
+  font-size: 18px;
+}
+.shell[data-look="magazine"] .stage .sp-is-result .rs-links .penalty-row .seg {
+  font-weight: 500;
+}
+
+/* データ・設定: 明朝の見出し・細い線・自己ベストは赤い文字 */
+.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]),
+.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .viz {
+  --muted: var(--pl-dim);
+  --series-1: #1a1a1a;
+  --series-2: #d11f2a;
+  --series-3: #3d5a80;
+  --viz-grid: rgba(26, 26, 26, 0.12);
+}
+.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) :is(.page-title h1, .page > h2, .card-head) {
+  font-family: var(--pl-serif);
+}
+.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) :is(.page-title, .page > h2) {
+  border-bottom-width: 2px;
+}
+.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) :is(.card, .tile) {
+  border: 0;
+  border-top: 1px solid var(--pl-ink);
+}
+.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) .card-head {
+  border-bottom: 0;
+  padding-left: 0;
+}
+.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) :is(.card-body, .tile) {
+  padding-left: 0;
+  padding-right: 0;
+}
+.shell[data-look="magazine"][data-screen="data"] .history-list button {
+  padding-left: 0;
+  padding-right: 0;
+}
+.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) .tile .k {
+  font-weight: 500;
+}
+.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) .tile.hl {
+  background: none;
+  color: var(--stage-accent);
+}
+.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) .tile.hl .k {
+  color: var(--stage-accent);
+}
+.shell[data-look="magazine"][data-screen="data"] .history-list .t.best {
+  background: none;
+  color: var(--stage-accent);
+  padding: 0;
+}
+.shell[data-look="magazine"][data-screen="data"] .history-list li + li {
+  border-top-color: #cfc8b8;
+}
+.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) :is(.btn, .page select, .chart-select) {
+  border-width: 1px;
+  font-weight: 500;
+}
+.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) .chip {
+  border: 0;
+  padding: 0;
+  color: var(--pl-dim);
+  font-weight: 500;
+}
+.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) input[type="checkbox"] {
+  accent-color: var(--stage-accent);
+}
+.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav {
+  border-top: 1px solid var(--pl-ink);
+}
+@media (orientation: landscape) {
+  .shell[data-look="magazine"] .pl-band-top {
+    border-bottom: 0;
+    padding-bottom: 0;
+    margin-bottom: 0;
+  }
+  .shell[data-look="magazine"] .pl-halves {
+    padding: 10px 14px;
+  }
+}
