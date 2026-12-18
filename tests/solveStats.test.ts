@@ -293,4 +293,15 @@ describe("タイムラインのブロック（フェーズと間）", () => {
     for (let i = 1; i < b.length; i++) expect(b[i].t0).toBeGreaterThanOrEqual(b[i - 1].t1);
     expect(b[b.length - 1].t1).toBe(st.end);
   });
+  it("間を次のフェーズに入れる（リザルト画面）: ブロックはフェーズだけで隙間なく、間は時間と止まりに入る", () => {
+    const b = timelineBlocks(rec, st, 150, "next");
+    expect(b.map((x) => x.name)).toEqual(["クロス", "F2L 1", "F2L 2", "F2L 3", "F2L 4", "OLL", "PLL"]);
+    expect(b[0]).toMatchObject({ t0: 1000, t1: 1400, idleMs: 100 });
+    // クロスの後の 800ms は F2L 1 に: 1400〜2750・止まり 800 + 150
+    expect(b[1]).toMatchObject({ t0: 1400, ms: 1350, moves: 4, idleMs: 950 });
+    // F2L 4 は推定の手の前の間を含むので不確か
+    expect(b[4].uncertain).toBe(true);
+    for (let i = 1; i < b.length; i++) expect(b[i].t0).toBe(b[i - 1].t1);
+    expect(b[b.length - 1].t1).toBe(st.end);
+  });
 });

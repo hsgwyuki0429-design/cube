@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
-import { type Solve, effectiveTime, formatTime } from "../app/storage";
+import { type Solve, averageOf, effectiveTime, formatTime } from "../app/storage";
 import { useStore } from "../app/store";
 import { newScramble } from "../app/timer";
 import { f2lPlan } from "../cube/f2l";
@@ -42,7 +42,7 @@ import { optimalXCross } from "../cube/solver";
 import { DevExport } from "./DevExport";
 import { type ReplayApi, ReplayCube } from "./ReplayCube";
 import { replayMoves } from "./replayMoves";
-import { drawTicker, drawTrack } from "./resultDraw";
+import { DARK_INK, type ResultInk, drawTicker, drawTrack } from "./resultDraw";
 import { shareSolve } from "./shareCard";
 import { PenaltyRow, bestGain } from "./solveUi";
 import { type Size, watchSize } from "./stopDraw";
@@ -53,6 +53,13 @@ const TICKER_SPAN_MS = 2400; // 帯の上に流す手順の秒数
 const GAP_MIN_MS = 150; // フェーズの間をブロックにする長さ
 
 const sec = (ms: number) => (Math.max(0, ms) / 1000).toFixed(2);
+
+// タイムラインの絵の色（設定の「見た目」ごと: src/split.css）
+const RESULT_INK: Record<string, ResultInk> = {
+  brutal: { line: "#000", fill: "#000", text: "#000", done: "rgba(0,0,0,0.3)", now: "#000" },
+  terminal: { line: "#ffb000", fill: "rgba(255,176,0,0.1)", text: "#d8e6dd", done: "#5f6f66", now: "#ffb000" },
+};
+const useInk = () => RESULT_INK[useStore(settingsStore, (s) => s.look)] ?? DARK_INK;
 const SPEEDS = [
   { slow: 1, label: "1×" },
   { slow: 2, label: "½" },
@@ -169,11 +176,9 @@ export function ResultScreen({
   const failed = r.analysis === "failed" || r.analysis === "pending" || !data;
   return (
     <div class={`rs${failed ? " rs-failed" : ""}`}>
+      <ResultTop r={r} gain={gain} saved={!!saved} solves={solves} />
       {failed || !data ? (
         <>
-          <div class="rs-hero only">
-            <ResultTop r={r} gain={gain} saved={!!saved} />
-          </div>
           <div class="rs-right">
             <div class="rs-spacer" />
             <ResultActions r={r} solves={solves} saved={saved} />
@@ -183,7 +188,6 @@ export function ResultScreen({
         <ResultBody
           r={r}
           d={data}
-          gain={gain}
           saved={!!saved}
           actions={<ResultActions r={r} solves={solves} saved={saved} />}
         />
@@ -192,47 +196,36 @@ export function ResultScreen({
   );
 }
 
-function ResultTop({ r, gain, saved }: { r: Solve; gain: number | null; saved?: boolean }) {
+// 上の帯（プレイ画面の帯と同じ形）: 確定の札・タイム・自己ベスト、下の 1 行に全体の手数・TPS・ao5・ao12
+function ResultTop({ r, gain, saved, solves }: { r: Solve; gain: number | null; saved?: boolean; solves: Solve[] }) {
   const inferred = r.moves.filter((m) => m.inferred).length;
+  const n = solves.length - solves.findIndex((x) => x.id === r.id);
+  const label = r.analysis === "failed" ? "速報値" : r.analysis === "pending" ? "解析中" : r.analysis === "partial" ? "確定（一部推定）" : "確定";
   return (
-    <div class={`rs-top${gain !== null ? " pb" : ""}`}>
-      {saved && <div class="rs-date">{new Date(r.date).toLocaleString()}</div>}
-      <div class="rs-time" key={`t-${r.id}-${r.penalty}`}>
-        {formatTime(effectiveTime(r))}
-        {r.penalty === "+2" && <small> +2</small>}
+    <header class={`rs-top${gain !== null ? " pb" : ""}`}>
+      <div class="rs-top-label">
+        <span>
+          {label}　{saved ? new Date(r.date).toLocaleString() : n > 0 && n <= solves.length ? `ソルブ #${n}` : ""}
+        </span>
+      </div>
+      <div class="rs-top-row">
+        <div class="rs-time" key={`t-${r.id}-${r.penalty}`}>
+          {formatTime(effectiveTime(r))}
+          {r.penalty === "+2" && <small> +2</small>}
+        </div>
+        {gain !== null && <span class="rs-pb">自己ベスト −{(gain / 1000).toFixed(2)}</span>}
       </div>
       <div class="rs-sub">
-        {gain !== null && (
-          <span class="pb-badge">
-            <svg
-              viewBox="0 0 24 24"
-              width="12"
-              height="12"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.4"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z" />
-            </svg>
-            自己ベスト −{(gain / 1000).toFixed(2)}
-          </span>
-        )}
-        {r.analysis === "failed" && <span class="sp-chip bad">速報値</span>}
-        {r.analysis === "pending" && <span class="sp-chip">解析中</span>}
-        {r.analysis === "partial" && (
-          <span class="sp-chip warn">確定（一部推定）</span>
-        )}
         <span>{r.moves.length} 手</span>
         <span>
-          TPS {r.tps.toFixed(2)}
-          {r.penalty === "+2" ? "・+2 込み" : ""}
+          {r.tps.toFixed(2)} TPS
+          {r.penalty === "+2" ? "（+2 込み）" : ""}
         </span>
+        {!saved && <span>ao5 {formatTime(averageOf(solves, 5))}</span>}
+        {!saved && <span>ao12 {formatTime(averageOf(solves, 12))}</span>}
         {inferred > 0 && <span>推定 {inferred} 手</span>}
       </div>
-    </div>
+    </header>
   );
 }
 
@@ -254,17 +247,18 @@ const blockShort = (b: TimelineBlock) => (b.kind === "gap" ? "" : b.name);
 function ResultBody({
   r,
   d,
-  gain,
   saved,
   actions,
 }: {
   r: Solve;
   d: ResultData;
-  gain: number | null;
   saved: boolean;
   actions: preact.ComponentChildren;
 }) {
   const notation = useStore(settingsStore, (s) => s.notation);
+  const ink = useInk();
+  const inkRef = useRef(ink);
+  inkRef.current = ink;
   const viewpoint = useStore(settingsStore, (s) => s.viewpoint);
   const mirror = useStore(controller.store, (s) => s.mirror);
   const demo = useStore(controller.store, (s) => s.demo);
@@ -286,7 +280,7 @@ function ResultBody({
     [r.id, notation],
   );
   const blocks = useMemo(
-    () => timelineBlocks(statsInputFromSolve(r), d.stats, GAP_MIN_MS),
+    () => timelineBlocks(statsInputFromSolve(r), d.stats, GAP_MIN_MS, "next"),
     [r.id],
   );
   const tps = useMemo(
@@ -338,6 +332,7 @@ function ResultBody({
         tc,
         curMove(tc),
         TICKER_SPAN_MS,
+        inkRef.current,
       );
     const bi = blockAt(tc);
     setBlockIdx((q) => (q === bi ? q : bi));
@@ -366,13 +361,13 @@ function ResultBody({
     const c = track.current;
     if (!c) return;
     const draw = () => {
-      drawTrack(c, trackSize.current, { tps, from: d.from, to: d.to });
+      drawTrack(c, trackSize.current, { tps, from: d.from, to: d.to, ink: inkRef.current });
       setTrackW(trackSize.current.w);
       show(tRef.current);
     };
     draw();
     return watchSize(c, trackSize.current, draw);
-  }, [r.id]);
+  }, [r.id, ink]);
   useEffect(() => {
     const c = tickerCanvas.current;
     if (!c) return;
@@ -487,20 +482,39 @@ function ResultBody({
               if (!p && !steady.current) show(tRef.current);
             }}
           />
-          <div class="rs-views" role="radiogroup" aria-label="3D の向き">
-            {(
-              [
-                ["camera", "実際の向き"],
-                ["down", "見やすい向き"],
-              ] as const
-            ).map(([id, label]) => (
-              <button key={id} type="button" role="radio" aria-checked={view === id} onClick={() => setView(id)}>
-                {label}
-              </button>
-            ))}
+          {/* 再生の操作は 3D の左上・再生位置は右上に文字だけ（M: 2026-12 のデザインの一新） */}
+          <div class="rs-ovl">
+            <button type="button" class="rs-playbtn" onClick={toggle} aria-label={playing ? "一時停止" : "再生"}>
+              {playing ? "■ 停止" : "▶ 再生"}
+            </button>
+            <div class="rs-speeds" role="radiogroup" aria-label="再生の速さ">
+              {SPEEDS.map((x) => (
+                <button key={x.slow} type="button" role="radio" aria-checked={speed === x.slow} onClick={() => setSpeed(x.slow)}>
+                  {x.label}
+                </button>
+              ))}
+            </div>
+            <button type="button" class="rs-glow" aria-pressed={glow} onClick={() => setGlow(!glow)} title="F2L で次に入るペアを光らせる">
+              F2L ペア
+            </button>
+            <div class="rs-views" role="radiogroup" aria-label="3D の向き">
+              {(
+                [
+                  ["camera", "実際の向き"],
+                  ["down", "見やすい向き"],
+                ] as const
+              ).map(([id, label]) => (
+                <button key={id} type="button" role="radio" aria-checked={view === id} onClick={() => setView(id)}>
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
+          <span class="rs-clock">
+            <span ref={clock}>0.00</span>
+          </span>
         </div>
-        <ResultTop r={r} gain={gain} saved={saved} />
+
       </div>
       <div class="rs-right">
         <section class="rs-timeline" aria-label="タイムライン">
@@ -549,68 +563,6 @@ function ResultBody({
             <span>{sec(span)}</span>
           </div>
         </section>
-        <div class="rs-play">
-          <button
-            type="button"
-            class="rs-playbtn"
-            onClick={toggle}
-            aria-label={playing ? "一時停止" : "再生"}
-          >
-            {playing ? (
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 14 14"
-                aria-hidden="true"
-              >
-                <rect
-                  x="2"
-                  y="1"
-                  width="3.5"
-                  height="12"
-                  rx="1"
-                  fill="currentColor"
-                />
-                <rect
-                  x="8.5"
-                  y="1"
-                  width="3.5"
-                  height="12"
-                  rx="1"
-                  fill="currentColor"
-                />
-              </svg>
-            ) : (
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 14 14"
-                aria-hidden="true"
-              >
-                <path d="M3 1.5 L12 7 L3 12.5 Z" fill="currentColor" />
-              </svg>
-            )}
-          </button>
-          <div class="rs-speeds" role="radiogroup" aria-label="再生の速さ">
-            {SPEEDS.map((x) => (
-              <button key={x.slow} type="button" role="radio" aria-checked={speed === x.slow} onClick={() => setSpeed(x.slow)}>
-                {x.label}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            class="rs-glow"
-            aria-pressed={glow}
-            onClick={() => setGlow(!glow)}
-            title="F2L で次に入るペアを光らせる"
-          >
-            F2L ペア
-          </button>
-          <span class="rs-clock">
-            <span ref={clock}>0.00</span> 秒
-          </span>
-        </div>
         {r.analysis === "partial" && <p class="rs-note warn">{edgeNote(r)}</p>}
         {b && (
           <BlockInfo

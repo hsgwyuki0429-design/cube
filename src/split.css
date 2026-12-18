@@ -827,3 +827,330 @@
   color: var(--stage-accent);
   font-weight: 400;
 }
+
+/* ===================== リザルト画面（src/ui/ResultScreen.tsx。M: 2026-12 のデザインの一新）=====================
+   上にプレイと同じ帯（タイム・自己ベスト・手数・TPS・ao5・ao12）、3D は真ん中に今の大きさで、再生の操作は 3D の左上・再生位置は右上に
+   文字だけ。その下にタイムライン・今のブロック（4 つの枠）・次のソルブ。データの画面から開いた記録（SolveScreen）も同じ */
+.stage.split.stopped:has(.sp-is-result),
+.stage.solve-view {
+  background: var(--pl-paper);
+  color: var(--pl-ink);
+  color-scheme: var(--pl-scheme, light);
+}
+.shell[data-screen="play"]:has(.stage.split.stopped .sp-is-result) .appnav button {
+  color: var(--pl-ink);
+}
+.stop-screen.sp-is-result {
+  left: 0;
+  right: 0;
+  top: 0;
+}
+.sp-is-result .rs {
+  gap: 10px;
+  font-family: var(--font);
+}
+.sp-is-result .rs-hero,
+.sp-is-result .rs-right > *,
+.sp-is-result .rs-failed > .rs-right {
+  margin-left: 14px;
+  margin-right: 14px;
+}
+/* 上の帯 */
+.sp-is-result .rs-top {
+  flex: none;
+  max-width: none;
+  align-items: stretch;
+  gap: 0;
+  padding: max(8px, env(safe-area-inset-top)) 14px 8px;
+  border-bottom: var(--pl-rule) solid var(--pl-ink);
+}
+.stage.solve-view .sp-is-result .rs-top {
+  padding-left: 56px;
+}
+.sp-is-result .rs-top-label {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.sp-is-result .rs-top-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  height: clamp(48px, 16vw, 64px);
+}
+.sp-is-result .rs-time {
+  font-family: var(--pl-num);
+  font-weight: 400;
+  font-size: clamp(48px, 16vw, 64px);
+  letter-spacing: -0.04em;
+  line-height: 1;
+  color: var(--pl-ink);
+  white-space: nowrap;
+}
+.sp-is-result .rs-top.pb .rs-time {
+  color: var(--pl-ink);
+}
+.sp-is-result .rs-pb {
+  margin-bottom: 6px;
+  padding: 3px 8px;
+  background: var(--stage-accent);
+  color: #000;
+  font-size: 12px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.sp-is-result .rs-sub {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  align-items: center;
+  height: 18px;
+  margin-top: 4px;
+  gap: 14px;
+  font-family: var(--pl-num);
+  font-size: 12px;
+  color: var(--pl-ink);
+  white-space: nowrap;
+}
+/* 3D: 真ん中に。操作は左上・再生位置は右上に文字だけ */
+.sp-is-result .rs-hero {
+  align-items: center;
+  min-height: 230px;
+  max-height: 400px;
+}
+.sp-is-result .rs-cube {
+  width: 100%;
+}
+.sp-is-result .rs-cube .replay-cube {
+  top: 52px;
+  bottom: 0;
+}
+.sp-is-result .rs-ovl {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  right: 64px;
+  top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 14px;
+}
+.sp-is-result .rs-ovl > div {
+  display: flex;
+  gap: 8px;
+}
+.sp-is-result .rs-views {
+  position: static;
+  justify-content: flex-start;
+}
+.sp-is-result .rs-ovl button {
+  min-height: 26px;
+  min-width: 0;
+  width: auto;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--pl-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 900;
+  text-decoration: none;
+  opacity: 0.35;
+  cursor: pointer;
+}
+.sp-is-result .rs-ovl .rs-playbtn,
+.sp-is-result .rs-ovl button[aria-checked="true"],
+.sp-is-result .rs-ovl button[aria-pressed="true"] {
+  opacity: 1;
+}
+.sp-is-result .rs-ovl .rs-playbtn {
+  font-size: 13px;
+}
+.sp-is-result .rs-clock {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  top: 4px;
+  font-family: var(--pl-num);
+  font-size: 14px;
+  color: var(--pl-ink);
+}
+/* タイムライン: ブロックは線の箱。今のブロックはアクセントの色 */
+.sp-is-result .rs-block {
+  border-radius: 0;
+  background: var(--pl-paper);
+  box-shadow: inset 0 0 0 1.5px var(--pl-ink);
+  opacity: 1;
+}
+.sp-is-result .rs-block::before {
+  display: none;
+}
+.sp-is-result .rs-block span {
+  color: var(--pl-ink);
+  font-weight: 900;
+}
+.sp-is-result .rs-block.on {
+  background: var(--stage-accent);
+}
+.sp-is-result .rs-block.on span {
+  color: #000;
+}
+.sp-is-result .rs-head {
+  background: var(--pl-ink);
+}
+.sp-is-result .rs-head i {
+  background: var(--pl-ink);
+}
+.sp-is-result .rs-axis,
+.sp-is-result .rs-note {
+  color: var(--pl-ink);
+  opacity: 0.55;
+}
+.sp-is-result .rs-note.warn {
+  opacity: 1;
+  color: var(--pl-ink);
+  font-weight: 900;
+}
+/* 今のブロック: 名前と一言・4 つの枠 */
+.sp-is-result .rs-phase {
+  animation: none;
+  border-top: var(--pl-rule) solid var(--pl-ink);
+}
+.sp-is-result .rs-phase-head h2 {
+  color: var(--pl-ink);
+  font-weight: 900;
+}
+.sp-is-result .rs-phase-head span {
+  color: var(--pl-ink);
+  opacity: 0.6;
+}
+.sp-is-result .rs-nums {
+  gap: 0;
+  border: 1.5px solid var(--pl-ink);
+}
+.sp-is-result .rs-nums > div {
+  padding: 6px 8px;
+}
+.sp-is-result .rs-nums > div + div {
+  border-left: 1.5px solid var(--pl-ink);
+}
+.sp-is-result .rs-nums small {
+  color: var(--pl-ink);
+  opacity: 0.6;
+  font-weight: 900;
+}
+.sp-is-result .rs-nums b {
+  font-family: var(--pl-num);
+  font-weight: 400;
+  color: var(--pl-ink);
+}
+.sp-is-result .rs-nums em {
+  color: var(--pl-ink);
+}
+.sp-is-result .rs-tip {
+  border-radius: 0;
+  background: none;
+  border: 1.5px dashed var(--pl-ink);
+  color: var(--pl-ink);
+}
+/* 下: 次のソルブは黒い箱、ほかは文字だけ */
+.stage .sp-is-result .btn.primary.rs-next {
+  border-radius: 0;
+  background: var(--pl-ink);
+  color: var(--pl-paper);
+  box-shadow: none;
+  font-weight: 900;
+}
+.sp-is-result .rs-links .sp-text,
+.stage .sp-is-result .rs-links .penalty-row .seg {
+  color: var(--pl-ink);
+  font-weight: 900;
+}
+.stage .sp-is-result .rs-links .penalty-row .seg {
+  opacity: 0.55;
+}
+.stage .sp-is-result .rs-links .penalty-row .seg[aria-pressed="true"] {
+  opacity: 1;
+  color: var(--pl-ink);
+}
+.stage .sp-is-result .rs-links .penalty-row .seg.danger {
+  color: #d70015;
+  opacity: 1;
+}
+.sp-is-result .rs-foot {
+  color: var(--pl-ink);
+  opacity: 0.45;
+}
+/* 横持ち・広い画面: 帯は 2 つの列にまたがる */
+@media (min-width: 900px), (orientation: landscape) and (max-height: 540px) {
+  .sp-is-result .rs {
+    grid-template-rows: auto minmax(0, 1fr);
+    row-gap: 10px;
+  }
+  .sp-is-result .rs-top {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .sp-is-result .rs-hero {
+    grid-row: 2;
+    margin-right: 0;
+    margin-bottom: 10px;
+  }
+  .sp-is-result .rs-right {
+    grid-row: 2;
+    padding-top: 0;
+  }
+  .sp-is-result .rs-right > * {
+    margin-left: 0;
+  }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .stop-screen.sp-is-result {
+    top: 0;
+    left: calc(76px + env(safe-area-inset-left));
+  }
+  .sp-is-result .rs-top-row {
+    height: 44px;
+  }
+  .sp-is-result .rs-time {
+    font-size: 44px;
+  }
+}
+/* ターミナル風: 線を減らす */
+.shell[data-look="terminal"] .sp-is-result .rs-block {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--pl-dim);
+}
+.shell[data-look="terminal"] .sp-is-result .rs-block.on {
+  box-shadow: inset 0 0 0 1px var(--stage-accent);
+}
+.shell[data-look="terminal"] .sp-is-result .rs-block.on span {
+  color: var(--stage-accent);
+}
+.shell[data-look="terminal"] .sp-is-result .rs-nums,
+.shell[data-look="terminal"] .sp-is-result .rs-nums > div + div {
+  border: 0;
+}
+.shell[data-look="terminal"] .sp-is-result .rs-nums > div {
+  padding-left: 0;
+}
+.shell[data-look="terminal"] .sp-is-result .rs-pb {
+  background: none;
+  color: var(--stage-accent);
+  padding: 0;
+}
+.shell[data-look="terminal"] .stage .sp-is-result .btn.primary.rs-next {
+  background: none;
+  color: var(--stage-accent);
+  box-shadow: inset 0 0 0 1px var(--stage-accent);
+}
+.shell[data-look="terminal"] .stage .sp-is-result .rs-links .penalty-row .seg.danger {
+  color: #ff6961;
+}
