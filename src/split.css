@@ -221,19 +221,35 @@
   height: var(--pl-rule);
   background: var(--pl-ink);
 }
+.pl-cam {
+  container-type: size;
+}
+/* カメラは正方形（半分の短い辺）で真ん中に。拡大はせず、はみ出した向きだけキューブに合わせてずらす（src/ui/cubeCrop.ts の panFor） */
 .pl-cam .camera {
   position: absolute;
-  inset: 0;
+  left: 50%;
+  top: 50%;
+  width: min(100cqw, 100cqh);
+  height: min(100cqw, 100cqh);
+  transform: translate(-50%, -50%);
   aspect-ratio: auto;
   border-radius: 0;
   background: #1b1b1b;
+  overflow: hidden;
 }
-/* 切り抜き: 映像・余白の絵・読み取りの図をまとめて拡大してずらす（src/ui/cubeCrop.ts） */
+/* 切り抜き: 映像・余白の絵・読み取りの図をまとめてずらす */
 .cam-view {
   position: absolute;
   inset: 0;
   transform-origin: 50% 50%;
   will-change: transform;
+}
+/* 読み取りの図は映像のはみ出した分まで広げて描く（CameraView の --spill-x・--spill-y） */
+.cam-view canvas:not(.backdrop) {
+  left: calc(-1 * var(--spill-x, 0px));
+  top: calc(-1 * var(--spill-y, 0px));
+  width: calc(100% + 2 * var(--spill-x, 0px));
+  height: calc(100% + 2 * var(--spill-y, 0px));
 }
 .pl-cam .camera .hint {
   border-radius: 0;
