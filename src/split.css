@@ -1398,3 +1398,124 @@
 .shell:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav button span {
   display: inline;
 }
+
+/* データ・設定: 文字を小さくして詰める（12/19 佑樹さん「文字を小さくして詰めて」。リザルト画面は今の大きさのまま） */
+.shell:is([data-screen="data"], [data-screen="settings"]) .page {
+  padding: max(10px, env(safe-area-inset-top)) 12px 10px;
+  font-size: 13px;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .page-title,
+.shell[data-screen="settings"] .page > h2 {
+  margin: 2px 0 8px;
+  padding-bottom: 5px;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .page-title h1,
+.shell[data-screen="settings"] .page > :is(h1, h2) {
+  font-size: 22px;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .page-sub {
+  font-size: 12px;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .card-head {
+  padding: 6px 10px 5px;
+  font-size: 13px;
+  gap: 6px;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .card-body {
+  padding: 8px 10px;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .card + .card,
+.shell:is([data-screen="data"], [data-screen="settings"]) .chart-grid {
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.shell[data-screen="data"] .stat-tiles {
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.shell[data-screen="data"] .tile {
+  padding: 6px 8px 5px;
+  gap: 0;
+}
+.shell[data-screen="data"] .tile .k {
+  font-size: 10px;
+}
+.shell[data-screen="data"] .tile .v {
+  font-size: clamp(15px, 4.2vw, 22px);
+}
+.shell[data-screen="data"] .chart-card {
+  padding: 8px 10px 10px;
+  gap: 5px;
+}
+.shell[data-screen="data"] .history-list button {
+  padding: 5px 10px;
+  gap: 8px;
+}
+.shell[data-screen="data"] .history-list .t {
+  font-size: 16px;
+}
+.shell[data-screen="data"] .history-list .t small {
+  font-size: 11px;
+}
+.shell[data-screen="data"] :is(.history-list .m, .history-list .d) {
+  font-size: 11px;
+}
+.shell[data-screen="data"] .history-list .chip {
+  font-size: 10px;
+  padding: 0 5px;
+}
+.shell[data-screen="settings"] .card-head {
+  padding: 6px 10px 0;
+}
+.shell[data-screen="settings"] .card-body.form {
+  padding: 2px 10px 6px;
+}
+.shell[data-screen="settings"] .field {
+  padding: 5px 0;
+  font-size: 13px;
+  gap: 1px 10px;
+}
+.shell[data-screen="settings"] .field .desc {
+  font-size: 11px;
+  line-height: 1.35;
+}
+.shell[data-screen="settings"] .field input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) :is(.page select, .chart-select) {
+  padding: 4px 26px 4px 8px;
+  font-size: 12px;
+  background-position: right 8px center;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .btn {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .chip {
+  font-size: 11px;
+}
+.shell[data-screen="data"] .history-list :is(.main, .side) {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+}
+.shell[data-screen="data"] .history-list .side {
+  align-items: center;
+}
+.shell[data-screen="data"] .history-list .main {
+  overflow: hidden;
+}
+.shell[data-screen="data"] .history-list .m {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shell[data-screen="data"] .viz-empty {
+  height: auto;
+  padding: 18px 0;
+  font-size: 12px;
+}
+.shell[data-screen="data"] .viz:has(> .viz-empty) {
+  min-height: 0;
+}
