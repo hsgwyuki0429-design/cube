@@ -88,6 +88,7 @@
 - ライブの既定を決めた（2026-12-12。`rotBits` 8 と 1 面で待つ停止 `oneFaceMs` 400 を既定に、`?livefix=1` は入れない）
 - 止めた瞬間のタイム合わせを既定にした（2026-12-12。`settledAt`。`?stopsettle=0` で前の通り）
 - 高い fps で何が変わるか（2026-12-11。`scripts/fps/`。調べただけ。ネイティブにする道筋も）
+- ネイティブの受け渡しが Load failed（2026-12-13。つなぎの受け口が登録されていなかった。`SceneDelegate.swift`・`LoopbackServer.swift`・CI の `simulator`）
 - 練習の数字（2026-11-28。`src/cube/solveStats.ts`。画面に出したのは 2026-11-29 のリザルト画面: 下の「リザルト画面をタイムライン中心にする」）
 - VideoFrame の向き（2026-12-05。`src/vision/frameTurn.ts`）
 - 3D の傾き（`src/vision/pose.ts`）
@@ -5133,6 +5134,22 @@ x264 crf 12 に縮めてから通す（`REAL_END=solved`・揃った状態から
 - この 2 本では fps を落としても答えはほぼ同じ。実機の書き出し（上の表。並べ替えても 30fps で 74 手違う）とは違う → fps が効くかは場面しだい。
   **どちらの答えも本当の手順とは限らない**（正解がない。佑樹さんの指摘）。本当の正解のある材料（決まった手順を回した動画など）が要る
 - 残り 7 本は 240・60fps で通している（結果が出たらここに足す）
+
+## ネイティブの受け渡しが Load failed（2026-12-13。`ios/App/App/SceneDelegate.swift`・`native/highfps`・`ios.yml` の `simulator`）
+
+困っていたこと: つなぎ（ネイティブが 240fps で撮り、JS へ `cvframe://` で渡す）を初めて実機（iPhone・iOS 18.7）で測ると、4 通りとも最初の
+`fetch("cvframe://f/latest…")` が `TypeError: Load failed`（served 0・pulled 0）。カメラが 1〜17 枚で止まったのは、試しがエラーで終わって止めたため。
+
+- **原因**: `SceneDelegate` が `CAPBridgeViewController()` をそのまま根にしていて、受け口を足す `MainViewController` が使われていなかった
+  （`Main.storyboard` はシーンでは読まれない）。CI のシミュレーターで `MainViewController.capacitorDidLoad` が一度も呼ばれないことで分かった
+- **直したこと**: 根を `MainViewController()` に。合わせて、受け口のホストを `localhost` に（ページ `capacitor://localhost` が安全な文脈なのはホストが
+  localhost だから）、`cache: "no-store"` をやめて毎回違う URL に、OPTIONS の下見にも CORS の答え、予備の受け口（127.0.0.1 だけで待つ HTTP:
+  `LoopbackServer.swift`・`NSAllowsLocalNetworking`）、JS はカメラを持つ前に使える受け口を確かめ、だめなら WebView のカメラに戻る（`pickFrameBase`）
+- **確かめ**: CI の `simulator`（iOS 18 のシミュレーターで起動の引数 `-cvFrameSelfTest`。ページの JS から各受け口を fetch し、ネイティブが出した
+  試しのフレームを受け取れるか）。根を直す前は `capacitorDidLoad` も呼ばれず試しが動かなかった。直した後は `cvframe://f`・`cvframe://localhost`
+  （`cache` の指定あり・なしとも）・`http://127.0.0.1` がどれも 200 で試しのフレームを返し、新しいものがなければ 204（ページは `isSecureContext` true）。
+  つまり実機の Load failed は登録漏れだけで説明がつき、localhost・予備の受け口は念のため。実機の速さ（受け渡しの費用）はまだ
+- 測りの記録に、受け口ごとの結果（`tries`）・使った受け口（`base`）・ネイティブに届いた問い合わせの数（`native.requests`）を足した
 
 ## 練習の数字（2026-11-28。`src/cube/solveStats.ts`。画面に出したのは 2026-11-29 のリザルト画面: 下の「リザルト画面をタイムライン中心にする」）
 
