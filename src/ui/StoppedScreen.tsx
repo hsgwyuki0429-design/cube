@@ -115,6 +115,11 @@ function FastForward({ rec, read, speed }: { rec: { url: string; originUs: numbe
   const crop = useRef(new CropFollower());
   const readRef = useRef(read);
   readRef.current = read;
+  // 雑誌の見た目は白黒の録画に赤い枠（ほかはそのステッカーの色）
+  const look = useStore(settingsStore, (x) => x.look);
+  const accent = useStore(settingsStore, (x) => x.accent);
+  const markRef = useRef<string | null>(null);
+  markRef.current = look === "magazine" ? accentColor(look, accent) : null;
   // 読んだ時刻へ送る（前の送りが終わってから）
   useEffect(() => {
     const v = video.current;
@@ -146,7 +151,7 @@ function FastForward({ rec, read, speed }: { rec: { url: string; originUs: numbe
         const pts: [number, number][] = [];
         ctx.lineWidth = 2;
         for (let i = 0; i + 8 < m.length; i += 9) {
-          ctx.strokeStyle = STICKER[Math.floor(m[i] / 9)] ?? "#fff";
+          ctx.strokeStyle = markRef.current ?? STICKER[Math.floor(m[i] / 9)] ?? "#fff";
           ctx.beginPath();
           for (let j = 0; j < 4; j++) {
             const x = ox + m[i + 1 + j * 2] * k;
@@ -276,7 +281,9 @@ function SearchStage({ startT, total }: { startT: number; total: number }) {
     const colors =
       look === "terminal"
         ? { ink: "#3dff9a", faint: "rgba(61,255,154,0.35)", accent: accentColor(look, accent), label: "#9fd8b8" }
-        : { ink: "#000", faint: "rgba(0,0,0,0.3)", accent: "#ff3b1f", label: "#000" };
+        : look === "magazine"
+          ? { ink: "#1a1a1a", faint: "rgba(26,26,26,0.25)", accent: accentColor(look, accent), label: "#1a1a1a" }
+          : { ink: "#000", faint: "rgba(0,0,0,0.3)", accent: "#ff3b1f", label: "#000" };
     let raf = 0;
     const off = watchSize(c, size.current, () => undefined);
     const tick = (now: number) => {

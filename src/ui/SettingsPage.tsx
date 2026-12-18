@@ -144,8 +144,8 @@ export function SettingsPage() {
           <Field label="手順の表記" desc="持ち方基準: いまの持ち方で見た R・U。色基準: 白 = U・緑 = F で固定">
             <Select k="notation" options={[["relative", "持ち方基準"], ["absolute", "色基準"]]} />
           </Field>
-          <Field label="見た目" desc="プレイ画面の見た目。ブルータリズム: 白い地に黒い太い線。ターミナル風: 黒い地に細い等幅の文字">
-            <Select k="look" options={[["brutal", "ブルータリズム"], ["terminal", "ターミナル風"]]} />
+          <Field label="見た目" desc="プレイ画面の見た目。ブルータリズム: 白い地に黒い太い線。ターミナル風: 黒い地に細い等幅の文字。雑誌: 生成りの紙に大きなセリフ体の数字と細い罫線">
+            <Select k="look" options={[["brutal", "ブルータリズム"], ["terminal", "ターミナル風"], ["magazine", "雑誌"]]} />
           </Field>
           <Field label="アクセントの色" desc="次に回す手・今いるブロック・自己ベストなどの色">
             <Select k="accent" options={ACCENTS.map(([id, label]) => [id, label] as [string, string])} />
