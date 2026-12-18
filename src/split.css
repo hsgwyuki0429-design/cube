@@ -1154,3 +1154,241 @@
 .shell[data-look="terminal"] .stage .sp-is-result .rs-links .penalty-row .seg.danger {
   color: #ff6961;
 }
+
+/* ===================== データ・設定の画面もプレイと同じ見た目（2026-12 のデザインの一新） =====================
+   色の変数をプレイの紙とインクに差し替え、角を落として線で区切る。下のバーは紙の帯に文字だけ */
+.shell:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]),
+.shell:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .viz {
+  --bg: var(--pl-paper);
+  --bg-2: var(--pl-paper);
+  --card: var(--pl-paper);
+  --card-2: var(--pl-paper);
+  --line: var(--pl-ink);
+  --text: var(--pl-ink);
+  --muted: rgba(0, 0, 0, 0.55);
+  --accent: var(--pl-ink);
+  --hl: var(--stage-accent);
+  --series-1: #000;
+  --series-2: #ff3b00;
+  --series-3: #0057ff;
+  --viz-grid: rgba(0, 0, 0, 0.12);
+  background: var(--pl-paper);
+  color: var(--pl-ink);
+  color-scheme: var(--pl-scheme, light);
+}
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]),
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .viz {
+  --muted: var(--pl-dim);
+  --series-1: #d8e6dd;
+  --series-2: #ffb000;
+  --series-3: #3dd6ff;
+  --viz-grid: rgba(216, 230, 221, 0.12);
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .page {
+  font-family: var(--font);
+}
+.shell[data-screen="settings"] .page > h2 {
+  margin: 4px 0 14px;
+  padding-bottom: 8px;
+  border-bottom: var(--pl-rule) solid var(--pl-ink);
+  font-size: 34px;
+  font-weight: 900;
+  letter-spacing: -0.03em;
+}
+.shell[data-look="terminal"][data-screen="settings"] .page > h2 {
+  border-bottom: 0;
+}
+.stage.solve-view .sv-back {
+  color: var(--pl-ink);
+}
+.shell[data-screen="solve"] .penalty-row .seg {
+  text-shadow: none;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .page-title {
+  margin: 4px 0 14px;
+  padding-bottom: 8px;
+  border-bottom: var(--pl-rule) solid var(--pl-ink);
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .page-title h1,
+.shell[data-screen="settings"] .page > h1 {
+  font-weight: 900;
+  letter-spacing: -0.03em;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .page-sub {
+  font-family: var(--pl-num);
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) :is(.card, .tile) {
+  border-radius: 0;
+  border: var(--pl-rule) solid var(--pl-ink);
+  background: var(--pl-paper);
+  box-shadow: none;
+  animation: none;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .stat-tiles {
+  animation: none;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .card-head {
+  font-weight: 900;
+  border-bottom: 1.5px solid var(--pl-ink);
+  padding-bottom: 8px;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .tile .k {
+  font-weight: 900;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .tile .v,
+.shell[data-screen="data"] .history-list .t,
+.shell[data-screen="data"] .history-list .n {
+  font-family: var(--pl-num);
+  font-weight: 400;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .tile.hl {
+  background: var(--stage-accent);
+  color: #000;
+}
+.shell[data-screen="data"] .history-list li + li {
+  border-top: 1px solid color-mix(in srgb, var(--pl-ink) 25%, transparent);
+}
+.shell[data-screen="data"] .history-list .t.best {
+  border-radius: 0;
+  background: var(--stage-accent);
+  color: #000;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .chip {
+  border-radius: 0;
+  background: none;
+  border: 1px solid currentColor;
+  color: var(--pl-ink);
+  font-weight: 900;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .chip.failed {
+  color: #d70015;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) :is(.btn, .page select, .chart-select) {
+  border-radius: 0;
+  border: 1.5px solid var(--pl-ink);
+  background-color: var(--pl-paper);
+  color: var(--pl-ink);
+  font-weight: 900;
+  box-shadow: none;
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .btn:hover {
+  background: var(--pl-ink);
+  color: var(--pl-paper);
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .btn.primary {
+  background: var(--pl-ink);
+  color: var(--pl-paper);
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) input[type="checkbox"] {
+  accent-color: var(--pl-ink);
+}
+/* ターミナル風: 線は引かない（区切りは薄い線と余白だけ）。選んだもの・ベストは琥珀色 */
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) :is(.card, .tile) {
+  border: 0;
+  border-top: 1px solid var(--pl-dim);
+}
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) :is(.card-head, .page-title) {
+  border-bottom: 0;
+}
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) .tile {
+  padding-left: 0;
+}
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) .card-head {
+  padding-left: 0;
+  color: var(--pl-dim);
+  font-weight: 400;
+  font-family: var(--pl-num);
+}
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) .card-body {
+  padding-left: 0;
+  padding-right: 0;
+}
+.shell[data-look="terminal"][data-screen="data"] .history-list button {
+  padding-left: 0;
+  padding-right: 0;
+}
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) .tile.hl {
+  background: none;
+  color: var(--stage-accent);
+}
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) .tile.hl .k {
+  color: var(--stage-accent);
+}
+.shell[data-look="terminal"][data-screen="data"] .history-list .t.best {
+  background: none;
+  color: var(--stage-accent);
+}
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) :is(.btn, .page select, .chart-select) {
+  border: 1px solid var(--pl-dim);
+  font-weight: 400;
+  font-family: var(--pl-num);
+}
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) .chip {
+  border: 0;
+  padding: 0;
+  color: var(--pl-dim);
+  font-weight: 400;
+}
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) input[type="checkbox"] {
+  accent-color: var(--stage-accent);
+}
+
+/* 下のバー: 紙の帯に文字だけ（プレイと同じ文字。横持ち・広い画面でも下に） */
+.shell:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav {
+  left: 0;
+  right: 0;
+  top: auto;
+  bottom: 0;
+  width: auto;
+  height: auto;
+  transform: none;
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  gap: 36px;
+  padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
+  border: 0;
+  border-top: var(--pl-rule) solid var(--pl-ink);
+  border-radius: 0;
+  background: var(--pl-paper);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+.shell:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav button {
+  width: auto;
+  height: auto;
+  padding: 4px 0 2px;
+  border-radius: 0;
+  background: none;
+  color: var(--pl-ink);
+  opacity: 0.45;
+  font-size: 14px;
+  font-weight: 900;
+  border-bottom: 4px solid transparent;
+}
+.shell:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav button svg {
+  display: none;
+}
+.shell:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav button[aria-current="page"] {
+  opacity: 1;
+  background: none;
+  border-bottom-color: var(--stage-accent);
+}
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav {
+  border-top: 1px solid var(--pl-dim);
+}
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav button {
+  font-family: var(--pl-num);
+  font-weight: 400;
+}
+.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav button[aria-current="page"] {
+  color: var(--stage-accent);
+}
+.shell:is([data-screen="data"], [data-screen="settings"]) .screen {
+  padding-bottom: calc(56px + env(safe-area-inset-bottom));
+  padding-left: 0;
+}
+.shell:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav button span {
+  display: inline;
+}
