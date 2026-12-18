@@ -982,25 +982,25 @@
   font-size: 14px;
   color: var(--pl-ink);
 }
-/* タイムライン: ブロックは線の箱。今のブロックはアクセントの色 */
+/* タイムライン: ブロックはフェーズごとの色。今のブロックは濃く・太い枠 */
 .sp-is-result .rs-block {
   border-radius: 0;
-  background: var(--pl-paper);
+  background: var(--c);
   box-shadow: inset 0 0 0 1.5px var(--pl-ink);
-  opacity: 1;
+  opacity: 0.55;
 }
 .sp-is-result .rs-block::before {
   display: none;
 }
 .sp-is-result .rs-block span {
-  color: var(--pl-ink);
+  padding: 0 2px;
+  color: #000;
   font-weight: 900;
+  text-align: center;
 }
 .sp-is-result .rs-block.on {
-  background: var(--stage-accent);
-}
-.sp-is-result .rs-block.on span {
-  color: #000;
+  opacity: 1;
+  box-shadow: inset 0 0 0 3px var(--pl-ink);
 }
 .sp-is-result .rs-head {
   background: var(--pl-ink);
@@ -1126,13 +1126,19 @@
 /* ターミナル風: 線を減らす */
 .shell[data-look="terminal"] .sp-is-result .rs-block {
   background: none;
-  box-shadow: inset 0 0 0 1px var(--pl-dim);
+  box-shadow: inset 0 0 0 1px var(--c);
+  opacity: 0.7;
+}
+.shell[data-look="terminal"] .sp-is-result .rs-block span {
+  color: var(--c);
+  font-weight: 400;
 }
 .shell[data-look="terminal"] .sp-is-result .rs-block.on {
-  box-shadow: inset 0 0 0 1px var(--stage-accent);
+  opacity: 1;
+  background: var(--c);
 }
 .shell[data-look="terminal"] .sp-is-result .rs-block.on span {
-  color: var(--stage-accent);
+  color: #000;
 }
 .shell[data-look="terminal"] .sp-is-result .rs-nums,
 .shell[data-look="terminal"] .sp-is-result .rs-nums > div + div {

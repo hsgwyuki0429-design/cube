@@ -1,6 +1,7 @@
 // 画面の骨組み: 浮いたすりガラスの下のバー（広い画面・横持ちでは左に縦に並べる）で プレイ / データ / 設定 を切り替える。
 // 解析の画面（スロー動画から記録・動画を解析・ArUco）はバーから外した（2026-11）。開発用に #aruco・aruco.html・store の screen: "analyze"
 // からは開ける（scripts/video-e2e.mjs）。プレイと解析は他の画面に移っても残す（計測・解析を続け、結果も消えない）
+import { accentColor } from "./accent";
 import { useEffect } from "preact/hooks";
 import { controller, type Screen } from "../app/controller";
 import { useStore } from "../app/store";
@@ -32,8 +33,14 @@ export function App() {
   // インスペクション・タイマーの計測中は下のバーを隠す
   const focus = useNavHidden() && screen === "play";
   const look = useStore(settingsStore, (s) => s.look);
+  const accent = useStore(settingsStore, (s) => s.accent);
   return (
-    <div class={`shell${focus ? " focus" : ""}`} data-screen={screen} data-look={look}>
+    <div
+      class={`shell${focus ? " focus" : ""}`}
+      data-screen={screen}
+      data-look={look}
+      style={accent && accent !== "auto" ? { "--stage-accent": accentColor(look, accent) } : undefined}
+    >
       <nav class="appnav" aria-label="画面" aria-hidden={focus || undefined}>
         {NAV.map(({ id, label, icon: Icon }) => (
           <button key={id} aria-label={label} tabIndex={focus ? -1 : undefined} aria-current={current === id ? "page" : undefined} onClick={() => controller.store.set({ screen: id })}>

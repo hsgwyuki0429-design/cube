@@ -7,6 +7,7 @@
 //   3. 答えが出たら、リザルト画面（src/ui/ResultScreen.tsx。タイムラインを中心に、最初から実際の速さで 1 回再生する）
 // 知らせは精密解析の Worker から（src/app/stopShow.ts・src/vision/showFeed.ts）。途中の前向きだけの答えは出さない（巻き戻しが起きる）。
 // 速報値（failed）はタイムと速報値の印だけ、一部推定（partial）は端が不確かなことを出す
+import { accentColor } from "./accent";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { controller, displayColors } from "../app/controller";
 import { type Solve, effectiveTime, formatTime } from "../app/storage";
@@ -253,6 +254,7 @@ const STAGE_NAME: Record<SearchShow["stage"], string> = { first: "", deep: "深�
 function SearchStage({ startT, total }: { startT: number; total: number }) {
   const s = useStore(showStore, (x) => x.search);
   const look = useStore(settingsStore, (x) => x.look);
+  const accent = useStore(settingsStore, (x) => x.accent);
   const ref = useRef<HTMLCanvasElement>(null);
   const size = useRef<Size>({ w: 0, h: 0 });
   const view = useRef(new TreeView());
@@ -273,7 +275,7 @@ function SearchStage({ startT, total }: { startT: number; total: number }) {
     if (!c) return;
     const colors =
       look === "terminal"
-        ? { ink: "#3dff9a", faint: "rgba(61,255,154,0.35)", accent: "#ffb000", label: "#9fd8b8" }
+        ? { ink: "#3dff9a", faint: "rgba(61,255,154,0.35)", accent: accentColor(look, accent), label: "#9fd8b8" }
         : { ink: "#000", faint: "rgba(0,0,0,0.3)", accent: "#ff3b1f", label: "#000" };
     let raf = 0;
     const off = watchSize(c, size.current, () => undefined);
@@ -288,7 +290,7 @@ function SearchStage({ startT, total }: { startT: number; total: number }) {
       cancelAnimationFrame(raf);
       off();
     };
-  }, [look]);
+  }, [look, accent]);
   const seen = useCountUp(s ? s.f.seen + s.b.seen : 0);
   const sec = (d: SearchShow["f"]) => (d.t === null ? "—" : `${sec1(Math.max(0, d.t - startT))} 秒`);
   return (

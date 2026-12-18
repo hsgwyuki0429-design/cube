@@ -10,6 +10,7 @@
 // データの画面から記録を開いたとき（src/ui/SolveScreen.tsx）も同じ画面（saved: 次のソルブ・開発用の書き出しの代わりに戻る。ライブは休ませない）
 // 数字は src/cube/solveStats.ts から。再生している間はライブの認識を休ませる（controller.liveRest.replay。止めたら解く）。
 // 速報値（failed）はタイムと速報値の印だけ（タイムラインは出さない）。一部推定（partial）は端が不確かなことを出す
+import { accentColor } from "./accent";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
@@ -59,7 +60,14 @@ const RESULT_INK: Record<string, ResultInk> = {
   brutal: { line: "#000", fill: "#000", text: "#000", done: "rgba(0,0,0,0.3)", now: "#000" },
   terminal: { line: "#ffb000", fill: "rgba(255,176,0,0.1)", text: "#d8e6dd", done: "#5f6f66", now: "#ffb000" },
 };
-const useInk = () => RESULT_INK[useStore(settingsStore, (s) => s.look)] ?? DARK_INK;
+const useInk = (): ResultInk => {
+  const look = useStore(settingsStore, (s) => s.look);
+  const accent = useStore(settingsStore, (s) => s.accent);
+  const base = RESULT_INK[look] ?? DARK_INK;
+  if (look !== "terminal") return base;
+  const c = accentColor(look, accent);
+  return { ...base, line: c, fill: `${c}1a`, now: c };
+};
 const SPEEDS = [
   { slow: 1, label: "1×" },
   { slow: 2, label: "½" },
@@ -242,6 +250,12 @@ const BLOCK_COLOR: Record<string, string> = {
 const blockColor = (b: TimelineBlock) =>
   b.kind === "gap" ? "#5a5a62" : (BLOCK_COLOR[b.name] ?? "#4f8cff");
 const blockShort = (b: TimelineBlock) => (b.kind === "gap" ? "" : b.name);
+// 狭いブロックの短い名前（F2L は番号だけ）
+const blockTiny = (b: TimelineBlock) =>
+  b.kind === "gap" ? "" : b.name.startsWith("F2L ") ? b.name.slice(4) : b.name === "クロス" ? "+" : b.name.slice(0, 1);
+// ブロックの幅（画面の画素）に入る名前
+const blockLabel = (b: TimelineBlock, px: number) =>
+  px >= blockShort(b).length * 7 + 8 ? blockShort(b) : px >= 12 ? blockTiny(b) : "";
 
 // actions: 下のボタン（横持ちでは右の列の下に）
 function ResultBody({
@@ -542,7 +556,7 @@ function ResultBody({
                 }
                 onClick={() => seekTo(x.t0 + 1, !!steady.current)}
               >
-                <span>{((x.t1 - x.t0) / span) * trackW >= blockShort(x).length * 7 + 8 ? blockShort(x) : ""}</span>
+                <span>{blockLabel(x, ((x.t1 - x.t0) / span) * trackW)}</span>
               </button>
             ))}
           </div>
