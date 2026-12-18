@@ -50,6 +50,7 @@ jobs:
           test -f Payload/App.app/public/index.html
           grep -q HighFpsPlugin Payload/App.app/capacitor.config.json
           grep -q SmartCubePlugin Payload/App.app/capacitor.config.json
+          grep -q UploadPlugin Payload/App.app/capacitor.config.json
           plutil -extract NSCameraUsageDescription raw Payload/App.app/Info.plist
           plutil -extract NSBluetoothAlwaysUsageDescription raw Payload/App.app/Info.plist
           du -sh Payload/App.app Payload/App.app/public

@@ -63,7 +63,7 @@ export async function prepareBundle(cap: SolveRecording): Promise<void> {
 // ネイティブのカメラで撮った同じソルブの録画（src/native/nativeCamera.ts）: ファイルを読んでおく（押したらすぐ共有シートへ）。
 // meta はアプリの時間軸に合わせる材料: offsetMs = 描いた時刻 − 撮影時刻（ms）のいちばん小さい値（描くまでの遅れがいちばん短いフレーム）。
 // アプリの時刻 ≒ 撮影時刻 × 1000 + offsetMs
-async function nativeOf(cap: SolveRecording): Promise<{ file: Blob; meta: Record<string, unknown> } | null> {
+async function nativeOf(cap: SolveRecording): Promise<{ file: Blob; meta: Record<string, unknown>; path?: string } | null> {
   const n = cap.native ? await cap.native : null;
   if (!n?.rec.path) return null;
   try {
@@ -72,7 +72,7 @@ async function nativeOf(cap: SolveRecording): Promise<{ file: Blob; meta: Record
     let offsetMs = Infinity;
     for (const c of n.clock) offsetMs = Math.min(offsetMs, c.at - c.pts * 1000);
     const { path: _path, ...rec } = n.rec;
-    return { file, meta: { ...rec, offsetMs: Number.isFinite(offsetMs) ? offsetMs : null, clock: n.clock.map((c) => [Math.round(c.pts * 1e6) / 1e6, Math.round(c.at * 10) / 10]) } };
+    return { file, path: n.rec.path, meta: { ...rec, offsetMs: Number.isFinite(offsetMs) ? offsetMs : null, clock: n.clock.map((c) => [Math.round(c.pts * 1e6) / 1e6, Math.round(c.at * 10) / 10]) } };
   } catch (e) {
     console.warn("ネイティブの録画を読めませんでした", e);
     return null;
@@ -135,11 +135,12 @@ export function bundleName(date: number, timeMs: number | undefined, penalty?: s
   return `cubevision-${stamp}-${time}-${lay}${tag}.mp4`;
 }
 
-export async function exportBundle(): Promise<void> {
+// 書き出すファイル（録画の MP4 + ネイティブ版は 240fps の録画）。材料がなければ null（理由は toast）
+function bundleFiles(): { files: File[]; nativePath?: string; note: string } | null {
   const cap = controller.lastRecording;
   if (!cap?.bundle) {
     controller.toast("書き出す材料がまだありません（精密解析が終わるのを待ってください）");
-    return;
+    return null;
   }
   const summary = summaryOf(cap);
   const native = cap.bundle.native;
@@ -150,7 +151,7 @@ export async function exportBundle(): Promise<void> {
     muxed = muxRecording(cap.recording, meta, [{ uuid: LIVE_LOG_UUID, data: cap.bundle.liveBytes }, ...(cube ? [{ uuid: SMARTCUBE_UUID, data: cube.bytes }] : [])]);
   } catch (e) {
     controller.toast(`書き出せませんでした（${(e as Error).message}）`);
-    return;
+    return null;
   }
   const solve = cap.live ? timerStore.get().solves.find((x) => x.id === cap.live!.solveId) : undefined;
   const name = bundleName(solve?.date ?? Date.now(), solve?.timeMs, solve?.penalty, solve?.analysis, solve?.stickers ?? STICKERS.arucoDesign);
@@ -158,5 +159,30 @@ export async function exportBundle(): Promise<void> {
   // ネイティブの録画は同じ名前に -native<fps>.mov を付けた 2 つ目のファイル（手元の realVideo は REAL_NATIVE= で組にして読む）
   const files = native ? [file, new File([native.file], name.replace(/\.mp4$/, `-native${Math.round(Number(native.meta.fps) || 0)}.mov`), { type: "video/quicktime" })] : [file];
   const mb = files.reduce((n, f) => n + f.size, 0) / 1e6;
-  await shareOrSave(files, `書き出しました（${muxed.frames} フレーム・${mb.toFixed(1)}MB${native ? "・ネイティブの録画つき" : ""}${cube ? "・スマートキューブの記録つき" : ""}）`);
+  return { files, nativePath: native?.path, note: `${muxed.frames} フレーム・${mb.toFixed(1)}MB${native ? "・ネイティブの録画つき" : ""}${cube ? "・スマートキューブの記録つき" : ""}` };
+}
+
+export async function exportBundle(): Promise<void> {
+  const b = bundleFiles();
+  if (b) await shareOrSave(b.files, `書き出しました（${b.note}）`);
+}
+
+// ワンタップで送る（ネイティブ版・送り先の鍵があるとき: src/native/upload.ts）。送っている間の様子は sendStore
+export const sendStore = createStore<{ busy: boolean; text: string | null }>({ busy: false, text: null });
+
+export async function sendBundle(): Promise<void> {
+  if (sendStore.get().busy) return;
+  const b = bundleFiles();
+  if (!b) return;
+  sendStore.set({ busy: true, text: "送っています…" });
+  try {
+    const { uploadFiles, uploadTarget } = await import("../native/upload");
+    const [mp4, mov] = b.files;
+    const list = [{ name: mp4.name, type: mp4.type, blob: mp4 as Blob }, ...(mov ? [b.nativePath ? { name: mov.name, type: mov.type, path: b.nativePath } : { name: mov.name, type: mov.type, blob: mov as Blob }] : [])];
+    await uploadFiles(list, (text) => sendStore.set({ text }));
+    const t = uploadTarget();
+    sendStore.set({ busy: false, text: `送りました（${t.repo} のリリース ${t.tag}・${b.note}）` });
+  } catch (e) {
+    sendStore.set({ busy: false, text: `送れませんでした: ${(e as Error).message}` });
+  }
 }

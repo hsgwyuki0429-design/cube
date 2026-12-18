@@ -158,6 +158,9 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var firstPts = -1.0
     private var lastPts = 0.0
     private(set) var chosen: (width: Int32, height: Int32, fps: Double) = (0, 0, 0)
+    private var device: AVCaptureDevice?
+    /// カメラの固定（lock）で決めた値。書き出しのメタデータに入る（recStop・stop の lock）
+    private(set) var lockInfo: [String: Any] = [:]
 
     func start(fps wantFps: Double, minWidth: Int32) throws {
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
@@ -185,6 +188,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             throw NSError(domain: "camera", code: 3, userInfo: [NSLocalizedDescriptionKey: "カメラをつなげません"])
         }
         session.addInput(camInput)
+        self.device = device
         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
         output.alwaysDiscardsLateVideoFrames = true
         output.setSampleBufferDelegate(self, queue: queue)
@@ -206,6 +210,47 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         chosen = (dm.width, dm.height, fps)
         FrameServer.shared.resetServed()
         session.startRunning()
+    }
+
+    /// カメラを固定する（既定は使わない: 設定の「カメラの固定」・?camlock=）。自動の露出・ピント・色合いが落ち着くのを after 秒待ってから:
+    /// - シャッター: shutter 秒（1/1000 など。速い回転のぶれを減らす）。明るさは今の自動の露出と同じになるように ISO を上げる（上限で頭打ち = 暗くなる: dark）
+    /// - ピント・色合い（ホワイトバランス）: その時の値で止める（ソルブ中に手が入っても変わらない）
+    func lock(shutter: Double, focus: Bool, whiteBalance: Bool, after: Double) {
+        queue.asyncAfter(deadline: .now() + after) {
+            guard let d = self.device else { return }
+            var info: [String: Any] = ["requested": ["shutter": shutter, "focus": focus, "whiteBalance": whiteBalance]]
+            do {
+                try d.lockForConfiguration()
+                if shutter > 0, d.isExposureModeSupported(.custom) {
+                    let f = d.activeFormat
+                    let cur = CMTimeGetSeconds(d.exposureDuration)
+                    let curIso = d.iso
+                    let frame = CMTimeGetSeconds(d.activeVideoMinFrameDuration)
+                    let dur = max(CMTimeGetSeconds(f.minExposureDuration), min(min(CMTimeGetSeconds(f.maxExposureDuration), frame), shutter))
+                    let want = curIso * Float(cur / dur)
+                    let iso = max(f.minISO, min(f.maxISO, want))
+                    d.setExposureModeCustom(duration: CMTimeMakeWithSeconds(dur, preferredTimescale: 1_000_000), iso: iso, completionHandler: nil)
+                    info["shutter"] = dur
+                    info["iso"] = Double(iso)
+                    info["autoShutter"] = cur
+                    info["autoIso"] = Double(curIso)
+                    info["dark"] = want > f.maxISO
+                }
+                if focus, d.isFocusModeSupported(.locked) {
+                    d.focusMode = .locked
+                    info["lens"] = Double(d.lensPosition)
+                }
+                if whiteBalance, d.isWhiteBalanceModeSupported(.locked) {
+                    d.whiteBalanceMode = .locked
+                    let g = d.deviceWhiteBalanceGains
+                    info["wb"] = [Double(g.redGain), Double(g.greenGain), Double(g.blueGain)]
+                }
+                d.unlockForConfiguration()
+            } catch {
+                info["error"] = error.localizedDescription
+            }
+            self.lockInfo = info
+        }
     }
 
     /// 録画を始める（前の録画が残っていれば捨てる）。最初のフレームの時刻から書く
@@ -245,6 +290,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 "first": self.recFirst, "last": self.recLast, "captured": self.recCaptured, "written": self.written, "notReady": self.notReady,
                 "width": self.chosen.width, "height": self.chosen.height, "fps": self.chosen.fps,
             ]
+            if !self.lockInfo.isEmpty { r["lock"] = self.lockInfo }
             guard self.recStarted, let u = self.recUrl else { return completion(r) }
             i.markAsFinished()
             w.finishWriting {

@@ -90,6 +90,7 @@
 - 高い fps で何が変わるか（2026-12-11。`scripts/fps/`。調べただけ。ネイティブにする道筋も）
 - ネイティブの受け渡しが Load failed（2026-12-13。つなぎの受け口が登録されていなかった。`SceneDelegate.swift`・`LoopbackServer.swift`・CI の `simulator`）
 - スマートキューブの読み取り（2026-12-18。MoYu の通信・暗号・正解の道具。`src/smartcube`・`SmartCubePlugin.swift`・`smartcubeTruth`。実機は未確認）
+- ワンタップで送る・カメラの固定（2026-12-18。`src/native/upload.ts`・`UploadPlugin.swift`・`NativeCamera.lock`。実機は未確認）
 - 練習の数字（2026-11-28。`src/cube/solveStats.ts`。画面に出したのは 2026-11-29 のリザルト画面: 下の「リザルト画面をタイムライン中心にする」）
 - VideoFrame の向き（2026-12-05。`src/vision/frameTurn.ts`）
 - 3D の傾き（`src/vision/pose.ts`）
@@ -5306,6 +5307,14 @@ csTimer のビットの位置で組み立てた手と状態が読める・中層
 
 分からないこと（届いたら確かめる）: Super WeiLong V2 AI の名前（`WCU_MY3…` か）・どの MAC の候補で返事が来るか・形の版・知らせの遅れの揺れ・向きの知らせ（0xAB）が
 何回来るか（記録は 20 万パケットで古いものから捨てる）・キューブが知らせる角度（回し始め・回し終わりのどこか）・iOS で広告のメーカーのデータが読めるか（読めなくても名前の候補で試す）
+
+## ワンタップで送る・カメラの固定（2026-12-18。`src/native/upload.ts`・`UploadPlugin.swift`・`FrameServer.swift` の `NativeCamera.lock`。実機は未確認）
+
+- ワンタップで送る: 今までは共有シート →「ファイルに保存」→ Safari でリリースに添付（240fps の録画は数百 MB で手間がかかる）。止めた後の画面の「送る」で
+  リリースに直接上げる。`uploads.github.com` はブラウザからの CORS が当てにならないので、API も上げるのも Swift の URLSession。鍵（リポジトリ 1 つの Contents だけの
+  細かい権限のトークン）はキーチェーン。使い方は docs/native.md の「ワンタップで送る」
+- カメラの固定: 速い回転のぶれ・手が入ったときのピントと色の揺れを減らすねらい。既定はしない（効くか・暗くならないかを実機で比べてから決める）。
+  決めた値は書き出しの `native.lock`。使い方は docs/native.md の「カメラの固定」
 
 ## 3D の傾き（`src/vision/pose.ts`）
 
