@@ -23,13 +23,19 @@ export function solvedStickers(): Sticker[] {
   });
 }
 
-export function applyMoveStickers(st: Sticker[], move: number): Sticker[] {
+// 回す層: face = その面の 1 層（ふつうの手）・wide = その面から 2 層（Rw など）・slice = 真ん中の層だけ（面 L の向きで M、U の向きで E、F の向きで S）
+export type TurnLayers = "face" | "wide" | "slice";
+export function inLayers(p: Vec3, f: number, layers: TurnLayers = "face"): boolean {
+  const d = p[0] * NORMAL[f][0] + p[1] * NORMAL[f][1] + p[2] * NORMAL[f][2];
+  return layers === "face" ? d === 1 : layers === "wide" ? d >= 0 : d === 0;
+}
+export function applyMoveStickers(st: Sticker[], move: number, layers: TurnLayers = "face"): Sticker[] {
   const f = moveFace(move);
   let m = FACE_TURN[f];
   for (let k = 1; k < moveAmount(move); k++) m = mulMat(FACE_TURN[f], m);
   return st.map((s) => {
     const p = s.pos;
-    if (p[0] * NORMAL[f][0] + p[1] * NORMAL[f][1] + p[2] * NORMAL[f][2] !== 1) return s;
+    if (!inLayers(p, f, layers)) return s;
     return { ...s, pos: apply(m, s.pos), normal: apply(m, s.normal), up: apply(m, s.up) };
   });
 }
@@ -49,7 +55,7 @@ export interface CubeRenderOptions {
   eye: Vec3;
   target?: Vec3;
   focal?: number;
-  turn?: { move: number; fraction: number; spread?: number }; // spread: 露光中に進む割合（ぶれ）
+  turn?: { move: number; fraction: number; spread?: number; layers?: TurnLayers }; // spread: 露光中に進む割合（ぶれ）・layers: 回す層（既定は面の 1 層）
   background?: [number, number, number];
   noise?: number;
   seed?: number;
@@ -138,7 +144,7 @@ function renderOnce(cv: CV, o: CubeRenderOptions, fraction: number, shake = 0): 
   // 時計回り 90°・半回転は時計回り 180°・反時計回り（'）は反時計回り 90°（実際の手の回し方）
   const quarters = o.turn ? [1, 2, -1][moveAmount(o.turn.move) - 1] : 0;
   const turnRot = o.turn ? axisAngle(NORMAL[turnFace], (-Math.PI / 2) * quarters * fraction) : null;
-  const inTurn = (p: Vec3) => turnFace >= 0 && dotv(p, NORMAL[turnFace]) === 1;
+  const inTurn = (p: Vec3) => turnFace >= 0 && inLayers(p, turnFace, o.turn?.layers);
   const toWorld = (v: Vec3, turning: boolean): Vec3 => matv(world, turning && turnRot ? matv(turnRot, v) : v);
   const lightOf = (n: Vec3) => 0.72 + 0.28 * Math.max(0, dotv(n, norm([0.3, 0.8, 0.5])));
   const quads: Quad[] = [];

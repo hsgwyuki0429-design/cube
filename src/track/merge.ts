@@ -2,8 +2,9 @@
 // 半回転をゆっくり回すと、途中の 90° の状態が一瞬安定して見えて2手に分かれることがあるため。
 // 開始・終了時刻を持つ手（start / end）は、まとめた手の開始を前の手、終了を後の手から取る。前の手の回し終わりから
 // 止まらずに（gapMs 以内に）次の手を回し始めていれば、観測の間隔が空いていても（カメラが遅い）まとめる。
-import { OPPOSITE, moveFace } from "../cube/model";
-import type { DecodedMove } from "./types";
+import { type CubeState, OPPOSITE, VIEW, applyMove, moveFace } from "../cube/model";
+import { stickerIds } from "../cube/stickers";
+import type { DecodedMove, Observation } from "./types";
 
 // keepApart(a, b): 2 つを別の手として残すか（どちらも層が動いたのを見た、間で層が止まった本当の 2 手。精密解析: separateMotions）
 export function mergeQuickRepeats<T extends DecodedMove & { start?: number; end?: number }>(moves: T[], windowMs = 450, gapMs = 100, keepApart?: (a: T, b: T) => boolean): T[] {
@@ -84,4 +85,71 @@ export function separateMotions(a: MotionTiming, b: MotionTiming): boolean {
   if (a.start === undefined || a.end === undefined || b.start === undefined || a.end <= a.start) return false;
   if ((((a.move % 3) + 1 + (b.move % 3) + 1) % 4) !== 0) return false;
   return b.start - a.end > SEPARATE_MS;
+}
+
+// 同じ面の 2 手の間の状態を観測がはっきり見ていたか（佑樹さん 12/18: 同じ層を間をあけて 2 回回した手 L L を L2 にまとめると、間の
+// 状態が答えと食い違い、時刻もずれた → docs/history.md の「追跡の作り直し」）。手の並び moves を始まりの状態から回した各状態と、観測の
+// 読んだ ID（カメラの面 × マス）を、いちばん合う向き（24 通り）で照らす。a の後・b の前の観測のうち、ID が minIds 枚以上読めて、その時刻の
+// 状態に読みが misses 枚以内で合い、まとめたときの同じ時刻の状態（b を a と一緒に回したもの）より margin 枚以上よく合うものが minObs 個以上
+// あれば、別の手として残す。
+// moves に入っていない手（まとめた後の手）は分からないので false
+export interface SeenApartOptions {
+  minIds: number;
+  misses: number;
+  margin: number;
+  minObs: number;
+  minFaces?: number; // 読めた ID が 2 枚以上ある面がこの数以上の観測だけ数える（1 面だけだと向きを選べて合いやすい）
+}
+export const SEEN_APART: SeenApartOptions = { minIds: 6, misses: 1, margin: 3, minObs: 2, minFaces: 2 };
+export function seenApart<T extends DecodedMove>(moves: T[], start: CubeState, observations: Observation[], o: SeenApartOptions = SEEN_APART): (a: T, b: T) => boolean {
+  const index = new Map<T, number>();
+  moves.forEach((m, i) => index.set(m, i));
+  const states: CubeState[] = [start];
+  for (const m of moves) states.push(applyMove(states[states.length - 1], m.move));
+  const idsOf = new Map<CubeState, Int16Array>();
+  const ids = (st: CubeState) => {
+    let v = idsOf.get(st);
+    if (!v) idsOf.set(st, (v = Int16Array.from(stickerIds(st))));
+    return v;
+  };
+  const read = observations.map((ob) => {
+    const out: number[] = [];
+    let faces = 0;
+    for (const f of ob.faces) {
+      let k = 0;
+      f.ids?.forEach((id, c) => id >= 0 && k++ >= 0 && out.push(f.slot * 9 + c, id));
+      if (k >= 2) faces++;
+    }
+    return faces >= (o.minFaces ?? 0) ? out : [];
+  });
+  const fit = (st: CubeState, r: number[]) => {
+    const s = ids(st);
+    let best = 0;
+    for (let q = 0; q < 24; q++) {
+      let a = 0;
+      for (let j = 0; j < r.length; j += 2) if (s[VIEW[q * 54 + r[j]]] === r[j + 1]) a++;
+      if (a > best) best = a;
+    }
+    return best;
+  };
+  return (a, b) => {
+    const ia = index.get(a);
+    const ib = index.get(b);
+    if (ia === undefined || ib === undefined || ib <= ia) return false;
+    let n = 0;
+    for (let j = 0; j < observations.length && n < o.minObs; j++) {
+      const ob = observations[j];
+      if (ob.t < a.t || ob.t >= b.t) continue;
+      const r = read[j];
+      const cnt = r.length / 2;
+      if (cnt < o.minIds) continue;
+      // その観測の時刻の状態（a の後〜b の前。間に反対の面の手が挟まっていれば、その時刻までに回したもの）と、まとめた並びの同じ時刻の
+      // 状態（b を a と一緒に回した: 反対の面の手とは入れ替えられるので、その状態に b を当てたもの）を比べる
+      let k = ia + 1;
+      for (let j = ia + 1; j < ib; j++) if (moves[j].t <= ob.t) k = j + 1;
+      const mid = fit(states[k], r);
+      if (mid >= cnt - o.misses && mid - fit(applyMove(states[k], b.move), r) >= o.margin) n++;
+    }
+    return n >= o.minObs;
+  };
 }

@@ -58,6 +58,11 @@ const SHRINK_SIDE = 40;
 // ライブ: 検出せずに前のフレームのマーカーを追う（src/aruco/markerTrack.ts）。最後に検出したときのマーカーの数の TRACK_KEEP 以上を
 // 追えたら検出を省く（追うたびに少しずつ減っていくので、前のフレームではなく検出したときの数と比べる）。新しく見えたマーカー・
 // 回し終えた層のマーカーを拾うため、TRACK_REDETECT_MS ごとには検出する
+// 最後のフレームで検出・追跡したマーカー（精密解析のキューブ当てはめが同じ検出を使う: src/track/shape/latticeRead.ts。読みを二重にしない）
+const lastMarkers = new WeakMap<object, Marker[]>();
+export function markersOf(memory: object): Marker[] | undefined {
+  return lastMarkers.get(memory);
+}
 const tracks = new WeakMap<object, { t: number; detectT: number; detected: number; markers: Marker[]; shifts: Pt[] }>();
 const TRACK_KEEP = 0.8;
 const TRACK_REDETECT_MS = 250;
@@ -621,6 +626,7 @@ export function processAruco(
   }
   const turn = tr ? turnSnapshot(tr, t, memory) : undefined;
   const shifts = scheme === "unique54" ? r.faces.map((f) => cellShifts(f, markers, design)) : null;
+  lastMarkers.set(memory, markers);
   const quads: Pt[][] = markers.map((m) => cornerPoints(m.corners));
   const faces: DetectedFace[] = r.faces.map((f, fi) => {
     const known = f.colors.map((c) => c >= 0);

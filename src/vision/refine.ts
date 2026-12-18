@@ -3,7 +3,7 @@
 // OpenCV のオブジェクトは呼び出し側が渡すので、Worker でもテスト（Node）でも同じコードが動く。
 import { type CubeState, OPPOSITE, applyMove, isSolved, moveFace, solvedState, statesEqual } from "../cube/model";
 import { type EngineOptions, TrackerEngine } from "../track/engine";
-import { mergeQuickRepeats, separateMotions, simplifyMoves } from "../track/merge";
+import { SEEN_APART, type SeenApartOptions, mergeQuickRepeats, seenApart, separateMotions, simplifyMoves } from "../track/merge";
 import { DEFAULT_DECODER } from "../track/decoder";
 import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type OfflineStats, type SearchStep, THIN_LIGHT, THIN_OFFLINE, type ThinOptions, decodeOffline, finishDeep } from "../track/offline";
 import type { SearchStage, ShowRef } from "./showProtocol";
@@ -15,15 +15,18 @@ import { type SightFrame, sightFrame } from "../track/sight";
 import { SureLog, type StartVerdict, judgeBackwardStart } from "../track/startCheck";
 import { type LiveStop, STOP_AFTER_MS, STOP_BEFORE_MS, stopCut } from "../track/stopCut";
 import { edgeTiming } from "../track/timing";
+import { slotsPlausible } from "../track/slotCheck";
 import type { DecodedMove, TrackStatus } from "../track/types";
 import type { Lab } from "./color";
 import { type PatchFrame, facePatch, refineEnd, refineStart } from "./fineTiming";
 import type { CV, PixelSource } from "./image";
 import type { DecodeInfo } from "./videoDecoder";
+import { type MotionTrack, buildMotion } from "../track/shape/latticeMotion";
+import { LatticeReader } from "../track/shape/latticeRead";
 import { DEFAULT_PIPELINE, type FrameResult, type PipelineConfig, frameReading, processFrame } from "./pipeline";
 import { type FaceLayer, cellH } from "../aruco/cube";
 import type { Marker } from "../aruco/detect";
-import { type DetectHint, detectHint } from "./arucoFrame";
+import { type DetectHint, detectHint, markersOf } from "./arucoFrame";
 import { type Mat3, applyH } from "./homography";
 
 export interface RefineInput {
@@ -47,6 +50,10 @@ export interface RefineInput {
   // （decodeOffline）に戻す。CLAUDE.md の「ステッカーの動きの方程式による解き直し」。true・"and" = 区間を表の AND で解く版（solve.ts）、
   // "v1" = 最初の版（ビームで手を 1 つずつ足す: decode.ts。比べるため）
   pieces?: boolean | "and" | "v1";
+  // 格子の追跡（src/track/shape/lattice.ts）の読みを、今の認識が面に置けなかった ID として足す（既定 false。比べるため: URL の ?lattice=1・
+  // realVideo の REAL_LATTICE=1）。画像全体を別に検出するので 1 フレームが重くなる。"one": 検出は今の認識と同じもの（読みを二重にしない。
+  // ID なしの四角は使わない。?lattice=one・REAL_LATTICE=one）
+  lattice?: boolean | "one";
   // 1 回目の解き直しで、読みが薄い観測（とその後しばらく）だけ候補の数・深く探す仮説の数を広げる（src/track/offline.ts の ThinOptions。
   // 省くか "light" は THIN_LIGHT（既定）、true は THIN_OFFLINE（URL の ?thin=1）、false は広げない（前の通り: ?thin=0）。オブジェクトは THIN_OFFLINE に上書き）
   thin?: boolean | "light" | Partial<ThinOptions>;
@@ -67,6 +74,13 @@ export interface RefineInput {
   // run 個以上、gap ms 以内に並ぶ所）の前後 ms にかかる手を推定にする（時刻・手順・端の確かさは変えない。docs/history.md の「1 回目の meet の
   // 偽の確定（1×1）」）。省けば MEET_LOST（前後 1 秒）・off: しない（前の通り。URL の ?meetlost=0）
   meetLost?: { ms: number; run: number; gap?: number } | "off";
+  // スロットがありえないフレーム（右と左・上と下が同時に見えた: src/track/slotCheck.ts の一部）を
+  // 何も見えなかったとして渡す（面の中身は正しいのにキューブ全体の置き方を 1〜2 フレームだけ読み違え、後ろ向きが見失って推定の手になっていた →
+  // docs/history.md の「追跡の作り直し」）。省けば確かめる・false: 前の通り（URL の ?slotcheck=0）
+  slotCheck?: boolean;
+  // 同じ面の 2 手の間の状態を観測がはっきり見ていたら、まとめずに別の手として残す（src/track/merge.ts の seenApart。L を 0.5 秒あけて
+  // 2 回回したのを L2 1 手にしない）。省けば SEEN_APART・off: 前の通りまとめる（URL の ?seenapart=0）
+  seenApart?: SeenApartOptions | "off";
   // 2 回目の後ろ向きで評価してよい候補の数（src/track/offline.ts の backwardEvals。省けば DEEP_BACK_EVALS。Infinity で前の通り時間だけ）
   deepBackEvals?: number;
   // 2 回目の探す所（前向き・後ろ向き）の時間の上限（ms。省けば DEEP_MS。Infinity で上限なし）。過ぎたら橋渡し・前向きを補う所へ進む
@@ -200,6 +214,7 @@ export interface RefineResult {
   // 打ち切った最後の手の回し終わりをフレームから決められず、回し始めと止めた時刻の真ん中にした（近似。確定のまま）: その間の長さ（ms）
   endApproxMs?: number;
   raw?: { move: number; t0?: number; t: number; start: number; end: number; inferred?: boolean }[]; // まとめる前の手（調査用）
+  motion?: MotionTrack; // 見えた通りの 3D 再生の材料（RefineInput.lattice のときだけ: src/track/shape/latticeMotion.ts）
   // 録画を復号した様子と、精密に処理したフレーム（refined）・軽い検査で飛ばしたフレーム（gated）の数（調査用。録画を解析した Worker が足す）
   // stream: ソルブ中から進めた解析のとき、回し始めの知らせ（solvingAt）・止めた知らせ（endAt）が届いたときに最後に来ていたフレームの時刻と、
   // 最後の間引きの境（fullFrom）。手元で同じフレームを同じように処理し直すため（tests/debug/realVideo.debug.test.ts）
@@ -313,6 +328,7 @@ const DEEP_MS = Number.POSITIVE_INFINITY;
 export class Refiner {
   readonly engine: TrackerEngine;
   private memory = {}; // フレームの間で引き継ぐもの（processFrame）
+  latticeReader: LatticeReader | null = null; // RefineInput.lattice
   private config: PipelineConfig;
   // 軽い検査
   private ref: CellSignature | null = null; // 最後に精密に処理したフレームのマスの色
@@ -454,17 +470,54 @@ export class Refiner {
 
   // 精密に処理する。detected: 別の Worker で検出しておいたマーカー
   full(img: PixelSource, t: number, detected?: Marker[]): void {
-    const r = processFrame(this.cv, img, t, this.config, this.memory, detected);
+    const t0 = performance.now();
+    let r = processFrame(this.cv, img, t, this.config, this.memory, detected);
+    const t1 = performance.now();
+    if (this.input.lattice) {
+      this.latticeReader ??= new LatticeReader(img.width, img.height);
+      r = this.latticeReader.read(img, t, r, this.input.lattice === "one" ? (markersOf(this.memory) ?? []) : undefined);
+    }
+    const t2 = performance.now();
+    this.take(t, r, img);
+    const st = this.stageMs;
+    st.frames++;
+    st.recognize += t1 - t0;
+    st.lattice += t2 - t1;
+    st.track += performance.now() - t2;
+  }
+  // 精密に処理したフレームの時間の内訳（ms の合計。調査用: realVideo）: 認識（検出〜面〜格子で読む〜色〜回転途中の形）・キューブ当てはめ・
+  // 追跡（観測器・前向きのビームサーチを含む）
+  readonly stageMs = { frames: 0, recognize: 0, lattice: 0, track: 0 };
+
+  // 認識の済んだフレームを通す（調査用: 書き出した認識の結果で解き直しだけ回す。画素のパッチ・軽い検査の基準は作らない）
+  replay(t: number, r: FrameResult): void {
+    this.take(t, r, null);
+  }
+
+  // スロットがありえないとして捨てたフレームの数（調査用）
+  slotDropped = 0;
+  private take(t: number, r: FrameResult, img: PixelSource | null): void {
     this.onFrame?.(t, r);
+    // 確かめるのは、反対の面（右と左・上と下）が同時に見えたことになるフレームだけ（ライブの slotsPlausible のうち、四隅の向きを使わない所。
+    // センターと面の接し方まで見ると、崩す所で観測が途切れて後ろ向きが見失った: 5669）。引き継いだ面だけのフレームは確かめない（同じ理由）
+    if (this.input.slotCheck !== false && r.faces.length > 1 && r.faces.some((f) => !f.held) && !slotsPlausible(sightFrame(t, { faces: r.faces, quads: [] }))) {
+      // 引き継いだ面（held: 前のフレームの格子の位置で読んだ 1〜2 枚）が食い違いのもとなら、それだけ外す
+      const fresh = { ...r, faces: r.faces.filter((f) => !f.held) };
+      const ok = fresh.faces.length > 0 && fresh.faces.length < r.faces.length && slotsPlausible(sightFrame(t, { faces: fresh.faces, quads: [] }));
+      if (!ok) this.slotDropped++;
+      r = ok ? fresh : { ...r, faces: [] };
+    }
     if (this.input.pieces && r.faces.length) this.sights.push(sightFrame(t, r));
     this.sure.push(t, r.faces.map((f) => ({ slot: f.slot, ids: f.ids, w: f.weight })));
     // 基準: この格子で、処理に回したいちばん新しいフレームの色（1 か所で処理するときは、このフレーム）
-    const latest = this.picked && this.picked.t > t ? this.picked.img : img;
-    // 見えている面が減ったフレーム（回している途中・指）の後は、続けて精密に処理する: 残った面だけを基準にすると、回している面
-    // そのもの（揃った面は回しても真ん中あたりの色が変わらない）だけが残ったとき、回している間のフレームを「同じ」とみて飛ばす
-    const before = this.ref?.faces.length ?? 0;
-    this.ref = signatureOf(latest, r.faces);
-    if ((this.ref?.faces.length ?? 0) < before) this.tail = Math.max(this.tail, GATE_TAIL);
+    if (img) {
+      const latest = this.picked && this.picked.t > t ? this.picked.img : img;
+      // 見えている面が減ったフレーム（回している途中・指）の後は、続けて精密に処理する: 残った面だけを基準にすると、回している面
+      // そのもの（揃った面は回しても真ん中あたりの色が変わらない）だけが残ったとき、回している間のフレームを「同じ」とみて飛ばす
+      const before = this.ref?.faces.length ?? 0;
+      this.ref = signatureOf(latest, r.faces);
+      if ((this.ref?.faces.length ?? 0) < before) this.tail = Math.max(this.tail, GATE_TAIL);
+    }
     const reading = frameReading(t, r);
     this.engine.push(reading);
     if (this.forward) {
@@ -477,7 +530,7 @@ export class Refiner {
       }
     }
     this.looks.push({ t, solved: reading.faces.length > 0 && this.engine.looksSolved(reading) });
-    this.patches.push({ t, faces: r.faces.map((f) => facePatch(img, { ...f, labs: f.labs })) });
+    if (img) this.patches.push({ t, faces: r.faces.map((f) => facePatch(img, { ...f, labs: f.labs })) });
     this.prunePatches(t);
     this.frames++;
     this.lastT = t;
@@ -781,8 +834,14 @@ export class Refiner {
       if (!r) timings.set(m, (r = timeOf(m)));
       return r;
     };
-    moves = simplifyMoves(moves, (a, b) => separateMotions(timed0(a), timed0(b)));
+    // 間の状態を観測がはっきり見ていた同じ面の 2 手もまとめない（seenApart）
+    const apartOpts = this.input.seenApart === "off" ? null : (this.input.seenApart ?? SEEN_APART);
+    const startOf = Uint8Array.from(off.startState ?? this.input.state) as CubeState;
+    const obsLog = apartOpts ? this.engine.observationLog.filter((o) => o.faces.length) : [];
+    const seen1 = apartOpts ? seenApart(moves, startOf, obsLog, apartOpts) : null;
+    moves = simplifyMoves(moves, (a, b) => separateMotions(timed0(a), timed0(b)) || !!seen1?.(a, b));
     const timed = moves.map(timeOf);
+    const seen2 = apartOpts ? seenApart(timed, startOf, obsLog, apartOpts) : null;
     // インスペクション中に離れて残った最初の手はタイムの端にしない: 手順には残す（状態がつながるように）が inferred にし、時刻は
     // タイムの始まり（次の手の回し始め）に寄せる
     const lead0 = timed.length > 1 ? isolatedLead(timed, this.inspectUntil) : 0;
@@ -907,7 +966,7 @@ export class Refiner {
     if (first) first.start = clampEarlyStart(first.start, first.end, first.exact, this.inspectUntil);
     this.edgeInfo = { startByLayer, endByLayer, endByLooks };
     for (let i = 0; i < lead0; i++) Object.assign(timed[i], { inferred: true, start: first.start, end: first.start, exact: false });
-    const merged = mergeQuickRepeats(timed, undefined, undefined, separateMotions).map((m) => ({ move: m.move, orient: m.orient, start: m.start, end: Math.max(m.start, m.end), exact: m.exact, ...(m.inferred ? { inferred: true } : {}) }));
+    const merged = mergeQuickRepeats(timed, undefined, undefined, (a, b) => separateMotions(a, b) || !!seen2?.(a, b)).map((m) => ({ move: m.move, orient: m.orient, start: m.start, end: Math.max(m.start, m.end), exact: m.exact, ...(m.inferred ? { inferred: true } : {}) }));
     // confirmCheck: 時刻・手順は変えず、確定の手に推定の印を付ける（all: 全部・fine: 1 回目の前向きの最良と違う区間にかかる手）。端の手に
     // 付けても、端の時刻の確かさは今の流れのまま（画素の差 refineEnd で確かになった端も確かのまま）。edgeTiming（側面のマスで層の動きを
     // 見た）だけで決めると、7 本中 5 本で終わりが不確かになった（docs/history.md の「偽の確定の確かめ」）。調べるために、edgeTiming で
@@ -968,6 +1027,8 @@ export class Refiner {
       ...(endApproxMs !== undefined ? { endApproxMs } : {}),
       raw: timed.map((m) => ({ move: m.move, t0: m.t0, t: m.t, start: m.start, end: m.end, inferred: m.inferred })),
       ...(quick ? { quick: true } : {}),
+      // 格子の追跡（RefineInput.lattice）があれば、見えた通りの 3D 再生の材料
+      ...(this.latticeReader ? { motion: buildMotion(this.latticeReader.log, merged, off.startState ?? this.input.state, undefined, this.latticeReader.cam) } : {}),
     };
   }
 }

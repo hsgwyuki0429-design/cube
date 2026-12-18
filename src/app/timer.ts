@@ -17,6 +17,7 @@ import type { FrameMessage } from "../vision/protocol";
 import { mergeQuickRepeats } from "../track/merge";
 import type { LiveStop } from "../track/stopCut";
 import type { RefineResult } from "../vision/refine";
+import type { MotionTrack } from "../track/shape/latticeMotion";
 import { controller } from "./controller";
 import { settingsStore } from "./settings";
 import { type Solve, type StartWhy, loadSolves, saveSolves } from "./storage";
@@ -275,6 +276,18 @@ function solveMoves(moves: TimedMove[], startT: number): Solve["moves"] {
   }));
 }
 
+// 見えた通りの 3D 再生の材料（RefineResult.motion）を記録の形に: 時刻を計測開始から、向きは 16ms ごとに 1 つ（端末に残す量を抑える）
+function motionOf(m: MotionTrack, begin: number): NonNullable<Solve["motion"]> {
+  const poses: number[][] = [];
+  let last = -Infinity;
+  for (const p of m.poses) {
+    if (p[0] - last < 16) continue;
+    last = p[0];
+    poses.push([Math.round(p[0] - begin), ...p.slice(1).map((v) => Math.round(v * 1000) / 1000)]);
+  }
+  return { poses, curves: m.curves.map((c) => ({ i: c.i, pts: c.pts.map((p) => [Math.round(p[0] - begin), Math.round(p[1] * 1000) / 1000]) })) };
+}
+
 // 計測中の向き（controller.poseLog）を 100ms ごとに 1 つ、計測開始からの時刻で
 function posesOf(startT: number, endT: number): number[][] {
   const out: number[][] = [];
@@ -508,6 +521,7 @@ async function analyzeRecordingInner(live: LiveSpan, endT: number): Promise<void
     timeMs,
     ...padPatch,
     ...solveFields(from, result.moves, begin, timeMs),
+    ...(result.motion ? { motion: motionOf(result.motion, begin) } : {}),
     ...(scramble !== undefined ? { scramble } : {}),
     ...(result.method ? { refineMethod: result.method } : {}),
     ...edges,
@@ -532,6 +546,7 @@ export function addVideoSolve(result: RefineResult, scramble: number[]): { solve
     timeMs,
     penalty: "",
     ...solveFields(start, result.moves, begin, timeMs),
+    ...(result.motion ? { motion: motionOf(result.motion, begin) } : {}),
     tracked: true,
     analysis: "done",
     video: true,

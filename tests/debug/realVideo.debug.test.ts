@@ -30,9 +30,14 @@
 //   REAL_REF=ファイル（精密解析の結果を書き出す。REAL_REFINE=0 なら読み込んで、ライブの一致だけ測る: ライブを直して何度も測るとき）
 //   REAL_DESIGN=standard（ステッカーのマーカーの配置。書き出した録画は撮ったときの配置: lib/recording.ts の exportLayout）
 //   REAL_SEEK=1（長い動画の一部だけ: REAL_FROM へシークして読む。時刻はパケットの pts から。2 台目のカメラ: scripts/real/cam2-truth.mjs）
+//   REAL_FRAMES_OUT=ファイル（精密に処理したフレームの認識の結果: latticeReplay.debug.test.ts で解き直しだけ回す）
+//   REAL_LATTICE=0・1・one（キューブ当てはめの読みを足す: RefineInput.lattice。one は検出を今の認識と同じもの = アプリの既定。ふつうの動画は
+//   指定したときだけ使う。書き出しは入力のまま、なければ使わない）
 //   REAL_PIECES=1（精密解析の解き直しをステッカーの動きの方程式で: RefineInput.pieces。表の AND 版。REAL_PIECES=v1 は最初の版）
 //   REAL_CONFIRM=all・fine・off（bridge と 2 回目の答えの確定の手の確かめ: RefineInput.confirmCheck。既定は all。confirmCheck を持たない書き出しは
 //   既定が all になる前のアプリなので off で通す: アプリの結果と同じにするため）
+//   REAL_SEENAPART=off・on（同じ面の 2 手の間の状態を観測が見ていたらまとめない: RefineInput.seenApart。既定は入れる。書き出しは入力のまま、なければ off）
+//   REAL_SLOTCHECK=off・on（スロットがありえないフレームを捨てる: RefineInput.slotCheck。既定は入れる。書き出しは入力のまま、なければ off）
 //   REAL_MEETLOST=off・'{"ms":1000,"run":1}'（1 回目の meet の後ろ向きが合わない所の前後を推定に: RefineInput.meetLost。既定は前後 1 秒。meetLost を
 //   持たない書き出しは off で通す）。REAL_METHODS の名前の後ろに -ml1w1000・-mloff
 //   REAL_CARRY=ファイル（ID なし追跡が引き継いだ ID と、ライブの masked の数を書き出す: skinCarry.debug.test.ts。指の判定の案を切り替えた
@@ -53,6 +58,7 @@
 // （手を回している間とその後 300ms は数えない）
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { it, vi } from "vitest";
 
 // 精密解析の認識の 1 フレームの時間（processFrame だけ。追跡・解き直しは入らない）: Refiner が呼ぶ processFrame を包んで測る
@@ -424,10 +430,16 @@ it("実際のプレイ動画", async () => {
             confirmCheck: confirmOf(plan.input.confirmCheck ?? "off"),
             // meetLost を持たない書き出しは、既定になる前のアプリ: アプリの結果と同じにするため off（REAL_MEETLOST=off・'{"ms":1000,"run":1}' で上書き）
             meetLost: meetLostOf(plan.input.meetLost ?? "off"),
+            // seenApart を持たない書き出しは、既定になる前のアプリ（同じ面の手をまとめていた）: off（REAL_SEENAPART=on で既定に）
+            seenApart: process.env.REAL_SEENAPART === "on" ? undefined : process.env.REAL_SEENAPART === "off" ? "off" : (plan.input.seenApart ?? "off"),
+            // slotCheck を持たない書き出しも既定になる前のアプリ: false（REAL_SLOTCHECK=on で既定に）
+            slotCheck: process.env.REAL_SLOTCHECK === "on" ? true : process.env.REAL_SLOTCHECK === "off" ? false : (plan.input.slotCheck ?? false),
+            // lattice を持たない書き出しはキューブ当てはめを使っていなかった（REAL_LATTICE=0・1・one で変える）
+            lattice: process.env.REAL_LATTICE === "0" ? false : process.env.REAL_LATTICE === "1" ? true : process.env.REAL_LATTICE === "one" ? "one" : (plan.input.lattice ?? false),
             // thin を持たない書き出しは、既定が "light" になる前のアプリ（広げない）: アプリの結果と同じにするため false
             thin: thinOf(plan.input.thin ?? false),
           })
-        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...refineEngine, timing: setTiming({ ...REFINE_TIMING, ...refineEngine.timing }), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") }, confirmCheck: confirmOf(undefined), meetLost: meetLostOf(undefined), thin: thinOf(undefined) });
+        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_LATTICE === "1" ? { lattice: true } : process.env.REAL_LATTICE === "one" ? { lattice: "one" as const } : {}), ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...refineEngine, timing: setTiming({ ...REFINE_TIMING, ...refineEngine.timing }), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") }, confirmCheck: confirmOf(undefined), meetLost: meetLostOf(undefined), thin: thinOf(undefined), ...(process.env.REAL_SEENAPART === "off" ? { seenApart: "off" as const } : {}), ...(process.env.REAL_SLOTCHECK === "off" ? { slotCheck: false } : {}) });
   // REAL_RFRAMES=22.1-23.0: 精密解析が精密に処理したフレームの面
   // 精密解析が精密に処理したフレームの読み（ID が読めたマスの数。認識の良し悪し）
   const rstat = { frames: 0, faces: 0, ids: 0, empty: 0 };
@@ -567,6 +579,16 @@ it("実際のプレイ動画", async () => {
       edgeFrames.push({ t, faces: r.faces.map((f) => ({ slot: f.slot, H: Array.from(f.H), ids: Array.from(f.ids ?? []), masked: [...f.masked], shift: f.shift ? f.shift.map((x) => (x ? [x[0], x[1]] : null)) : null, ...(f.held ? { held: true } : {}) })) });
     };
   }
+  // REAL_FRAMES_OUT=ファイル: 精密に処理したフレームの認識の結果（FrameResult の面と回転途中の形）を gzip した JSONL で書き出す
+  // （latticeReplay.debug.test.ts で、認識をやり直さずに解き直しだけ回す）
+  const framesOut: string[] = [];
+  if (refiner && process.env.REAL_FRAMES_OUT) {
+    const prev = refiner.onFrame;
+    refiner.onFrame = (t, r) => {
+      prev?.(t, r);
+      framesOut.push(JSON.stringify({ t, faces: r.faces.map((f) => ({ ...f, H: Array.from(f.H) })), turn: r.turn }));
+    };
+  }
   let refineMs = 0;
   let frames = 0;
   let processed = 0;
@@ -697,6 +719,7 @@ it("実際のプレイ動画", async () => {
   if (process.env.REAL_READINGS) writeFileSync(process.env.REAL_READINGS, JSON.stringify({ start: Array.from(start), readings }));
   applyEnd(); // 止めた知らせが最後のフレームの後だった
   if (process.env.REAL_RREADINGS) writeFileSync(process.env.REAL_RREADINGS, JSON.stringify({ start: Array.from(start), readings: rreadings }));
+  if (process.env.REAL_FRAMES_OUT) writeFileSync(process.env.REAL_FRAMES_OUT, gzipSync(framesOut.join("\n")));
   if (unreadOut && unread) {
     writeFileSync(unreadOut, JSON.stringify({ start: Array.from(start), size: [W, H], ms: unread.ms, frames: unread.frames }));
     Object.assign(idFunnel, { on: false, frames: [], tap: null });
@@ -883,6 +906,7 @@ it("実際のプレイ動画", async () => {
     // ふつうの動画（スロー撮影など）でも REAL_OUT に 1 行（本体の結果はないので app* はなし。fps 別の比べ: scripts/fps/）
     if (!exp && refiner && process.env.REAL_OUT)
       appendFileSync(process.env.REAL_OUT, `${JSON.stringify({ file, solved: res.solved, method: res.method, moves: res.moves.length, inferred: res.moves.filter((m) => m.inferred).length, movesList: res.moves.map((m) => ({ m: MOVE_NAMES[m.move], s: Math.round(m.start), e: Math.round(m.end), i: !!m.inferred })), start: res.start, end: res.end, startUncertain: res.startUncertain, endUncertain: res.endUncertain, stage: res.decodeStage ?? null, readMs: Math.round(refineMs), solveMs: Math.round(performance.now() - r0), refined: refiner.frames, recog: recogStats(), deepUsed: refiner.deepUsed, refineEvery: REFINE_EVERY, refineFps: REFINE_FPS || null, captureFps: Number(process.env.REAL_CAPTURE_FPS ?? 0) || null })}\n`);
+    if (refiner?.latticeReader) out.push(`格子の追跡の読み: ${JSON.stringify(refiner.latticeReader.stats)}`);
     // 書き出した録画: 録画の設定と、本体の結果との比べ
     if (exp) {
       const a = exp.analysis;
@@ -1077,6 +1101,10 @@ it("実際のプレイ動画", async () => {
     }
     if (rstat.frames) out.push(`精密解析の読み: 精密に処理した ${rstat.frames} 枚・面なし ${((100 * rstat.empty) / rstat.frames).toFixed(1)}%・平均 ${(rstat.faces / rstat.frames).toFixed(2)} 面・ID が読めたマス 平均 ${(rstat.ids / rstat.frames).toFixed(2)}`);
     out.push(`精密解析${cached ? "（書き出した結果）" : ""} ${(refineMs / frames).toFixed(1)}ms/フレーム（渡した ${refineFrames} 枚・計 ${(refineMs / 1000).toFixed(1)} 秒）・解き直し ${(performance.now() - r0).toFixed(0)}ms・${res.method}${refiner?.deepUsed ? "（2 回目の深い解き直し）" : ""}・${res.solved ? "完成まで" : "完成に届かない"}・推定した手 ${res.moves.filter((m) => m.inferred).length}${process.env.REAL_SHOW === "1" ? `・知らせ ${show.posts} 回 ${show.ms.toFixed(1)}ms` : ""}`);
+    if (refiner?.stageMs.frames) {
+      const sm = refiner.stageMs;
+      out.push(`精密に処理した 1 フレームの内訳（${sm.frames} 枚）: 認識 ${(sm.recognize / sm.frames).toFixed(2)}ms・キューブ当てはめ ${(sm.lattice / sm.frames).toFixed(2)}ms・追跡（前向きの探索を含む） ${(sm.track / sm.frames).toFixed(2)}ms`);
+    }
     out.push(`精密解析の手順（${res.moves.length} 手） ${res.moves.map((m) => `${MOVE_NAMES[m.move]}${m.inferred ? "?" : ""}`).join(" ")}`);
     if (process.env.REAL_ENDS) out.push(`端の手: 最初 ${JSON.stringify(res.moves.slice(0, 3))} raw ${JSON.stringify(res.raw?.slice(0, 3))} / 最後 ${JSON.stringify(res.moves.slice(-2))} raw ${JSON.stringify(res.raw?.slice(-2))}`);
     out.push(`精密解析の時刻 開始 ${res.start === null ? "-" : (res.start / 1000).toFixed(3)}s${res.startUncertain ? "（不確か）" : ""}・終了 ${res.end === null ? "-" : (res.end / 1000).toFixed(3)}s${res.endUncertain ? "（不確か）" : ""}`);

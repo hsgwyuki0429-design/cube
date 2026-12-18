@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { moveIndex } from "../src/cube/model";
-import { mergeQuickRepeats, separateMotions, simplifyMoves } from "../src/track/merge";
+import { VIEW, applyMoves, moveIndex, solvedState } from "../src/cube/model";
+import { stickerIds } from "../src/cube/stickers";
+import { mergeQuickRepeats, seenApart, separateMotions, simplifyMoves } from "../src/track/merge";
 
 const mv = (name: string, t: number) => ({ move: moveIndex(name), t, orient: 0 });
 
@@ -45,5 +46,30 @@ describe("separateMotions", () => {
     expect(names(simplifyMoves([tm("U", 0, 150), tm("U", 160, 300)], separateMotions))).toEqual([moveIndex("U2")]);
     // 前の手の回し終わりがフレームから決まっていない（観測の時刻のまま）なら、間が空いて見えてもまとめる
     expect(names(simplifyMoves([{ ...tm("L", 5041, 5041), endExact: false }, tm("L", 5416, 5575)], separateMotions))).toEqual([moveIndex("L2")]);
+  });
+});
+
+describe("seenApart", () => {
+  // 姿勢 0 のカメラの面 slot に見える ID を並べた観測
+  const obsOf = (state: ReturnType<typeof solvedState>, t: number, slots: number[]) => {
+    const ids = stickerIds(state);
+    return {
+      t,
+      tPrevEnd: t,
+      faces: slots.map((slot) => ({ slot, cost: new Float32Array(54), labels: new Int8Array(9), ids: Int16Array.from({ length: 9 }, (_, k) => ids[VIEW[slot * 9 + k]]) })),
+    };
+  };
+  it("間の状態を 2 面以上ではっきり見ていた同じ面の 2 手は別の手に残す", () => {
+    const moves = [mv("L", 100), mv("L", 700)];
+    const mid = applyMoves(solvedState(), "L");
+    const obs = [obsOf(solvedState(), 0, [0, 2]), obsOf(mid, 200, [0, 2]), obsOf(mid, 400, [0, 2]), obsOf(applyMoves(solvedState(), "L2"), 700, [0, 2])];
+    const apart = seenApart(moves, solvedState(), obs);
+    expect(apart(moves[0], moves[1])).toBe(true);
+    expect(simplifyMoves(moves, apart).length).toBe(2);
+    // 間の観測がない・1 面だけでは向きを選べて合いやすいので、まとめる
+    expect(seenApart(moves, solvedState(), [obs[0], obs[3]])(moves[0], moves[1])).toBe(false);
+    const one = [obsOf(mid, 200, [2]), obsOf(mid, 400, [2])];
+    expect(seenApart(moves, solvedState(), one)(moves[0], moves[1])).toBe(false);
+    expect(simplifyMoves(moves).map((m) => m.move)).toEqual([moveIndex("L2")]);
   });
 });

@@ -23,6 +23,14 @@ export interface QuadOptions {
   refineTol?: number;
   refine?: boolean; // 辺を明暗の境目に合わせ直して角を出す（既定: する）
   forceJs?: boolean; // 二値化に WASM を使わない（照合用）
+  // ID の読めない四角も集める（QuadDetector.unread。追跡の作り直し: 「ここにマーカーがある」位置だけ使う。既定はしない）
+  unread?: boolean;
+}
+
+// ID の読めない四角（黒い枠のある四角い模様に見えるが、符号が読めない・枠が欠けた・細くつぶれた）
+export interface UnreadQuad {
+  corners: number[]; // 四隅（向きは分からない。画像の座標で時計回り）
+  side: number;
 }
 
 export const DEFAULT_QUAD: QuadOptions = { windows: [11, 5, 15], c: 7, minSide: 9, maxSide: 160, minFit: 0.85, borderErrors: 2 };
@@ -68,6 +76,9 @@ export class QuadDetector {
   private vbuf = new Uint8Array(0); // いまのフレームの明るさ（切り出しの中、行の幅は thresh.vs）
   private vreg: Region = { x: 0, y: 0, w: 0, h: 0 };
   private readonly weak = new Set<Marker>(); // 枠が欠けて読めたマーカー（detect の終わりで確かめる）
+  // options.unread: ID の読めない四角（detect のたびに作り直す）
+  unread: UnreadQuad[] = [];
+  private unreadRaw: UnreadQuad[] = [];
   readonly stats: QuadStats = { ms: 0, runs: 0, components: 0, candidates: 0, decoded: 0 };
 
   constructor(
@@ -125,13 +136,35 @@ export class QuadDetector {
     this.vreg = r;
     const found = new Map<number, Marker[]>();
     this.seenN = 0;
+    this.unreadRaw = [];
     for (const win of this.options.windows) this.pass(img, r, win, found);
-    this.stats.ms = performance.now() - t0;
     // 枠が欠けて読めたマーカー（指・ぶれ・ずれた四角）・細くつぶれたマーカーは使わない。符号の空きが少ない（512 通りのうち 216 通りが
     // どれかの ID）ので、枠の欠けを許すとずれた四角が別の ID に読めることがある（合成の 4 場面で 240 個中 3 個）。前は 4 個の配置で
     // 隣に同じ ID が読めたときだけ使っていた（2026-12-11 に 4 個の配置を消した）
     const out = [...found.values()].flat().filter((m) => !this.weak.has(m));
+    if (this.options.unread) this.unread = this.collectUnread(out, [...this.weak]);
     this.weak.clear();
+    this.stats.ms = performance.now() - t0;
+    return out;
+  }
+
+  // ID の読めない四角: 読めたマーカーと重ならないもの（窓ごとに同じ四角が出るので、真ん中が辺の半分より近いものは 1 つに）。
+  // 枠が欠けて捨てたマーカー（weak）も ID は当てにならないので四角として
+  private collectUnread(read: Marker[], weak: Marker[]): UnreadQuad[] {
+    const cen = (c: number[]) => [(c[0] + c[2] + c[4] + c[6]) / 4, (c[1] + c[3] + c[5] + c[7]) / 4];
+    const taken = read.map((m) => ({ c: cen(m.corners), side: m.side }));
+    const out: UnreadQuad[] = [];
+    // 大きさが読めたマーカーと違いすぎるもの（指の間・背景の四角）は入れない
+    const sides = read.map((m) => m.side).sort((a, b) => a - b);
+    const med = sides.length ? sides[sides.length >> 1] : 0;
+    for (const q of [...weak.map((m) => ({ corners: m.corners, side: m.side })), ...this.unreadRaw]) {
+      if (med && (q.side < med * 0.6 || q.side > med * 1.5)) continue;
+      const c = cen(q.corners);
+      const near = (o: { c: number[]; side: number }) => Math.hypot(o.c[0] - c[0], o.c[1] - c[1]) < Math.max(o.side, q.side) * 0.5;
+      if (taken.some(near)) continue;
+      taken.push({ c, side: q.side });
+      out.push(q);
+    }
     return out;
   }
 
@@ -302,7 +335,15 @@ export class QuadDetector {
       // 画像全体の座標に
       const q: Pt[] = quad.map(([x, y]) => [x + r.x, y + r.y]);
       const hit = this.decode(img, q);
-      if (!hit) continue;
+      if (!hit) {
+        if (this.options.unread && !thin && this.looksLikeMarker(img, q)) {
+          const corners = q.flatMap((p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]);
+          let side = 0;
+          for (let k = 0; k < 4; k++) side += Math.hypot(q[(k + 1) % 4][0] - q[k][0], q[(k + 1) % 4][1] - q[k][1]) / 4;
+          this.unreadRaw.push({ corners, side });
+        }
+        continue;
+      }
       let ordered = [0, 1, 2, 3].flatMap((k) => q[(k + hit.rot) % 4]);
       let m = this.describe(img, hit.id, ordered);
       // 辺を明暗の境目に合わせ直す。符号どおりの割合が大きく下がらなければそちらを使う（細くつぶれたマーカーは、正しい角の方が
@@ -431,6 +472,49 @@ export class QuadDetector {
     this.runX1 = g16(this.runX1);
     this.runY = g16(this.runY);
     return cap;
+  }
+
+  // ID は読めないがマーカーに見える四角: 5×5 のマスの真ん中の明るさで、明暗の差があり、枠（16 マス）がほとんど暗く、中の 3×3 に明るい
+  // マスも暗いマスもある（指・ぶれで符号が崩れた、枠の一部が明るく写った）。ただの黒い四角（中も暗い）・明るい四角は入れない
+  private looksLikeMarker(img: ImageLike, q: Pt[]): boolean {
+    const H = squareToQuad(q);
+    if (!H) return false;
+    const W = img.width;
+    const Hh = img.height;
+    const data = img.data;
+    const val = this.val;
+    let lo = 255;
+    let hi = 0;
+    for (let k = 0; k < 25; k++) {
+      const u = ((k % 5) + 0.5) / 5;
+      const vv = (((k / 5) | 0) + 0.5) / 5;
+      const den = H[6] * u + H[7] * vv + 1;
+      const xi = Math.round((H[0] * u + H[1] * vv + H[2]) / den);
+      const yi = Math.round((H[3] * u + H[4] * vv + H[5]) / den);
+      if (xi < 0 || yi < 0 || xi >= W || yi >= Hh) return false;
+      const i = (yi * W + xi) * 4;
+      const R = data[i];
+      const G = data[i + 1];
+      const B = data[i + 2];
+      const m = R > G ? (R > B ? R : B) : G > B ? G : B;
+      val[k] = m;
+      if (m < lo) lo = m;
+      if (m > hi) hi = m;
+    }
+    if (hi - lo < 30) return false;
+    const thr = (lo + hi) / 2;
+    let border = 0;
+    let inBright = 0;
+    for (let k = 0; k < 25; k++) {
+      const rr = (k / 5) | 0;
+      const cc = k % 5;
+      const edge = rr === 0 || cc === 0 || rr === 4 || cc === 4;
+      if (val[k] > thr) {
+        if (edge) border++;
+        else inBright++;
+      }
+    }
+    return border <= 4 && inBright >= 1 && inBright <= 8;
   }
 
   // 四角（左上から時計回りの順とは限らない向き）の 5×5 のマスの中心付近を読み、枠が黒く、中の 3×3 が辞書のどれかに一致すれば ID と回転

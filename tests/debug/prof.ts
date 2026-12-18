@@ -60,6 +60,12 @@ export function summarize(nodes: ProfNode[], interval: number, frames: number, t
       .slice(0, top)
       .map(([k, v]) => `${ms(v)}ms  ${k}`)
       .join("\n");
-  return `--- 呼んだ先を含めた時間（1 フレームあたり）\n${rows(total)}\n--- 自分の時間\n${rows(self)}`;
+  // ファイルごとの自分の時間（どの部品に時間がかかっているか）
+  const files = new Map<string, number>();
+  for (const n of nodes) {
+    const f = n.callFrame.url.split("/").slice(-2).join("/") || n.callFrame.functionName || "(?)";
+    files.set(f, (files.get(f) ?? 0) + n.hitCount);
+  }
+  return `--- 呼んだ先を含めた時間（1 フレームあたり）\n${rows(total)}\n--- 自分の時間\n${rows(self)}\n--- ファイルごとの自分の時間\n${rows(files)}`;
 }
 
