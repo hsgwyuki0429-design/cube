@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import { ACCENTS } from "./accent";
 import { controller } from "../app/controller";
 import { type Settings, settingsStore, updateSettings } from "../app/settings";
 import { connectPad, disconnectPad, padStore } from "../app/ganTimer";
@@ -145,6 +146,9 @@ export function SettingsPage() {
           </Field>
           <Field label="見た目" desc="プレイ画面の見た目。ブルータリズム: 白い地に黒い太い線。ターミナル風: 黒い地に細い等幅の文字">
             <Select k="look" options={[["brutal", "ブルータリズム"], ["terminal", "ターミナル風"]]} />
+          </Field>
+          <Field label="アクセントの色" desc="次に回す手・今いるブロック・自己ベストなどの色">
+            <Select k="accent" options={ACCENTS.map(([id, label]) => [id, label] as [string, string])} />
           </Field>
           <Field label="3D キューブの向き">
             <Select k="cube3dView" options={[["camera", "カメラの映像と同じ向き"], ["fixed", "固定（白上・緑前）"]]} />
