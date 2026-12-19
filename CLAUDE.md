@@ -351,7 +351,8 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
   増えず最後の手が止めた時点の近くで回し終わるときだけ使う。どちらもだめなら今のまま。外した手は手順・手数・TPS・CFOP の区切りに入らない
   （`Solve.edges.stop.cut`・`cutBy`）。打ち切った最後の手の回し終わりが層から決まらなければ、回し始めと止めた時刻の間（150ms 以内）の真ん中（確定のまま。
   `Solve.edges.stop.endApprox`・`approxMs`）。手動・GAN タイマー・速報値は今のまま
-- **メモリ**: 復号したフレームは `VideoFrame.copyTo` で YUV のまま取り出す（canvas の getImageData を繰り返すと iPhone で落ちた）。橋渡しの表は直近の
+- **メモリ**: 復号したフレームは `VideoFrame.copyTo` で YUV のまま取り出す（canvas の getImageData を繰り返すと iPhone で落ちた。BT.709・全範囲は
+  整数の表で RGBA にする `yuvFast`: 浮動小数の式と同じ画素）。橋渡しの表は直近の
   観測分だけ持つ。解析が終わったら解析の Worker を閉じる
 - **動画ファイルの解析**（`src/ui/VideoAnalysis.tsx`・`controller.analyzeVideo`）: スロー撮影（120・240fps）の動画を同じ `Refiner` に通す。120fps を超える分は
   間引く。誤ったタイムは記録に足さない

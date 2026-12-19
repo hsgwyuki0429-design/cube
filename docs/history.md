@@ -97,6 +97,7 @@
 - ライブの認識を毎フレーム検出に（2026-12-19。`arucoGridTrack`・`?livegrid=1` で前の通り）
 - ライブの面の割り当ての入れ替わりを撮った順に見る（2026-12-19。`arucoSlotJump: "ordered"`・`?livejump=1` で前の通り）
 - Swift で読む（2026-12-19。マーカーの検出を Swift に: `native/detect`・設定の「Swift の検出を測る」。実機は未確認）
+- 1 フレームを速くする（2026-12-19。世の中のやり方の調べ・YUV → RGBA を整数で・1 フレームの内訳を書き出しに・設定の「取り出し方を測る」）
 - スマートキューブの読み取り（2026-12-18。MoYu の通信・暗号・正解の道具。`src/smartcube`・`SmartCubePlugin.swift`・`smartcubeTruth`。実機は未確認）
 - ワンタップで送る・カメラの固定（2026-12-18。`src/native/upload.ts`・`UploadPlugin.swift`・`NativeCamera.lock`。実機は未確認）
 - 練習の数字（2026-11-28。`src/cube/solveStats.ts`。画面に出したのは 2026-11-29 のリザルト画面: 下の「リザルト画面をタイムライン中心にする」）
@@ -5583,4 +5584,37 @@ CLAUDE.md を「今の決まり」だけにしたとき、決まりの横に書�
 - カメラの YUV（BT.709 フルレンジ）から読むと、RGBA の結果と同じ所に読めたマーカーは 477/504（合成は色の解像度が半分になって少し落ちる。実機の書き出しは
   もともと YUV なのでほぼ同じ）
 - まだ: 実機の数字（設定の「Swift の検出を測る」）。面の組み立て・格子で読む（JS で約 1.4ms）・追跡は JS のまま。二値化をまとめる（積分画像）・SIMD は数字を見てから
+
+## 1 フレームを速くする（2026-12-19。世の中のやり方の調べ・YUV → RGBA を整数で・1 フレームの内訳を書き出しに・設定の「取り出し方を測る」）
+
+佑樹さん「精密解析もライブも 1 フレームの処理を速くする方法を、世の中で使われている方法をたくさん調べて」。
+
+**今の 1 フレーム（Node・実機の書き出し 202504・1280×720）**: 精密解析 = 画素にする（YUV → RGBA, `framePixels`）8.6ms・認識 5.9（検出 3.2・
+回転途中の形 1.2・格子 0.4…）・追跡 4.8（`evalLevels` 2.8）＋キューブ当てはめ約 3（アプリの既定。この書き出しは当てはめ前の入力）。
+ライブ = 4.6ms（検出 3.1: 明るさ 0.8・二値化 WASM 0.7・ラン/成分 0.7・符号 0.4・縮め 0.3）。実機のライブは 1 枚 17ms で、Node にない
+「描く + getImageData」（GPU から画素を読み戻す）がどれだけかは分からない → 書き出しに内訳を入れた（下）。
+
+**世の中のやり方**（調べたものと、ここでの当てはめ）:
+- 色の変換をしない・整数で: 検出器はふつう輝度（Y）のまま読む。変換が要るなら固定小数点・表・SIMD（yuvutils-rs・libyuv）→ **入れた**（下）
+- 縮めて検出・角は元の画素で合わせ直す: AprilTag の `quad_decimate` と `refine_edges`、ArUco 3（Romero-Ramirez ほか 2018「Speeded up
+  detection of squared fiducial markers」: 前のフレームのマーカーの大きさから縮める倍率を決める。OpenCV の `useAruco3Detection`・
+  `minMarkerLengthRatioOriginalImg`）→ ライブは縮めている（`SHRINK_SIDE`）。精密解析は角が粗くなり手の時刻がずれたので縮めない。
+  縮めた後に元の画素で角を合わせ直せば使える見込み（未）
+- 前のフレームの周りだけ（ROI・追跡）: ArUco 3・相関フィルタの追跡 → ライブ・精密解析とも使っている（`arucoRegion`）
+- 二値化を軽く: AprilTag はタイルの最小・最大（4×4）で 1 回。ここは窓 3 通りの平均（減らすと崩れる: CLAUDE.md）→ 試していない
+- GPU から画素を読み戻さない: WebCodecs の `VideoFrame.copyTo`（YUV のまま・`rect` で一部だけ）・WebGL/WebGPU で縮めてから読む
+  （Chrome の WebCodecs の手引き・W3C の Paul Adenot の発表）→ ライブは描いて `getImageData` で全体を読んでいる。実機で測る道具を入れた（下）
+- 並列: Worker を増やす（`DetectPool` は 1〜2 割しか縮まず、ソルブ中は CPU を取り合う: 上の「精密解析」）
+- ネイティブ: Accelerate（vImage）・Metal・CVPixelBuffer をコピーせずに読む → Swift の検出（「Swift で読む」）
+
+**入れたもの**:
+- **YUV → RGBA を整数で**（`src/vision/framePixels.ts` の `yuvFast`）: BT.709・全範囲（iPhone の録画）は R = Y + round(1.5748V)・
+  B = Y + round(1.8556U)・G = Y + 表[U,V] で、浮動小数の式（Uint8ClampedArray の丸め）と全部の Y・U・V で同じ画素（`tests/framePixels.test.ts`。
+  BT.601 は 8951 通り食い違うので今の式のまま）。2×2 で U・V を 1 回だけ引き、32 ビットで書く。Node 1280×720 で 6.9 → 2.1ms、実機の書き出しの
+  精密解析で `framePixels` 8.6 → 3.0ms/フレーム・**アプリの結果と同じ**（`REAL_EXPECT_SAME=1`）
+- **1 フレームの内訳を書き出しに**（`PerfRow.liveGrab`・`liveRec`・`refineRead`）: ライブの主の Worker の「描く + getImageData」と認識、
+  精密解析の画素にする時間（1 秒ごとの平均）。`summarizePerf` の最後に出る
+- **設定の「取り出し方を測る」**（開発用の書き出しがオンのとき。`src/ui/GrabProbePanel.tsx`・`src/vision/grabProbe.worker.ts`）: 背面カメラで
+  8 秒、描いて getImageData・copyTo（全体・真ん中の半分）・RGBA にする時間と、2 つのやり方の画素の差。copyTo が速く画素が同じ向きなら、
+  ライブを copyTo（マーカーのあたりだけ）に変える
 

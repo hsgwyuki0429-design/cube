@@ -30,6 +30,11 @@ export interface PerfRow {
   drawLag50: number; // 認識の結果を受けて描いた時点の映像（requestVideoFrameCallback の最新の撮影時刻）− その結果のフレームの撮影時刻（ms。中央）
   drawLag90: number; // 同じく 90%
   behind: number; // 精密解析の遅れ（受け取った録画の最後 − 処理したフレーム, ms。インスペクションのわざと遅らせる分を含む）
+  // 1 フレームの内訳（ms。この 1 秒の平均。古い書き出しにはない）: ライブの主の Worker が画素を取り出す（描く + getImageData）・
+  // 認識（processFrame）、精密解析が画素にする（復号したフレーム → RGBA）
+  liveGrab?: number;
+  liveRec?: number;
+  refineRead?: number;
 }
 
 export interface WorkerPerf {
@@ -37,6 +42,8 @@ export interface WorkerPerf {
   frames: number; // 累計（認識・精密解析した枚数）
   decoded?: number; // 累計（復号した枚数）
   behindMs?: number; // 今の遅れ
+  grabMs?: number; // 累計: 画素を取り出した時間（ライブ: 描く + getImageData・精密解析: 復号したフレーム → RGBA）
+  recMs?: number; // 累計: 認識（ライブ）
 }
 
 const KEEP_ROWS = 360;
@@ -142,6 +149,17 @@ export class PerfLog {
       drawLag50: q(0.5),
       drawLag90: q(0.9),
     };
+    // 1 フレームの内訳（その秒に処理した枚数で割る）
+    const per = (k: string, f: (w: WorkerPerf) => number) => {
+      const n = d(k, (w) => w.frames);
+      return n ? Math.round((d(k, f) / n) * 10) / 10 : undefined;
+    };
+    const grab = per("live", (w) => w.grabMs ?? 0);
+    const rec = per("live", (w) => w.recMs ?? 0);
+    const read = per("refine", (w) => w.grabMs ?? 0);
+    if (ws.live?.grabMs !== undefined && grab !== undefined) row.liveGrab = grab;
+    if (ws.live?.recMs !== undefined && rec !== undefined) row.liveRec = rec;
+    if (ws.refine?.grabMs !== undefined && read !== undefined) row.refineRead = read;
     for (const [k, w] of Object.entries(ws)) if (w) this.prev.set(k, { w, at });
     this.rows.push(row);
     if (this.rows.length > KEEP_ROWS) this.rows.splice(0, this.rows.length - KEEP_ROWS);
@@ -161,12 +179,18 @@ export function summarizePerf(rows: PerfRow[]): string {
   const n = rows.length;
   const avg = (k: keyof PerfRow) => rows.reduce((s, r) => s + (Number(r[k]) || 0), 0) / n;
   const max = (k: keyof PerfRow) => rows.reduce((s, r) => Math.max(s, Number(r[k]) || 0), 0);
+  // 値のある行だけの平均（1 フレームの内訳）
+  const mean = (k: keyof PerfRow) => {
+    const xs = rows.map((r) => r[k]).filter((v): v is number => typeof v === "number");
+    return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN;
+  };
   const f = (x: number, d = 1) => x.toFixed(d);
   return (
     `${n} 秒: カメラ ${f(avg("cam"))}fps・画面 ${f(avg("raf"))}・メインの遅れ 最大 ${f(max("lag"), 0)}ms・メイン 送る+録画 ${f(avg("mainMs"), 0)}ms/秒（うち録画 ${f(avg("recMs"), 0)}）・結果の処理 ${f(avg("msgMs"), 0)}ms/秒` +
     ` | ライブ 送った ${f(avg("sent"))}+補助 ${f(avg("sentHelper"))}・送れない ${f(avg("full"))}・休み ${f(avg("rest"))}・認識 主 ${f(avg("live"))} 補助 ${f(avg("helper"))}・捨てた ${f(avg("skipped"))}・忙しさ 主 ${f(avg("liveBusy") * 100, 0)}% 補助 ${f(avg("helperBusy") * 100, 0)}%` +
     ` | 図の遅れ 中央 ${f(avg("drawLag50"), 0)}ms・90% ${f(avg("drawLag90"), 0)}ms` +
     ` | 録画 ${f(avg("rec"))}・間引き ${f(avg("recDropped"))}・待ち 最大 ${f(max("recQueue"), 0)}` +
-    ` | 精密解析 処理 ${f(avg("refine"))}・復号 ${f(avg("decoded"))}・忙しさ ${f(avg("refineBusy") * 100, 0)}%・遅れ 最大 ${f(max("behind") / 1000, 1)} 秒`
+    ` | 精密解析 処理 ${f(avg("refine"))}・復号 ${f(avg("decoded"))}・忙しさ ${f(avg("refineBusy") * 100, 0)}%・遅れ 最大 ${f(max("behind") / 1000, 1)} 秒` +
+    (rows.some((r) => r.liveGrab !== undefined) ? ` | 1 フレーム ライブ 取り出し ${f(mean("liveGrab"))}ms・認識 ${f(mean("liveRec"))}ms／精密解析 画素にする ${f(mean("refineRead"))}ms` : "")
   );
 }

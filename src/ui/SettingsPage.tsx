@@ -11,6 +11,7 @@ import { isNative } from "../native/highFps";
 import { camLockDenom, nativeCamOn, setCamLockDenom, setNativeCamOn } from "../native/nativeCamera";
 import { DetectBenchPanel } from "./DetectBenchPanel";
 import { FrameProbePanel } from "./FrameProbePanel";
+import { GrabProbePanel } from "./GrabProbePanel";
 import { SmartCubeCard } from "./SmartCubeCard";
 import { UploadCard } from "./UploadCard";
 
@@ -200,6 +201,7 @@ export function SettingsPage() {
               <Toggle k="devExport" />
             </Field>
           </div>
+          {devOn && <GrabProbePanel />}
         </div>
       </div>
 

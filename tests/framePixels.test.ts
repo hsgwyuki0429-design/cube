@@ -1,7 +1,7 @@
 // 録画のフレームを canvas を通さずに RGBA にする変換（src/vision/framePixels.ts）: RGB → YUV（BT.709・BT.601、限られた範囲・全範囲）
 // → RGBA で元の色に戻ること。I420・NV12・BGRA、行の詰め物（stride）があっても
 import { describe, expect, it } from "vitest";
-import { planesToRgba } from "../src/vision/framePixels";
+import { planesToRgba, yuvFloat } from "../src/vision/framePixels";
 
 const COLORS: [number, number, number][] = [
   [255, 0, 0],
@@ -79,5 +79,66 @@ describe("planesToRgba", () => {
       }
     const out = planesToRgba(src, [{ offset: 0, stride }], "BGRA", w, h);
     for (let i = 0; i < w * h; i++) expect([...out.slice(i * 4, i * 4 + 4)]).toEqual([...COLORS[i], 255]);
+  });
+});
+
+// BT.709・全範囲（iPhone の録画）は整数の速い版（yuvFast）を通る: 浮動小数の版と全く同じ画素になること。
+// どの Y・U・V の組でも同じなのは足す数の表で確かめてある（R・B は Y と V・U、G は Y・U・V の全部の組）
+describe("planesToRgba の速い版", () => {
+  for (const format of ["I420", "NV12"] as const)
+    for (const [w, h] of [
+      [64, 48],
+      [66, 35],
+    ])
+      it(`${format} ${w}×${h}（でたらめな画素・行の詰め物あり）`, () => {
+        const pad = 6;
+        const ys = w + pad;
+        const cw = format === "NV12" ? w : w / 2;
+        const cs = cw + pad;
+        const ch = Math.ceil(h / 2);
+        const ySize = ys * h;
+        const cSize = cs * ch;
+        const src = new Uint8Array(ySize + cSize * 2);
+        let seed = 12345;
+        for (let i = 0; i < src.length; i++) {
+          seed = (seed * 1103515245 + 12345) >>> 0;
+          src[i] = seed >>> 24;
+        }
+        const planes = format === "NV12" ? [{ offset: 0, stride: ys }, { offset: ySize, stride: cs }] : [{ offset: 0, stride: ys }, { offset: ySize, stride: cs }, { offset: ySize + cSize, stride: cs }];
+        const fast = planesToRgba(src, planes, format, w, h, "bt709", true);
+        const ref = yuvFloat(src, planes, format, w, h, "bt709", true);
+        expect(Buffer.from(fast).equals(Buffer.from(ref))).toBe(true);
+      });
+
+  it("足す数の表: 全部の Y・U・V で浮動小数の式と同じ", () => {
+    const kr = 0.2126;
+    const kb = 0.0722;
+    const kg = 1 - kr - kb;
+    const rv = 2 * (1 - kr);
+    const bu = 2 * (1 - kb);
+    const gu = (2 * (1 - kb) * kb) / kg;
+    const gv = (2 * (1 - kr) * kr) / kg;
+    const c = new Uint8ClampedArray(1);
+    const cl = (x: number) => Math.max(0, Math.min(255, x));
+    let bad = 0;
+    for (let u = -128; u < 128; u++)
+      for (let v = -128; v < 128; v++) {
+        const ro = Math.round(rv * v);
+        const bo = Math.round(bu * u);
+        const go = Math.round(-gu * u - gv * v);
+        for (let y = 0; y < 256; y++) {
+          c[0] = y - gu * u - gv * v;
+          if (c[0] !== cl(y + go)) bad++;
+          if (u === -128) {
+            c[0] = y + rv * v;
+            if (c[0] !== cl(y + ro)) bad++;
+          }
+          if (v === -128) {
+            c[0] = y + bu * u;
+            if (c[0] !== cl(y + bo)) bad++;
+          }
+        }
+      }
+    expect(bad).toBe(0);
   });
 });

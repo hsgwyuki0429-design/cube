@@ -37,6 +37,14 @@ export function planesToRgba(src: Uint8Array, planes: Plane[], format: PlaneForm
     return out;
   }
   const { kr, kb } = coefficients(matrix);
+  // BT.709 の広い範囲（iPhone の録画）は整数の足し算だけで同じ画素になる（yuvFast。全部の Y・U・V で確かめた: tests/framePixels.test.ts）
+  if (fullRange && kr === 0.2126 && kb === 0.0722 && width % 2 === 0 && LITTLE) return yuvFast(src, planes, format === "NV12", width, height, out);
+  return yuvFloat(src, planes, format, width, height, matrix, fullRange, out);
+}
+
+// YUV → RGBA を浮動小数で（どの係数・範囲でも。yuvFast と比べるためにも出す）
+export function yuvFloat(src: Uint8Array, planes: Plane[], format: PlaneFormat, width: number, height: number, matrix?: string | null, fullRange?: boolean | null, out = new Uint8ClampedArray(width * height * 4)): Uint8ClampedArray {
+  const { kr, kb } = coefficients(matrix);
   const kg = 1 - kr - kb;
   // 限られた範囲（16〜235・16〜240）なら広げる
   const ys = fullRange ? 1 : 255 / 219;
@@ -65,6 +73,77 @@ export function planesToRgba(src: Uint8Array, planes: Plane[], format: PlaneForm
       out[o + 1] = l - gu * u - gv * v;
       out[o + 2] = l + bu * u;
       out[o + 3] = 255;
+    }
+  }
+  return out;
+}
+
+// BT.709・広い範囲の YUV → RGBA を整数で。浮動小数の版（yuvFloat: Uint8ClampedArray に入れるときの丸め）と全く同じ画素になる:
+// R = Y + round(1.5748 V)・B = Y + round(1.8556 U)・G = Y + round(-0.187 U - 0.468 V) を 0〜255 に切る（全部の Y・U・V で確かめた:
+// tests/framePixels.test.ts）。2×2 の画素で U・V は同じなので 1 回だけ引き、画素は 32 ビットで 1 回ずつ書く。浮動小数の版の約 1/3 の時間
+let fastTables: { r: Int16Array; b: Int16Array; g: Int16Array } | null = null;
+function tablesOf(): NonNullable<typeof fastTables> {
+  if (fastTables) return fastTables;
+  const kr = 0.2126;
+  const kb = 0.0722;
+  const kg = 1 - kr - kb;
+  const rv = 2 * (1 - kr);
+  const bu = 2 * (1 - kb);
+  const gu = (2 * (1 - kb) * kb) / kg;
+  const gv = (2 * (1 - kr) * kr) / kg;
+  const r = new Int16Array(256);
+  const b = new Int16Array(256);
+  const g = new Int16Array(65536); // [U << 8 | V]
+  for (let i = 0; i < 256; i++) {
+    r[i] = Math.round(rv * (i - 128));
+    b[i] = Math.round(bu * (i - 128));
+  }
+  for (let u = 0; u < 256; u++) for (let v = 0; v < 256; v++) g[(u << 8) | v] = Math.round(-gu * (u - 128) - gv * (v - 128));
+  fastTables = { r, b, g };
+  return fastTables;
+}
+
+const LITTLE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+
+function px(l: number, ro: number, go: number, bo: number): number {
+  let r = l + ro;
+  let g = l + go;
+  let b = l + bo;
+  r = r < 0 ? 0 : r > 255 ? 255 : r;
+  g = g < 0 ? 0 : g > 255 ? 255 : g;
+  b = b < 0 ? 0 : b > 255 ? 255 : b;
+  return (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
+}
+
+function yuvFast(src: Uint8Array, planes: Plane[], nv12: boolean, width: number, height: number, out: Uint8ClampedArray): Uint8ClampedArray {
+  const { r: rT, b: bT, g: gT } = tablesOf();
+  const o32 = new Uint32Array(out.buffer, out.byteOffset, width * height);
+  const Y = planes[0];
+  const U = planes[1];
+  const V = nv12 ? planes[1] : planes[2];
+  const step = nv12 ? 2 : 1;
+  const vOff = nv12 ? 1 : 0;
+  for (let y = 0; y < height; y += 2) {
+    const two = y + 1 < height;
+    const row0 = Y.offset + y * Y.stride;
+    const row1 = row0 + Y.stride;
+    const cy = y >> 1;
+    let ui = U.offset + cy * U.stride;
+    let vi = V.offset + cy * V.stride + vOff;
+    const p0 = y * width;
+    const p1 = p0 + width;
+    for (let x = 0; x < width; x += 2, ui += step, vi += step) {
+      const u = src[ui];
+      const v = src[vi];
+      const ro = rT[v];
+      const bo = bT[u];
+      const go = gT[(u << 8) | v];
+      o32[p0 + x] = px(src[row0 + x], ro, go, bo);
+      o32[p0 + x + 1] = px(src[row0 + x + 1], ro, go, bo);
+      if (two) {
+        o32[p1 + x] = px(src[row1 + x], ro, go, bo);
+        o32[p1 + x + 1] = px(src[row1 + x + 1], ro, go, bo);
+      }
     }
   }
   return out;
