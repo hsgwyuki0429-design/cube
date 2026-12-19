@@ -99,6 +99,7 @@
 - Swift で読む（2026-12-19。マーカーの検出を Swift に: `native/detect`・設定の「Swift の検出を測る」。実機は未確認）
 - 1 フレームを速くする（2026-12-19。世の中のやり方の調べ・YUV → RGBA を整数で・1 フレームの内訳を書き出しに・設定の「取り出し方を測る」）
 - 当てはめだけで読む（2026-12-19。精密解析は面を組まず検出とキューブ当てはめだけ `lattice: "only"` を既定に・焦点距離・`?livefeed=3`）
+- 全部 Swift の 240fps で読む・キューブ当てはめを Swift に（2026-12-19。fps ごとの比べ・遅れの見積もり・`native/detect` の `Lattice.swift`・JS と 1 ビットまで同じ）
 - スマートキューブの読み取り（2026-12-18。MoYu の通信・暗号・正解の道具。`src/smartcube`・`SmartCubePlugin.swift`・`smartcubeTruth`。実機は未確認）
 - ワンタップで送る・カメラの固定（2026-12-18。`src/native/upload.ts`・`UploadPlugin.swift`・`NativeCamera.lock`。実機は未確認）
 - 練習の数字（2026-11-28。`src/cube/solveStats.ts`。画面に出したのは 2026-11-29 のリザルト画面: 下の「リザルト画面をタイムライン中心にする」）
@@ -5640,4 +5641,24 @@ CLAUDE.md を「今の決まり」だけにしたとき、決まりの横に書�
   `lattice: "one"` で 8 本: 完成・推定 0・1 フレーム 2〜3 割軽いが、読めるマスが減り（ID 8.0 → 7.4）、201630・201953 が 2 回目の深い解き直しに入る
   （20・41 秒）。最後の手の終わりが 50〜180ms 遅れ、録画の画素を渡しても直らない。当てはめだけ（`only`）ではライブのマーカーで当てはめた面を読みにする
   （未測定）。道具: `realVideo` の `REAL_SHARE=1`（`REAL_SHARE_HEAD`・`REAL_SHARE_PIX=0`）・`REAL_LATTICE=only`
+
+## 全部 Swift の 240fps で読む・キューブ当てはめを Swift に（2026-12-19）
+
+佑樹さんの方針（12/19）: Swift がカメラの 240 枚を 1 回だけ読み、ライブも精密解析も同じ読みを使う。JS の 60fps の録画・JS の認識は精密解析に使わない。
+
+- **fps ごとの比べ**（スロー 2 本 5667・5669、`lattice: "only"`、`REAL_REFINE_FPS`）: 推定の手 240fps 0・0／120fps 0・16／60fps 14・14。
+  5667 は 120fps でも答えが同じ（181 手・推定 0）。→ 240 枚を全部読むのがいちばんよい
+- **読みの遅れの見積もり**（`realVideo` の `REAL_LAG_K`: 1 フレームの処理時間 × K を撮った時刻に積み、最後のフレームの時点でどれだけ遅れたか）:
+  Node の速さ（×1）で 5667 は全部 JS だと 25.7 秒、検出だけ Swift（JS は当てはめ 3.4ms と追跡 1.4ms）でも 1.7 秒。iPhone の JS は Node の 2〜3 倍
+  遅いので当てはめも追いつかない → **Swift = 検出 + キューブ当てはめ、JS = 探索（追跡・解き直し）とライブの 3D** に分ける
+- **キューブ当てはめを Swift に**（`native/detect/Sources/CubeDetect/Lattice.swift`）: `src/track/shape/lattice.ts` の `LatticeTracker` をそのまま移した。
+  **JS と 1 ビットまで同じ答え**にするため、計算の順番と式の形を JS のままにし、`Math.hypot`（V8 のカハンの和）・`Math.round`（0.5 は大きい方へ）・
+  `Math.max` を JS と同じ形で書いた。`sin`・`cos`・`acos` は iOS・Linux の libm が V8（fdlibm 5.3）と 2 万個中 300〜800 個 1 ビット違い、
+  当てはめがフレームのつながりで数百フレームでずれたので、V8 の fdlibm を移した（`FdLibm.swift`。引数が 2^19·π/2 までの範囲だけ）。
+  照合: `tests/debug/nativeLattice.debug.test.ts`（合成の並び: 層を回しながら傾き・場所を動かし、ずれ・読み落とし・読み間違い・ID なしの四角・
+  見えない間を足す。`NLAT_DUMP=` で markerDump の書き出しも）→ `swift test --filter Lattice`。スロー 2 本の全 23,822 フレームと合成で全部同じ。
+  CI は `detect.yml`
+- **速さ**（Linux 1 コア、`cubedetect-bench lattice`）: そのまま移すと 2.1ms（Node 2.2ms と同じ）→ マスの形を平たい表に・作業の配列を使い回すと
+  0.5ms（答えは同じ）。検出（Linux 3.7ms）は前後のフレームと関係なく並べて走らせられるので、当てはめ 0.5ms を順に回せば 240fps に追いつく見込み（実機は未確認）
+- 参考（Web 版 60fps の書き出し 8 本、`?livefeed=3` + `only`）: 1 フレーム 4.3〜5.7ms、202255 は 2 回目に入らなくなった（1.3 秒）が 201457 が 2 回目に入る（16.7 秒）
 

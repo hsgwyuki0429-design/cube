@@ -602,6 +602,9 @@ it("実際のプレイ動画", async () => {
   const shareFrom = SHARE ? ((exp as any)?.analysis?.solvingFrom ?? Number(process.env.REAL_SOLVE_FROM ?? Infinity) * 1000) + Number(process.env.REAL_SHARE_HEAD ?? 1500) : Infinity;
   let shareUsed = 0;
   let refineMs = 0;
+  // REAL_LAG_K: 遅れの見積もりで、手元の処理時間を何倍にするか（iPhone の JS は Node の 2〜3 倍）
+  const LAG_K = Number(process.env.REAL_LAG_K ?? 2.5);
+  let lagJs = 0, lagNative = 0, lagLastT = 0;
   let frames = 0;
   let processed = 0;
   let busyUntil = -Infinity;
@@ -706,6 +709,7 @@ it("実際のプレイ動画", async () => {
     if (refiner && frames % REFINE_EVERY === 0 && refineKeep(t)) {
       refineFrames++;
       const b = performance.now();
+      const st0 = refiner.stageMs.frames ? { ...refiner.stageMs } : null;
       // REAL_STILL=1: 本体の録画の解析と同じく、止まっているフレームを飛ばす（vision.worker.ts の streamFrame の StillSkipper）
       idFunnel.tag = "R";
       const sh = t >= shareFrom ? shareReads.get(t) : undefined;
@@ -716,6 +720,14 @@ it("実際のプレイ動画", async () => {
       else refiner.push(img, t);
       shareReads.delete(t);
       refineMs += performance.now() - b;
+      // ソルブ中に読みがどれだけ遅れるかの見積もり（REAL_LAG_K 倍 = 端末の遅さ）: 全部 JS で読む・検出は Swift（当てはめ + 追跡だけ JS）
+      {
+        const sm = refiner.stageMs, k = LAG_K;
+        const rec = sm.recognize - (st0?.recognize ?? 0), lat = sm.lattice - (st0?.lattice ?? 0), trk = sm.track - (st0?.track ?? 0);
+        lagJs = Math.max(lagJs, t) + k * (rec + lat + trk);
+        lagNative = Math.max(lagNative, t) + k * (lat + trk);
+        lagLastT = t;
+      }
       if (dump) {
         const d = refiner.engine.decoder;
         process.stdout.write(`R ${(t / 1000).toFixed(3)} ${d.status} ${d.lastObservationCost.toFixed(1)} obs${d.observations} ${d.bestMoves().slice(-8).map((m) => MOVE_NAMES[m.move]).join(" ")}\n`);
@@ -1136,6 +1148,7 @@ it("実際のプレイ動画", async () => {
       const sm = refiner.stageMs;
       out.push(`精密に処理した 1 フレームの内訳（${sm.frames} 枚）: 認識 ${(sm.recognize / sm.frames).toFixed(2)}ms・キューブ当てはめ ${(sm.lattice / sm.frames).toFixed(2)}ms・追跡（前向きの探索を含む） ${(sm.track / sm.frames).toFixed(2)}ms`);
       const ls = refiner.liveStageMs;
+      out.push(`読みの遅れの見積もり（処理時間 ×${LAG_K}・最後のフレームの時点）: 全部 JS ${((lagJs - lagLastT) / 1000).toFixed(1)} 秒・検出は Swift ${((lagNative - lagLastT) / 1000).toFixed(1)} 秒`);
       const lr = refiner.latticeReader;
       if (lr) out.push(`キューブ当てはめの焦点距離 ${(lr.cam.f / (2 * lr.cam.cx > 2 * lr.cam.cy ? 2 * lr.cam.cx : 2 * lr.cam.cy)).toFixed(3)} × 長辺`);
       if (SHARE) out.push(`ライブの読みで済ませたフレーム ${shareUsed} 枚（録画を読んだ ${sm.frames} 枚）: 1 枚 キューブ当てはめ ${(ls.lattice / Math.max(1, ls.frames)).toFixed(2)}ms・追跡 ${(ls.track / Math.max(1, ls.frames)).toFixed(2)}ms`);

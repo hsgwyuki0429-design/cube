@@ -1,11 +1,37 @@
 // 照合用の画像で、JS と同じに読めたかと 1 枚の時間を出す: swift run -c release cubedetect-bench フォルダ [繰り返し]
+// キューブ当てはめ: swift run -c release cubedetect-bench lattice フォルダ（tests/debug/nativeLattice.debug.test.ts の書き出し）
 import CubeDetect
 import Foundation
 
 let args = CommandLine.arguments
 guard args.count > 1 else {
-    print("使い方: cubedetect-bench フォルダ [繰り返し]")
+    print("使い方: cubedetect-bench フォルダ [繰り返し] / cubedetect-bench lattice フォルダ")
     exit(1)
+}
+if args[1] == "lattice" {
+    let dir = args[2]
+    for file in try FileManager.default.contentsOfDirectory(atPath: dir).filter({ $0.hasSuffix(".lat") }).sorted() {
+        let frames = try readLat("\(dir)/\(file)")
+        var best = Double.infinity
+        var sameN = 0
+        for rep in 0..<3 {
+            let tr = LatticeTracker(cam: frames[0].cam)
+            var n = 0
+            let t0 = DispatchTime.now().uptimeNanoseconds
+            for fr in frames {
+                tr.cam = fr.cam
+                let o = tr.step(fr.t, fr.markers, fr.quads)
+                if rep == 0 && n == sameN {
+                    let mine = encodeOut(o)
+                    if (0..<mine.count).allSatisfy({ CubeDetect.same(mine[$0], fr.out[$0]) }) { sameN += 1 }
+                }
+                n += 1
+            }
+            best = min(best, Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6 / Double(frames.count))
+        }
+        print(String(format: "%@: %d フレーム・JS と同じ %d・1 フレーム %.3fms", file, frames.count, sameN, best))
+    }
+    exit(0)
 }
 let fixtures = try loadFixtures(args[1])
 let reps = args.count > 2 ? Int(args[2]) ?? 5 : 5
