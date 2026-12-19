@@ -10,6 +10,7 @@ import { StreamDecoder, decodeRecording } from "./decode";
 import type { DecodeInfo } from "./videoDecoder";
 import type { Recording } from "./recorder";
 import { StillSkipper } from "./motion";
+import { type LatFrame, decodeLat } from "../track/shape/latticeWire";
 import { FrameTurn, drawTurned, sampleGray } from "./frameTurn";
 import { FocalTracker, rotationAngle } from "./pose";
 import { type RefineInput, Refiner } from "./refine";
@@ -78,6 +79,43 @@ interface Stream {
   liveLatest: number; // 届いたライブの読みの最後の時刻
   liveWake: (() => void) | null; // ライブの読みを待っている録画のフレーム（lagMs）
   liveWaited: number; // 待った回数（調査用）
+  // 全部 Swift の 240fps で読む（RefineInput.native）: 届いた Swift の読みのうち、まだ追跡に入れていないもの（null = 使わない）。
+  // インスペクションの間は録画と同じく HOLD_MS だけ遅らせて入れ、間引く
+  native: LatFrame[] | null;
+  nativeLatest: number; // 届いた Swift の読みの最後の時刻
+  nativeUsed: number; // 追跡に入れた Swift の読みの数
+  nativeGot: number; // 届いた Swift の読みの数
+}
+
+// Swift が読んだフレームを追跡に入れる（RefineInput.native。録画のフレームの streamFrame と同じ決まりで間引く・遅れを知らせる）
+function pumpNative(id: number, s: Stream, all = false): void {
+  const q = s.native;
+  if (!q?.length) return;
+  const until = s.fullFrom === Infinity && !all ? s.nativeLatest - HOLD_MS : Infinity;
+  const t0 = performance.now();
+  let n = 0;
+  for (; n < q.length && q[n].t <= until; n++) {
+    const f = q[n];
+    if (f.t <= s.lastSeen) continue;
+    s.lastSeen = f.t;
+    if (f.t < s.fullFrom) {
+      if (f.t - s.lastInspect < INSPECT_EVERY_MS) continue;
+      s.lastInspect = f.t;
+    }
+    s.refiner.fromNative(f.t, f.markers, f.out, f.cam.cx * 2, f.cam.cy * 2, f.cam.f);
+    s.nativeUsed++;
+  }
+  q.splice(0, n);
+  perf.busyMs += performance.now() - t0;
+  if (s.end && performance.now() - s.end.posted > 200) {
+    s.end.posted = performance.now();
+    post({ type: "refine-progress", id, done: Math.max(0, s.lastSeen - s.end.from), total: Math.max(1, s.end.to - s.end.from) });
+  }
+  if (s.refiner.lastT - s.lastPartial >= 400) {
+    s.lastPartial = s.refiner.lastT;
+    const partial: StreamPartial = { ...s.refiner.partial(), frames: s.refiner.frames, behindMs: Math.max(0, s.nativeLatest - s.refiner.lastT - (s.fullFrom === Infinity ? HOLD_MS : 0)) };
+    post({ type: "stream-partial", id, partial });
+  }
 }
 
 // 録画のフレームと同じ時刻のライブの読みがまだ届いていなければ、届くまで（ms まで）待つ（lagMs: 録画も読んでライブの読みを足すとき）
@@ -680,7 +718,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           if (!msg.input) return;
           const refiner = newRefiner(msg.input);
           const par = parallelFeeder(refiner, msg.input.parallel === undefined ? 0 : poolFor(msg.input));
-          s = { refiner, decoder: null, fedUntil: 0, lastPartial: -Infinity, still: new StillSkipper(), fullFrom: msg.inspection ? Infinity : -Infinity, held: [], lastInspect: -Infinity, par, lastSeen: -Infinity, solvingAt: null, endAt: null, duty: 1, lazy: false, show: null, fed: [], liveFrom: Infinity, live: [], size: null, liveT: -Infinity, liveUsed: 0, liveLatest: -Infinity, liveWake: null, liveWaited: 0 };
+          s = { refiner, decoder: null, fedUntil: 0, lastPartial: -Infinity, still: new StillSkipper(), fullFrom: msg.inspection ? Infinity : -Infinity, held: [], lastInspect: -Infinity, par, lastSeen: -Infinity, solvingAt: null, endAt: null, duty: 1, lazy: false, show: null, fed: [], liveFrom: Infinity, live: [], size: null, liveT: -Infinity, liveUsed: 0, liveLatest: -Infinity, liveWake: null, liveWaited: 0, native: msg.input.native ? [] : null, nativeLatest: -Infinity, nativeUsed: 0, nativeGot: 0 };
           const made = s;
           s.show = showFor(refiner, msg.input, () => streamFrames(made));
           if (pendingLazy.delete(msg.id)) s.lazy = true;
@@ -689,6 +727,12 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         const st = s;
         const rec = msg.recording;
         if (!rec.chunks.length) return;
+        // Swift の読みで解析するときは録画を読まない（受け取った時刻だけ数える）
+        if (st.native) {
+          st.fedUntil = Math.max(st.fedUntil, rec.chunks[rec.chunks.length - 1].timestamp / 1000);
+          if (st.show) for (const c of rec.chunks) st.fed.push(c.timestamp / 1000);
+          return;
+        }
         if (!st.decoder) {
           st.decoder = new StreamDecoder(rec.config, rec.width, rec.height, (img, t) => streamFrame(msg.id, st, img, t));
           st.size = { width: rec.width, height: rec.height };
@@ -716,6 +760,16 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         for (const f of msg.frames) s.liveLatest = Math.max(s.liveLatest, f.t);
         s.liveWake?.();
         pumpLive(s);
+        return;
+      }
+      case "stream-native": {
+        const s = streams.get(msg.id);
+        if (!s?.native) return;
+        const frames = decodeLat(msg.data, msg.offsetMs);
+        for (const f of frames) if (f.t > Math.max(s.nativeLatest, s.lastSeen)) s.native.push(f);
+        s.nativeGot += frames.length;
+        if (frames.length) s.nativeLatest = Math.max(s.nativeLatest, frames[frames.length - 1].t);
+        pumpNative(msg.id, s);
         return;
       }
       case "stream-duty": {
@@ -750,6 +804,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         }
         s.refiner.setInspectUntil(msg.from);
         releaseChunks(msg.id, s);
+        pumpNative(msg.id, s);
         return;
       }
       case "stream-end": {
@@ -774,6 +829,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           // share はライブが読まなかったフレームを録画から読むので、いつも最後まで
           if (!liveOn || s.refiner.liveFeed?.share || s.lastSeen < s.liveFrom) await s.decoder?.flush();
           if (liveOn) pumpLive(s, msg.to);
+          pumpNative(msg.id, s, true);
           const par = await s.par;
           await par?.feeder.flush();
           const pool = par?.pool.size ?? 0;
@@ -784,7 +840,8 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           const result = s.refiner.result(msg.target ? Uint8Array.from(msg.target) : null, phasePoster(msg.id), (quick) => post({ type: "refine-quick", id: msg.id, result: quick }));
           perf.busyMs += performance.now() - tr;
           s.show?.feed.end();
-          if (s.decoder) result.decodeInfo = { ...s.decoder.info(), refined: s.refiner.frames, gated: s.refiner.gated, stream: { solvingAt: s.solvingAt, endAt: s.endAt, fullFrom: s.fullFrom, ...(liveOn ? { liveFrom: s.liveFrom, liveUsed: s.liveUsed, liveMatched: s.refiner.liveMatched, liveMerged: s.refiner.liveMerged } : {}) } };
+          if (s.native) result.decodeInfo = { decoded: 0, copied: 0, format: null, matrix: null, fullRange: null, refined: s.refiner.frames, gated: 0, native: { got: s.nativeGot, used: s.nativeUsed, latest: s.nativeLatest }, stream: { solvingAt: s.solvingAt, endAt: s.endAt, fullFrom: s.fullFrom } };
+          else if (s.decoder) result.decodeInfo = { ...s.decoder.info(), refined: s.refiner.frames, gated: s.refiner.gated, stream: { solvingAt: s.solvingAt, endAt: s.endAt, fullFrom: s.fullFrom, ...(liveOn ? { liveFrom: s.liveFrom, liveUsed: s.liveUsed, liveMatched: s.refiner.liveMatched, liveMerged: s.refiner.liveMerged } : {}) } };
           // 調査用: 止めた時点の遅れ・残りの処理・解き直しの時間
           console.info(`[analysis] behind ${behind.toFixed(0)}ms${liveOn ? ` live ${s.liveUsed} matched ${s.refiner.liveMatched} merged ${s.refiner.liveMerged} waited ${s.liveWaited}` : ""} rest ${(t1 - t0).toFixed(0)}ms result ${(performance.now() - t1).toFixed(0)}ms frames ${s.refiner.frames} gated ${s.refiner.gated} copied ${s.decoder?.copied ?? 0} pool ${pool}`);
           post({ type: "refine-result", id: msg.id, result });

@@ -14,7 +14,7 @@ import { CENTER_SLOT, bitsOf, buildTable } from "../../../src/track/pieces/table
 import type { SightFrame } from "../../../src/track/sight";
 import { planesToRgba } from "../../../src/vision/framePixels";
 import { gunzipSync } from "node:zlib";
-import { LIVE_LOG_UUID, SMARTCUBE_UUID, readRecordingMeta, readUuidBox } from "../../../src/vision/mp4Mux";
+import { LIVE_LOG_UUID, NATIVE_READS_UUID, SMARTCUBE_UUID, readRecordingMeta, readUuidBox } from "../../../src/vision/mp4Mux";
 import type { SolveSummary } from "../../../src/app/solveSummary";
 import type { RefineInput, RefineResult } from "../../../src/vision/refine";
 
@@ -72,6 +72,23 @@ export function loadBundleLive(file: string): Record<string, any> | null {
   if (!body) return null;
   const raw = body[0] === 0x1f && body[1] === 0x8b ? gunzipSync(body) : Buffer.from(body);
   return JSON.parse(raw.toString("utf8"));
+}
+
+// まとめたファイルに入っている、全部 Swift で読んだフレーム（?nativeread=1。src/track/shape/latticeWire.ts の書き方・撮影時刻の ms のまま。
+// アプリの時間軸にはメタデータの nativeReads.offsetMs を足す）。なければ null
+export function loadNativeReads(file: string): Float64Array | null {
+  let buf: Buffer;
+  try {
+    buf = readFileSync(file);
+  } catch {
+    return null;
+  }
+  const body = readUuidBox(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), NATIVE_READS_UUID);
+  if (!body) return null;
+  const raw = body[0] === 0x1f && body[1] === 0x8b ? gunzipSync(body) : Buffer.from(body);
+  const out = new Float64Array(raw.byteLength / 8);
+  new Uint8Array(out.buffer).set(raw);
+  return out;
 }
 
 // まとめたファイルに入っているスマートキューブの記録（src/smartcube/record.ts の SmartCubeLog）か、設定画面の「記録を書き出す」の .json。なければ null

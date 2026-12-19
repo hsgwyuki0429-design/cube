@@ -15,9 +15,14 @@ public final class LiveDetector {
     static let margin = 2.5
     static let marginMin = 0.06
     static let edge = 1.0
-    static let shrinkSide = 40.0
+    public static let shrinkSide = 40.0
+    /// マーカーがどれもこれより大きく映っていれば切り出しを半分に縮める（ライブ）。精密解析と同じにするときは .infinity（縮めない: 角が粗くなる）
+    public var shrinkSide = LiveDetector.shrinkSide
 
-    public init(options: QuadOptions = QuadOptions()) { det = QuadDetector(options: options) }
+    public init(options: QuadOptions = QuadOptions(), shrinkSide: Double = LiveDetector.shrinkSide) {
+        det = QuadDetector(options: options)
+        self.shrinkSide = shrinkSide
+    }
 
     public func reset() { box = nil }
 
@@ -36,7 +41,7 @@ public final class LiveDetector {
             if (x1 - x0) * (y1 - y0) < img.width * img.height * 8 / 10 {
                 let r = Region(x: x0, y: y0, w: x1 - x0, h: y1 - y0)
                 var found: [Marker]
-                if b.small >= LiveDetector.shrinkSide {
+                if b.small >= shrinkSide {
                     lastShrink = true
                     let w = r.w >> 1, h = r.h >> 1
                     if scratch.count < w * h * 4 { scratch = [UInt8](repeating: 0, count: w * h * 4) }

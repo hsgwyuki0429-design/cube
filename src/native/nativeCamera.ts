@@ -16,6 +16,8 @@ export interface ClockSample {
 
 export interface NativeStream {
   stream: MediaStream;
+  /** フレームの受け口（cvframe://localhost か 127.0.0.1 の HTTP）。Swift の読みも同じ所から（/reads） */
+  base: string;
   width: number;
   height: number;
   fps: number;
@@ -153,6 +155,7 @@ export async function startNativeStream(): Promise<NativeStream> {
   void loop();
   return {
     stream,
+    base,
     width: canvas.width,
     height: canvas.height,
     fps: cam.fps,

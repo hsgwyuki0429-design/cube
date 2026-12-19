@@ -13,7 +13,7 @@ import { type SolveSummary, summarizeSolve } from "../app/solveSummary";
 import { createStore } from "../app/store";
 import { timerStore } from "../app/timer";
 import { smartCubeLogBetween } from "../app/smartCube";
-import { LIVE_LOG_UUID, SMARTCUBE_UUID, muxRecording } from "../vision/mp4Mux";
+import { LIVE_LOG_UUID, NATIVE_READS_UUID, SMARTCUBE_UUID, muxRecording } from "../vision/mp4Mux";
 import { gzip, liveLogData } from "./liveLogExport";
 import { recordingMeta, shareOrSave } from "./recordingExport";
 
@@ -51,7 +51,7 @@ export async function prepareBundle(cap: SolveRecording): Promise<void> {
     const text = JSON.stringify(live);
     const gz = await gzip(text);
     const liveBytes = gz ? new Uint8Array(await gz.arrayBuffer()) : new TextEncoder().encode(text);
-    cap.bundle = { live, liveBytes, liveGzip: !!gz, summary: summaryOf(cap, live), native: (await nativeOf(cap)) ?? undefined, smartcube: (await smartCubeOf(cap)) ?? undefined };
+    cap.bundle = { live, liveBytes, liveGzip: !!gz, summary: summaryOf(cap, live), native: (await nativeOf(cap)) ?? undefined, smartcube: (await smartCubeOf(cap)) ?? undefined, nativeReads: (await nativeReadsOf(cap)) ?? undefined };
   } catch (e) {
     console.warn("書き出しの材料を作れませんでした", e);
   } finally {
@@ -77,6 +77,31 @@ async function nativeOf(cap: SolveRecording): Promise<{ file: Blob; meta: Record
     console.warn("ネイティブの録画を読めませんでした", e);
     return null;
   }
+}
+
+// 全部 Swift で読んだとき（?nativeread=1）: 受け取った読み（Float64 をつないで gzip）と様子。手元の realVideo は REAL_NATIVE_READS=1 で読む
+async function nativeReadsOf(cap: SolveRecording): Promise<{ bytes: Uint8Array; gzip: boolean; meta: Record<string, unknown> } | null> {
+  const nr = cap.nativeReads;
+  if (!nr) return null;
+  const len = nr.data.reduce((s, d) => s + d.length, 0);
+  const all = new Float64Array(len);
+  let k = 0;
+  for (const d of nr.data) {
+    all.set(d, k);
+    k += d.length;
+  }
+  const raw = new Uint8Array(all.buffer);
+  let bytes = raw;
+  let gz = false;
+  if (typeof CompressionStream !== "undefined") {
+    try {
+      bytes = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+      gz = true;
+    } catch {
+      bytes = raw;
+    }
+  }
+  return { bytes, gzip: gz, meta: { info: nr.info, stats: nr.stats, client: nr.client, offsetMs: nr.offsetMs, values: len } };
 }
 
 // スマートキューブ（src/app/smartCube.ts）をつないでいたら、録画の始まりの少し前から今まで（解析が終わった時点）の記録
@@ -145,10 +170,11 @@ function bundleFiles(): { files: File[]; nativePath?: string; note: string } | n
   const summary = summaryOf(cap);
   const native = cap.bundle.native;
   const cube = cap.bundle.smartcube;
-  const meta = { ...recordingMeta(cap), bundle: { version: BUNDLE_VERSION, liveLog: LIVE_LOG_UUID, liveGzip: cap.bundle.liveGzip }, summary, pair: pairOf(cap), ...(native ? { native: native.meta } : {}), ...(cube ? { smartcube: { ...cube.meta, uuid: SMARTCUBE_UUID, gzip: cube.gzip } } : {}) };
+  const reads = cap.bundle.nativeReads;
+  const meta = { ...recordingMeta(cap), bundle: { version: BUNDLE_VERSION, liveLog: LIVE_LOG_UUID, liveGzip: cap.bundle.liveGzip }, summary, pair: pairOf(cap), ...(native ? { native: native.meta } : {}), ...(cube ? { smartcube: { ...cube.meta, uuid: SMARTCUBE_UUID, gzip: cube.gzip } } : {}), ...(reads ? { nativeReads: { ...reads.meta, uuid: NATIVE_READS_UUID, gzip: reads.gzip } } : {}) };
   let muxed: ReturnType<typeof muxRecording>;
   try {
-    muxed = muxRecording(cap.recording, meta, [{ uuid: LIVE_LOG_UUID, data: cap.bundle.liveBytes }, ...(cube ? [{ uuid: SMARTCUBE_UUID, data: cube.bytes }] : [])]);
+    muxed = muxRecording(cap.recording, meta, [{ uuid: LIVE_LOG_UUID, data: cap.bundle.liveBytes }, ...(cube ? [{ uuid: SMARTCUBE_UUID, data: cube.bytes }] : []), ...(reads ? [{ uuid: NATIVE_READS_UUID, data: reads.bytes }] : [])]);
   } catch (e) {
     controller.toast(`書き出せませんでした（${(e as Error).message}）`);
     return null;

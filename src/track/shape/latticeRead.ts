@@ -74,7 +74,11 @@ export class LatticeReader {
     }
     const markers = given ?? this.det.detect(img);
     const quads = given ? [] : this.det.unread.map((u) => ({ corners: u.corners, side: u.side }));
-    const out = this.tracker.step(t, markers, quads);
+    return this.use(t, r, markers, this.tracker.step(t, markers, quads));
+  }
+
+  // 当てはめ済みの結果（out: Swift のキューブ当てはめ native/detect の Lattice.swift が JS と同じ答えで出したもの）を使う。markers: 当てはめに渡したマーカー
+  use(t: number, r: FrameResult, markers: MarkerObs[], out: LatticeOut): FrameResult {
     this.last = out;
     this.stats.frames++;
     if (!out.sight || !out.pose) return r;
