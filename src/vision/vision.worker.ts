@@ -15,7 +15,7 @@ import { FocalTracker, rotationAngle } from "./pose";
 import { type RefineInput, Refiner } from "./refine";
 import { DetectPool, ParallelFeeder, poolSize } from "./detectPool";
 import { stickerScheme } from "../aruco/codes";
-import { detectWithHint, detectorFor } from "./arucoFrame";
+import { detectWithHint, detectorFor, orderedSlotJump } from "./arucoFrame";
 import { DEFAULT_PIPELINE, type FrameResult, type PipelineConfig, frameReading, processFrame } from "./pipeline";
 import type { FrameMessage, FromWorker, StreamPartial, ToWorker } from "./protocol";
 import type { CV, PixelSource } from "./image";
@@ -35,6 +35,7 @@ let doneReadMs = 0; // 終わった解析の、画素にした時間
 let lastLight = -Infinity;
 const LIGHT_EVERY_MS = 250;
 const memory = {}; // フレームの間で引き継ぐもの（processFrame）
+const order = {}; // 撮った順に見る面の割り当ての入れ替わり（arucoSlotJump "ordered": 主の Worker の追跡だけ）
 // 焦点距離の見積もり（カメラごとに違う。超広角は長辺の 0.4 倍ほど: src/vision/pose.ts）
 const focal = new FocalTracker();
 let lastPose: { t: number; M: Mat3 } | null = null; // 直前に送った 3D の向き（キューブ固定 → カメラ）
@@ -488,7 +489,9 @@ function track(r: Recognized): void {
 }
 
 function trackInner(r: Recognized): void {
-  const { result } = r;
+  // 面の割り当ての入れ替わりは、補助の Worker の結果も合わせて撮った順にここで見る（arucoSlotJump "ordered"。認識の中で見ると前のフレームが
+  // 2 枚前で古く、入れ替わりでないフレームまで捨てていた）
+  const result = config.arucoSlotJump === "ordered" && orderedSlotJump(order, r.result.faces, r.t) ? { ...r.result, faces: [] } : r.result;
   const w = r.width;
   const h = r.height;
   // スロットがありえないフレーム（正面・上・下が同時に見えた・センターと面の接し方に合わない）は、追跡には何も見えなかったとして渡す

@@ -11,7 +11,7 @@ import { appendFileSync, readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { it } from "vitest";
-import { liveStats } from "../../src/vision/arucoFrame";
+import { idFunnel, liveStats, orderedSlotJump } from "../../src/vision/arucoFrame";
 import { processFrame } from "../../src/vision/pipeline";
 import { exportLayout, loadExport, loadLiveLog, readExportFrames } from "./lib/recording";
 import { stickerPipelineOf } from "../../src/aruco/design";
@@ -70,18 +70,22 @@ it("ライブの読み落とし", async () => {
       }
       return undefined;
     };
-    const cfg = { ...stickerPipelineOf(exportLayout(meta)), arucoRegion: true, arucoTrack: true, arucoTurn: false, arucoGrid: true, arucoGridTrack: false, arucoColorFill: false, ...over };
+    const cfg = { ...stickerPipelineOf(exportLayout(meta)), arucoRegion: true, arucoTrack: true, arucoTurn: false, arucoGrid: true, arucoGridTrack: false, arucoSlotJump: "ordered", arucoColorFill: false, ...over };
+    const order = {};
     const mems = Array.from({ length: W }, () => ({}));
     let turn = 0;
-    const c: Record<string, number> = { frames: 0, cells: 0, devCells: 0, refCells: 0, both: 0, refOnly: 0, liveOnly: 0, clash: 0, zero: 0, refInZero: 0, devBoth: 0, devOnly: 0, offOnly: 0, ms: 0 };
+    const c: Record<string, number> = { frames: 0, cells: 0, devCells: 0, refCells: 0, both: 0, refOnly: 0, liveOnly: 0, clash: 0, zero: 0, refInZero: 0, jump: 0, refInJump: 0, devBoth: 0, devOnly: 0, offOnly: 0, ms: 0 };
     const byPath: Record<string, { frames: number; cells: number; refOnly: number; zero: number }> = {};
     await readExportFrames(file, meta, (img, tUs) => {
       const t = tUs / 1000;
       if (t > to) return false;
       const d = near(dev, t);
       if (!d) return;
+      Object.assign(idFunnel, { on: true, tag: "L", frames: [] });
       const a = performance.now();
-      const r = processFrame(null as never, img, t, cfg as never, mems[turn++ % W]);
+      let r = processFrame(null as never, img, t, cfg as never, mems[turn++ % W]);
+      const pre = r;
+      if (cfg.arucoSlotJump === "ordered" && orderedSlotJump(order, r.faces, t)) r = { ...r, faces: [] };
       const spent = performance.now() - a;
       if (t < from) return;
       const rf = near(ref, t);
@@ -104,6 +108,10 @@ it("ライブの読み落とし", async () => {
       c.devBoth += od.both;
       c.devOnly += od.aOnly;
       c.offOnly += od.bOnly;
+      if (idFunnel.frames.at(-1)?.frame === "slotjump" || (cfg.arucoSlotJump === "ordered" && !r.faces.length && idFunnel.frames.at(-1)?.faces.length)) {
+        c.jump++;
+        c.refInJump += theirs.size;
+      }
       if (!r.faces.length) {
         c.zero++;
         c.refInZero += theirs.size;
@@ -112,6 +120,14 @@ it("ライブの読み落とし", async () => {
       if (process.env.LRM_DUMP === path && o.bOnly >= 3) {
         const desc = (fs: Face[]) => fs.map((f) => `${f.slot}:${f.valid.map((v, k) => (v && (f.ids?.[k] ?? -1) >= 0 ? "x" : ".")).join("")}`).join(" ");
         process.stdout.write(`${((t - from) / 1000).toFixed(3)} ${liveStats.last} live[${desc(r.faces as Face[])}] ref[${desc(rf)}]\n`);
+      }
+      // LRM_AT=開始-終了（秒）: その間のフレームの通り道・検出したマーカーの数・面（ライブ / 精密解析）
+      if (process.env.LRM_AT) {
+        const [a0, a1] = process.env.LRM_AT.split("-").map((x) => Number(x) * 1000);
+        if (t >= a0 && t <= a1) {
+          const desc = (fs: Face[]) => fs.map((f) => `${f.slot}:${f.valid.map((v, k) => (v && (f.ids?.[k] ?? -1) >= 0 ? "x" : ".")).join("")}`).join(" ");
+          process.stdout.write(`@${(t / 1000).toFixed(3)} ${liveStats.last} quads ${r.quads.length} why ${idFunnel.frames.at(-1)?.frame ?? ""} built ${idFunnel.frames.at(-1)?.built ?? ""} pre ${pre.faces.map((f) => `${f.slot}${f.held ? "h" : ""}@${f.H[2].toFixed(0)},${f.H[5].toFixed(0)}`).join(" ")} drop ${JSON.stringify(idFunnel.frames.at(-1)?.drop ?? [])} live[${desc(r.faces as Face[])}] ref[${desc(rf)}]\n`);
+        }
       }
       const p = (byPath[path] ??= { frames: 0, cells: 0, refOnly: 0, zero: 0 });
       p.frames++;
@@ -133,7 +149,7 @@ it("ライブの読み落とし", async () => {
   }
   const pct = (a: number, b: number) => `${((100 * a) / Math.max(1, b)).toFixed(1)}%`;
   process.stdout.write(
-    `合計 ${process.env.LRM_LABEL ?? ""}: フレーム ${total.frames}・ライブ ${total.cells}（実機 ${total.devCells}）・精密解析 ${total.refCells}・精密解析だけ ${total.refOnly}（${pct(total.refOnly, total.refCells)}）・ライブだけ ${total.liveOnly}（同じマスで違う ID ${total.clash}）・何もない ${total.zero}（そこで精密解析 ${total.refInZero}）・実機と同じ ${pct(total.devBoth, total.devCells)}・1 フレーム ${(total.msSum / total.files).toFixed(1)}ms\n${JSON.stringify(total)}\n`,
+    `合計 ${process.env.LRM_LABEL ?? ""}: フレーム ${total.frames}・ライブ ${total.cells}（実機 ${total.devCells}）・精密解析 ${total.refCells}・精密解析だけ ${total.refOnly}（${pct(total.refOnly, total.refCells)}）・ライブだけ ${total.liveOnly}（同じマスで違う ID ${total.clash}）・何もない ${total.zero}（そこで精密解析 ${total.refInZero}。面の割り当ての入れ替わりで捨てた ${total.jump}・そこで精密解析 ${total.refInJump}）・実機と同じ ${pct(total.devBoth, total.devCells)}・1 フレーム ${(total.msSum / total.files).toFixed(1)}ms\n${JSON.stringify(total)}\n`,
   );
   if (process.env.LRM_OUT) appendFileSync(process.env.LRM_OUT, `${JSON.stringify({ label: process.env.LRM_LABEL ?? "", ...total })}\n`);
 }, 3_600_000);
