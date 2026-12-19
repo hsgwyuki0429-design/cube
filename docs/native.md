@@ -137,6 +137,19 @@ GitHub のリリースにそのまま上げる（`src/native/upload.ts`・`nativ
 ネイティブの録画の結果 `lock` に入り、書き出しのメタデータ `native.lock` に残る。ねらい: 速い回転のぶれを減らす・手が入ってもピントと色が変わらない。
 効くかは実機で比べる（同じ明るさで固定なし・1/1000・1/2000 を撮って `scripts/real` の道具で読める量を比べる）
 
+## Swift で読む（2026-12-19。試し。実機ではまだ確かめていない → history の「Swift で読む」）
+
+240fps を全部読むには、読む所（検出）を Swift に移して 1 回だけ読み、ライブと精密解析で共有する（`?livefeed` の形）。1 フレーム 4ms 以下が目安。
+- `native/detect`（Swift のパッケージ `CubeDetect`）: `src/aruco/quadDetect.ts` をそのまま移したもの（同じ手順・同じ値）。画像は RGBA・BGRA（`PackedImage`）と
+  カメラの YUV 4:2:0（`YUVImage`。BT.709 のフルレンジ。max(R, G, B) は 2×2 画素ごとに色の足し分の最大を Y に足す）。ライブと同じ切り出し（直前のマーカーの
+  周り・大きければ縦横半分: `LiveDetector`）
+- JS と同じか: `NDET_OUT=フォルダ npx vitest run -c vitest.debug.config.ts tests/debug/nativeDetect.debug.test.ts`（合成の場面・`NDET_REAL=` で実機の書き出しの
+  フレーム）→ `cd native/detect && CUBEDETECT_FIXTURES=フォルダ swift test`・`swift run -c release cubedetect-bench フォルダ`（1 枚の時間と段ごと）。CI は
+  `.github/workflows/detect.yml`（Linux）。手元に Swift がなければ `docker run -v $PWD/native/detect:/src -w /src swift:6.0-noble swift test`
+- 実機で測る: 設定の「Swift の検出を測る」（`src/ui/DetectBenchPanel.tsx` → `HighFps.detectBench` → `DetectBench.swift`）。ネイティブのカメラのフレームを
+  別の queue で 1 枚ずつ検出し（前の 1 枚を読み終えていなければ読まない）、読めた枚数/秒・1 枚の時間・段ごと・熱を 4 通り × 8 秒（240fps・周りだけ／録画あり／毎回全体、
+  120fps）。読み取りの結果はまだどこにも渡さない
+
 ## まだのこと
 
 - 実機での確かめ（受け渡しの費用・プレビューの遅れ・タイムの端の時刻のずれ）。`REAL_NATIVE` も実物ではまだ通していない

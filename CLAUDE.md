@@ -113,6 +113,8 @@ src/vision Vision             ← 映像 → マーカー → 見えている面
 - **ネイティブ版（iOS）の背面カメラはネイティブが持つ**（`src/native/nativeCamera.ts`。`?nativecam=0` で WebView のカメラ）: 240fps で撮り、JS へは 60fps まで
   `cvframe://` で渡して canvas の映像を今のカメラにつなぐ。タイマーの録画はネイティブでも撮ったままの fps で書き、「書き出す」は 2 つ目のファイル
   `…-native240.mov`（手元は `REAL_NATIVE=`）。しくみは `docs/native.md`
+- **Swift のマーカーの検出**（`native/detect`。240fps を読む試し。本体はまだ使わない）は `src/aruco/quadDetect.ts` と同じ結果にすること（変えたら両方。
+  `tests/debug/nativeDetect.debug.test.ts` → `swift test`、CI は `.github/workflows/detect.yml`）。実機の時間は設定の「Swift の検出を測る」
 - 実機のライブの記録（設定画面の「ライブの記録を書き出す」・`src/track/liveLog.ts`）→ `LIVE_LOG=ファイル` で `tests/debug/liveLog.debug.test.ts` に通し直す
   （追跡は読みだけで決まる）。古い読みを捨てるときは区切りの始まりを追跡が落ち着いていた時点（`TrackerEngine.checkpoint`）に進める（版 2。版 1 は
   `LIVE_LOG_FROM=inspect`）。正解は `LIVE_LOG_REC=同じソルブの録画の書き出し` か書き出しの `analysis`（記録の `Solve.moves` の時刻は精密解析の回し始め

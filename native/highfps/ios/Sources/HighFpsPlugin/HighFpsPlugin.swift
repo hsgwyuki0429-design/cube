@@ -22,6 +22,7 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "recStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "removeFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "frameServer", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "detectBench", returnType: CAPPluginReturnPromise),
     ]
     /// ネイティブのカメラ（1 つだけ）。cvframe:// でフレームを出す（FrameServer.swift）
     private var camera: NativeCamera?
@@ -102,6 +103,32 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func recStop(_ call: CAPPluginCall) {
         guard let c = camera else { return call.resolve([:]) }
         c.recStop { r in call.resolve(r) }
+    }
+
+    /// Swift のマーカーの検出を撮ったフレームに通して測る（DetectBench.swift）: fps・seconds・mode（live / full）・record（録画も）。
+    /// 測り終えたらカメラを止める（アプリのカメラは JS がつなぎ直す）
+    @objc func detectBench(_ call: CAPPluginCall) {
+        let seconds = call.getDouble("seconds") ?? 8
+        let bench = DetectBench(mode: call.getString("mode") ?? "live")
+        startCamera(call) { c in
+            if call.getBool("record") ?? false {
+                do { try c.recStart(bitrate: 24_000_000) } catch { return call.reject(error.localizedDescription) }
+            }
+            c.frameHook = { buf, t in bench.offer(buf, t) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+                c.frameHook = nil
+                bench.result { r in
+                    guard self.camera === c else { return call.resolve(r) }
+                    self.camera = nil
+                    c.stop { cam in
+                        if let s = cam["path"] as? String, let u = URL(string: s) { try? FileManager.default.removeItem(at: u) }
+                        var out = r
+                        out["camera"] = ["width": c.chosen.width, "height": c.chosen.height, "fps": c.chosen.fps, "captured": cam["frames"] ?? 0, "dropped": cam["dropped"] ?? 0, "seconds": cam["seconds"] ?? 0] as [String: Any]
+                        call.resolve(out)
+                    }
+                }
+            }
+        }
     }
 
     /// 2 つ目の受け口（127.0.0.1 の HTTP。LoopbackServer.swift）を始めてポートを返す（だめなら port 0 と理由）
