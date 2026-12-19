@@ -9,6 +9,7 @@ import { exportLiveLog } from "./liveLogExport";
 import { exportRecording } from "./recordingExport";
 import { isNative } from "../native/highFps";
 import { camLockDenom, nativeCamOn, setCamLockDenom, setNativeCamOn } from "../native/nativeCamera";
+import { DetectBenchPanel } from "./DetectBenchPanel";
 import { FrameProbePanel } from "./FrameProbePanel";
 import { SmartCubeCard } from "./SmartCubeCard";
 import { UploadCard } from "./UploadCard";
@@ -260,6 +261,7 @@ export function SettingsPage() {
               <span class="desc">カメラが動き出して 1.5 秒後に、シャッターをこの速さに・ピントと色合いをその時の値で止めます（速い回転のぶれを減らす。開発用）。明るさは ISO を上げて合わせるので、暗い所では画面がざらつく・暗くなります。固定した値は書き出しの native.lock に入ります</span>
             </label>
             <FrameProbePanel />
+            <DetectBenchPanel />
           </div>
         </div>
       )}

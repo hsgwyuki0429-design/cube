@@ -27,6 +27,23 @@ interface HighFpsPlugin {
   recStop(): Promise<NativeRecording | Record<string, never>>;
   removeFile(options: { path: string }): Promise<void>;
   frameServer(): Promise<{ port: number; error?: string }>;
+  detectBench(options: { fps: number; seconds: number; mode: "live" | "full"; record?: boolean; minWidth?: number }): Promise<DetectBenchResult>;
+}
+
+/** Swift のマーカーの検出（native/detect）を撮ったフレームに通した結果（DetectBench.swift）。ms は 1 枚（画素を開く〜検出）、stage は段ごとの平均 */
+export interface DetectBenchResult {
+  processed: number;
+  offered: number;
+  skipped: number;
+  readFps: number;
+  ms: { mean: number; p50: number; p90: number; p99: number; max: number };
+  stage: Record<"open" | "luma" | "thresh" | "runs" | "comp" | "cand", number>;
+  markers: number;
+  fullRate: number;
+  shrinkRate: number;
+  area: number;
+  thermal: string;
+  camera: { width: number; height: number; fps: number; captured: number; dropped: number; seconds: number };
 }
 
 /** ネイティブの録画（撮影時刻はホストの時計の秒: first・last） */

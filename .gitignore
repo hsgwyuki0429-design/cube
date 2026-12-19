@@ -4,3 +4,7 @@ dist/
 .DS_Store
 e2e-output/
 *.tsbuildinfo
+
+# Swift のパッケージの作り物
+.build/
+.swiftpm/

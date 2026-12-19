@@ -161,6 +161,8 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var device: AVCaptureDevice?
     /// カメラの固定（lock）で決めた値。書き出しのメタデータに入る（recStop・stop の lock）
     private(set) var lockInfo: [String: Any] = [:]
+    /// 撮ったフレームごとに呼ぶ（カメラの queue の上で。重い処理は別の queue に回すこと: DetectBench.swift）
+    var frameHook: ((CVPixelBuffer, Double) -> Void)?
 
     func start(fps wantFps: Double, minWidth: Int32) throws {
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
@@ -335,7 +337,10 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             recCaptured += 1
             if i.isReadyForMoreMediaData, i.append(sample) { written += 1 } else { notReady += 1 }
         }
-        if let buf = CMSampleBufferGetImageBuffer(sample) { FrameServer.shared.publish(buf, seq: seq, pts: t) }
+        if let buf = CMSampleBufferGetImageBuffer(sample) {
+            frameHook?(buf, t)
+            FrameServer.shared.publish(buf, seq: seq, pts: t)
+        }
     }
 
     func captureOutput(_ output: AVCaptureOutput, didDrop sample: CMSampleBuffer, from connection: AVCaptureConnection) {

@@ -1,0 +1,32 @@
+# Swift に移したマーカーの検出（native/detect）が JS（src/aruco/quadDetect.ts）と同じ結果か。合成の場面の画像を JS で検出して書き出し
+# （tests/debug/nativeDetect.debug.test.ts）、Swift で同じ画像を検出して照らす。1 枚の時間も出す（Linux の CI の数字。実機は設定の「Swift の検出を測る」）
+name: Swift detect
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["native/detect/**", "src/aruco/**", "tests/debug/nativeDetect.debug.test.ts", ".github/workflows/detect.yml"]
+  pull_request:
+    paths: ["native/detect/**", "src/aruco/**", "tests/debug/nativeDetect.debug.test.ts", ".github/workflows/detect.yml"]
+
+jobs:
+  same-as-js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: JS で検出して画像を書き出す
+        run: NDET_OUT=$RUNNER_TEMP/ndet NDET_N=4 npx vitest run -c vitest.debug.config.ts tests/debug/nativeDetect.debug.test.ts --silent=false
+      - run: swift --version
+      - name: Swift で同じか
+        working-directory: native/detect
+        run: CUBEDETECT_FIXTURES=$RUNNER_TEMP/ndet swift test
+      - name: 1 枚の時間
+        working-directory: native/detect
+        run: swift run -c release cubedetect-bench $RUNNER_TEMP/ndet 5
