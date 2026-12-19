@@ -15,9 +15,9 @@ import { FocalTracker, rotationAngle } from "./pose";
 import { type RefineInput, Refiner } from "./refine";
 import { DetectPool, ParallelFeeder, poolSize } from "./detectPool";
 import { stickerScheme } from "../aruco/codes";
-import { detectWithHint, detectorFor, orderedSlotJump } from "./arucoFrame";
+import { detectWithHint, detectorFor, markersOf, orderedSlotJump } from "./arucoFrame";
 import { DEFAULT_PIPELINE, type FrameResult, type PipelineConfig, frameReading, processFrame } from "./pipeline";
-import type { FrameMessage, FromWorker, StreamPartial, ToWorker } from "./protocol";
+import type { FrameMessage, FromWorker, LiveMarker, LiveRead, StreamPartial, ToWorker } from "./protocol";
 import type { CV, PixelSource } from "./image";
 import { loadOpenCv } from "./opencv";
 import { errorMessage } from "../lib/util";
@@ -71,7 +71,8 @@ interface Stream {
   // ソルブ中はライブの読みを使う（RefineInput.liveFeed）: この時刻からは録画を読まず、届いたライブの読み（live）を時刻の順に追跡に入れる
   // （Infinity = まだ回し始めていない・使わない）。録画の読みがこの時刻に届くまでは入れない（録画の読みと時刻が前後しないように）
   liveFrom: number;
-  live: { t: number; faces: FrameResult["faces"] }[];
+  live: LiveRead[];
+  size: { width: number; height: number } | null; // 録画のフレームの大きさ（share でライブの読みを使うとき、同じ大きさの読みだけ使う）
   liveT: number; // 追跡に入れた最後のライブの読みの時刻
   liveUsed: number; // 追跡に入れたライブの読みの数（調査用）
   liveLatest: number; // 届いたライブの読みの最後の時刻
@@ -96,6 +97,7 @@ const LIVE_WAIT_MS = 300;
 // ライブの読みを追跡に入れる（RefineInput.liveFeed）。録画の読みが liveFrom まで来てから、届いた分を時刻の順に。until より後は入れない
 // （lagMs があるときは、録画のフレームの所で入れる: liveUpTo。届いたときには入れない）
 function pumpLive(s: Stream, until = Infinity): void {
+  if (s.refiner.liveFeed?.share) return; // share は録画のフレームの所で（streamFrame・onSkip）
   if (s.lastSeen < s.liveFrom && until === Infinity) return;
   if (s.refiner.liveFeed?.lagMs !== undefined && until === Infinity) return;
   liveUpTo(s, Math.min(until, s.end?.to ?? Infinity), true);
@@ -119,11 +121,30 @@ function liveUpTo(s: Stream, t: number, use: boolean): void {
 const LIVE_MATCH_MS = 5;
 const LIVE_KEEP_MS = 1000;
 
-// 録画のこのフレームをライブの読みで済ませるか（RefineInput.liveFeed）。lagMs があれば、録画の読みが遅れているときだけ
+// 録画のこのフレームをライブの読みで済ませるか（RefineInput.liveFeed）。lagMs があれば、録画の読みが遅れているときだけ。
+// share はフレームごとに決める（shareRead）
 function liveOnly(s: Stream, t: number): boolean {
-  if (t < s.liveFrom) return false;
+  if (t < s.liveFrom || s.refiner.liveFeed?.share) return false;
   const lag = s.refiner.liveFeed?.lagMs;
   return lag === undefined || !!s.end || s.fedUntil - t > lag;
+}
+
+// share: 録画のこのフレームと同じ時刻にライブが読んだフレーム（面があり、同じ大きさのもの）。それより前のライブの読みは捨てる
+function shareRead(s: Stream, t: number): LiveRead | undefined {
+  if (!s.refiner.liveFeed?.share || t < s.liveFrom) return undefined;
+  let i = 0;
+  while (i < s.live.length && s.live[i].t <= t - LIVE_MATCH_MS) i++;
+  if (i) s.live.splice(0, i);
+  const f = s.live[0];
+  if (!f || Math.abs(f.t - t) >= LIVE_MATCH_MS || !f.faces.length || !f.markers || !s.size) return undefined;
+  return f.width === s.size.width && f.height === s.size.height ? f : undefined;
+}
+
+// share: ライブの読みで済ませる（認識はしない。キューブ当てはめはライブのマーカーで続ける）。img があればタイムの端を画素で詰めるパッチを作る
+function useShare(s: Stream, f: LiveRead, t: number, img: PixelSource | null = null): void {
+  s.refiner.fromLive(t, { faces: f.faces, quads: [] }, f.markers!, s.size!.width, s.size!.height, img);
+  s.liveUsed++;
+  s.liveT = Math.max(s.liveT, t);
 }
 
 // 止めた後の画面に見せる知らせ（src/vision/showFeed.ts）。送り先は BroadcastChannel（本体のメッセージの受け口を増やさない）
@@ -197,6 +218,15 @@ const thinned = (s: Stream, t: number) => t < s.fullFrom && t - s.lastInspect < 
 
 async function streamFrame(id: number, s: Stream, img: PixelSource, t: number): Promise<void> {
   s.lastSeen = t;
+  // share: ライブが読んだフレームはその読みで（まだ届いていなければ少し待つ）。読まなかった・何も見えなかったフレームは録画を読む
+  if (s.refiner.liveFeed?.share && t >= s.liveFrom) {
+    if (s.liveLatest < t && !s.end) await waitLive(s, t, LIVE_WAIT_MS);
+    const f = shareRead(s, t);
+    if (f) {
+      useShare(s, f, t, img);
+      return;
+    }
+  }
   if (liveOnly(s, t)) {
     if (s.refiner.liveFeed?.lagMs === undefined) pumpLive(s);
     else liveUpTo(s, t, true);
@@ -391,6 +421,7 @@ interface Recognized {
   procMs: number;
   foreign: boolean;
   light?: { cube: number; frame: number };
+  markers?: LiveMarker[];
 }
 const ready = new Map<number, Recognized | null>(); // 通し番号 → 認識結果（null = 処理しなかった）
 let nextSeq = -1; // 次に追跡に入れる通し番号（-1 = まだ）
@@ -476,10 +507,15 @@ function processLiveFrame(msg: QueuedFrame): void {
     light = brightness(img, viewMetrics(sight, w, h).box, 32);
   }
   if (msg.helper) {
-    post({ type: "recognized", id: msg.id, seq: msg.seq!, t: msg.t, width: w, height: h, result: { faces: result.faces, quads: result.quads, turn: result.turn }, procMs });
+    post({ type: "recognized", id: msg.id, seq: msg.seq!, t: msg.t, width: w, height: h, result: { faces: result.faces, quads: result.quads, turn: result.turn, markers: liveMarkerList() }, procMs });
     return;
   }
-  deliver(msg.seq, { id: msg.id, t: msg.t, width: w, height: h, result, procMs, foreign: false, light });
+  deliver(msg.seq, { id: msg.id, t: msg.t, width: w, height: h, result, procMs, foreign: false, light, markers: liveMarkerList() });
+}
+
+// このフレームでライブの認識が検出したマーカー（精密解析がライブの読みを使うとき、キューブ当てはめに渡す: RefineInput.liveFeed の share）
+function liveMarkerList(): LiveMarker[] {
+  return (markersOf(memory) ?? []).map((mk) => ({ id: mk.id, corners: mk.corners, side: mk.side }));
 }
 
 // 認識した結果を追跡に入れ、画面に送る
@@ -532,7 +568,7 @@ function trackInner(r: Recognized): void {
       pose = { R: p.R, err: p.err, orient };
     }
   }
-  post({ type: "frame", id: r.id, t: r.t, width: w, height: h, faces: result.faces, quads: result.quads, procMs: r.procMs, track, sight, pose, ...(r.foreign ? { foreign: true } : {}), ...(dropped ? { dropped: true } : {}), ...(r.light ? { light: r.light } : {}) });
+  post({ type: "frame", id: r.id, t: r.t, width: w, height: h, faces: result.faces, quads: result.quads, procMs: r.procMs, track, sight, pose, ...(r.foreign ? { foreign: true } : {}), ...(dropped ? { dropped: true } : {}), ...(r.light ? { light: r.light } : {}), ...(r.markers ? { markers: r.markers } : {}) });
 }
 
 self.onmessage = async (event: MessageEvent<ToWorker>) => {
@@ -644,7 +680,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           if (!msg.input) return;
           const refiner = newRefiner(msg.input);
           const par = parallelFeeder(refiner, msg.input.parallel === undefined ? 0 : poolFor(msg.input));
-          s = { refiner, decoder: null, fedUntil: 0, lastPartial: -Infinity, still: new StillSkipper(), fullFrom: msg.inspection ? Infinity : -Infinity, held: [], lastInspect: -Infinity, par, lastSeen: -Infinity, solvingAt: null, endAt: null, duty: 1, lazy: false, show: null, fed: [], liveFrom: Infinity, live: [], liveT: -Infinity, liveUsed: 0, liveLatest: -Infinity, liveWake: null, liveWaited: 0 };
+          s = { refiner, decoder: null, fedUntil: 0, lastPartial: -Infinity, still: new StillSkipper(), fullFrom: msg.inspection ? Infinity : -Infinity, held: [], lastInspect: -Infinity, par, lastSeen: -Infinity, solvingAt: null, endAt: null, duty: 1, lazy: false, show: null, fed: [], liveFrom: Infinity, live: [], size: null, liveT: -Infinity, liveUsed: 0, liveLatest: -Infinity, liveWake: null, liveWaited: 0 };
           const made = s;
           s.show = showFor(refiner, msg.input, () => streamFrames(made));
           if (pendingLazy.delete(msg.id)) s.lazy = true;
@@ -655,9 +691,13 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         if (!rec.chunks.length) return;
         if (!st.decoder) {
           st.decoder = new StreamDecoder(rec.config, rec.width, rec.height, (img, t) => streamFrame(msg.id, st, img, t));
+          st.size = { width: rec.width, height: rec.height };
+          // share もフレームは画素にする（タイムの端を画素で詰めるパッチ。外すと実機の書き出し 8 本中 4 本で最後の手の終わりが 50〜180ms 遅れた）
           st.decoder.want = (t) => !liveOnly(st, t) && (!st.lazy || !thinned(st, t));
           st.decoder.onSkip = (t) => {
             st.lastSeen = t;
+            const sf = shareRead(st, t);
+            if (sf) return useShare(st, sf, t);
             if (!liveOnly(st, t)) return;
             if (st.refiner.liveFeed?.lagMs === undefined) pumpLive(st);
             else liveUpTo(st, t, true);
@@ -731,7 +771,8 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           post({ type: "refine-phase", id: msg.id, phase: "flush" });
           // ライブの読みを使っていて、録画の読みがそこまで来ていれば、残りの録画は読まない（復号もしない）
           const liveOn = s.liveFrom !== Infinity;
-          if (!liveOn || s.lastSeen < s.liveFrom) await s.decoder?.flush();
+          // share はライブが読まなかったフレームを録画から読むので、いつも最後まで
+          if (!liveOn || s.refiner.liveFeed?.share || s.lastSeen < s.liveFrom) await s.decoder?.flush();
           if (liveOn) pumpLive(s, msg.to);
           const par = await s.par;
           await par?.feeder.flush();
@@ -828,7 +869,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         return;
       }
       case "foreign":
-        deliver(msg.seq, { id: msg.id, t: msg.t, width: msg.width, height: msg.height, result: msg.result, procMs: msg.procMs, foreign: true });
+        deliver(msg.seq, { id: msg.id, t: msg.t, width: msg.width, height: msg.height, result: msg.result, procMs: msg.procMs, foreign: true, markers: msg.result.markers });
         return;
       case "foreign-skip":
         skipSeq(msg.seq);

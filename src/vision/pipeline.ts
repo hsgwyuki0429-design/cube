@@ -54,6 +54,8 @@ export interface PipelineConfig {
   // ライブ: 面の割り当てで捨てたフレーム（面の割り当ての入れ替わり・正面なし）の面も、スロットなしの見え方として残す
   // （FrameResult.unslotted。ソルブ中のライブの状態の推定だけが使う: src/track/liveState.ts）
   arucoUnslotted?: boolean;
+  // 検出だけして面を組まない（精密解析のキューブ当てはめだけで読む: RefineInput.lattice = "only"）
+  arucoDetectOnly?: boolean;
   // 専用の検出（src/aruco/quadDetect.ts。OpenCV を使わない）。true か、その設定
   arucoQuad?: boolean | Partial<import("../aruco/quadDetect").QuadOptions>;
 }
@@ -124,5 +126,6 @@ export function processFrame(cv: CV, img: PixelSource, t: number, config: Pipeli
     fineWindows: config.arucoFineWindows,
     quad: config.arucoQuad,
     unslotted: config.arucoUnslotted,
+    detectOnly: config.arucoDetectOnly,
   }, detected);
 }

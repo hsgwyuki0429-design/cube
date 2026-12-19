@@ -541,7 +541,7 @@ export function processAruco(
   memory: object,
   scheme: StickerScheme = "aruco54",
   thorough = false,
-  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; turnGate?: number; turnStep?: number; shrink?: boolean; track?: boolean; grid?: boolean; slotJump?: boolean | "ordered"; gridTrack?: boolean | "merge"; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean } = {},
+  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; turnGate?: number; turnStep?: number; shrink?: boolean; track?: boolean; grid?: boolean; slotJump?: boolean | "ordered"; gridTrack?: boolean | "merge"; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean; detectOnly?: boolean } = {},
   detected?: Marker[], // 別の Worker で検出したマーカー（精密解析の並列化。detectWithHint）
 ): FrameResult {
   const design = designOf(opts.design ?? STANDARD_DESIGN.key);
@@ -576,6 +576,11 @@ export function processAruco(
     liveGrid = !!opts.grid;
   } else {
     markers = detectMarkers(b, img, t, memory, !!opts.region, opts.shrink === false || thorough ? Infinity : SHRINK_SIDE, !!opts.track && !thorough);
+    // 検出だけ（精密解析のキューブ当てはめだけで読む: RefineInput.lattice = "only"）: 面は組まない。マーカーは markersOf で
+    if (opts.detectOnly) {
+      lastMarkers.set(memory, markers);
+      return { faces: [], quads: markers.map((m) => cornerPoints(m.corners)) };
+    }
     r = build(markers);
   }
   // 面の割り当てが、消えた面の代わりに入れ替わった（下の slotJump）フレームは使わない。ライブの格子で追う状態も前のフレームのままにする
@@ -691,6 +696,25 @@ function unslottedFaces(fs: VisibleFace[], scheme: StickerScheme): { slot: numbe
   const copy = fs.map((f) => ({ ...f, ids: [...f.ids], colors: [...f.colors] }));
   const kept = scheme === "unique54" && copy.length > 1 ? dedupeStickers(copy) : copy;
   return kept.map((f) => ({ slot: f.slot, H: f.H, ids: f.ids, held: !!f.partial, ...(f.layer ? { layer: f.layer } : {}) }));
+}
+
+// キューブ当てはめだけで作った面（RefineInput.lattice = "only"）のマスごとのずれ（cellShifts と同じ意味。1 枚に 1 個の配置: マーカーの
+// 真ん中がマスの真ん中）。面の格子は当てはめの姿勢（回していない層）から作ったので、回している層のマーカーはずれる
+export function shiftsOf(H: ArrayLike<number>, ids: readonly number[], markers: readonly { id: number; corners: number[] }[]): (Pt | null)[] {
+  const out: (Pt | null)[] = new Array(9).fill(null);
+  const cellOf = new Map<number, number>();
+  ids.forEach((id, cell) => id >= 0 && cellOf.set(id, cell));
+  if (!cellOf.size) return out;
+  const inv = invertH(H as Mat3);
+  for (const m of markers) {
+    const cell = cellOf.get(m.id);
+    if (cell === undefined) continue;
+    const c = m.corners;
+    const [u, v] = applyH(inv, (c[0] + c[2] + c[4] + c[6]) / 4, (c[1] + c[3] + c[5] + c[7]) / 4);
+    const d: Pt = [u - ((cell % 3) + 0.5), v - (Math.floor(cell / 3) + 0.5)];
+    if (Math.hypot(d[0], d[1]) <= 0.45) out[cell] = d;
+  }
+  return out;
 }
 
 // マスごとの、読んだマーカーの本体の格子（f.H）からのずれ（面の座標 = マスの間隔 1。読めなければ null）。層が回り始めると、

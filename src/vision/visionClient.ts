@@ -4,8 +4,8 @@ import { markerSize, stickerScheme } from "../aruco/codes";
 import { STICKERS } from "../aruco/design";
 import type { EngineOptions, TrackUpdate } from "../track/engine";
 import type { Lab } from "./color";
-import type { DetectedFace, PipelineConfig } from "./pipeline";
-import type { FrameMessage, FromWorker, StreamPartial, ToWorker, VideoRefineOptions } from "./protocol";
+import type { PipelineConfig } from "./pipeline";
+import type { FrameMessage, FromWorker, LiveRead, StreamPartial, ToWorker, VideoRefineOptions } from "./protocol";
 import type { Recording } from "./recorder";
 import type { LiveStop } from "../track/stopCut";
 import type { RefineInput, RefineResult } from "./refine";
@@ -484,7 +484,7 @@ export class RefineClient {
   }
 
   // ライブの Worker が読んだフレーム（RefineInput.liveFeed）
-  feedLive(id: number, frames: { t: number; faces: DetectedFace[] }[]): void {
+  feedLive(id: number, frames: LiveRead[]): void {
     this.worker?.postMessage({ type: "stream-live", id, frames } satisfies ToWorker);
   }
 

@@ -22,11 +22,14 @@ import { type PatchFrame, facePatch, refineEnd, refineStart } from "./fineTiming
 import type { CV, PixelSource } from "./image";
 import type { DecodeInfo } from "./videoDecoder";
 import { type MotionTrack, buildMotion } from "../track/shape/latticeMotion";
+import type { MarkerObs } from "../track/shape/fit";
 import { LatticeReader } from "../track/shape/latticeRead";
 import { DEFAULT_PIPELINE, type DetectedFace, type FrameResult, type PipelineConfig, frameReading, processFrame } from "./pipeline";
-import { type FaceLayer, cellH } from "../aruco/cube";
+import { type FaceLayer, cellH, reconstructFaces } from "../aruco/cube";
+import { stickerScheme } from "../aruco/codes";
+import { STANDARD_DESIGN, designOf } from "../aruco/design";
 import type { Marker } from "../aruco/detect";
-import { type DetectHint, detectHint, markersOf } from "./arucoFrame";
+import { type DetectHint, detectHint, markersOf, shiftsOf } from "./arucoFrame";
 import { type Mat3, applyH } from "./homography";
 
 export interface RefineInput {
@@ -53,7 +56,8 @@ export interface RefineInput {
   // 格子の追跡（src/track/shape/lattice.ts）の読みを、今の認識が面に置けなかった ID として足す（既定 false。比べるため: URL の ?lattice=1・
   // realVideo の REAL_LATTICE=1）。画像全体を別に検出するので 1 フレームが重くなる。"one": 検出は今の認識と同じもの（読みを二重にしない。
   // ID なしの四角は使わない。?lattice=one・REAL_LATTICE=one）
-  lattice?: boolean | "one";
+  // "only": 面を組まず、検出 → キューブ当てはめの読みだけで面を作る（設計メモの 1「面を先に組むのをやめる」。?lattice=only・REAL_LATTICE=only）
+  lattice?: boolean | "one" | "only";
   // 1 回目の解き直しで、読みが薄い観測（とその後しばらく）だけ候補の数・深く探す仮説の数を広げる（src/track/offline.ts の ThinOptions。
   // 省くか "light" は THIN_LIGHT（既定）、true は THIN_OFFLINE（URL の ?thin=1）、false は広げない（前の通り: ?thin=0）。オブジェクトは THIN_OFFLINE に上書き）
   thin?: boolean | "light" | Partial<ThinOptions>;
@@ -114,7 +118,9 @@ export interface RefineInput {
   // 待ちは解き直しだけになる。頭の headMs は録画を読む（最初の手の時刻を画素で詰めるため）。終わりの手の時刻は画素で詰めない。
   // lagMs: 録画の読みが受け取った録画からこれ以上遅れていなければ録画も読み、同じ時刻のライブの読みを足す（merge。mergeLiveFaces）。遅れていれば
   // そのフレームはライブの読みだけ（?livefeed=2）。止めたら残りはライブの読みだけ
-  liveFeed?: { headMs: number; lagMs?: number };
+  // share: ライブが読んだフレーム（面があるもの）は録画を読まずにその読みとマーカー（キューブ当てはめも続ける）を使い、ライブが読まなかった・
+  // 何も見えなかったフレームだけ録画を読む（佑樹さん「ライブで使ったところは二重で計らず、足りないところは普通に読む」）
+  liveFeed?: { headMs: number; lagMs?: number; share?: boolean };
 }
 
 // 軽い検査: 全フレームを精密に処理する代わりに、前に精密に処理したフレーム（基準）の面の格子で、各マスの真ん中あたりの色を数点だけ測り
@@ -309,6 +315,8 @@ export const REFINE_PIPELINE: Partial<PipelineConfig> = { arucoReread: 0, arucoG
 // 解き直しの後ろ向きに使う時間の上限（src/track/offline.ts の backwardMs）。実物のソルブを本体の録画の画質（720p・2.5Mbps）にすると、後ろ向きが
 // 見失ったまま全観測を探して Node で 8 秒（iPhone では 2〜3 倍）かかった。超えたら、そこまでの後ろ向きでつなぐ・橋渡しする
 const BACKWARD_MS = 30000;
+const NO_PIXELS = new Uint8Array(0);
+const EMPTY_FRAME: FrameResult = { faces: [], quads: [] };
 // 1 回目の解き直しで前後がつながらなかった（橋渡し・前向きを補った・届かない）ときの 2 回目: 同じ観測を、1 観測 4 手まで・候補 256 で
 // 解き直す（観測は残っているのでフレームは処理し直さない）。録画の画質の実物のソルブで、1 回目は 6 手を推定でつなぐ・終わりを補うだけ
 // だったものが、どちらも推定 0 手で完成までつながった（88 手は正解と同じ）。4 手まででも候補 64 では前向きが見失って悪くなる。
@@ -413,7 +421,7 @@ export class Refiner {
     this.forward = input.keepPatchesMs === undefined ? new OfflineForward(Uint8Array.from(input.state), this.offlineOptions()) : null;
     // ソルブ後の解析は時間をかけてよいので、二値化の窓を細かく試し、読めなかったマスは全部読み直す。
     // 直前のフレームのマーカーの周りだけで検出する（縁の近くに見つかったら全体でやり直す）
-    this.config = { ...DEFAULT_PIPELINE, ...REFINE_PIPELINE, ...input.pipeline, arucoThorough: true, arucoRegion: true };
+    this.config = { ...DEFAULT_PIPELINE, ...REFINE_PIPELINE, ...input.pipeline, arucoThorough: true, arucoRegion: true, ...(input.lattice === "only" ? { arucoDetectOnly: true } : {}) };
   }
 
   // インスペクションの終わり（リアルタイムが回し始めたと判定した少し前）。それより前のフレームは間引いて渡されている
@@ -528,7 +536,20 @@ export class Refiner {
     const t1 = performance.now();
     if (this.input.lattice) {
       this.latticeReader ??= new LatticeReader(img.width, img.height);
-      r = this.latticeReader.read(img, t, r, this.input.lattice === "one" ? (markersOf(this.memory) ?? []) : undefined);
+      const given = this.input.lattice === "one" || this.input.lattice === "only" ? (markersOf(this.memory) ?? []) : undefined;
+      // 当てはめだけは面を組まないので、焦点距離を決める面（30 フレームに 1 回）だけここで組む（組まないと 0.85 × 長辺のまま。実機の書き出しは約 0.76）
+      const focalFaces =
+        this.input.lattice === "only" && given?.length
+          ? () => reconstructFaces(given, img, null, stickerScheme(this.config.stickers), undefined, true, designOf(this.config.arucoDesign ?? STANDARD_DESIGN.key)).faces.map((f) => ({ ...f, rot: 0 }))
+          : undefined;
+      let m = this.latticeReader.read(img, t, r, given, focalFaces);
+      // 当てはめだけ: 当てはめが作った面は引き継ぎではなく直接の読み。手の時刻のためにマスごとのマーカーのずれを付ける
+      if (this.input.lattice === "only") m = { ...m, faces: m.faces.map((f) => ({ ...f, held: false, shift: shiftsOf(f.H, f.ids ?? [], given ?? []) })) };
+      // share（ライブの読みを使う）で、ライブの読みを使い始めた後は、録画を読んだフレームでも当てはめを読みに足さない（fromLive と同じ。
+      // 当てはめがライブのマーカーと録画のマーカーを交互に受けるので、足すと実機の書き出し 201457 で前後がつながらなかった）
+      const lf = this.input.liveFeed;
+      const from = this.input.inspectUntil ?? (this.inspectUntil === -Infinity ? Infinity : this.inspectUntil);
+      if (this.input.lattice === "only" || !(lf?.share && t >= from + lf.headMs)) r = m;
     }
     const t2 = performance.now();
     const lf = this.liveAt?.(t);
@@ -545,6 +566,28 @@ export class Refiner {
     st.lattice += t2 - t1;
     st.track += performance.now() - t2;
   }
+  // ライブの Worker が読んだフレームを、録画を読まずにそのまま通す（RefineInput.liveFeed の share）。キューブ当てはめ（RefineInput.lattice）は
+  // ライブが検出したマーカーで続けるが、見えた通りの 3D の材料にだけ使い、読みには足さない（足すと実機の書き出し 201457 で前後が
+  // つながらず 60 秒の橋渡しになった。ライブのマーカーは縮めて検出した粗い角）
+  // img: 録画のこのフレームの画素（あれば、タイムの端を画素で詰めるパッチ・軽い検査の基準を作る。認識はしない）
+  fromLive(t: number, r: FrameResult, markers: MarkerObs[], width: number, height: number, img: PixelSource | null = null): void {
+    const t1 = performance.now();
+    if (this.input.lattice) {
+      this.latticeReader ??= new LatticeReader(width, height);
+      const m = this.latticeReader.read({ data: NO_PIXELS, width, height }, t, this.input.lattice === "only" ? EMPTY_FRAME : r, markers);
+      // 当てはめだけで読む（lattice "only"）なら、ライブの面は使わず、ライブのマーカーで当てはめた面を読みにする（録画を読むフレームと同じ形）
+      if (this.input.lattice === "only") r = { ...m, faces: m.faces.map((f) => ({ ...f, held: false, shift: shiftsOf(f.H, f.ids ?? [], markers) })) };
+    }
+    const t2 = performance.now();
+    this.take(t, r, img);
+    const st = this.liveStageMs;
+    st.frames++;
+    st.lattice += t2 - t1;
+    st.track += performance.now() - t2;
+  }
+  // fromLive で通したフレームの数と時間の内訳（ms の合計。調査用）
+  readonly liveStageMs = { frames: 0, lattice: 0, track: 0 };
+
   // 精密に処理したフレームの時間の内訳（ms の合計。調査用: realVideo）: 認識（検出〜面〜格子で読む〜色〜回転途中の形）・キューブ当てはめ・
   // 追跡（観測器・前向きのビームサーチを含む）
   readonly stageMs = { frames: 0, recognize: 0, lattice: 0, track: 0 };

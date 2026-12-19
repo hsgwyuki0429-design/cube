@@ -95,7 +95,8 @@ import { DEFAULT_TIMING, REFINE_TIMING, type TimingOptions, faceTurnTiming, laye
 import { type EdgeFrame, layerSide, layerSight } from "./lib/edges";
 import { ARUCO_OBSERVER, type FrameReading, LIVE_OBSERVER } from "../../src/track/observer";
 import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, reversedObservations } from "../../src/track/offline";
-import { idFunnel, liveStats, orderedSlotJump, turnGateProbe } from "../../src/vision/arucoFrame";
+import { idFunnel, liveStats, markersOf, orderedSlotJump, turnGateProbe } from "../../src/vision/arucoFrame";
+import { slotsPlausible } from "../../src/track/slotCheck";
 import { DEFAULT_MARKER_FIRST } from "../../src/aruco/markerFirst";
 import { MarkerFirstTap } from "./lib/markerFirstTap";
 import { UnreadTap } from "./lib/unreadTap";
@@ -439,11 +440,12 @@ it("実際のプレイ動画", async () => {
             // rich を持たない書き出しも既定になる前のアプリ: false（REAL_RICH=on で既定に）
             rich: process.env.REAL_RICH === "on" ? true : process.env.REAL_RICH === "off" ? false : (plan.input.rich ?? false),
             // lattice を持たない書き出しはキューブ当てはめを使っていなかった（REAL_LATTICE=0・1・one で変える）
-            lattice: process.env.REAL_LATTICE === "0" ? false : process.env.REAL_LATTICE === "1" ? true : process.env.REAL_LATTICE === "one" ? "one" : (plan.input.lattice ?? false),
+            lattice: process.env.REAL_LATTICE === "0" ? false : process.env.REAL_LATTICE === "1" ? true : process.env.REAL_LATTICE === "one" ? "one" : process.env.REAL_LATTICE === "only" ? "only" : (plan.input.lattice ?? false),
             // thin を持たない書き出しは、既定が "light" になる前のアプリ（広げない）: アプリの結果と同じにするため false
             thin: thinOf(plan.input.thin ?? false),
+            ...(process.env.REAL_SHARE === "1" ? { liveFeed: { headMs: Number(process.env.REAL_SHARE_HEAD ?? 1500), share: true } } : {}),
           })
-        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_LATTICE === "1" ? { lattice: true } : process.env.REAL_LATTICE === "one" ? { lattice: "one" as const } : {}), ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...refineEngine, timing: setTiming({ ...REFINE_TIMING, ...refineEngine.timing }), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") }, confirmCheck: confirmOf(undefined), meetLost: meetLostOf(undefined), thin: thinOf(undefined), ...(process.env.REAL_SEENAPART === "off" ? { seenApart: "off" as const } : {}), ...(process.env.REAL_SLOTCHECK === "off" ? { slotCheck: false } : {}), ...(process.env.REAL_RICH === "on" ? { rich: true } : {}) });
+        : new Refiner(cv as never, { state: Array.from(start), refs: ARUCO_REFS, from: from * 1000, to: to * 1000, ...(process.env.REAL_LATTICE === "1" ? { lattice: true } : process.env.REAL_LATTICE === "one" ? { lattice: "one" as const } : process.env.REAL_LATTICE === "only" ? { lattice: "only" as const } : {}), ...(process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {}), ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}), engine: { observer: ARUCO_OBSERVER, ...refineEngine, timing: setTiming({ ...REFINE_TIMING, ...refineEngine.timing }), decoder: { beamWidth: 32, maxMovesPerStep: 3, rotationCost: 1.5, ...JSON.parse(process.env.REAL_REFINE_ENGINE ?? "{}").decoder } }, pipeline: { ...stickerCfg, ...JSON.parse(process.env.REAL_REFINE_CFG ?? "{}") }, confirmCheck: confirmOf(undefined), meetLost: meetLostOf(undefined), thin: thinOf(undefined), ...(process.env.REAL_SEENAPART === "off" ? { seenApart: "off" as const } : {}), ...(process.env.REAL_SLOTCHECK === "off" ? { slotCheck: false } : {}), ...(process.env.REAL_RICH === "on" ? { rich: true } : {}) });
   // REAL_RFRAMES=22.1-23.0: 精密解析が精密に処理したフレームの面
   // 精密解析が精密に処理したフレームの読み（ID が読めたマスの数。認識の良し悪し）
   const rstat = { frames: 0, faces: 0, ids: 0, empty: 0 };
@@ -593,6 +595,12 @@ it("実際のプレイ動画", async () => {
       framesOut.push(JSON.stringify({ t, faces: r.faces.map((f) => ({ ...f, H: Array.from(f.H) })), turn: r.turn }));
     };
   }
+  // REAL_SHARE=1: ライブが読んだフレーム（面があるもの）は録画を読まずにその読みとマーカーを精密解析に通す（RefineInput.liveFeed の share。
+  // 回し始めから REAL_SHARE_HEAD ms（既定 1500）後から）。ライブが読まなかった・何も見えなかったフレームは録画を読む
+  const SHARE = process.env.REAL_SHARE === "1";
+  const shareReads = new Map<number, { faces: FrameResult["faces"]; markers: { id: number; corners: number[]; side: number }[] }>();
+  const shareFrom = SHARE ? ((exp as any)?.analysis?.solvingFrom ?? Number(process.env.REAL_SOLVE_FROM ?? Infinity) * 1000) + Number(process.env.REAL_SHARE_HEAD ?? 1500) : Infinity;
+  let shareUsed = 0;
   let refineMs = 0;
   let frames = 0;
   let processed = 0;
@@ -611,9 +619,15 @@ it("実際のプレイ動画", async () => {
     if (process.env.REAL_PROFILE && picked.length < 120) picked.push({ img, t });
     const a = performance.now();
     idFunnel.tag = "L";
-    let r = processFrame(cv as never, img, t, liveCfg, liveMemories[liveTurn++ % liveMemories.length]);
+    const liveMem = liveMemories[liveTurn++ % liveMemories.length];
+    let r = processFrame(cv as never, img, t, liveCfg, liveMem);
     // 面の割り当ての入れ替わりを撮った順に見る（本体のライブの主の Worker と同じ: arucoSlotJump "ordered"）
     if (liveCfg.arucoSlotJump === "ordered" && orderedSlotJump(liveOrder, r.faces, t)) r = { ...r, faces: [] };
+    // REAL_SHARE=1: 精密解析に渡すライブの読み（本体の controller と同じく、スロットがありえないフレームは渡さない）
+    if (SHARE) {
+      const sg = r.faces.length ? sightFrame(t, r) : undefined;
+      if (!(sg && !slotsPlausible(sg))) shareReads.set(t, { faces: r.faces, markers: (markersOf(liveMem) ?? []).map((mk) => ({ id: mk.id, corners: [...mk.corners], side: mk.side })) });
+    }
     const a2 = performance.now();
     const reading = frameReading(t, r);
     carry?.countMasked(t, r.faces);
@@ -694,8 +708,13 @@ it("実際のプレイ動画", async () => {
       const b = performance.now();
       // REAL_STILL=1: 本体の録画の解析と同じく、止まっているフレームを飛ばす（vision.worker.ts の streamFrame の StillSkipper）
       idFunnel.tag = "R";
-      if (still) for (const f of still.next(img, t)) refiner.push(f.img, f.t);
+      const sh = t >= shareFrom ? shareReads.get(t) : undefined;
+      if (sh?.faces.length) {
+        refiner.fromLive(t, { faces: sh.faces, quads: [] }, sh.markers, img.width, img.height, process.env.REAL_SHARE_PIX === "0" ? null : img);
+        shareUsed++;
+      } else if (still) for (const f of still.next(img, t)) refiner.push(f.img, f.t);
       else refiner.push(img, t);
+      shareReads.delete(t);
       refineMs += performance.now() - b;
       if (dump) {
         const d = refiner.engine.decoder;
@@ -1116,6 +1135,10 @@ it("実際のプレイ動画", async () => {
     if (refiner?.stageMs.frames) {
       const sm = refiner.stageMs;
       out.push(`精密に処理した 1 フレームの内訳（${sm.frames} 枚）: 認識 ${(sm.recognize / sm.frames).toFixed(2)}ms・キューブ当てはめ ${(sm.lattice / sm.frames).toFixed(2)}ms・追跡（前向きの探索を含む） ${(sm.track / sm.frames).toFixed(2)}ms`);
+      const ls = refiner.liveStageMs;
+      const lr = refiner.latticeReader;
+      if (lr) out.push(`キューブ当てはめの焦点距離 ${(lr.cam.f / (2 * lr.cam.cx > 2 * lr.cam.cy ? 2 * lr.cam.cx : 2 * lr.cam.cy)).toFixed(3)} × 長辺`);
+      if (SHARE) out.push(`ライブの読みで済ませたフレーム ${shareUsed} 枚（録画を読んだ ${sm.frames} 枚）: 1 枚 キューブ当てはめ ${(ls.lattice / Math.max(1, ls.frames)).toFixed(2)}ms・追跡 ${(ls.track / Math.max(1, ls.frames)).toFixed(2)}ms`);
     }
     out.push(`精密解析の手順（${res.moves.length} 手） ${res.moves.map((m) => `${MOVE_NAMES[m.move]}${m.inferred ? "?" : ""}`).join(" ")}`);
     if (process.env.REAL_ENDS) out.push(`端の手: 最初 ${JSON.stringify(res.moves.slice(0, 3))} raw ${JSON.stringify(res.raw?.slice(0, 3))} / 最後 ${JSON.stringify(res.moves.slice(-2))} raw ${JSON.stringify(res.raw?.slice(-2))}`);
