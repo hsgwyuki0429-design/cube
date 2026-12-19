@@ -421,9 +421,10 @@ it("実際のプレイ動画", async () => {
     return { ...m, faces: m.faces.map((f) => ({ ...f, held: false, shift: shiftsOf(f.H, f.ids ?? [], markers) })) };
   };
   // REAL_LIVE_NATIVE_GAP=15（REAL_LIVE_NATIVE と一緒に）: 本体の ?nativelive=1 と同じ形。当てはめは全フレームで進め（Swift と同じ）、ライブには
-  // 書き方（latticeWire）を通して NativeLive で間引いた読みだけを入れる（REAL_FPS・REAL_K・REAL_FIX は使わない）
+  // 書き方（latticeWire）を通して NativeLive で間引いた読みだけを入れる（REAL_FPS・REAL_K・REAL_FIX は使わない）。REAL_LIVE_NATIVE_TURN=1 で
+  // 層の回転を見ているフレームも使う（前の形）
   const LIVE_NATIVE_GAP = process.env.REAL_LIVE_NATIVE_GAP ? Number(process.env.REAL_LIVE_NATIVE_GAP) : null;
-  const nativeLiveApp = LIVE_NATIVE && LIVE_NATIVE_GAP !== null ? new NativeLive(LIVE_NATIVE_GAP, process.env.REAL_LIVE_NATIVE_REFIT === "1") : null;
+  const nativeLiveApp = LIVE_NATIVE && LIVE_NATIVE_GAP !== null ? new NativeLive(LIVE_NATIVE_GAP, process.env.REAL_LIVE_NATIVE_REFIT === "1", process.env.REAL_LIVE_NATIVE_TURN !== "1") : null;
   const nativeLiveAll = (img: Img, t: number): NativeLiveFrame[] => {
     processFrame(cv as never, img, t, nativeLiveCfg, nativeLiveMem);
     const markers = markersOf(nativeLiveMem) ?? [];

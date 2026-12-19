@@ -21,4 +21,15 @@ describe("NativeLive", () => {
     expect(a[0].height).toBe(1280);
     expect(a[0].result.faces).toEqual([]);
   });
+  it("当てはめが層の回転を見ているフレームは飛ばし、次の回っていないフレームを使う", () => {
+    const cam = { f: 1000, cx: 360, cy: 640 };
+    const tr = new LatticeTracker(cam);
+    const frames = Array.from({ length: 8 }, (_, i) => ({ t: 1000 + i * 5, cam, markers: [], quads: [] }));
+    const outs = frames.map((f) => tr.step(f.t, [], []));
+    outs[0].turn = { axis: 0, layer: 1, angle: 0.3 };
+    outs[1].turn = { axis: 0, layer: 1, angle: 0.5 };
+    const ts = new NativeLive(15).read(frames.map((f, i) => ({ ...f, out: outs[i] }))).map((f) => f.t);
+    expect(ts).toEqual([1010, 1025]);
+    expect(new NativeLive(15, false, false).read(frames.map((f, i) => ({ ...f, out: outs[i] }))).map((f) => f.t)).toEqual([1000, 1015, 1030]);
+  });
 });
