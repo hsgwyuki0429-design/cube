@@ -101,7 +101,10 @@ it("ライブの読みで精密解析", () => {
         .filter(Boolean)
         .map((l) => {
           const f = JSON.parse(l) as { t: number; faces: FrameResult["faces"]; turn?: FrameResult["turn"] };
-          return { t: f.t, r: { faces: f.faces, quads: [], ...(f.turn ? { turn: f.turn } : {}) } as FrameResult };
+          // LR2_STRIP=turn,color: 精密解析の読みから回転途中の形（turn）・ID のない色だけのマス（color）を外す（ライブの読みとの違いのどれが効くか）
+          const strip = (process.env.LR2_STRIP ?? "").split(",");
+          if (strip.includes("color")) for (const fc of f.faces) fc.valid = fc.valid.map((v, k) => v && (fc.ids?.[k] ?? -1) >= 0);
+          return { t: f.t, r: { faces: f.faces, quads: [], ...(f.turn && !strip.includes("turn") ? { turn: f.turn } : {}) } as FrameResult };
         });
     };
     if (head !== null) {
@@ -130,6 +133,19 @@ it("ライブの読みで精密解析", () => {
       }
       live.splice(0, live.length, ...full);
     }
+    // LR2_SAMET=1: ライブの読みを精密解析が読んだフレーム（LR2_FRAMES_DIR の時刻）だけに絞る（読む枚数の違いを外す）
+    if (process.env.LR2_SAMET) {
+      const ts = new Set((fullOf(name) ?? []).map((f) => Math.round(f.t)));
+      const kept = live.filter((f) => [0, -1, 1, -2, 2].some((d) => ts.has(Math.round(f.t) + d)));
+      live.splice(0, live.length, ...kept);
+    }
+    // LR2_WIN=開始-終了（秒）: その区間だけ精密解析の読み（LR2_FRAMES_DIR）に入れ替える（どこの読みの違いが効くかを区間で探す）
+    if (process.env.LR2_WIN) {
+      const [a, b] = process.env.LR2_WIN.split("-").map((x) => Number(x) * 1000);
+      const full = fullOf(name) ?? [];
+      const mixed = [...live.filter((f) => f.t < a || f.t >= b), ...full.filter((f) => f.t >= a && f.t < b)].sort((p, q) => p.t - q.t);
+      live.splice(0, live.length, ...mixed);
+    }
     const L = resultOf(file, live, rich);
     // LR2_OUT=フォルダ: 答えを live_<名前>.json に（ansCompare で読みと照らす。始まりの状態つき）
     if (process.env.LR2_OUT) writeFileSync(join(process.env.LR2_OUT, `live_${name}.json`), JSON.stringify({ ...L.res, startState: Array.from((loadExport(file) as any).analysis.input.state ?? []) }));
@@ -149,7 +165,10 @@ it("ライブの読みで精密解析", () => {
         .filter(Boolean)
         .map((l) => {
           const f = JSON.parse(l) as { t: number; faces: FrameResult["faces"]; turn?: FrameResult["turn"] };
-          return { t: f.t, r: { faces: f.faces, quads: [], ...(f.turn ? { turn: f.turn } : {}) } as FrameResult };
+          // LR2_STRIP=turn,color: 精密解析の読みから回転途中の形（turn）・ID のない色だけのマス（color）を外す（ライブの読みとの違いのどれが効くか）
+          const strip = (process.env.LR2_STRIP ?? "").split(",");
+          if (strip.includes("color")) for (const fc of f.faces) fc.valid = fc.valid.map((v, k) => v && (fc.ids?.[k] ?? -1) >= 0);
+          return { t: f.t, r: { faces: f.faces, quads: [], ...(f.turn && !strip.includes("turn") ? { turn: f.turn } : {}) } as FrameResult };
         });
       const F = resultOf(file, full, rich);
       lines.push(`  精密解析の読み: ${F.res.frames} フレーム・ID ${F.ids.toFixed(2)}/フレーム・ソルブ中の 1 フレーム ${F.feedMs.toFixed(2)}ms・解き直し ${(F.ms / 1000).toFixed(1)} 秒`);

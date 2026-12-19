@@ -264,6 +264,17 @@ function slotJump(memory: object, faces: VisibleFace[], t: number): boolean {
   });
 }
 
+// 面の割り当ての入れ替わりを、認識の後に撮った順で 1 か所で見る（arucoSlotJump "ordered"）。ライブは Worker 2 つで交互に読むので、
+// 認識の中で見ると前のフレームが 2 枚前（33ms ほど）で古く、入れ替わりでないフレームまで捨てていた（実機の書き出し 8 本でソルブ中の 11%）。
+// memory は撮った順に結果を受け取る所（ライブの主の Worker の追跡）ごとに 1 つ。入れ替わりなら true（そのフレームの面は使わない）
+export function orderedSlotJump(memory: object, faces: { slot: number; H: Mat3; held?: boolean }[], t: number): boolean {
+  if (!faces.length) return false;
+  const vf = faces.map((f) => ({ slot: f.slot, H: f.H, partial: !!f.held, outline: [applyH(f.H, 0, 0), applyH(f.H, 3, 0), applyH(f.H, 3, 3), applyH(f.H, 0, 3)] }));
+  if (slotJump(memory, vf as unknown as VisibleFace[], t)) return true;
+  slotMemory.set(memory, { t, faces: vf.filter((f) => !f.partial).map((f) => ({ slot: f.slot, spot: spotOf(f) })) });
+  return false;
+}
+
 // 同じステッカー（54 種類はマスごとに違う）が 1 フレームの 2 か所に読めることはない。2 つの面が同じステッカーを持っていたら、同じ面を
 // 2 つのスロットに割り当てている（実物のソルブで、上の段がずれた正面を正面と下の面の 2 つに組み立て、追跡が見失っていた）ので、
 // 読めたステッカーの少ない方（同じなら正面でない方）の面を捨てる。1 つの面の中で重なったら、そのマスはどちらも読めないことにする
@@ -530,7 +541,7 @@ export function processAruco(
   memory: object,
   scheme: StickerScheme = "aruco54",
   thorough = false,
-  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; turnGate?: number; turnStep?: number; shrink?: boolean; track?: boolean; grid?: boolean; gridTrack?: boolean | "merge"; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean } = {},
+  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; turnGate?: number; turnStep?: number; shrink?: boolean; track?: boolean; grid?: boolean; slotJump?: boolean | "ordered"; gridTrack?: boolean | "merge"; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean } = {},
   detected?: Marker[], // 別の Worker で検出したマーカー（精密解析の並列化。detectWithHint）
 ): FrameResult {
   const design = designOf(opts.design ?? STANDARD_DESIGN.key);
@@ -571,7 +582,7 @@ export function processAruco(
   let frameWhy = "";
   const builtN = trace ? r.faces.filter((f) => !f.partial).length : 0; // idFunnel: 捨てる前に組み立てた面の数
   let jumped: VisibleFace[] | null = null; // opts.unslotted: 面の割り当ての入れ替わりで捨てた面（ほかの段は通さない）
-  if (r.faces.length && slotJump(memory, r.faces, t)) {
+  if (r.faces.length && (opts.slotJump ?? true) === true && slotJump(memory, r.faces, t)) {
     frameWhy = "slotjump";
     if (opts.unslotted) jumped = r.faces;
     r = { faces: [], tilt: r.tilt };

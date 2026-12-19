@@ -207,7 +207,7 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 - **格子で読む**（`src/aruco/gridRead.ts`、`arucoGrid`）: 面の格子からマーカーの位置を決めて明暗を直接読む
 - **色で補う**（`src/aruco/colorFill.ts`）: マーカーの黒い枠のすぐ外側だけで色を測る。**ライブでは使わない**
 - **ID なし追跡**（`src/aruco/idTrack.ts`）・**回転途中の形**（`src/aruco/turn.ts`。**精密解析だけ**: `arucoTurn`）
-- **面の割り当ての入れ替わり**（`slotJump`）・**スロットがありえないフレーム**（`src/track/slotCheck.ts`。センターの ID と面の接し方から決まる置き方に
+- **面の割り当ての入れ替わり**（`slotJump`。ライブは Worker 2 つの結果を撮った順に主の Worker の追跡で見る: `arucoSlotJump: "ordered"`・`orderedSlotJump`。`?livejump=1` で前の通り認識の中で）・**スロットがありえないフレーム**（`src/track/slotCheck.ts`。センターの ID と面の接し方から決まる置き方に
   合わないフレームは、ライブの追跡に「何も見えなかった」として渡す。見え方は `src/track/sight.ts`。精密解析は反対の面が同時に見えたことになる
   フレームだけを捨てる: `RefineInput.slotCheck`・`?slotcheck=0` で外す）。それらの面をスロットなしの見え方
   （`FrameResult.unslotted`・`arucoUnslotted`）としてソルブ中の推定に渡すのは `?unslotted=1` のときだけ

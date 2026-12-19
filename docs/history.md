@@ -95,6 +95,7 @@
 - 止めた後の待ちを縮める（後ろ向きを絞る）・ライブの読みで精密解析（2026-12-19。`RefineInput.rich`・`liveReuse`。既定は変えない）
 - ソルブ中は精密解析がライブの読みを使う・当てはめが見た層の回転（2026-12-19。`RefineInput.liveFeed`・`?livefeed=1`。既定は変えない）
 - ライブの認識を毎フレーム検出に（2026-12-19。`arucoGridTrack`・`?livegrid=1` で前の通り）
+- ライブの面の割り当ての入れ替わりを撮った順に見る（2026-12-19。`arucoSlotJump: "ordered"`・`?livejump=1` で前の通り）
 - スマートキューブの読み取り（2026-12-18。MoYu の通信・暗号・正解の道具。`src/smartcube`・`SmartCubePlugin.swift`・`smartcubeTruth`。実機は未確認）
 - ワンタップで送る・カメラの固定（2026-12-18。`src/native/upload.ts`・`UploadPlugin.swift`・`NativeCamera.lock`。実機は未確認）
 - 練習の数字（2026-11-28。`src/cube/solveStats.ts`。画面に出したのは 2026-11-29 のリザルト画面: 下の「リザルト画面をタイムライン中心にする」）
@@ -5554,4 +5555,17 @@ CLAUDE.md を「今の決まり」だけにしたとき、決まりの横に書�
   （書き出しの perf の live・helper・liveBusy）で確かめる
 - 既定にした（`controller.liveConfig` の `arucoGridTrack: false`。realVideo・seqBench の `live` も同じに。前の形は `?livegrid=1`・seqBench の `livegrid`・
   `REAL_LIVE='{"arucoGridTrack":true}'`）
+
+## ライブの面の割り当ての入れ替わりを撮った順に見る（2026-12-19。`arucoSlotJump: "ordered"`・`?livejump=1` で前の通り）
+
+毎フレーム検出にした後も、ライブの読みで精密解析すると 202148 だけ 1 回目がつながらず 66 秒かかった（精密解析の読みなら 1.9 秒）。区間を入れ替えて探す
+（`liveReuse` の `LR2_WIN`・`LR2_SAMET`）と、618.2 秒の 2 フレーム（速い手の合間）でライブだけが面を全部捨てていた。理由は面の割り当ての入れ替わり（`slotJump`）:
+ライブは Worker 2 つで交互に読み、それぞれの Worker の「前のフレーム」は 2 枚前（33ms ほど）なので、入れ替わりでないフレームまで捨てていた。
+`liveRead` の数え（8 本・ソルブ中 8036 フレーム）で、捨てたフレームは 882（11%）、そこで精密解析は 2194 マス読めていた。
+
+- 判定を外すだけ（`arucoSlotJump: false`）: 202148 は 1.4 秒になるが 201457 が 24.9 秒に、ライブの 3D 平均 65.9 → 64.0%。入れない
+- **判定を認識の後に撮った順で 1 か所でする**（`"ordered"`: 認識の中では見ず、主の Worker の追跡が補助の結果も合わせて通し番号の順に `orderedSlotJump` で見る）:
+  ライブの 3D（遅れ 300ms）8 本平均 65.9 → 69.3%（ソルブ中 71.4 → 75.5%。201457 43.6 → 79.4%・202504 74.2 → 67.0%）。ライブの読みで精密解析する形
+  （`LR2_HEAD=1500`）は 8 本とも 1 回目の meet・推定 0・止めた後 0.8〜2.0 秒（202148 66.3 → 1.3 秒）。読みに合うマスは同じくらい（−0.1%）
+- 既定にした（`controller.liveConfig`。realVideo・liveRead も同じ。前の形は `?livejump=1`・`REAL_LIVE='{"arucoSlotJump":true}'`）。タイマーの E2E は前の形と並べて 2 回ずつで同じ
 

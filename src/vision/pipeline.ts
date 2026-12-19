@@ -48,6 +48,9 @@ export interface PipelineConfig {
   // ライブ: 格子で読めたら検出を省く（既定 true）。false なら毎フレーム（直前の範囲で）検出し、組み立てた面を格子で読む。
   // "merge" はそれに覚えている面の格子で読んだマーカーも足す
   arucoGridTrack?: boolean | "merge";
+  // 面の割り当ての入れ替わり（slotJump）のフレームを捨てる（既定 true）。"ordered" は認識の中では見ず、撮った順に結果を受け取る所で
+  // orderedSlotJump（src/vision/arucoFrame.ts）が見る（ライブの Worker 2 つ: vision.worker.ts の追跡）
+  arucoSlotJump?: boolean | "ordered";
   // ライブ: 面の割り当てで捨てたフレーム（面の割り当ての入れ替わり・正面なし）の面も、スロットなしの見え方として残す
   // （FrameResult.unslotted。ソルブ中のライブの状態の推定だけが使う: src/track/liveState.ts）
   arucoUnslotted?: boolean;
@@ -117,6 +120,7 @@ export function processFrame(cv: CV, img: PixelSource, t: number, config: Pipeli
     track: config.arucoTrack,
     grid: config.arucoGrid,
     gridTrack: config.arucoGridTrack,
+    slotJump: config.arucoSlotJump,
     fineWindows: config.arucoFineWindows,
     quad: config.arucoQuad,
     unslotted: config.arucoUnslotted,

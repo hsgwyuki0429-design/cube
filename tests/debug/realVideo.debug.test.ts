@@ -95,7 +95,7 @@ import { DEFAULT_TIMING, REFINE_TIMING, type TimingOptions, faceTurnTiming, laye
 import { type EdgeFrame, layerSide, layerSight } from "./lib/edges";
 import { ARUCO_OBSERVER, type FrameReading, LIVE_OBSERVER } from "../../src/track/observer";
 import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, reversedObservations } from "../../src/track/offline";
-import { idFunnel, liveStats, turnGateProbe } from "../../src/vision/arucoFrame";
+import { idFunnel, liveStats, orderedSlotJump, turnGateProbe } from "../../src/vision/arucoFrame";
 import { DEFAULT_MARKER_FIRST } from "../../src/aruco/markerFirst";
 import { MarkerFirstTap } from "./lib/markerFirstTap";
 import { UnreadTap } from "./lib/unreadTap";
@@ -318,7 +318,7 @@ it("実際のプレイ動画", async () => {
   const stickerCfg = stickerPipelineOf(layout); // 4 個の配置の書き出し・動画は止める（c0d7c79 の版で測る）
   if (layout !== STICKERS.arucoDesign) process.stdout.write(`# ステッカーの配置 ${layout}\n`);
   // 本体のライブの認識（controller.liveConfig）。REAL_LIVE='{"arucoGridTrack":true}'（前の格子で追う形）などで上書き
-  const liveCfg = { ...stickerCfg, arucoRegion: true, arucoTrack: true, arucoTurn: false, arucoGrid: true, arucoGridTrack: false, arucoColorFill: false, ...JSON.parse(process.env.REAL_LIVE ?? "{}") };
+  const liveCfg = { ...stickerCfg, arucoRegion: true, arucoTrack: true, arucoTurn: false, arucoGrid: true, arucoGridTrack: false, arucoSlotJump: "ordered", arucoColorFill: false, ...JSON.parse(process.env.REAL_LIVE ?? "{}") };
   const out: string[] = [];
 
   let start = solvedState();
@@ -398,6 +398,7 @@ it("実際のプレイ動画", async () => {
   const liveObs = { ...ARUCO_OBSERVER, ...LIVE_OBSERVER, ...JSON.parse(process.env.REAL_LIVE_OBS ?? "{}") };
   const live = new TrackerEngine(start, ARUCO_REFS, { observer: liveObs, decoder: liveDec, snapToView: true, recover: true });
   // REAL_LIVE_WORKERS=2: ライブの認識を Worker 2 つで交互に処理したとき（フレームの間で引き継ぐものは Worker ごと）
+  const liveOrder = {};
   const liveMemories = Array.from({ length: Number(process.env.REAL_LIVE_WORKERS ?? 1) }, () => ({}));
   let liveTurn = 0;
   const pieces = process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {};
@@ -610,7 +611,9 @@ it("実際のプレイ動画", async () => {
     if (process.env.REAL_PROFILE && picked.length < 120) picked.push({ img, t });
     const a = performance.now();
     idFunnel.tag = "L";
-    const r = processFrame(cv as never, img, t, liveCfg, liveMemories[liveTurn++ % liveMemories.length]);
+    let r = processFrame(cv as never, img, t, liveCfg, liveMemories[liveTurn++ % liveMemories.length]);
+    // 面の割り当ての入れ替わりを撮った順に見る（本体のライブの主の Worker と同じ: arucoSlotJump "ordered"）
+    if (liveCfg.arucoSlotJump === "ordered" && orderedSlotJump(liveOrder, r.faces, t)) r = { ...r, faces: [] };
     const a2 = performance.now();
     const reading = frameReading(t, r);
     carry?.countMasked(t, r.faces);
