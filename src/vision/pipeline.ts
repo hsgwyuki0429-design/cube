@@ -45,6 +45,9 @@ export interface PipelineConfig {
   // 組み立てた面の読めなかったマスを、マーカーのマスの明暗を直接読んで埋める（src/aruco/gridRead.ts。ライブは追えなかったマーカーの
   // 代わりにも使い、検出を省く）
   arucoGrid?: boolean;
+  // ライブ: 格子で読めたら検出を省く（既定 true）。false なら毎フレーム（直前の範囲で）検出し、組み立てた面を格子で読む。
+  // "merge" はそれに覚えている面の格子で読んだマーカーも足す
+  arucoGridTrack?: boolean | "merge";
   // ライブ: 面の割り当てで捨てたフレーム（面の割り当ての入れ替わり・正面なし）の面も、スロットなしの見え方として残す
   // （FrameResult.unslotted。ソルブ中のライブの状態の推定だけが使う: src/track/liveState.ts）
   arucoUnslotted?: boolean;
@@ -113,6 +116,7 @@ export function processFrame(cv: CV, img: PixelSource, t: number, config: Pipeli
     shrink: config.arucoShrink,
     track: config.arucoTrack,
     grid: config.arucoGrid,
+    gridTrack: config.arucoGridTrack,
     fineWindows: config.arucoFineWindows,
     quad: config.arucoQuad,
     unslotted: config.arucoUnslotted,
