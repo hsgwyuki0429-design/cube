@@ -95,7 +95,9 @@ import { DEFAULT_TIMING, REFINE_TIMING, type TimingOptions, faceTurnTiming, laye
 import { type EdgeFrame, layerSide, layerSight } from "./lib/edges";
 import { ARUCO_OBSERVER, type FrameReading, LIVE_OBSERVER } from "../../src/track/observer";
 import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, reversedObservations } from "../../src/track/offline";
-import { idFunnel, liveStats, markersOf, orderedSlotJump, turnGateProbe } from "../../src/vision/arucoFrame";
+import { idFunnel, liveStats, markersOf, orderedSlotJump, shiftsOf, turnGateProbe } from "../../src/vision/arucoFrame";
+import { LatticeReader } from "../../src/track/shape/latticeRead";
+import { LatticeTracker } from "../../src/track/shape/lattice";
 import { slotsPlausible } from "../../src/track/slotCheck";
 import { DEFAULT_MARKER_FIRST } from "../../src/aruco/markerFirst";
 import { MarkerFirstTap } from "./lib/markerFirstTap";
@@ -107,7 +109,7 @@ import { canonical } from "../../src/track/pieces/decode";
 import { type FrameResult, frameReading, processFrame } from "../../src/vision/pipeline";
 import { StillSkipper } from "../../src/vision/motion";
 import { sightFrame } from "../../src/track/sight";
-import { type RefineInput, type RefineResult, Refiner } from "../../src/vision/refine";
+import { REFINE_PIPELINE, type RefineInput, type RefineResult, Refiner } from "../../src/vision/refine";
 type RefineInputMeetLost = RefineInput["meetLost"];
 import { ShowFeed } from "../../src/vision/showFeed";
 import { DEFAULT_PIPELINE } from "../../src/vision/pipeline";
@@ -401,6 +403,22 @@ it("実際のプレイ動画", async () => {
   const live = new TrackerEngine(start, ARUCO_REFS, { observer: liveObs, decoder: liveDec, snapToView: true, recover: true });
   // REAL_LIVE_WORKERS=2: ライブの認識を Worker 2 つで交互に処理したとき（フレームの間で引き継ぐものは Worker ごと）
   const liveOrder = {};
+  // REAL_LIVE_NATIVE=焦点距離（px）: ライブも Swift の読み（検出 → キューブ当てはめ）で回す形の代わり。ライブの認識の代わりに、精密解析と同じ検出（面を組まない）
+  // → 焦点距離を決めた当てはめ → 当てはめた面を読みにする（Refiner.fromNative と同じ）。何枚処理するかは REAL_FPS・REAL_K のまま
+  const LIVE_NATIVE = Number(process.env.REAL_LIVE_NATIVE ?? 0);
+  const nativeLiveCfg = { ...DEFAULT_PIPELINE, ...REFINE_PIPELINE, ...stickerCfg, arucoThorough: true, arucoRegion: true, arucoDetectOnly: true };
+  const nativeLiveMem = {};
+  let nativeLiveTracker: LatticeTracker | null = null;
+  let nativeLiveReader: LatticeReader | null = null;
+  const nativeLiveFrame = (img: Img, t: number): FrameResult => {
+    processFrame(cv as never, img, t, nativeLiveCfg, nativeLiveMem);
+    const markers = markersOf(nativeLiveMem) ?? [];
+    nativeLiveTracker ??= new LatticeTracker({ f: LIVE_NATIVE, cx: img.width / 2, cy: img.height / 2 });
+    nativeLiveReader ??= new LatticeReader(img.width, img.height);
+    nativeLiveReader.cam.f = LIVE_NATIVE;
+    const m = nativeLiveReader.use(t, { faces: [], quads: [] }, markers, nativeLiveTracker.step(t, markers, []));
+    return { ...m, faces: m.faces.map((f) => ({ ...f, held: false, shift: shiftsOf(f.H, f.ids ?? [], markers) })) };
+  };
   const liveMemories = Array.from({ length: Number(process.env.REAL_LIVE_WORKERS ?? 1) }, () => ({}));
   let liveTurn = 0;
   const pieces = process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {};
@@ -644,7 +662,7 @@ it("実際のプレイ動画", async () => {
     const a = performance.now();
     idFunnel.tag = "L";
     const liveMem = liveMemories[liveTurn++ % liveMemories.length];
-    let r = processFrame(cv as never, img, t, liveCfg, liveMem);
+    let r = LIVE_NATIVE ? nativeLiveFrame(img, t) : processFrame(cv as never, img, t, liveCfg, liveMem);
     // 面の割り当ての入れ替わりを撮った順に見る（本体のライブの主の Worker と同じ: arucoSlotJump "ordered"）
     if (liveCfg.arucoSlotJump === "ordered" && orderedSlotJump(liveOrder, r.faces, t)) r = { ...r, faces: [] };
     // REAL_SHARE=1: 精密解析に渡すライブの読み（本体の controller と同じく、スロットがありえないフレームは渡さない）
