@@ -4,6 +4,7 @@
 // 手元で同じものを通すのは realVideo の REAL_LIVE_NATIVE_GAP
 import { shiftsOf } from "../../vision/arucoFrame";
 import type { FrameResult } from "../../vision/pipeline";
+import { LatticeTracker } from "./lattice";
 import { LatticeReader } from "./latticeRead";
 import type { LatFrame } from "./latticeWire";
 
@@ -17,8 +18,13 @@ export interface NativeLiveFrame {
 
 export class NativeLive {
   private reader: LatticeReader | null = null;
+  private tracker: LatticeTracker | null = null;
   private lastT = -Infinity;
-  constructor(readonly gapMs = 15) {}
+  /** refit: Swift の当てはめ（全フレームで進めたもの）を使わず、間引いて残ったフレームのマーカーだけで当てはめ直す（JS。1 枚 2〜3ms） */
+  constructor(
+    readonly gapMs = 15,
+    readonly refit = false,
+  ) {}
   /** 届いた読み（撮った順）のうち、間引いて残ったものを読みにする */
   read(frames: LatFrame[]): NativeLiveFrame[] {
     const out: NativeLiveFrame[] = [];
@@ -29,7 +35,12 @@ export class NativeLive {
       const height = Math.round(f.cam.cy * 2);
       if (!this.reader || this.reader.cam.cx * 2 !== width || this.reader.cam.cy * 2 !== height) this.reader = new LatticeReader(width, height);
       this.reader.cam.f = f.cam.f;
-      const m = this.reader.use(f.t, { faces: [], quads: [] }, f.markers, f.out);
+      let lo = f.out;
+      if (this.refit) {
+        if (!this.tracker || this.tracker.cam.f !== f.cam.f || this.tracker.cam.cx !== f.cam.cx || this.tracker.cam.cy !== f.cam.cy) this.tracker = new LatticeTracker({ ...f.cam });
+        lo = this.tracker.step(f.t, f.markers, []);
+      }
+      const m = this.reader.use(f.t, { faces: [], quads: [] }, f.markers, lo);
       this.reader.log.length = 0; // 3D 再生の材料はライブでは使わない（溜めない）
       const result: FrameResult = { ...m, faces: m.faces.map((fc) => ({ ...fc, held: false, shift: shiftsOf(fc.H, fc.ids ?? [], f.markers) })) };
       out.push({ t: f.t, width, height, result, markers: f.markers });
