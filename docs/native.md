@@ -149,7 +149,7 @@ GitHub のリリースにそのまま上げる（`src/native/upload.ts`・`nativ
 - 実機で測る: 設定の「Swift の検出を測る」（`src/ui/DetectBenchPanel.tsx` → `HighFps.detectBench` → `DetectBench.swift`）。ネイティブのカメラのフレームを
   別の queue で 1 枚ずつ検出し（前の 1 枚を読み終えていなければ読まない）、読めた枚数/秒・1 枚の時間・段ごと・熱を 4 通り × 8 秒（240fps・周りだけ／録画あり／毎回全体、
   120fps）
-- **精密解析を Swift の読みだけで**（`?nativeread=1`。既定はオフ。ネイティブのカメラのタイマーだけ）: インスペクションの始まりから、Swift がカメラの全フレームを
+- **精密解析を Swift の読みだけで**（設定の「精密解析を Swift で全部読む」か `?nativeread=1`。既定はオフ。ネイティブのカメラのタイマーだけ）: インスペクションの始まりから、Swift がカメラの全フレームを
   検出（`LiveDetector`。縮めない）→ 撮った順にキューブ当てはめ（`LatticeTracker`。JS と 1 ビットまで同じ）に通し（`NativeReader.swift`。検出は queue 2 本で並べ、
   途中のフレームが 6 枚を超えたら読まずに数える）、`cvframe://localhost/reads?after=通し番号` で出す（書き方は `src/track/shape/latticeWire.ts`）。JS は 100ms ごとに
   受け取り（`src/native/nativeReads.ts`）、精密解析の Worker が録画を読まずに `Refiner.fromNative` に入れる（`stream-native`。インスペクションの間は録画と同じく

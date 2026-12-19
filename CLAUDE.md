@@ -113,7 +113,7 @@ src/vision Vision             ← 映像 → マーカー → 見えている面
 - **ネイティブ版（iOS）の背面カメラはネイティブが持つ**（`src/native/nativeCamera.ts`。`?nativecam=0` で WebView のカメラ）: 240fps で撮り、JS へは 60fps まで
   `cvframe://` で渡して canvas の映像を今のカメラにつなぐ。タイマーの録画はネイティブでも撮ったままの fps で書き、「書き出す」は 2 つ目のファイル
   `…-native240.mov`（手元は `REAL_NATIVE=`）。しくみは `docs/native.md`
-- **全部 Swift の 240fps で読む**（`?nativeread=1`。既定はオフ・ネイティブのカメラのタイマーだけ）: 精密解析は録画を読まず、Swift が全フレームを検出して
+- **全部 Swift の 240fps で読む**（設定の「精密解析を Swift で全部読む」か `?nativeread=1`。既定はオフ・ネイティブのカメラのタイマーだけ。止めた後の要約に読めた枚数）: 精密解析は録画を読まず、Swift が全フレームを検出して
   キューブ当てはめに通した読み（`NativeReader.swift` → `cvframe://localhost/reads` → `src/native/nativeReads.ts` → Worker の `stream-native` →
   `Refiner.fromNative`。書き方は `src/track/shape/latticeWire.ts`）だけで解く。録画はやり直しと書き出しのため。書き出しに読みが入り、手元は `REAL_NATIVE_READS=1`。
   Swift の読みの代わりを Node で作るのは `realVideo` の `REAL_NATIVE_SIM=焦点距離`

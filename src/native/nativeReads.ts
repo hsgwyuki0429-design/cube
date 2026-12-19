@@ -6,7 +6,24 @@
 import { HighFps, type NativeReadStats } from "./highFps";
 import type { NativeStream } from "./nativeCamera";
 
-export const nativeReadOn = (): boolean => typeof location !== "undefined" && new URLSearchParams(location.search).get("nativeread") === "1";
+const READ_KEY = "cv-nativeread";
+/** 設定の「Swift で全部読む」（端末に覚える。既定はオフ）か ?nativeread=1（?nativeread=0 で外す） */
+export const nativeReadOn = (): boolean => {
+  const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("nativeread");
+  if (q !== null) return q === "1";
+  try {
+    return localStorage.getItem(READ_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+export const setNativeReadOn = (on: boolean): void => {
+  try {
+    localStorage.setItem(READ_KEY, on ? "1" : "0");
+  } catch {
+    /* 覚えられなくても次に URL で */
+  }
+};
 
 export interface NativeReads {
   /** readStart の答え（焦点距離・画角・縦にした大きさ・fps） */
