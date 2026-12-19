@@ -11,7 +11,7 @@ import { it } from "vitest";
 import { MOVE_NAMES } from "../../src/cube/model";
 import type { Mat3 } from "../../src/vision/homography";
 import type { FrameResult } from "../../src/vision/pipeline";
-import { type RefineResult, Refiner } from "../../src/vision/refine";
+import { type RefineResult, Refiner, mergeLiveFaces } from "../../src/vision/refine";
 import { loadExport, loadLiveLog } from "./lib/recording";
 
 // 読みの spin（格子の向き）だけを持つ格子（gridSpin がその角を返す回転。ID の位置は使わない）
@@ -112,6 +112,20 @@ it("ライブの読みで精密解析", () => {
         const mixed = [...full.filter((f) => f.t < cut || f.t >= end), ...live.filter((f) => f.t >= cut && f.t < end)].sort((p, q) => p.t - q.t);
         live.splice(0, live.length, ...mixed);
       }
+    }
+    // LR2_SRC=full: 精密解析の読みだけ（LR2_FRAMES_DIR）・merge: 精密解析の読みに、同じ時刻のライブの読みで足りないマスを足す
+    // （同じスロットの面で ID が食い違わなければ空いたマスを、精密解析にないスロットの面は ID がほかの面と重ならなければ面ごと）
+    const src = process.env.LR2_SRC;
+    if (src === "full" || src === "merge") {
+      const full = fullOf(name) ?? [];
+      if (src === "merge") {
+        const byT = new Map(live.map((f) => [Math.round(f.t), f.r]));
+        for (const f of full) {
+          const l = byT.get(Math.round(f.t));
+          if (l) f.r = mergeLiveFaces(f.r, l.faces);
+        }
+      }
+      live.splice(0, live.length, ...full);
     }
     const L = resultOf(file, live, rich);
     // LR2_OUT=フォルダ: 答えを live_<名前>.json に（ansCompare で読みと照らす。始まりの状態つき）

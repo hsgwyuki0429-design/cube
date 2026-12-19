@@ -144,9 +144,12 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
   };
 }
 
-// ?livefeed=1: ソルブ中は精密解析がライブの読みを使う（RefineInput.liveFeed。試すとき）。回し始めから LIVE_FEED_HEAD_MS は録画を読む
-const LIVE_FEED = typeof location !== "undefined" && new URLSearchParams(location.search).get("livefeed") === "1";
+// ?livefeed=1: ソルブ中は精密解析がライブの読みを使う（RefineInput.liveFeed。試すとき）。回し始めから LIVE_FEED_HEAD_MS は録画を読む。
+// ?livefeed=2: 録画の読みが LIVE_FEED_LAG_MS より遅れていなければ録画も読み、同じ時刻のライブの読みを足す（遅れていればライブの読みだけ）
+const LIVE_FEED_Q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("livefeed");
+const LIVE_FEED = LIVE_FEED_Q === "1" || LIVE_FEED_Q === "2";
 const LIVE_FEED_HEAD_MS = 1500;
+const LIVE_FEED_LAG_MS = 1500;
 
 // ?solveload=…: ソルブ中の重さの配り方（src/app/solveLoad.ts）
 export const SOLVE_LOAD = parseSolveLoad(typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("solveload") ?? ""));
@@ -655,7 +658,7 @@ class Controller {
     };
     // ?livefeed=1: ソルブ中は精密解析がライブの読みを使う（RefineInput.liveFeed。タイマーの解析だけ）。キューブ当てはめは頭の分しか読めないので使わない
     if (opts.timed && LIVE_FEED) {
-      session.input.liveFeed = { headMs: LIVE_FEED_HEAD_MS };
+      session.input.liveFeed = { headMs: LIVE_FEED_HEAD_MS, ...(LIVE_FEED_Q === "2" ? { lagMs: LIVE_FEED_LAG_MS } : {}) };
       session.input.lattice = false;
       session.live = [];
     }
@@ -859,7 +862,11 @@ class Controller {
     this.latestFrame = m;
     // ソルブ中は精密解析がライブの読みを使う（?livefeed=1）: 回し始めから頭の分の後の読みをためる（feedAnalysis で渡す）
     const ses = this.session;
-    if (ses?.live && !m.dropped && ses.solvingFrom !== undefined && m.t >= ses.solvingFrom + LIVE_FEED_HEAD_MS - 100) ses.live.push({ t: m.t, faces: m.faces });
+    if (ses?.live && !m.dropped && ses.solvingFrom !== undefined && m.t >= ses.solvingFrom + LIVE_FEED_HEAD_MS - 100) {
+      ses.live.push({ t: m.t, faces: m.faces });
+      // 解析の Worker が始まっていればすぐ渡す（録画を読みながら同じ時刻の読みを待っている: ?livefeed=2）
+      if (ses.started && ses.id >= 0) this.refiner.feedLive(ses.id, ses.live.splice(0));
+    }
     if (m.pose) {
       const r = mul(m.pose.R as Mat3, ORIENTATIONS[m.pose.orient]);
       const q = new Quaternion().setFromRotationMatrix(new Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1));

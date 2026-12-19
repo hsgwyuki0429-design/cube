@@ -304,7 +304,8 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 - **インスペクションから進める**（`controller.startAnalysis`）: 録画を 250ms ごとに解析の Worker へ渡す（`stream-feed`）。回し始めの知らせ（`stream-solving`）
   までは 60ms に 1 枚だけ処理し（`INSPECT_EVERY_MS`。その間は録画を 3 秒遅らせて復号）、**ソルブ中は間引かない**。止まったフレームは飛ばす
   （`StillSkipper`・`Refiner.gate`）。途中結果はライブに反映しない。試すときだけ（既定はオフ）: `?livefeed=1` は回し始めの 1.5 秒後から録画を読まず、
-  ライブの Worker が読んだ面（本体が `stream-live` で渡す）を追跡に入れる（`RefineInput.liveFeed`。止めた後の読み残しがなくなる。キューブ当てはめは使わない →
+  ライブの Worker が読んだ面（本体が `stream-live` で渡す）を追跡に入れる（`RefineInput.liveFeed`。止めた後の読み残しがなくなる。キューブ当てはめは使わない。
+  `?livefeed=2` は遅れが 1.5 秒までなら録画も読み、同じ時刻のライブの読みで空いたマスを足す: `mergeLiveFaces` →
   「ソルブ中は精密解析がライブの読みを使う・当てはめが見た層の回転」）
 - **解き直し**（`decodeOffline`）:
   - スクランブル後から前向き（観測ごとに進めておく `OfflineForward`）、完成から後ろ向きにビームサーチして、同じ観測で同じ状態・姿勢になる所でつなぐ（meet）。
