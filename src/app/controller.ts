@@ -11,7 +11,7 @@ import type { EngineOptions, TrackUpdate } from "../track/engine";
 import { type CameraInfo, CameraSource, cameraErrorMessage, listCameras } from "../vision/camera";
 import { type NativeStream, discardNative, nativeRecStart, nativeRecStop, startNativeStream, useNativeCamera } from "../native/nativeCamera";
 import { type Lab, NAMED_COLORS } from "../vision/color";
-import type { PipelineConfig } from "../vision/pipeline";
+import type { DetectedFace, PipelineConfig } from "../vision/pipeline";
 import type { FrameMessage, StreamPartial } from "../vision/protocol";
 import type { LiveStop } from "../track/stopCut";
 import type { RefineInput, RefineResult } from "../vision/refine";
@@ -143,6 +143,13 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
     ...(q?.get("rich") === "1" ? { rich: true } : {}),
   };
 }
+
+// ?livefeed=1: ソルブ中は精密解析がライブの読みを使う（RefineInput.liveFeed。試すとき）。回し始めから LIVE_FEED_HEAD_MS は録画を読む。
+// ?livefeed=2: 録画の読みが LIVE_FEED_LAG_MS より遅れていなければ録画も読み、同じ時刻のライブの読みを足す（遅れていればライブの読みだけ）
+const LIVE_FEED_Q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("livefeed");
+const LIVE_FEED = LIVE_FEED_Q === "1" || LIVE_FEED_Q === "2";
+const LIVE_FEED_HEAD_MS = 1500;
+const LIVE_FEED_LAG_MS = 1500;
 
 // ?solveload=…: ソルブ中の重さの配り方（src/app/solveLoad.ts）
 export const SOLVE_LOAD = parseSolveLoad(typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("solveload") ?? ""));
@@ -649,6 +656,12 @@ class Controller {
       ...(opts.timed ? {} : { keepPatchesMs: 3000 }),
       ...refinePool(),
     };
+    // ?livefeed=1: ソルブ中は精密解析がライブの読みを使う（RefineInput.liveFeed。タイマーの解析だけ）。キューブ当てはめは頭の分しか読めないので使わない
+    if (opts.timed && LIVE_FEED) {
+      session.input.liveFeed = { headMs: LIVE_FEED_HEAD_MS, ...(LIVE_FEED_Q === "2" ? { lagMs: LIVE_FEED_LAG_MS } : {}) };
+      session.input.lattice = false;
+      session.live = [];
+    }
     // 止めた後の画面に見せる知らせ（src/app/stopShow.ts。タイマーの解析だけ）
     const show = opts.timed ? beginShow() : undefined;
     if (show) session.input.show = show;
@@ -670,6 +683,7 @@ class Controller {
     session.started = true;
     // 回し始めの知らせが、解析の Worker の準備より先だった
     if (first && session.solvingFrom !== undefined) this.refiner.solving(session.id, session.solvingFrom);
+    if (session.live?.length) this.refiner.feedLive(session.id, session.live.splice(0));
   }
 
   // タイマー: 回し始めた（リアルタイムの開始の時刻 startT）。解析はここの少し前から全部のフレームを処理する（それまでは間引く）
@@ -846,6 +860,13 @@ class Controller {
   readonly poseLog: { t: number; q: number[] }[] = [];
   private onFrame(m: FrameMessage): void {
     this.latestFrame = m;
+    // ソルブ中は精密解析がライブの読みを使う（?livefeed=1）: 回し始めから頭の分の後の読みをためる（feedAnalysis で渡す）
+    const ses = this.session;
+    if (ses?.live && !m.dropped && ses.solvingFrom !== undefined && m.t >= ses.solvingFrom + LIVE_FEED_HEAD_MS - 100) {
+      ses.live.push({ t: m.t, faces: m.faces });
+      // 解析の Worker が始まっていればすぐ渡す（録画を読みながら同じ時刻の読みを待っている: ?livefeed=2）
+      if (ses.started && ses.id >= 0) this.refiner.feedLive(ses.id, ses.live.splice(0));
+    }
     if (m.pose) {
       const r = mul(m.pose.R as Mat3, ORIENTATIONS[m.pose.orient]);
       const q = new Quaternion().setFromRotationMatrix(new Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1));
@@ -965,6 +986,7 @@ interface AnalysisSession {
   from: number;
   input: RefineInput;
   solvingFrom?: number; // 回し始めた（この時刻から後は全部のフレームを解析する）
+  live?: { t: number; faces: DetectedFace[] }[]; // まだ渡していないライブの読み（RefineInput.liveFeed）
 }
 
 export const controller = new Controller();

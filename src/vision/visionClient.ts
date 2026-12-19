@@ -4,7 +4,7 @@ import { markerSize, stickerScheme } from "../aruco/codes";
 import { STICKERS } from "../aruco/design";
 import type { EngineOptions, TrackUpdate } from "../track/engine";
 import type { Lab } from "./color";
-import type { PipelineConfig } from "./pipeline";
+import type { DetectedFace, PipelineConfig } from "./pipeline";
 import type { FrameMessage, FromWorker, StreamPartial, ToWorker, VideoRefineOptions } from "./protocol";
 import type { Recording } from "./recorder";
 import type { LiveStop } from "../track/stopCut";
@@ -481,6 +481,11 @@ export class RefineClient {
   // 回し始めた: 時刻 from から後のフレームは全部処理させる
   solving(id: number, from: number): void {
     this.worker?.postMessage({ type: "stream-solving", id, from } satisfies ToWorker);
+  }
+
+  // ライブの Worker が読んだフレーム（RefineInput.liveFeed）
+  feedLive(id: number, frames: { t: number; faces: DetectedFace[] }[]): void {
+    this.worker?.postMessage({ type: "stream-live", id, frames } satisfies ToWorker);
   }
 
   setDuty(id: number, duty: number): void {

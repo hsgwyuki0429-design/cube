@@ -23,7 +23,7 @@ import type { CV, PixelSource } from "./image";
 import type { DecodeInfo } from "./videoDecoder";
 import { type MotionTrack, buildMotion } from "../track/shape/latticeMotion";
 import { LatticeReader } from "../track/shape/latticeRead";
-import { DEFAULT_PIPELINE, type FrameResult, type PipelineConfig, frameReading, processFrame } from "./pipeline";
+import { DEFAULT_PIPELINE, type DetectedFace, type FrameResult, type PipelineConfig, frameReading, processFrame } from "./pipeline";
 import { type FaceLayer, cellH } from "../aruco/cube";
 import type { Marker } from "../aruco/detect";
 import { type DetectHint, detectHint, markersOf } from "./arucoFrame";
@@ -109,6 +109,12 @@ export interface RefineInput {
   stop?: LiveStop;
   // 止めた後の画面に見せる知らせの送り先（src/vision/showFeed.ts。タイマーの解析だけ。解き方は変えない）
   show?: ShowRef;
+  // ソルブ中はライブの読みを使う（試すときだけ: URL の ?livefeed=1・2。タイマーの解析だけ）: 回し始め（stream-solving の時刻）から headMs の後は、
+  // 録画のフレームを読まずに、ライブの Worker が読んだ結果（本体から stream-live で届く）をそのまま追跡に入れる。止めた時点で読み残しがなく、
+  // 待ちは解き直しだけになる。頭の headMs は録画を読む（最初の手の時刻を画素で詰めるため）。終わりの手の時刻は画素で詰めない。
+  // lagMs: 録画の読みが受け取った録画からこれ以上遅れていなければ録画も読み、同じ時刻のライブの読みを足す（merge。mergeLiveFaces）。遅れていれば
+  // そのフレームはライブの読みだけ（?livefeed=2）。止めたら残りはライブの読みだけ
+  liveFeed?: { headMs: number; lagMs?: number };
 }
 
 // 軽い検査: 全フレームを精密に処理する代わりに、前に精密に処理したフレーム（基準）の面の格子で、各マスの真ん中あたりの色を数点だけ測り
@@ -222,7 +228,7 @@ export interface RefineResult {
   // 録画を復号した様子と、精密に処理したフレーム（refined）・軽い検査で飛ばしたフレーム（gated）の数（調査用。録画を解析した Worker が足す）
   // stream: ソルブ中から進めた解析のとき、回し始めの知らせ（solvingAt）・止めた知らせ（endAt）が届いたときに最後に来ていたフレームの時刻と、
   // 最後の間引きの境（fullFrom）。手元で同じフレームを同じように処理し直すため（tests/debug/realVideo.debug.test.ts）
-  decodeInfo?: DecodeInfo & { refined: number; gated: number; stream?: { solvingAt: number | null; endAt: number | null; fullFrom: number } };
+  decodeInfo?: DecodeInfo & { refined: number; gated: number; stream?: { solvingAt: number | null; endAt: number | null; fullFrom: number; liveFrom?: number; liveUsed?: number; liveMatched?: number; liveMerged?: number } };
   // 解き直しの段（調査用。開発用の書き出しの要約）: first = 1 回目の答え / deep-tried = 深い解き直しもしたが 1 回目を使った /
   // deep = 深い解き直し（DEEP_DECODER）の答え / pieces = ステッカーの動きの方程式（RefineInput.pieces）の答え
   decodeStage?: "first" | "deep-tried" | "deep" | "pieces";
@@ -330,6 +336,37 @@ const DEEP_AFTER_REJECT_MS = 30000;
 // （2 回目の前向きだけで Node 50〜57 秒）。30 秒なら失うのはその 1 本で、2 回目に入る 17 本の止めた後の最大 113 → 58 秒（docs/history.md の
 // 「2 回目に時間の上限」）。比べるときは URL の ?deepms=30（controller.ts）
 const DEEP_MS = Number.POSITIVE_INFINITY;
+
+// 精密解析の読みに、同じ時刻のライブの読みで足りないマスを足す（RefineInput.liveFeed の lagMs）。同じスロットの面は ID が食い違わなければ
+// 空いたマスを、精密解析にないスロットの面は ID がほかの面と重ならなければ面ごと。どちらにもない ID だけ足す。
+// 実機の書き出し 8 本で、止まっている所の同じフレームの読みは精密解析だけ 10626・ライブだけ 6961・両方 27254（片方だけの読みもどちらも答えと 95% 合う）
+export function mergeLiveFaces(r: FrameResult, live: DetectedFace[]): FrameResult {
+  const have = new Set(r.faces.flatMap((x) => (x.ids ?? []).filter((id, k) => id >= 0 && x.valid[k])));
+  const faces: DetectedFace[] = r.faces.map((x) => ({ ...x, ids: x.ids ? [...x.ids] : new Array<number>(9).fill(-1), valid: [...x.valid], labs: [...x.labs], weight: [...x.weight] }));
+  let added = 0;
+  for (const lf of live) {
+    const lids = (lf.ids ?? []).map((id, k) => (id >= 0 && lf.valid[k] ? id : -1));
+    const rf = faces.find((x) => x.slot === lf.slot);
+    if (rf) {
+      const ids = rf.ids as number[];
+      if (lids.some((id, k) => id >= 0 && ids[k] >= 0 && ids[k] !== id)) continue;
+      lids.forEach((id, k) => {
+        if (id < 0 || ids[k] >= 0 || have.has(id)) return;
+        ids[k] = id;
+        rf.valid[k] = true;
+        rf.labs[k] = lf.labs[k];
+        rf.weight[k] = lf.weight[k];
+        have.add(id);
+        added++;
+      });
+    } else if (lids.some((id) => id >= 0) && !lids.some((id) => id >= 0 && have.has(id))) {
+      faces.push(lf);
+      for (const id of lids) if (id >= 0) have.add(id);
+      added++;
+    }
+  }
+  return added ? { ...r, faces } : r;
+}
 
 export class Refiner {
   readonly engine: TrackerEngine;
@@ -461,6 +498,15 @@ export class Refiner {
     return this.config;
   }
 
+  // ソルブ中はライブの読みを使う（RefineInput.liveFeed。vision.worker.ts の stream-live）
+  get liveFeed(): RefineInput["liveFeed"] {
+    return this.input.liveFeed;
+  }
+  // 精密に処理するフレームと同じ時刻のライブの読み（RefineInput.liveFeed の lagMs。vision.worker.ts が渡す）
+  liveAt?: (t: number) => DetectedFace[] | undefined;
+  liveMerged = 0; // ライブの読みを足したフレームの数（調査用）
+  liveMatched = 0; // 同じ時刻のライブの読みがあったフレームの数（調査用）
+
   // 精密に処理したフレームの結果（調査用: tests/debug/realVideo.debug.test.ts。止めた後の画面の知らせ: src/vision/showFeed.ts）
   onFrame?: (t: number, r: FrameResult) => void;
   // 解き直しの観測ごとの 1 歩（止めた後の画面の知らせ: src/vision/showFeed.ts）。read = 録画を読みながら進めた前向き
@@ -485,6 +531,13 @@ export class Refiner {
       r = this.latticeReader.read(img, t, r, this.input.lattice === "one" ? (markersOf(this.memory) ?? []) : undefined);
     }
     const t2 = performance.now();
+    const lf = this.liveAt?.(t);
+    if (lf) {
+      this.liveMatched++;
+      const m = mergeLiveFaces(r, lf);
+      if (m !== r) this.liveMerged++;
+      r = m;
+    }
     this.take(t, r, img);
     const st = this.stageMs;
     st.frames++;
@@ -504,6 +557,8 @@ export class Refiner {
   // スロットがありえないとして捨てたフレームの数（調査用）
   slotDropped = 0;
   private take(t: number, r: FrameResult, img: PixelSource | null): void {
+    // ライブの読みと録画の読みを混ぜるとき（RefineInput.liveFeed）、取っておいたフレームが後から来ても時刻を戻さない
+    if (this.input.liveFeed && this.frames > 0 && t <= this.lastT) return;
     this.onFrame?.(t, r);
     // 確かめるのは、反対の面（右と左・上と下）が同時に見えたことになるフレームだけ（ライブの slotsPlausible のうち、四隅の向きを使わない所。
     // センターと面の接し方まで見ると、崩す所で観測が途切れて後ろ向きが見失った: 5669）。引き継いだ面だけのフレームは確かめない（同じ理由）
