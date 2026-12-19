@@ -317,8 +317,8 @@ it("実際のプレイ動画", async () => {
   const layout = exp ? exportLayout(exp) : (process.env.REAL_DESIGN ?? STICKERS.arucoDesign);
   const stickerCfg = stickerPipelineOf(layout); // 4 個の配置の書き出し・動画は止める（c0d7c79 の版で測る）
   if (layout !== STICKERS.arucoDesign) process.stdout.write(`# ステッカーの配置 ${layout}\n`);
-  // 本体のライブの認識（controller.liveConfig）。REAL_LIVE='{"arucoGrid":false}' などで上書き
-  const liveCfg = { ...stickerCfg, arucoRegion: true, arucoTrack: true, arucoTurn: false, arucoGrid: true, arucoColorFill: false, ...JSON.parse(process.env.REAL_LIVE ?? "{}") };
+  // 本体のライブの認識（controller.liveConfig）。REAL_LIVE='{"arucoGridTrack":true}'（前の格子で追う形）などで上書き
+  const liveCfg = { ...stickerCfg, arucoRegion: true, arucoTrack: true, arucoTurn: false, arucoGrid: true, arucoGridTrack: false, arucoColorFill: false, ...JSON.parse(process.env.REAL_LIVE ?? "{}") };
   const out: string[] = [];
 
   let start = solvedState();

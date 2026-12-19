@@ -169,6 +169,8 @@ const LIVE_ROT_OFF = LIVE_Q.get("liverot") === "0";
 export const LIVE_FIX = LIVE_Q.get("livefix") === "1";
 // ?unslotted=1: 面の割り当てで捨てたフレームの面も、スロットなしの見え方としてソルブ中の推定に渡す（試し。既定では渡さない:
 // 35 通りの 3D の一致は 76.7 → 77.2% だが、停止の判定が 35 通り中 2 通りで 50〜100ms 動いた。docs/history.md の「読めた ID はどこで捨てられているか」）
+// ?livegrid=1: ライブの認識を前の通り「格子で読めたら検出を省く」に（既定は毎フレーム直前の範囲で検出して格子で読む: arucoGridTrack）
+const LIVE_GRID = typeof location !== "undefined" && new URLSearchParams(location.search).get("livegrid") === "1";
 const UNSLOTTED = typeof location !== "undefined" && new URLSearchParams(location.search).get("unslotted") === "1";
 
 class Controller {
@@ -354,7 +356,9 @@ class Controller {
   // 起き、手順は正しいのに 3D の状態が揃わなかった。合成の 10 手でも手順の正しさは同じで、1 フレーム 17 → 11ms
   liveConfig(): Partial<PipelineConfig> {
     // arucoUnslotted（?unslotted=1 のときだけ）: 面の割り当てで捨てたフレームの面も、スロットなしの見え方としてソルブ中の状態の推定に渡す
-    return { ...this.pipelineConfig(), arucoTurn: false, arucoGrid: true, arucoColorFill: false, arucoUnslotted: UNSLOTTED };
+    // arucoGridTrack: false（毎フレーム直前の範囲で検出し、組み立てた面を格子で読む）: 格子で読めたら検出を省くと、新しく見えた面と回し終えた層の
+    // マスを読み落とした（実機の書き出し 8 本で精密解析が読めたマスの 23% → 11%・同じマスで違う ID 557 → 220、1 フレームの時間はほぼ同じ）
+    return { ...this.pipelineConfig(), arucoTurn: false, arucoGrid: true, arucoGridTrack: LIVE_GRID, arucoColorFill: false, arucoUnslotted: UNSLOTTED };
   }
 
   // ライブの追跡: 見えているキューブに従う。手順の知識（PLL など・自分のソルブ）は使わない（精密解析では使う）。

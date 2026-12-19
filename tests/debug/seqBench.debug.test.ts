@@ -35,8 +35,9 @@ const LIVE_ONLY: Partial<PipelineConfig> = { arucoTurn: false }; // ライブだ
 const LIVE: Record<string, Partial<PipelineConfig> & { decoder?: Partial<DecoderOptions>; observer?: Partial<ObserverOptions> }> = {
   base: {},
   // 本体のライブ（controller.liveConfig・liveEngineOptions: 読めた ID を強く信じる・1 フレームでも観測・5 手まで深く探す）
-  live: { arucoGrid: true, arucoColorFill: false, decoder: { priorWeight: 0, confirmMargin: 1, deepHyps: 4, bridgeDepth: 5 }, observer: LIVE_OBSERVER },
-  livecv: { arucoQuad: false, arucoGrid: true, arucoColorFill: false, decoder: { priorWeight: 0, confirmMargin: 1, deepHyps: 4, bridgeDepth: 5 }, observer: LIVE_OBSERVER }, // 本体のライブを OpenCV の検出で（比較用）
+  live: { arucoGrid: true, arucoGridTrack: false, arucoColorFill: false, decoder: { priorWeight: 0, confirmMargin: 1, deepHyps: 4, bridgeDepth: 5 }, observer: LIVE_OBSERVER },
+  livegrid: { arucoGrid: true, arucoColorFill: false, decoder: { priorWeight: 0, confirmMargin: 1, deepHyps: 4, bridgeDepth: 5 }, observer: LIVE_OBSERVER }, // 前のライブ: 格子で読めたら検出を省く（?livegrid=1）
+  livecv: { arucoQuad: false, arucoGrid: true, arucoGridTrack: false, arucoColorFill: false, decoder: { priorWeight: 0, confirmMargin: 1, deepHyps: 4, bridgeDepth: 5 }, observer: LIVE_OBSERVER }, // 本体のライブを OpenCV の検出で（比較用）
   noprior: { decoder: { priorWeight: 0 } }, // 手順の知識を使わない（本体のライブ: controller.liveEngineOptions）
   m15: { decoder: { priorWeight: 0, confirmMargin: 1.5 } }, // 確定を緩める（有力な仮説とみなすコスト差）
   m1: { decoder: { priorWeight: 0, confirmMargin: 1 } },

@@ -2,6 +2,7 @@
 // 実機の書き出し（まとめたファイル）に入っているライブの記録の読み（認識の Worker が追跡に渡した FrameReading: ライブの軽い認識）を、
 // 精密解析（Refiner）に画像なしでそのまま通して解き直す。比べる相手は LR2_REF_DIR の答え（realVideo の REAL_REF）か、LR2_FRAMES_DIR の
 // 精密解析の認識の結果（realVideo の REAL_FRAMES_OUT）を同じやり方で通したもの。どちらも画素のパッチ・キューブ当てはめなし（画像がないので）。
+//   [LR2_READINGS_DIR=手元のライブの読み（realVideo の REAL_READINGS）]
 //   LR2_FILES=書き出しのフォルダ [LR2_REF_DIR=答えのフォルダ（ans_<名前>.json）] [LR2_FRAMES_DIR=フォルダ（frames_<名前>.jsonl.gz）] [LR2_RICH=off] [LR2_OUT=フォルダ]
 //   npx vitest run -c vitest.debug.config.ts tests/debug/liveReuse.debug.test.ts --silent=false
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -76,7 +77,9 @@ it("ライブの読みで精密解析", () => {
   for (const n of readdirSync(dir).filter((x) => x.endsWith(".mp4")).sort()) {
     const file = join(dir, n);
     const name = basename(n, ".mp4");
-    const log = (loadLiveLog(file) as any).log;
+    // LR2_READINGS_DIR=フォルダ: 実機の記録の代わりに、手元でライブの認識に通した読み（realVideo の REAL_READINGS の <名前>.json）
+    const rdir = process.env.LR2_READINGS_DIR;
+    const log = rdir ? { segments: [{ readings: JSON.parse(readFileSync(join(rdir, `${name}.json`), "utf8")).readings }] } : (loadLiveLog(file) as any).log;
     const live: { t: number; r: FrameResult }[] = [];
     for (const s of log.segments)
       for (const rd of s.readings) {

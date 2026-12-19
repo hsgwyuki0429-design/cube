@@ -389,6 +389,7 @@ function liveMarkers(
   build: (ms: Marker[]) => FacesResult,
   scheme: StickerScheme,
   design: StickerDesign,
+  gridTrack: boolean | "merge" = true,
 ): { markers: Marker[]; faces: FacesResult } {
   const st = lives.get(memory);
   const remember = (markers: Marker[], shifts: Pt[], faces: FacesResult, detectT: number, detected: number, offsets: Map<number, Pt>, tried?: Set<number>) =>
@@ -415,7 +416,7 @@ function liveMarkers(
   // 隠れた）なら、覚えている格子は古く、次のフレームもほとんど読めない: 実物のソルブでは格子で 1 マスも読めないフレームが 6 割あり、
   // そのたびに全部の面のマスを合わせに行っては検出していた
   const fresh = !!st && [...st.known.values()].some((k) => k.t === st.t);
-  if (canTrack && grid && fresh) {
+  if (canTrack && grid && fresh && gridTrack === true) {
     const { markers, offsets } = readKnown(st, img, t, scheme, design);
     if (markers.length >= GRID_MIN) {
       let faces = build(markers);
@@ -456,6 +457,8 @@ function liveMarkers(
   const prev = boxes.get(memory);
   const hint = prev && t - prev.t < (grid ? GRID_REGION_MS : REGION_MS) && t > prev.t ? regionOf(prev, img, shrinkSide) : null;
   const markers = detectWithHint(b, img, hint);
+  // gridTrack "merge": 検出に、覚えている面の格子で読んだマーカーを足す（検出が取りこぼしたマス・回し終えたばかりの層のため）
+  if (gridTrack === "merge" && canTrack && grid && fresh) mergeMarkers(markers, readKnown(st, img, t, scheme, design).markers);
   const faces = build(markers);
   if (grid && faces.faces.length) markers.push(...gridReadFaces(img, faces.faces, markers, scheme, design));
   remember(markers, markers.map((): Pt => [0, 0]), faces, t, markers.length, new Map());
@@ -527,7 +530,7 @@ export function processAruco(
   memory: object,
   scheme: StickerScheme = "aruco54",
   thorough = false,
-  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; turnGate?: number; turnStep?: number; shrink?: boolean; track?: boolean; grid?: boolean; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean } = {},
+  opts: { reread?: number; focus?: number[]; colorFill?: boolean; idTrack?: boolean; region?: boolean; design?: string; turn?: boolean; turnGate?: number; turnStep?: number; shrink?: boolean; track?: boolean; grid?: boolean; gridTrack?: boolean | "merge"; fineWindows?: boolean; quad?: Partial<QuadOptions> | boolean; unslotted?: boolean } = {},
   detected?: Marker[], // 別の Worker で検出したマーカー（精密解析の並列化。detectWithHint）
 ): FrameResult {
   const design = designOf(opts.design ?? STANDARD_DESIGN.key);
@@ -556,7 +559,7 @@ export function processAruco(
     if (opts.region) rememberBox(memory, t, markers);
     r = build(markers);
   } else if (opts.track && !thorough && opts.region) {
-    const lv = liveMarkers(b, img, t, memory, opts.shrink === false ? Infinity : SHRINK_SIDE, !!opts.grid, build, scheme, design);
+    const lv = liveMarkers(b, img, t, memory, opts.shrink === false ? Infinity : SHRINK_SIDE, !!opts.grid, build, scheme, design, opts.gridTrack ?? true);
     markers = lv.markers;
     r = lv.faces;
     liveGrid = !!opts.grid;
