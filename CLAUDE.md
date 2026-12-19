@@ -199,6 +199,7 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 ## 認識（`src/vision/arucoFrame.ts`・`src/aruco`）
 
 1 フレームは `processFrame`（`src/vision/pipeline.ts`）→ `processAruco`: 検出 → 面の組み立て → 格子で読む → 色で補う → ID なし追跡 → 回転途中の形。
+**精密解析の既定は検出だけ**で、面はキューブ当てはめが作る（下の「タイマーと精密解析」の `lattice`）。
 面の各セルを代表色（`ARUCO_REFS`）の Lab にして `FrameResult` で返すので、観測器・デコーダ・スキャン・精密解析は色の読みと同じ形で動く。
 `memory`（フレームの間で引き継ぐもの）は映像ごとに 1 つ。
 
@@ -232,7 +233,7 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 | | ライブ（`controller.liveConfig`・`liveEngineOptions`） | 精密解析（`REFINE_PIPELINE`・`engineOptions`・`DEFAULT_OFFLINE`） |
 |---|---|---|
 | 検出 | 毎フレーム（直前の範囲）。大きく映れば縮める（`SHRINK_SIDE`） | 毎フレーム・縮めない |
-| 回転途中の形・色で補う | 使わない | 使う |
+| 回転途中の形・色で補う | 使わない | 使わない（面を組まずキューブ当てはめで読む。`?lattice=one` なら使う） |
 | 観測器 | `LIVE_OBSERVER`（ID の矛盾 2 倍・1 フレームで観測） | `ARUCO_OBSERVER`（1 枚だけ見えた状態も観測: `transient`） |
 | デコーダ | 手順の知識なし（`priorWeight: 0`）・`confirmMargin` 1.0・`bridgeDepth` 5・作り変え・`recover` | 手順の知識 + 自分のソルブ・候補 128・1 観測 4 手（深くは上位 16。読みが薄い観測だけ 512・64: `THIN_LIGHT`） |
 | 向きを別に追う | 使う（`orient`・`trackedOrient: LIVE_TRACKED_ORIENT`） | 使わない |
@@ -308,7 +309,8 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
   （`StillSkipper`・`Refiner.gate`）。途中結果はライブに反映しない。試すときだけ（既定はオフ）: `?livefeed=1` は回し始めの 1.5 秒後から録画を読まず、
   ライブの Worker が読んだ面（本体が `stream-live` で渡す）を追跡に入れる（`RefineInput.liveFeed`。止めた後の読み残しがなくなる。キューブ当てはめは使わない。
   `?livefeed=2` は遅れが 1.5 秒までなら録画も読み、同じ時刻のライブの読みで空いたマスを足す: `mergeLiveFaces` →
-  「ソルブ中は精密解析がライブの読みを使う・当てはめが見た層の回転」）
+  「ソルブ中は精密解析がライブの読みを使う・当てはめが見た層の回転」。`?livefeed=3` はキューブ当てはめを残し、ライブが読んだフレームは録画を認識せず
+  ライブの読みとマーカー（`LiveRead`）を通す: `Refiner.fromLive`。`lattice: "only"` ならライブのマーカーで当てはめた面を読みにする →「当てはめだけで読む」）
 - **解き直し**（`decodeOffline`）:
   - スクランブル後から前向き（観測ごとに進めておく `OfflineForward`）、完成から後ろ向きにビームサーチして、同じ観測で同じ状態・姿勢になる所でつなぐ（meet）。
     だめなら隠れた区間を橋渡し（bridge、10 秒まで）。後ろ向きは見失ったら打ち切り（`STOP_MARGIN`）、30 秒まで（`BACKWARD_MS`）
@@ -329,8 +331,9 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
 - **1 回目の meet 以外の答え（1 回目の bridge・2 回目の答え）の確定の手は全部推定にする**（`RefineInput.confirmCheck` = `all`。手順・時刻・端の確かさは変えない。`?confirmcheck=0` で確かめない）
 - **1 回目の meet の答えも、つないだ所より後ろで後ろ向きの最良が観測と合わなかった観測の前後 1 秒にかかる確定の手は推定にする**（`RefineInput.meetLost` = `MEET_LOST`。
   手順・時刻・端の確かさは変えない。`?meetlost=0` でしない）
-- **キューブ当てはめ（格子の追跡）**（`src/track/shape`。アプリの既定は `RefineInput.lattice = "one"`。`?lattice=0` で使わない・`?lattice=1` は画像全体を
-  別に検出。`RefineInput` を直接作る所・ふつうの動画の realVideo は指定したときだけ: `REAL_LATTICE`）: 状態を持たない格子の当てはめの読みを解き直しに足し、
+- **キューブ当てはめ（格子の追跡）**（`src/track/shape`。アプリの既定は `RefineInput.lattice = "only"`: 面を組まず（`arucoDetectOnly`）、検出したマーカーを
+  当てはめた面だけを読みにする。焦点距離は 30 フレームに 1 回だけ面を組んで決める。`?lattice=one` は今の認識の読みに足す（前の既定）・`?lattice=0` で使わない・
+  `?lattice=1` は画像全体を別に検出。`RefineInput` を直接作る所・ふつうの動画の realVideo は指定したときだけ: `REAL_LATTICE`）: 状態を持たない格子の当てはめの読みを解き直しに使い、
   見えた通りの 3D の材料（`RefineResult.motion` → `Solve.motion`。リザルト画面の 3D がその向き・層の進みでなぞる）を出す。検出は今の認識と同じもの
   （`markersOf`）。層の回転を見つけられなかった答えの手は、その手の層に絞って角度を測り直す（`fillCurve`）。マスを写すのは回っていない層を使い回す
   （`SlotProj`。軽くしても結果は全く同じにすること: `latticeBench` の `LB_REF`）。2 層回し・中層回しは当てはめが見た動きと答えの向きで 1 手の組にし
@@ -453,6 +456,8 @@ history の「ステッカーの動きの方程式による解き直し」「表
   合成動画での E2E（`scripts/aruco-e2e.mjs`・`scripts/video-e2e.mjs`）
 - 符号・色・PDF: `tests/debug/stickerPdf.debug.test.ts`
 - 追跡を触ったら実物の動画を通す（下）
+
+**良し悪しはネイティブの 240fps の材料（スロー撮影など）で決める。** Web 版 60fps の書き出しは参考で、悪くなっても止める理由にしない（影響は伝える）。
 
 **実物の動画**（リポジトリに入れない。GitHub のリリース: `https://github.com/<owner>/cube/releases/download/<tag>/<file>`）
 

@@ -11,8 +11,8 @@ import type { EngineOptions, TrackUpdate } from "../track/engine";
 import { type CameraInfo, CameraSource, cameraErrorMessage, listCameras } from "../vision/camera";
 import { type NativeStream, discardNative, nativeRecStart, nativeRecStop, startNativeStream, useNativeCamera } from "../native/nativeCamera";
 import { type Lab, NAMED_COLORS } from "../vision/color";
-import type { DetectedFace, PipelineConfig } from "../vision/pipeline";
-import type { FrameMessage, StreamPartial } from "../vision/protocol";
+import type { PipelineConfig } from "../vision/pipeline";
+import type { FrameMessage, LiveRead, StreamPartial } from "../vision/protocol";
 import type { LiveStop } from "../track/stopCut";
 import type { RefineInput, RefineResult } from "../vision/refine";
 import { FrameRecorder, type RecorderInfo, type Recording } from "../vision/recorder";
@@ -122,9 +122,10 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 // 前の通り）。既定の値も入力に書く（confirmCheck と同じ理由）
 // ?seenapart=0: 同じ面の 2 手の間の状態を観測がはっきり見ていても 1 手にまとめる（RefineInput.seenApart = off。前の通り。比べるとき）
 // ?slotcheck=0: スロットがありえないフレームも精密解析に通す（RefineInput.slotCheck = false。前の通り。比べるとき）
-// キューブ当てはめ（src/track/shape/lattice.ts）の読みを足し、見えた通りの 3D 再生の材料（RefineResult.motion）を作る: 既定は "one"（検出は今の認識の
-// ものを使う。2 本のスロー撮影で答えが読みによく合い、最後の手の終わりも動画に近かった → docs/history.md の「追跡の作り直し 2」。1 フレーム約 3 倍重い）。
-// ?lattice=0: 使わない（前の通り）・?lattice=1: 画像全体を別に検出する（ID なしの四角も使う）。既定も入力に書く（書き出しを通し直すとき、古い書き出しは前の通り）
+// キューブ当てはめ（src/track/shape/lattice.ts）: 既定は "only"（面を組まず、検出と当てはめだけで読む。見えた通りの 3D 再生の材料
+// RefineResult.motion も作る。スロー 2 本で推定の手が減り 1 フレーム 3 割軽い → docs/history.md の「当てはめだけで読む」）。
+// ?lattice=one: 今の認識に当てはめの読みを足す（前の既定）・?lattice=0: 使わない・?lattice=1: 画像全体を別に検出する（ID なしの四角も使う）。
+// 既定も入力に書く（書き出しを通し直すとき、古い書き出しは前の通り）
 function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways" | "lattice" | "seenApart" | "slotCheck" | "rich"> {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   const v = q?.get("refinepool") ?? null;
@@ -137,7 +138,7 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
     confirmCheck: q?.get("confirmcheck") === "0" ? "off" : "all",
     meetLost: q?.get("meetlost") === "0" ? "off" : { ms: 1000, run: 1 }, // refine.ts の MEET_LOST と同じ（本体のバンドルに refine.ts を入れない）
     firstDeepAlways: /^\d+$/.test(q?.get("deepalways") ?? "") ? Number(q!.get("deepalways")) : 0, // 0 は refine.ts の FIRST_DEEP_ALWAYS と同じ
-    lattice: q?.get("lattice") === "0" ? false : q?.get("lattice") === "1" ? true : ("one" as const),
+    lattice: q?.get("lattice") === "0" ? false : q?.get("lattice") === "1" ? true : q?.get("lattice") === "one" ? ("one" as const) : ("only" as const),
     seenApart: q?.get("seenapart") === "0" ? "off" : { minIds: 6, misses: 1, margin: 3, minObs: 2, minFaces: 2 }, // merge.ts の SEEN_APART と同じ（既定も入力に書く: meetLost と同じ理由）
     slotCheck: q?.get("slotcheck") !== "0", // 既定も入力に書く（書き出しを手元で通し直すとき、書いていない古い書き出しは前の通りにするため）
     ...(q?.get("rich") === "1" ? { rich: true } : {}),
@@ -146,8 +147,10 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
 
 // ?livefeed=1: ソルブ中は精密解析がライブの読みを使う（RefineInput.liveFeed。試すとき）。回し始めから LIVE_FEED_HEAD_MS は録画を読む。
 // ?livefeed=2: 録画の読みが LIVE_FEED_LAG_MS より遅れていなければ録画も読み、同じ時刻のライブの読みを足す（遅れていればライブの読みだけ）
+// ?livefeed=3: ライブが読んだフレーム（面があるもの）は録画を読まずにその読みとマーカー（キューブ当てはめも続ける）を使い、ライブが読まなかった・
+// 何も見えなかったフレームだけ録画を読む（RefineInput.liveFeed の share）
 const LIVE_FEED_Q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("livefeed");
-const LIVE_FEED = LIVE_FEED_Q === "1" || LIVE_FEED_Q === "2";
+const LIVE_FEED = LIVE_FEED_Q === "1" || LIVE_FEED_Q === "2" || LIVE_FEED_Q === "3";
 const LIVE_FEED_HEAD_MS = 1500;
 const LIVE_FEED_LAG_MS = 1500;
 
@@ -663,10 +666,11 @@ class Controller {
       ...(opts.timed ? {} : { keepPatchesMs: 3000 }),
       ...refinePool(),
     };
-    // ?livefeed=1: ソルブ中は精密解析がライブの読みを使う（RefineInput.liveFeed。タイマーの解析だけ）。キューブ当てはめは頭の分しか読めないので使わない
+    // ?livefeed=1・2: ソルブ中は精密解析がライブの読みを使う（RefineInput.liveFeed。タイマーの解析だけ）。キューブ当てはめは頭の分しか読めないので使わない。
+    // ?livefeed=3（share）はライブのマーカーで当てはめを続ける
     if (opts.timed && LIVE_FEED) {
-      session.input.liveFeed = { headMs: LIVE_FEED_HEAD_MS, ...(LIVE_FEED_Q === "2" ? { lagMs: LIVE_FEED_LAG_MS } : {}) };
-      session.input.lattice = false;
+      session.input.liveFeed = { headMs: LIVE_FEED_HEAD_MS, ...(LIVE_FEED_Q === "2" ? { lagMs: LIVE_FEED_LAG_MS } : {}), ...(LIVE_FEED_Q === "3" ? { share: true } : {}) };
+      if (LIVE_FEED_Q !== "3") session.input.lattice = false;
       session.live = [];
     }
     // 止めた後の画面に見せる知らせ（src/app/stopShow.ts。タイマーの解析だけ）
@@ -870,7 +874,7 @@ class Controller {
     // ソルブ中は精密解析がライブの読みを使う（?livefeed=1）: 回し始めから頭の分の後の読みをためる（feedAnalysis で渡す）
     const ses = this.session;
     if (ses?.live && !m.dropped && ses.solvingFrom !== undefined && m.t >= ses.solvingFrom + LIVE_FEED_HEAD_MS - 100) {
-      ses.live.push({ t: m.t, faces: m.faces });
+      ses.live.push({ t: m.t, faces: m.faces, ...(LIVE_FEED_Q === "3" && m.markers ? { markers: m.markers, width: m.width, height: m.height } : {}) });
       // 解析の Worker が始まっていればすぐ渡す（録画を読みながら同じ時刻の読みを待っている: ?livefeed=2）
       if (ses.started && ses.id >= 0) this.refiner.feedLive(ses.id, ses.live.splice(0));
     }
@@ -993,7 +997,7 @@ interface AnalysisSession {
   from: number;
   input: RefineInput;
   solvingFrom?: number; // 回し始めた（この時刻から後は全部のフレームを解析する）
-  live?: { t: number; faces: DetectedFace[] }[]; // まだ渡していないライブの読み（RefineInput.liveFeed）
+  live?: LiveRead[]; // まだ渡していないライブの読み（RefineInput.liveFeed）
 }
 
 export const controller = new Controller();

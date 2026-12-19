@@ -44,7 +44,7 @@ export type ToWorker =
   | { type: "stream-lazy"; id: number }
   | { type: "stream-end"; id: number; to: number; target: number[] | null; stop?: LiveStop }
   // ライブの Worker が読んだフレーム（RefineInput.liveFeed: ソルブ中はこれを追跡に入れる）
-  | { type: "stream-live"; id: number; frames: { t: number; faces: DetectedFace[] }[] }
+  | { type: "stream-live"; id: number; frames: LiveRead[] }
   | { type: "stream-cancel"; id: number }
   // フリーで完成した（時刻 t に状態 target）: そこまでを前後から解き直す
   // 動画ファイル（スロー撮影など）を精密解析する。target: 最後の状態（タイマーなら完成。分からなければ null）
@@ -59,11 +59,27 @@ export interface VideoRefineOptions {
   maxFps: number; // 解析するフレームの間隔の上限（実際の時間で）
 }
 
+// ライブの Worker が読んだフレーム（精密解析に渡す: RefineInput.liveFeed）。markers・width・height は share のとき（キューブ当てはめに使う）
+export interface LiveRead {
+  t: number;
+  faces: DetectedFace[];
+  markers?: LiveMarker[];
+  width?: number;
+  height?: number;
+}
+// ライブが検出したマーカー（ID・四隅・辺の長さだけ）
+export interface LiveMarker {
+  id: number;
+  corners: number[];
+  side: number;
+}
+
 // 補助の Worker の認識結果（FrameResult と同じ形）
 export interface RecognizedFrame {
   faces: DetectedFace[];
   quads: Pt[][];
   turn?: import("../track/types").TurnSnapshot;
+  markers?: LiveMarker[]; // このフレームで検出したマーカー（精密解析のキューブ当てはめに渡す）
 }
 
 export interface FrameMessage {
@@ -86,6 +102,7 @@ export interface FrameMessage {
   dropped?: boolean; // スロットがありえないとして追跡に何も見えなかったとして渡したフレーム（src/track/slotCheck.ts）
   // キューブの周りと画面全体の明るさ（撮り方の案内: src/app/captureAdvice.ts。主の Worker が 250ms に 1 回ほど）
   light?: { cube: number; frame: number };
+  markers?: LiveMarker[]; // このフレームで検出したマーカー（精密解析がライブの読みを使うとき、キューブ当てはめに渡す: RefineInput.liveFeed の share）
 }
 
 export type FromWorker =
