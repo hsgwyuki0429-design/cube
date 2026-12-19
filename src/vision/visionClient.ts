@@ -124,7 +124,7 @@ export class VisionClient {
           this.onStat?.("skipped");
         } else if (m.type === "frame") {
           if (m.foreign) this.helperFrames++;
-          else this.inflight = Math.max(0, this.inflight - 1);
+          else if (!m.native) this.inflight = Math.max(0, this.inflight - 1);
           this.processed++;
           this.lastProcMs = m.procMs;
           const now = performance.now();
@@ -231,6 +231,12 @@ export class VisionClient {
   onResult(cb: (m: FrameMessage) => void): () => void {
     this.listeners.add(cb);
     return () => this.listeners.delete(cb);
+  }
+
+  /** Swift の読み（src/native/nativeReads.ts。?nativelive=1）をライブの Worker へ。Worker が間引いて追跡に入れる（結果は native の印つき） */
+  submitNative(data: Float64Array, offsetMs: number, gapMs: number): void {
+    if (!this.isReady) return;
+    this.worker.postMessage({ type: "native-live", data, offsetMs, gapMs } satisfies ToWorker, [data.buffer]);
   }
 
   async submit(video: HTMLVideoElement, t: number): Promise<boolean> {

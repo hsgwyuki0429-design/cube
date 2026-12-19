@@ -1,0 +1,39 @@
+// ライブも Swift の読みで回す（?nativelive=1。src/vision/vision.worker.ts の native-live）: Swift が全フレームを検出してキューブ当てはめに通した読み
+// （src/track/shape/latticeWire.ts）を、撮った順に gapMs 以上あけて間引き、当てはめた面をライブの読み（FrameResult）にする。画素は読まない。
+// 今のライブの追跡は 60 枚/秒前後に合わせてあり、全フレームを入れると 3D の一致が下がった（realVideo の REAL_LIVE_NATIVE）。
+// 手元で同じものを通すのは realVideo の REAL_LIVE_NATIVE_GAP
+import { shiftsOf } from "../../vision/arucoFrame";
+import type { FrameResult } from "../../vision/pipeline";
+import { LatticeReader } from "./latticeRead";
+import type { LatFrame } from "./latticeWire";
+
+export interface NativeLiveFrame {
+  t: number;
+  width: number;
+  height: number;
+  result: FrameResult;
+  markers: LatFrame["markers"];
+}
+
+export class NativeLive {
+  private reader: LatticeReader | null = null;
+  private lastT = -Infinity;
+  constructor(readonly gapMs = 15) {}
+  /** 届いた読み（撮った順）のうち、間引いて残ったものを読みにする */
+  read(frames: LatFrame[]): NativeLiveFrame[] {
+    const out: NativeLiveFrame[] = [];
+    for (const f of frames) {
+      if (f.t - this.lastT < this.gapMs) continue;
+      this.lastT = f.t;
+      const width = Math.round(f.cam.cx * 2);
+      const height = Math.round(f.cam.cy * 2);
+      if (!this.reader || this.reader.cam.cx * 2 !== width || this.reader.cam.cy * 2 !== height) this.reader = new LatticeReader(width, height);
+      this.reader.cam.f = f.cam.f;
+      const m = this.reader.use(f.t, { faces: [], quads: [] }, f.markers, f.out);
+      this.reader.log.length = 0; // 3D 再生の材料はライブでは使わない（溜めない）
+      const result: FrameResult = { ...m, faces: m.faces.map((fc) => ({ ...fc, held: false, shift: shiftsOf(fc.H, fc.ids ?? [], f.markers) })) };
+      out.push({ t: f.t, width, height, result, markers: f.markers });
+    }
+    return out;
+  }
+}

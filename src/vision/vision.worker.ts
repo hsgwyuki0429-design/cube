@@ -17,6 +17,7 @@ import { type RefineInput, Refiner } from "./refine";
 import { DetectPool, ParallelFeeder, poolSize } from "./detectPool";
 import { stickerScheme } from "../aruco/codes";
 import { detectWithHint, detectorFor, markersOf, orderedSlotJump } from "./arucoFrame";
+import { NativeLive } from "../track/shape/nativeLive";
 import { DEFAULT_PIPELINE, type FrameResult, type PipelineConfig, frameReading, processFrame } from "./pipeline";
 import type { FrameMessage, FromWorker, LiveMarker, LiveRead, StreamPartial, ToWorker } from "./protocol";
 import type { CV, PixelSource } from "./image";
@@ -458,6 +459,7 @@ interface Recognized {
   result: FrameResult;
   procMs: number;
   foreign: boolean;
+  native?: boolean; // Swift の読みから作った（processNativeLive）
   light?: { cube: number; frame: number };
   markers?: LiveMarker[];
 }
@@ -551,6 +553,23 @@ function processLiveFrame(msg: QueuedFrame): void {
   deliver(msg.seq, { id: msg.id, t: msg.t, width: w, height: h, result, procMs, foreign: false, light, markers: liveMarkerList() });
 }
 
+// ライブも Swift の読みで回す（?nativelive=1。controller.startLiveReads → native-live）: 間引いて当てはめた面を読みにする（src/track/shape/nativeLive.ts）。
+// 画素は読まないので、撮り方の案内の明るさは出ない
+let nativeLive: NativeLive | null = null;
+let nativeLiveId = -1;
+function processNativeLive(data: Float64Array, offsetMs: number, gapMs: number): void {
+  if (nativeLive?.gapMs !== gapMs) nativeLive = new NativeLive(gapMs);
+  const t0 = performance.now();
+  const got = nativeLive.read(decodeLat(data, offsetMs));
+  const procMs = got.length ? (performance.now() - t0) / got.length : 0;
+  perf.busyMs += performance.now() - t0;
+  perf.frames += got.length;
+  for (const f of got) {
+    const markers = f.markers.map((mk) => ({ id: mk.id, corners: mk.corners, side: mk.side }));
+    track({ id: nativeLiveId--, t: f.t, width: f.width, height: f.height, result: f.result, procMs, foreign: false, native: true, markers });
+  }
+}
+
 // このフレームでライブの認識が検出したマーカー（精密解析がライブの読みを使うとき、キューブ当てはめに渡す: RefineInput.liveFeed の share）
 function liveMarkerList(): LiveMarker[] {
   return (markersOf(memory) ?? []).map((mk) => ({ id: mk.id, corners: mk.corners, side: mk.side }));
@@ -606,7 +625,7 @@ function trackInner(r: Recognized): void {
       pose = { R: p.R, err: p.err, orient };
     }
   }
-  post({ type: "frame", id: r.id, t: r.t, width: w, height: h, faces: result.faces, quads: result.quads, procMs: r.procMs, track, sight, pose, ...(r.foreign ? { foreign: true } : {}), ...(dropped ? { dropped: true } : {}), ...(r.light ? { light: r.light } : {}), ...(r.markers ? { markers: r.markers } : {}) });
+  post({ type: "frame", id: r.id, t: r.t, width: w, height: h, faces: result.faces, quads: result.quads, procMs: r.procMs, track, sight, pose, ...(r.foreign ? { foreign: true } : {}), ...(r.native ? { native: true } : {}), ...(dropped ? { dropped: true } : {}), ...(r.light ? { light: r.light } : {}), ...(r.markers ? { markers: r.markers } : {}) });
 }
 
 self.onmessage = async (event: MessageEvent<ToWorker>) => {
@@ -927,6 +946,9 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
       }
       case "foreign":
         deliver(msg.seq, { id: msg.id, t: msg.t, width: msg.width, height: msg.height, result: msg.result, procMs: msg.procMs, foreign: true, markers: msg.result.markers });
+        return;
+      case "native-live":
+        processNativeLive(msg.data, msg.offsetMs, msg.gapMs);
         return;
       case "foreign-skip":
         skipSeq(msg.seq);

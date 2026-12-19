@@ -47,6 +47,8 @@ export type ToWorker =
   | { type: "stream-live"; id: number; frames: LiveRead[] }
   // Swift が読んだフレーム（RefineInput.native。src/track/shape/latticeWire.ts の書き方・撮影時刻 ms。offsetMs を足すとアプリの時間軸）
   | { type: "stream-native"; id: number; data: Float64Array; offsetMs: number }
+  // ライブも Swift の読みで回す（?nativelive=1）: 当てはめた読み（src/track/shape/latticeWire.ts）。Worker が間引いて追跡に入れる
+  | { type: "native-live"; data: Float64Array; offsetMs: number; gapMs: number }
   | { type: "stream-cancel"; id: number }
   // フリーで完成した（時刻 t に状態 target）: そこまでを前後から解き直す
   // 動画ファイル（スロー撮影など）を精密解析する。target: 最後の状態（タイマーなら完成。分からなければ null）
@@ -101,6 +103,7 @@ export interface FrameMessage {
   // キューブ固定フレーム → カメラの回転は R · ORIENTATIONS[orient]
   pose?: { R: number[]; err: number; orient: number };
   foreign?: boolean; // 補助の Worker が認識したフレーム（主の Worker が追跡して送った）
+  native?: boolean; // Swift の読みから作ったフレーム（?nativelive=1。カメラのフレームを送ったのではない）
   dropped?: boolean; // スロットがありえないとして追跡に何も見えなかったとして渡したフレーム（src/track/slotCheck.ts）
   // キューブの周りと画面全体の明るさ（撮り方の案内: src/app/captureAdvice.ts。主の Worker が 250ms に 1 回ほど）
   light?: { cube: number; frame: number };
