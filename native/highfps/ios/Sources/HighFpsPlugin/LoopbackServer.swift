@@ -91,8 +91,8 @@ public final class LoopbackServer {
             let parts = line.split(separator: " ")
             let method = parts.count > 0 ? String(parts[0]) : "GET"
             let target = parts.count > 1 ? String(parts[1]) : "/"
-            let items = URLComponents(string: "http://127.0.0.1" + target)?.queryItems ?? []
-            let r = FrameServer.shared.reply(method: method, query: items, via: "loopback")
+            let comps = URLComponents(string: "http://127.0.0.1" + target)
+            let r = FrameServer.shared.reply(method: method, query: comps?.queryItems ?? [], via: "loopback", path: comps?.path ?? "/latest")
             var text = "HTTP/1.1 \(r.status) \(r.status == 200 ? "OK" : "No Content")\r\n"
             for (k, v) in r.headers { text += "\(k): \(v)\r\n" }
             if r.status != 204 { text += "Content-Length: \(r.body?.count ?? 0)\r\n" }

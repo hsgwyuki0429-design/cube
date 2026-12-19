@@ -45,6 +45,8 @@ export type ToWorker =
   | { type: "stream-end"; id: number; to: number; target: number[] | null; stop?: LiveStop }
   // ライブの Worker が読んだフレーム（RefineInput.liveFeed: ソルブ中はこれを追跡に入れる）
   | { type: "stream-live"; id: number; frames: LiveRead[] }
+  // Swift が読んだフレーム（RefineInput.native。src/track/shape/latticeWire.ts の書き方・撮影時刻 ms。offsetMs を足すとアプリの時間軸）
+  | { type: "stream-native"; id: number; data: Float64Array; offsetMs: number }
   | { type: "stream-cancel"; id: number }
   // フリーで完成した（時刻 t に状態 target）: そこまでを前後から解き直す
   // 動画ファイル（スロー撮影など）を精密解析する。target: 最後の状態（タイマーなら完成。分からなければ null）

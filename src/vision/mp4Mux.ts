@@ -13,6 +13,7 @@ import type { Recording } from "./recorder";
 export const RECORDING_UUID = "cubevision-rec01"; // 16 文字（uuid ボックスの 16 バイト）
 export const LIVE_LOG_UUID = "cubevision-liv01"; // ライブの記録（gzip した JSON。gzip できない端末ではそのままの JSON）
 export const SMARTCUBE_UUID = "cubevision-cub01"; // スマートキューブの記録（src/smartcube/record.ts の SmartCubeLog。gzip した JSON。つないでいたときだけ）
+export const NATIVE_READS_UUID = "cubevision-nrd01"; // 全部 Swift で読んだフレーム（?nativeread=1。src/track/shape/latticeWire.ts の Float64 を gzip。撮影時刻の ms のまま）
 const enc = new TextEncoder();
 
 function u32(n: number): Uint8Array {

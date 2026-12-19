@@ -23,6 +23,8 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "removeFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "frameServer", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "detectBench", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "readStart", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "readStop", returnType: CAPPluginReturnPromise),
     ]
     /// ネイティブのカメラ（1 つだけ）。cvframe:// でフレームを出す（FrameServer.swift）
     private var camera: NativeCamera?
@@ -103,6 +105,26 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func recStop(_ call: CAPPluginCall) {
         guard let c = camera else { return call.resolve([:]) }
         c.recStop { r in call.resolve(r) }
+    }
+
+    /// 全部 Swift で読む（NativeReader.swift）: 動いているカメラの全フレームを検出してキューブ当てはめに通し、cvframe://localhost/reads で出す。
+    /// threads: 検出を並べる数（既定 2）・maxInflight: 検出の途中に置けるフレーム（既定 6。超えたら読まずに数える）・focal: 焦点距離（画素。既定は画角から）
+    @objc func readStart(_ call: CAPPluginCall) {
+        guard let c = camera else { return call.reject("カメラが動いていません") }
+        let w = Double(c.chosen.width)
+        let fov = c.fov > 1 ? c.fov : 70
+        let focal = call.getDouble("focal") ?? (w / 2) / tan(fov * .pi / 360)
+        let r = NativeReader(focal: focal, threads: call.getInt("threads") ?? 2, maxInflight: call.getInt("maxInflight") ?? 6)
+        FrameServer.shared.reader = r
+        c.frameHook = { buf, t in r.offer(buf, t) }
+        call.resolve(["focal": focal, "fov": fov, "width": c.chosen.height, "height": c.chosen.width, "fps": c.chosen.fps])
+    }
+
+    /// 読むのをやめ、読みかけを読み終えてから様子を返す（読んだフレームは次の readStart まで /reads で受け取れる）
+    @objc func readStop(_ call: CAPPluginCall) {
+        guard let r = FrameServer.shared.reader else { return call.resolve([:]) }
+        camera?.frameHook = nil
+        r.finish { stats in call.resolve(stats) }
     }
 
     /// Swift のマーカーの検出を撮ったフレームに通して測る（DetectBench.swift）: fps・seconds・mode（live / full）・record（録画も）。

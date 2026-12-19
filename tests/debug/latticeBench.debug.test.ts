@@ -29,7 +29,8 @@ it("キューブ当てはめの速さ", async () => {
   const head = JSON.parse(lines[0]) as { width: number; height: number };
   const all = lines.slice(1).map((l) => JSON.parse(l) as { t: number; mk: number[][]; q?: number[][]; pose?: { f: number } });
   const fs = all.flatMap((f) => (f.pose ? [f.pose.f] : [])).sort((a, b) => a - b);
-  const cam = { f: fs[Math.floor(fs.length / 2)], cx: head.width / 2, cy: head.height / 2 };
+  const cam = { f: process.env.LB_F ? Number(process.env.LB_F) : fs[Math.floor(fs.length / 2)], cx: head.width / 2, cy: head.height / 2 }; // LB_F: 焦点距離を決める（px）
+  console.log(`焦点距離 ${cam.f.toFixed(1)}（書き出しの中央 ${fs[Math.floor(fs.length / 2)]?.toFixed(1)}）`);
   const input = all.slice(0, Number(process.env.LB_N ?? all.length)).map((f) => ({
     t: f.t,
     markers: f.mk.map((m) => ({ id: m[0], side: m[1], corners: m.slice(2, 10) })) as MarkerObs[],
@@ -44,6 +45,7 @@ it("キューブ当てはめの速さ", async () => {
     outs = [];
     const t0 = performance.now();
     for (const f of input) outs.push(brief(tr.step(f.t, f.markers, f.quads)));
+    if (k === 0) console.log(`状態: ${JSON.stringify(outs.reduce((c: Record<string, number>, o) => ((c[o.s] = (c[o.s] ?? 0) + 1), c), {}))}`);
     times.push(performance.now() - t0);
   }
   if (stop) {

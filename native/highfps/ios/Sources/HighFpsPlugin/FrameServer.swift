@@ -20,6 +20,12 @@ public final class FrameServer: NSObject, WKURLSchemeHandler {
     private var latestSeq = 0
     private var latestPts = 0.0
     private var servedCount = 0
+    /// Swift で読んだフレーム（NativeReader）。/reads?after=通し番号 で返す
+    private var readerRef: NativeReader?
+    var reader: NativeReader? {
+        get { lock.lock(); defer { lock.unlock() }; return readerRef }
+        set { lock.lock(); readerRef = newValue; lock.unlock() }
+    }
     /// 受け口ごとに届いた問い合わせの数（実機で「届いていない」のか「返したのに JS で失敗した」のかを分ける）
     private var hits: [String: Int] = [:]
 
@@ -65,7 +71,7 @@ public final class FrameServer: NSObject, WKURLSchemeHandler {
 
     /// どの受け口（cvframe:// の WKURLSchemeHandler・127.0.0.1 の HTTP）でも同じ答え。
     /// ページ（capacitor://localhost）から見ると別のオリジンなので、CORS の答えを付ける（OPTIONS の下見にも答える）
-    public func reply(method: String, query: [URLQueryItem], via: String) -> Reply {
+    public func reply(method: String, query: [URLQueryItem], via: String, path: String = "/latest") -> Reply {
         var headers: [String: String] = [
             "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Methods": "GET, OPTIONS",
@@ -76,6 +82,17 @@ public final class FrameServer: NSObject, WKURLSchemeHandler {
             "Cache-Control": "no-store",
         ]
         let after = query.first { $0.name == "after" }.flatMap { Int($0.value ?? "") } ?? -1
+        // Swift で読んだフレーム（NativeReader.swift の書き方。X-Seq は入れた最後の通し番号）
+        if path.hasSuffix("/reads") {
+            lock.lock()
+            hits[via + "Reads", default: 0] += 1
+            let rd = readerRef
+            lock.unlock()
+            guard method != "OPTIONS", let r = rd?.reads(after: after) else { return Reply(status: 204, headers: headers, body: nil) }
+            headers["Content-Type"] = "application/octet-stream"
+            headers["X-Seq"] = String(r.last)
+            return Reply(status: 200, headers: headers, body: r.data)
+        }
         lock.lock()
         hits[via, default: 0] += 1
         if method == "OPTIONS" { hits[via + "Options", default: 0] += 1 }
@@ -119,7 +136,7 @@ public final class FrameServer: NSObject, WKURLSchemeHandler {
             return
         }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        let r = reply(method: task.request.httpMethod ?? "GET", query: items, via: "scheme")
+        let r = reply(method: task.request.httpMethod ?? "GET", query: items, via: "scheme", path: url.path)
         var headers = r.headers
         if let body = r.body { headers["Content-Length"] = String(body.count) }
         let res = HTTPURLResponse(url: url, statusCode: r.status, httpVersion: "HTTP/1.1", headerFields: headers)!
@@ -158,6 +175,8 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var firstPts = -1.0
     private var lastPts = 0.0
     private(set) var chosen: (width: Int32, height: Int32, fps: Double) = (0, 0, 0)
+    /// 形式の横（バッファの長い辺）の画角（度）。Swift で読むときの焦点距離に使う
+    private(set) var fov: Double = 0
     private var device: AVCaptureDevice?
     /// カメラの固定（lock）で決めた値。書き出しのメタデータに入る（recStop・stop の lock）
     private(set) var lockInfo: [String: Any] = [:]
@@ -210,6 +229,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         session.commitConfiguration()
         let dm = dims(format)
         chosen = (dm.width, dm.height, fps)
+        fov = Double(format.videoFieldOfView)
         FrameServer.shared.resetServed()
         session.startRunning()
     }

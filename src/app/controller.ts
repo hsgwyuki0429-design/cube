@@ -10,6 +10,8 @@ import { analyzeState, type StateProblem } from "../cube/pattern";
 import type { EngineOptions, TrackUpdate } from "../track/engine";
 import { type CameraInfo, CameraSource, cameraErrorMessage, listCameras } from "../vision/camera";
 import { type NativeStream, discardNative, nativeRecStart, nativeRecStop, startNativeStream, useNativeCamera } from "../native/nativeCamera";
+import { type NativeReads, nativeReadOn, startNativeReads } from "../native/nativeReads";
+import type { NativeReadStats } from "../native/highFps";
 import { type Lab, NAMED_COLORS } from "../vision/color";
 import type { PipelineConfig } from "../vision/pipeline";
 import type { FrameMessage, LiveRead, StreamPartial } from "../vision/protocol";
@@ -650,6 +652,7 @@ class Controller {
     // 始められなかった・待っている間に別の解析に替わった
     const abandon = () => {
       if (this.session === session) this.session = null;
+      void session.reads?.stop();
       return false;
     };
     if (!(await this.recorder.start(this.camera.video, s.workWidth, opts.timed ? 150000 : 20000)) || this.session !== session) return abandon();
@@ -673,6 +676,12 @@ class Controller {
       if (LIVE_FEED_Q !== "3") session.input.lattice = false;
       session.live = [];
     }
+    // ?nativeread=1: ネイティブのカメラなら、精密解析は録画を読まず Swift が全フレームを読んだもの（マーカーとキューブ当てはめ）で（RefineInput.native）
+    if (opts.timed && this.native && nativeReadOn()) {
+      session.reads = await startNativeReads(this.native, s.debug || s.devExport);
+      if (this.session !== session) return abandon();
+      if (session.reads) session.input.native = true;
+    }
     // 止めた後の画面に見せる知らせ（src/app/stopShow.ts。タイマーの解析だけ）
     const show = opts.timed ? beginShow() : undefined;
     if (show) session.input.show = show;
@@ -688,13 +697,19 @@ class Controller {
     // ソルブ中は渡さない（?solveload=pause。止めたら残りをまとめて渡す）
     if (!final && this.solvingNow && SOLVE_LOAD.refine === "pause" && session.started) return;
     const rec = this.recorder.takeNew(untilMs);
-    if (!rec || session.id < 0 || !rec.chunks.length) return;
-    const first = !session.started;
-    this.refiner.feed(session.id, rec, first ? session.input : undefined, first ? session.timed : undefined);
-    session.started = true;
-    // 回し始めの知らせが、解析の Worker の準備より先だった
-    if (first && session.solvingFrom !== undefined) this.refiner.solving(session.id, session.solvingFrom);
-    if (session.live?.length) this.refiner.feedLive(session.id, session.live.splice(0));
+    if (rec && session.id >= 0 && rec.chunks.length) {
+      const first = !session.started;
+      this.refiner.feed(session.id, rec, first ? session.input : undefined, first ? session.timed : undefined);
+      session.started = true;
+      // 回し始めの知らせが、解析の Worker の準備より先だった
+      if (first && session.solvingFrom !== undefined) this.refiner.solving(session.id, session.solvingFrom);
+      if (session.live?.length) this.refiner.feedLive(session.id, session.live.splice(0));
+    }
+    // Swift の読み（解析の Worker が始まってから。それまでは取っておく）
+    if (session.started && session.reads) {
+      const d = session.reads.take();
+      if (d) this.refiner.feedNative(session.id, d, session.reads.offsetMs());
+    }
   }
 
   // タイマー: 回し始めた（リアルタイムの開始の時刻 startT）。解析はここの少し前から全部のフレームを処理する（それまでは間引く）
@@ -725,7 +740,10 @@ class Controller {
     const restSpan = this.liveRest.start(performance.now());
     const nativeRec = session.nativeRec ? nativeRecStop() : null;
     const nativeClock = session.nativeRec ? (this.native?.clock(session.from - 2000) ?? []) : [];
+    // Swift の読みは読みかけを読み終えてから残りを受け取る（録画の残りの圧縮と同時に）
+    const readsDone = session.reads?.stop();
     await this.recorder.finish(to);
+    const readStats = (await readsDone) ?? null;
     if (session.id >= 0) this.feedAnalysis(session, to, true);
     // 解析が途中で失敗した（Worker が落ちた・例外・止まった）ときのために、録画全体を取っておく（圧縮した映像のかたまりを指すだけ）
     const backup = this.recorder.extract(session.from, to);
@@ -765,6 +783,7 @@ class Controller {
         ...(live ? { live } : {}),
         solveLoad: typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("solveload") ?? ""),
         ...(nativeRec ? { native: nativeRec.then((rec) => (rec ? { rec, clock: nativeClock } : null)) } : {}),
+        ...(session.reads ? { nativeReads: { info: session.reads.info, stats: readStats, client: session.reads.stats(), offsetMs: session.reads.offsetMs(), data: session.reads.kept() } } : {}),
       };
       this.lastRecording = cap;
       const endAt = performance.now();
@@ -838,6 +857,7 @@ class Controller {
     clearInterval(session.timer);
     if (session.id >= 0) this.refiner.cancelStream(session.id);
     if (session.nativeRec) void nativeRecStop().then((r) => r?.path && discardNative(r.path));
+    void session.reads?.stop();
     this.session = null;
     this.recorder.clear();
     this.store.set({ analysis: null });
@@ -981,8 +1001,10 @@ export interface SolveRecording {
   solveLoad?: string; // ソルブ中の重さの配り方（URL の ?solveload=）
   // ネイティブのカメラで撮った同じソルブの録画（撮ったままの fps。src/native/nativeCamera.ts）と、アプリの時間軸に合わせる時刻の組
   native?: Promise<{ rec: import("../native/highFps").NativeRecording; clock: import("../native/nativeCamera").ClockSample[] } | null>;
+  // 全部 Swift で読んだとき（?nativeread=1）: Swift の様子・受け取りの様子・時刻の合わせ（足した ms）・受け取った読み（開発用の書き出しがオンのときだけ）
+  nativeReads?: { info: NativeReads["info"]; stats: NativeReadStats | null; client: ReturnType<NativeReads["stats"]>; offsetMs: number; data: Float64Array[] };
   // 開発用の「書き出す」の材料（解析が終わったときに src/app/devCapture.ts が足す）: ライブの記録（このソルブを通し直せる分）・要約
-  bundle?: { live: Record<string, unknown>; liveBytes: Uint8Array; liveGzip: boolean; summary: import("./solveSummary").SolveSummary; native?: { file: Blob; meta: Record<string, unknown>; path?: string }; smartcube?: { bytes: Uint8Array; gzip: boolean; meta: Record<string, unknown> } };
+  bundle?: { live: Record<string, unknown>; liveBytes: Uint8Array; liveGzip: boolean; summary: import("./solveSummary").SolveSummary; native?: { file: Blob; meta: Record<string, unknown>; path?: string }; smartcube?: { bytes: Uint8Array; gzip: boolean; meta: Record<string, unknown> }; nativeReads?: { bytes: Uint8Array; gzip: boolean; meta: Record<string, unknown> } };
 }
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -990,6 +1012,7 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 interface AnalysisSession {
   id: number; // 解析 Worker の中の番号（始まるまで -1）
   nativeRec?: boolean; // ネイティブの録画も始めた
+  reads?: NativeReads | null; // 全部 Swift の 240fps で読む（?nativeread=1。RefineInput.native）
   keep: number;
   timed: boolean;
   timer: number;

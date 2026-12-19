@@ -14,6 +14,7 @@ import type { Camera, MarkerObs, QuadObs } from "../../src/track/shape/fit";
 import { expRot, mulRR } from "../../src/track/shape/fit";
 import { ORIENTATIONS, apply, faceletAt } from "../../src/cube/model";
 import { type LatticeOut, LatticeTracker, SLOTS } from "../../src/track/shape/lattice";
+import { encodeLat } from "../../src/track/shape/latticeWire";
 
 interface Frame {
   t: number;
@@ -22,31 +23,8 @@ interface Frame {
   quads: QuadObs[];
 }
 
-// 書き方（全部 Float64・リトルエンディアン）: フレームごとに
-//   入力: t, f, cx, cy, マーカーの数, 四角の数, マーカーごとに (id, side, 四隅 8), 四角ごとに (side, 四隅 8)
-//   答え: 状態（0 lost・1 track・2 coast）, 姿勢 R 9・t 3（なければ NaN）, 層 (axis, layer, angle)（なければ NaN）, turnStart,
-//         inliers, outliers, quadHits, freeHits, 読み 54（なければ全部 NaN）, 回し終わり (axis, layer, quarters, start, end, cameraAxis)（なければ NaN）
-function encode(frames: Frame[], outs: LatticeOut[]): Float64Array {
-  const v: number[] = [];
-  frames.forEach((fr, i) => {
-    v.push(fr.t, fr.cam.f, fr.cam.cx, fr.cam.cy, fr.markers.length, fr.quads.length);
-    for (const m of fr.markers) v.push(m.id, m.side, ...m.corners);
-    for (const q of fr.quads) v.push(q.side, ...q.corners);
-    const o = outs[i];
-    v.push(o.status === "lost" ? 0 : o.status === "track" ? 1 : 2);
-    if (o.pose) v.push(...o.pose.R, ...o.pose.t);
-    else for (let k = 0; k < 12; k++) v.push(Number.NaN);
-    if (o.turn) v.push(o.turn.axis, o.turn.layer, o.turn.angle);
-    else v.push(Number.NaN, Number.NaN, Number.NaN);
-    v.push(o.turnStart, o.inliers, o.outliers, o.quadHits, o.freeHits);
-    if (o.sight) v.push(...o.sight);
-    else for (let k = 0; k < 54; k++) v.push(Number.NaN);
-    const e = o.ended;
-    if (e) v.push(e.axis, e.layer, e.quarters, e.start, e.end, e.cameraAxis);
-    else for (let k = 0; k < 6; k++) v.push(Number.NaN);
-  });
-  return Float64Array.from(v);
-}
+// 書き方は src/track/shape/latticeWire.ts（encodeLat。Swift の読みと同じ形）
+const encode = encodeLat;
 
 function run(frames: Frame[]): LatticeOut[] {
   const cam = { ...frames[0].cam };

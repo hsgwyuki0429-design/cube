@@ -23,7 +23,9 @@ import type { CV, PixelSource } from "./image";
 import type { DecodeInfo } from "./videoDecoder";
 import { type MotionTrack, buildMotion } from "../track/shape/latticeMotion";
 import type { MarkerObs } from "../track/shape/fit";
+import { type LatticeOut, LatticeTracker } from "../track/shape/lattice";
 import { LatticeReader } from "../track/shape/latticeRead";
+import { decodeLat, encodeLat } from "../track/shape/latticeWire";
 import { DEFAULT_PIPELINE, type DetectedFace, type FrameResult, type PipelineConfig, frameReading, processFrame } from "./pipeline";
 import { type FaceLayer, cellH, reconstructFaces } from "../aruco/cube";
 import { stickerScheme } from "../aruco/codes";
@@ -121,6 +123,9 @@ export interface RefineInput {
   // share: ライブが読んだフレーム（面があるもの）は録画を読まずにその読みとマーカー（キューブ当てはめも続ける）を使い、ライブが読まなかった・
   // 何も見えなかったフレームだけ録画を読む（佑樹さん「ライブで使ったところは二重で計らず、足りないところは普通に読む」）
   liveFeed?: { headMs: number; lagMs?: number; share?: boolean };
+  // 全部 Swift の 240fps で読む（?nativeread=1。ネイティブのカメラのときだけ）: 録画は読まず、Swift が読んだフレーム（マーカーとキューブ当てはめ:
+  // 本体の stream-native → fromNative）だけで精密解析する。録画はやり直しの解析（読みが届かなかった・失敗した）と書き出しのために撮る
+  native?: boolean;
 }
 
 // 軽い検査: 全フレームを精密に処理する代わりに、前に精密に処理したフレーム（基準）の面の格子で、各マスの真ん中あたりの色を数点だけ測り
@@ -234,7 +239,8 @@ export interface RefineResult {
   // 録画を復号した様子と、精密に処理したフレーム（refined）・軽い検査で飛ばしたフレーム（gated）の数（調査用。録画を解析した Worker が足す）
   // stream: ソルブ中から進めた解析のとき、回し始めの知らせ（solvingAt）・止めた知らせ（endAt）が届いたときに最後に来ていたフレームの時刻と、
   // 最後の間引きの境（fullFrom）。手元で同じフレームを同じように処理し直すため（tests/debug/realVideo.debug.test.ts）
-  decodeInfo?: DecodeInfo & { refined: number; gated: number; stream?: { solvingAt: number | null; endAt: number | null; fullFrom: number; liveFrom?: number; liveUsed?: number; liveMatched?: number; liveMerged?: number } };
+  // native: Swift の読みで解析したとき（RefineInput.native）の届いた数・追跡に入れた数・最後の時刻（録画は読まないので decoded 0）
+  decodeInfo?: DecodeInfo & { refined: number; gated: number; native?: { got: number; used: number; latest: number }; stream?: { solvingAt: number | null; endAt: number | null; fullFrom: number; liveFrom?: number; liveUsed?: number; liveMatched?: number; liveMerged?: number } };
   // 解き直しの段（調査用。開発用の書き出しの要約）: first = 1 回目の答え / deep-tried = 深い解き直しもしたが 1 回目を使った /
   // deep = 深い解き直し（DEEP_DECODER）の答え / pieces = ステッカーの動きの方程式（RefineInput.pieces）の答え
   decodeStage?: "first" | "deep-tried" | "deep" | "pieces";
@@ -585,7 +591,42 @@ export class Refiner {
     st.lattice += t2 - t1;
     st.track += performance.now() - t2;
   }
-  // fromLive で通したフレームの数と時間の内訳（ms の合計。調査用）
+  // Swift が読んだフレーム（全部 Swift の 240fps で読む: native/detect の検出とキューブ当てはめ）を通す。録画の画素は使わない（認識もしない）。
+  // markers: Swift が検出したマーカー・out: Swift のキューブ当てはめの結果（JS の LatticeTracker と 1 ビットまで同じ）。focal: 当てはめに使った焦点距離
+  // 当てはめだけで読む（lattice "only"）と同じく、当てはめた面だけを読みにする
+  fromNative(t: number, markers: MarkerObs[], out: LatticeOut, width: number, height: number, focal: number): void {
+    if (t < this.input.from || t > this.input.to) return;
+    const t1 = performance.now();
+    this.latticeReader ??= new LatticeReader(width, height);
+    this.latticeReader.cam.f = focal;
+    const m = this.latticeReader.use(t, EMPTY_FRAME, markers, out);
+    const r = { ...m, faces: m.faces.map((f) => ({ ...f, held: false, shift: shiftsOf(f.H, f.ids ?? [], markers) })) };
+    const t2 = performance.now();
+    this.take(t, r, null);
+    const st = this.liveStageMs;
+    st.frames++;
+    st.lattice += t2 - t1;
+    st.track += performance.now() - t2;
+  }
+  // 調査用（realVideo の REAL_NATIVE_SIM）: Swift の読みの代わりを JS で作って fromNative に通す（検出は精密解析と同じ・当てはめは焦点距離を
+  // 決めたまま全フレーム。画素は渡さない）。lattice "only" のときだけ（検出だけの設定）
+  private simTracker: LatticeTracker | null = null;
+  readonly simTimes: [number, number, number, number][] = []; // 時刻・検出 ms・当てはめ ms・マーカーの数
+  simNative(img: PixelSource, t: number, focal: number): void {
+    if (t < this.input.from || t > this.input.to) return;
+    const t0 = performance.now();
+    processFrame(this.cv, img, t, this.config, this.memory);
+    const markers = markersOf(this.memory) ?? [];
+    const t1 = performance.now();
+    this.simTracker ??= new LatticeTracker({ f: focal, cx: img.width / 2, cy: img.height / 2 });
+    const out = this.simTracker.step(t, markers, []);
+    this.stageMs.recognize += performance.now() - t0;
+    this.simTimes.push([t, t1 - t0, performance.now() - t1, markers.length]);
+    // Swift から届くのと同じ書き方を通す（latticeWire）
+    const [f] = decodeLat(encodeLat([{ t, cam: this.simTracker.cam, markers, quads: [] }], [out]));
+    this.fromNative(f.t, f.markers, f.out, img.width, img.height, f.cam.f);
+  }
+  // fromLive・fromNative で通したフレームの数と時間の内訳（ms の合計。調査用）
   readonly liveStageMs = { frames: 0, lattice: 0, track: 0 };
 
   // 精密に処理したフレームの時間の内訳（ms の合計。調査用: realVideo）: 認識（検出〜面〜格子で読む〜色〜回転途中の形）・キューブ当てはめ・

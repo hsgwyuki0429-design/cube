@@ -112,7 +112,8 @@ type RefineInputMeetLost = RefineInput["meetLost"];
 import { ShowFeed } from "../../src/vision/showFeed";
 import { DEFAULT_PIPELINE } from "../../src/vision/pipeline";
 import { summaryLines } from "../../src/app/solveSummary";
-import { type StatFrame, compareResults, exportLayout, exportPlan, loadExport, readExportFrames, readStats, statFrame } from "./lib/recording";
+import { type StatFrame, compareResults, exportLayout, exportPlan, loadExport, loadNativeReads, readExportFrames, readStats, statFrame } from "./lib/recording";
+import { decodeLat } from "../../src/track/shape/latticeWire";
 import type { SightFrame } from "../../src/track/sight";
 import { loadTestOpenCv } from "../cv";
 import { writePng } from "./png";
@@ -602,6 +603,26 @@ it("実際のプレイ動画", async () => {
   const shareFrom = SHARE ? ((exp as any)?.analysis?.solvingFrom ?? Number(process.env.REAL_SOLVE_FROM ?? Infinity) * 1000) + Number(process.env.REAL_SHARE_HEAD ?? 1500) : Infinity;
   let shareUsed = 0;
   let refineMs = 0;
+  // REAL_NATIVE_SIM=焦点距離（px）: 全部 Swift の 240fps で読む形の代わり（Refiner.simNative: 検出 → 焦点距離を決めたキューブ当てはめ → fromNative。
+  // 画素は渡さず、止まったフレームも飛ばさない）。REAL_LATTICE=only と一緒に
+  const NATIVE_SIM = Number(process.env.REAL_NATIVE_SIM ?? 0);
+  // REAL_NATIVE_READS=1: 書き出しに入っている、全部 Swift で読んだフレーム（?nativeread=1）で精密解析する（本体の stream-native と同じ: 録画は読まない）
+  const readsMeta = (exp as any)?.nativeReads as { offsetMs: number } | undefined;
+  const nativeQ = process.env.REAL_NATIVE_READS === "1" ? decodeLat(loadNativeReads(file) ?? new Float64Array(0), readsMeta?.offsetMs ?? 0) : null;
+  if (nativeQ && !nativeQ.length) throw new Error("Swift の読みが入っていません（?nativeread=1 で撮った書き出しか）");
+  let nativeK = 0;
+  let nativeInspect = -Infinity;
+  const feedNative = (until: number, thin: (t: number) => boolean) => {
+    if (!nativeQ || !refiner) return;
+    for (; nativeK < nativeQ.length && nativeQ[nativeK].t <= until; nativeK++) {
+      const f = nativeQ[nativeK];
+      if (thin(f.t)) {
+        if (f.t - nativeInspect < 60) continue;
+        nativeInspect = f.t;
+      }
+      refiner.fromNative(f.t, f.markers, f.out, f.cam.cx * 2, f.cam.cy * 2, f.cam.f);
+    }
+  };
   // REAL_LAG_K: 遅れの見積もりで、手元の処理時間を何倍にするか（iPhone の JS は Node の 2〜3 倍）
   const LAG_K = Number(process.env.REAL_LAG_K ?? 2.5);
   let lagJs = 0, lagNative = 0, lagLastT = 0;
@@ -716,7 +737,9 @@ it("実際のプレイ動画", async () => {
       if (sh?.faces.length) {
         refiner.fromLive(t, { faces: sh.faces, quads: [] }, sh.markers, img.width, img.height, process.env.REAL_SHARE_PIX === "0" ? null : img);
         shareUsed++;
-      } else if (still) for (const f of still.next(img, t)) refiner.push(f.img, f.t);
+      } else if (nativeQ) feedNative(t, (nt) => (plan ? nt < plan.thinBefore(nt) : nt < SOLVE_FROM * 1000));
+      else if (NATIVE_SIM) refiner.simNative(img, t, NATIVE_SIM);
+      else if (still) for (const f of still.next(img, t)) refiner.push(f.img, f.t);
       else refiner.push(img, t);
       shareReads.delete(t);
       refineMs += performance.now() - b;
@@ -734,6 +757,8 @@ it("実際のプレイ動画", async () => {
       }
     }
   });
+  // Swift の読みの残り（最後の録画のフレームより後）
+  feedNative(Infinity, () => false);
   if (turnGateProbe.on) {
     const p = { name: process.env.REAL_NAME ?? null, frames: turnGateProbe.frames, found: turnGateProbe.found, gateMs: +(turnGateProbe.gateMs / Math.max(1, turnGateProbe.frames)).toFixed(4), tols: turnGateProbe.tols.map((tol, k) => ({ tol, passed: turnGateProbe.passed[k], missed: turnGateProbe.missed[k] })) };
     process.stdout.write(`回転途中の形の合図: ${JSON.stringify(p)}\n`);
@@ -1144,6 +1169,12 @@ it("実際のプレイ動画", async () => {
     }
     if (rstat.frames) out.push(`精密解析の読み: 精密に処理した ${rstat.frames} 枚・面なし ${((100 * rstat.empty) / rstat.frames).toFixed(1)}%・平均 ${(rstat.faces / rstat.frames).toFixed(2)} 面・ID が読めたマス 平均 ${(rstat.ids / rstat.frames).toFixed(2)}`);
     out.push(`精密解析${cached ? "（書き出した結果）" : ""} ${(refineMs / frames).toFixed(1)}ms/フレーム（渡した ${refineFrames} 枚・計 ${(refineMs / 1000).toFixed(1)} 秒）・解き直し ${(performance.now() - r0).toFixed(0)}ms・${res.method}${refiner?.deepUsed ? "（2 回目の深い解き直し）" : ""}・${res.solved ? "完成まで" : "完成に届かない"}・推定した手 ${res.moves.filter((m) => m.inferred).length}${process.env.REAL_SHOW === "1" ? `・知らせ ${show.posts} 回 ${show.ms.toFixed(1)}ms` : ""}`);
+    if (NATIVE_SIM && refiner) {
+      const ls = refiner.liveStageMs;
+      const n = Math.max(1, ls.frames);
+      if (process.env.REAL_NATIVE_TIMES) writeFileSync(process.env.REAL_NATIVE_TIMES, JSON.stringify(refiner.simTimes));
+      out.push(`Swift の読みの代わり（${ls.frames} 枚）: 1 枚 検出と当てはめ ${(refiner.stageMs.recognize / n).toFixed(2)}ms・読みにする ${(ls.lattice / n).toFixed(2)}ms・追跡 ${(ls.track / n).toFixed(2)}ms`);
+    }
     if (refiner?.stageMs.frames) {
       const sm = refiner.stageMs;
       out.push(`精密に処理した 1 フレームの内訳（${sm.frames} 枚）: 認識 ${(sm.recognize / sm.frames).toFixed(2)}ms・キューブ当てはめ ${(sm.lattice / sm.frames).toFixed(2)}ms・追跡（前向きの探索を含む） ${(sm.track / sm.frames).toFixed(2)}ms`);

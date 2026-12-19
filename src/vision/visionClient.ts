@@ -488,6 +488,11 @@ export class RefineClient {
     this.worker?.postMessage({ type: "stream-live", id, frames } satisfies ToWorker);
   }
 
+  // Swift が読んだフレーム（RefineInput.native）。data は渡したら使えなくなる（transfer）
+  feedNative(id: number, data: Float64Array, offsetMs: number): void {
+    this.worker?.postMessage({ type: "stream-native", id, data, offsetMs } satisfies ToWorker, [data.buffer]);
+  }
+
   setDuty(id: number, duty: number): void {
     this.worker?.postMessage({ type: "stream-duty", id, duty } satisfies ToWorker);
   }

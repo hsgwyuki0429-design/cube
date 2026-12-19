@@ -27,6 +27,8 @@ interface HighFpsPlugin {
   recStop(): Promise<NativeRecording | Record<string, never>>;
   removeFile(options: { path: string }): Promise<void>;
   frameServer(): Promise<{ port: number; error?: string }>;
+  readStart(options: { threads?: number; maxInflight?: number; focal?: number }): Promise<{ focal: number; fov: number; width: number; height: number; fps: number }>;
+  readStop(): Promise<NativeReadStats | Record<string, never>>;
   detectBench(options: { fps: number; seconds: number; mode: "live" | "full"; record?: boolean; minWidth?: number }): Promise<DetectBenchResult>;
 }
 
@@ -44,6 +46,22 @@ export interface DetectBenchResult {
   area: number;
   thermal: string;
   camera: { width: number; height: number; fps: number; captured: number; dropped: number; seconds: number };
+}
+
+/** 全部 Swift で読んだ様子（NativeReader.swift の finish）。ms は 1 枚の検出・当てはめ */
+export interface NativeReadStats {
+  offered: number;
+  dropped: number;
+  read: number;
+  tracked: number;
+  readFps: number;
+  detectMs: { mean?: number; p50?: number; p90?: number; max?: number };
+  fitMs: { mean?: number; p50?: number; p90?: number; max?: number };
+  markers: number;
+  maxLagMs: number;
+  focal: number;
+  threads: number;
+  lastSeq: number;
 }
 
 /** ネイティブの録画（撮影時刻はホストの時計の秒: first・last） */
