@@ -67,6 +67,28 @@ interface Stream {
   lazy: boolean; // 間引くフレームを画素にしない（stream-lazy）
   show: Show | null; // 止めた後の画面に見せる知らせ（RefineInput.show）
   fed: number[]; // 受け取った録画のフレームの時刻（ms。知らせの「読み終えたフレーム」を数える。show のときだけ）
+  // ソルブ中はライブの読みを使う（RefineInput.liveFeed）: この時刻からは録画を読まず、届いたライブの読み（live）を時刻の順に追跡に入れる
+  // （Infinity = まだ回し始めていない・使わない）。録画の読みがこの時刻に届くまでは入れない（録画の読みと時刻が前後しないように）
+  liveFrom: number;
+  live: { t: number; faces: FrameResult["faces"] }[];
+  liveT: number; // 追跡に入れた最後のライブの読みの時刻
+  liveUsed: number; // 追跡に入れたライブの読みの数（調査用）
+}
+
+// ライブの読みを追跡に入れる（RefineInput.liveFeed）。録画の読みが liveFrom まで来てから、届いた分を時刻の順に。until より後は入れない
+function pumpLive(s: Stream, until = Infinity): void {
+  if (s.lastSeen < s.liveFrom && until === Infinity) return;
+  const to = Math.min(until, s.end?.to ?? Infinity);
+  let n = 0;
+  for (const f of s.live) {
+    if (f.t > to) break;
+    n++;
+    if (f.t < s.liveFrom || f.t <= s.liveT) continue;
+    s.liveT = f.t;
+    s.liveUsed++;
+    s.refiner.replay(f.t, { faces: f.faces, quads: [] });
+  }
+  if (n) s.live.splice(0, n);
 }
 
 // 止めた後の画面に見せる知らせ（src/vision/showFeed.ts）。送り先は BroadcastChannel（本体のメッセージの受け口を増やさない）
@@ -140,6 +162,10 @@ const thinned = (s: Stream, t: number) => t < s.fullFrom && t - s.lastInspect < 
 
 async function streamFrame(id: number, s: Stream, img: PixelSource, t: number): Promise<void> {
   s.lastSeen = t;
+  if (t >= s.liveFrom) {
+    pumpLive(s);
+    return;
+  }
   if (t < s.fullFrom) {
     if (t - s.lastInspect < INSPECT_EVERY_MS) return;
     s.lastInspect = t;
@@ -457,7 +483,7 @@ function trackInner(r: Recognized): void {
       pose = { R: p.R, err: p.err, orient };
     }
   }
-  post({ type: "frame", id: r.id, t: r.t, width: w, height: h, faces: result.faces, quads: result.quads, procMs: r.procMs, track, sight, pose, ...(r.foreign ? { foreign: true } : {}), ...(r.light ? { light: r.light } : {}) });
+  post({ type: "frame", id: r.id, t: r.t, width: w, height: h, faces: result.faces, quads: result.quads, procMs: r.procMs, track, sight, pose, ...(r.foreign ? { foreign: true } : {}), ...(dropped ? { dropped: true } : {}), ...(r.light ? { light: r.light } : {}) });
 }
 
 self.onmessage = async (event: MessageEvent<ToWorker>) => {
@@ -567,7 +593,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           if (!msg.input) return;
           const refiner = newRefiner(msg.input);
           const par = parallelFeeder(refiner, msg.input.parallel === undefined ? 0 : poolFor(msg.input));
-          s = { refiner, decoder: null, fedUntil: 0, lastPartial: -Infinity, still: new StillSkipper(), fullFrom: msg.inspection ? Infinity : -Infinity, held: [], lastInspect: -Infinity, par, lastSeen: -Infinity, solvingAt: null, endAt: null, duty: 1, lazy: false, show: null, fed: [] };
+          s = { refiner, decoder: null, fedUntil: 0, lastPartial: -Infinity, still: new StillSkipper(), fullFrom: msg.inspection ? Infinity : -Infinity, held: [], lastInspect: -Infinity, par, lastSeen: -Infinity, solvingAt: null, endAt: null, duty: 1, lazy: false, show: null, fed: [], liveFrom: Infinity, live: [], liveT: -Infinity, liveUsed: 0 };
           const made = s;
           s.show = showFor(refiner, msg.input, () => streamFrames(made));
           if (pendingLazy.delete(msg.id)) s.lazy = true;
@@ -578,13 +604,23 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         if (!rec.chunks.length) return;
         if (!st.decoder) {
           st.decoder = new StreamDecoder(rec.config, rec.width, rec.height, (img, t) => streamFrame(msg.id, st, img, t));
-          st.decoder.want = (t) => !st.lazy || !thinned(st, t);
-          st.decoder.onSkip = (t) => (st.lastSeen = t);
+          st.decoder.want = (t) => t < st.liveFrom && (!st.lazy || !thinned(st, t));
+          st.decoder.onSkip = (t) => {
+            st.lastSeen = t;
+            if (t >= st.liveFrom) pumpLive(st);
+          };
         }
         st.fedUntil = Math.max(st.fedUntil, rec.chunks[rec.chunks.length - 1].timestamp / 1000);
         if (st.show) for (const c of rec.chunks) st.fed.push(c.timestamp / 1000);
         st.held.push(...rec.chunks);
         releaseChunks(msg.id, st);
+        return;
+      }
+      case "stream-live": {
+        const s = streams.get(msg.id);
+        if (!s || !s.refiner.liveFeed) return;
+        for (const f of msg.frames) if (f.t > (s.live.length ? s.live[s.live.length - 1].t : s.liveT)) s.live.push(f);
+        pumpLive(s);
         return;
       }
       case "stream-duty": {
@@ -603,6 +639,8 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         if (!s || s.fullFrom !== Infinity) return;
         s.solvingAt = s.lastSeen;
         s.fullFrom = msg.from;
+        const lf = s.refiner.liveFeed;
+        if (lf) s.liveFrom = msg.from + lf.headMs;
         s.refiner.setInspectUntil(msg.from);
         releaseChunks(msg.id, s);
         return;
@@ -624,7 +662,10 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           const t0 = performance.now();
           const behind = s.fedUntil - s.refiner.lastT;
           post({ type: "refine-phase", id: msg.id, phase: "flush" });
-          await s.decoder?.flush();
+          // ライブの読みを使っていて、録画の読みがそこまで来ていれば、残りの録画は読まない（復号もしない）
+          const liveOn = s.liveFrom !== Infinity;
+          if (!liveOn || s.lastSeen < s.liveFrom) await s.decoder?.flush();
+          if (liveOn) pumpLive(s, msg.to);
           const par = await s.par;
           await par?.feeder.flush();
           const pool = par?.pool.size ?? 0;
@@ -635,9 +676,9 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           const result = s.refiner.result(msg.target ? Uint8Array.from(msg.target) : null, phasePoster(msg.id), (quick) => post({ type: "refine-quick", id: msg.id, result: quick }));
           perf.busyMs += performance.now() - tr;
           s.show?.feed.end();
-          if (s.decoder) result.decodeInfo = { ...s.decoder.info(), refined: s.refiner.frames, gated: s.refiner.gated, stream: { solvingAt: s.solvingAt, endAt: s.endAt, fullFrom: s.fullFrom } };
+          if (s.decoder) result.decodeInfo = { ...s.decoder.info(), refined: s.refiner.frames, gated: s.refiner.gated, stream: { solvingAt: s.solvingAt, endAt: s.endAt, fullFrom: s.fullFrom, ...(liveOn ? { liveFrom: s.liveFrom, liveUsed: s.liveUsed } : {}) } };
           // 調査用: 止めた時点の遅れ・残りの処理・解き直しの時間
-          console.info(`[analysis] behind ${behind.toFixed(0)}ms rest ${(t1 - t0).toFixed(0)}ms result ${(performance.now() - t1).toFixed(0)}ms frames ${s.refiner.frames} gated ${s.refiner.gated} copied ${s.decoder?.copied ?? 0} pool ${pool}`);
+          console.info(`[analysis] behind ${behind.toFixed(0)}ms${liveOn ? ` live ${s.liveUsed}` : ""} rest ${(t1 - t0).toFixed(0)}ms result ${(performance.now() - t1).toFixed(0)}ms frames ${s.refiner.frames} gated ${s.refiner.gated} copied ${s.decoder?.copied ?? 0} pool ${pool}`);
           post({ type: "refine-result", id: msg.id, result });
         } catch (e) {
           post({ type: "refine-error", id: msg.id, message: errorMessage(e) });

@@ -109,6 +109,10 @@ export interface RefineInput {
   stop?: LiveStop;
   // 止めた後の画面に見せる知らせの送り先（src/vision/showFeed.ts。タイマーの解析だけ。解き方は変えない）
   show?: ShowRef;
+  // ソルブ中はライブの読みを使う（試すときだけ: URL の ?livefeed=1。タイマーの解析だけ）: 回し始め（stream-solving の時刻）から headMs の後は、
+  // 録画のフレームを読まずに、ライブの Worker が読んだ結果（本体から stream-live で届く）をそのまま追跡に入れる。止めた時点で読み残しがなく、
+  // 待ちは解き直しだけになる。頭の headMs は録画を読む（最初の手の時刻を画素で詰めるため）。終わりの手の時刻は画素で詰めない
+  liveFeed?: { headMs: number };
 }
 
 // 軽い検査: 全フレームを精密に処理する代わりに、前に精密に処理したフレーム（基準）の面の格子で、各マスの真ん中あたりの色を数点だけ測り
@@ -222,7 +226,7 @@ export interface RefineResult {
   // 録画を復号した様子と、精密に処理したフレーム（refined）・軽い検査で飛ばしたフレーム（gated）の数（調査用。録画を解析した Worker が足す）
   // stream: ソルブ中から進めた解析のとき、回し始めの知らせ（solvingAt）・止めた知らせ（endAt）が届いたときに最後に来ていたフレームの時刻と、
   // 最後の間引きの境（fullFrom）。手元で同じフレームを同じように処理し直すため（tests/debug/realVideo.debug.test.ts）
-  decodeInfo?: DecodeInfo & { refined: number; gated: number; stream?: { solvingAt: number | null; endAt: number | null; fullFrom: number } };
+  decodeInfo?: DecodeInfo & { refined: number; gated: number; stream?: { solvingAt: number | null; endAt: number | null; fullFrom: number; liveFrom?: number; liveUsed?: number } };
   // 解き直しの段（調査用。開発用の書き出しの要約）: first = 1 回目の答え / deep-tried = 深い解き直しもしたが 1 回目を使った /
   // deep = 深い解き直し（DEEP_DECODER）の答え / pieces = ステッカーの動きの方程式（RefineInput.pieces）の答え
   decodeStage?: "first" | "deep-tried" | "deep" | "pieces";
@@ -459,6 +463,11 @@ export class Refiner {
 
   get pipelineConfig(): PipelineConfig {
     return this.config;
+  }
+
+  // ソルブ中はライブの読みを使う（RefineInput.liveFeed。vision.worker.ts の stream-live）
+  get liveFeed(): RefineInput["liveFeed"] {
+    return this.input.liveFeed;
   }
 
   // 精密に処理したフレームの結果（調査用: tests/debug/realVideo.debug.test.ts。止めた後の画面の知らせ: src/vision/showFeed.ts）

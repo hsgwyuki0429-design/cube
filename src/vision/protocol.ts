@@ -43,6 +43,8 @@ export type ToWorker =
   | { type: "stream-duty"; id: number; duty: number }
   | { type: "stream-lazy"; id: number }
   | { type: "stream-end"; id: number; to: number; target: number[] | null; stop?: LiveStop }
+  // ライブの Worker が読んだフレーム（RefineInput.liveFeed: ソルブ中はこれを追跡に入れる）
+  | { type: "stream-live"; id: number; frames: { t: number; faces: DetectedFace[] }[] }
   | { type: "stream-cancel"; id: number }
   // フリーで完成した（時刻 t に状態 target）: そこまでを前後から解き直す
   // 動画ファイル（スロー撮影など）を精密解析する。target: 最後の状態（タイマーなら完成。分からなければ null）
@@ -81,6 +83,7 @@ export interface FrameMessage {
   // キューブ固定フレーム → カメラの回転は R · ORIENTATIONS[orient]
   pose?: { R: number[]; err: number; orient: number };
   foreign?: boolean; // 補助の Worker が認識したフレーム（主の Worker が追跡して送った）
+  dropped?: boolean; // スロットがありえないとして追跡に何も見えなかったとして渡したフレーム（src/track/slotCheck.ts）
   // キューブの周りと画面全体の明るさ（撮り方の案内: src/app/captureAdvice.ts。主の Worker が 250ms に 1 回ほど）
   light?: { cube: number; frame: number };
 }
