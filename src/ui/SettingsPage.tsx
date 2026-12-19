@@ -9,6 +9,7 @@ import { exportLiveLog } from "./liveLogExport";
 import { exportRecording } from "./recordingExport";
 import { isNative } from "../native/highFps";
 import { camLockDenom, nativeCamOn, setCamLockDenom, setNativeCamOn } from "../native/nativeCamera";
+import { nativeReadOn, setNativeReadOn } from "../native/nativeReads";
 import { DetectBenchPanel } from "./DetectBenchPanel";
 import { FrameProbePanel } from "./FrameProbePanel";
 import { GrabProbePanel } from "./GrabProbePanel";
@@ -112,6 +113,7 @@ export function SettingsPage() {
   const info = useStore(controller.store, (s) => s.cameraInfo);
   const [nativeOn, setNativeOn] = useState(nativeCamOn());
   const [lockDenom, setLockDenom] = useState(camLockDenom());
+  const [readOn, setReadOn] = useState(nativeReadOn());
   const facing = useStore(settingsStore, (s) => s.facingMode);
   const cameraId = useStore(settingsStore, (s) => s.cameraId);
   const devOn = useStore(settingsStore, (s) => s.debug || s.devExport);
@@ -238,6 +240,21 @@ export function SettingsPage() {
                 />
               </span>
               <span class="desc">背面カメラをネイティブが 240fps で動かし、タイマーの録画も 240fps で残します（開発用の「書き出す」が 2 つのファイルになります）。映らない・おかしいときはオフにすると今までのカメラに戻ります</span>
+            </label>
+            <label class="field" style={{ marginTop: 12 }}>
+              <span>精密解析を Swift で全部読む（試し）</span>
+              <span>
+                <input
+                  type="checkbox"
+                  checked={readOn}
+                  onChange={(e) => {
+                    const on = (e.target as HTMLInputElement).checked;
+                    setNativeReadOn(on);
+                    setReadOn(on);
+                  }}
+                />
+              </span>
+              <span class="desc">ネイティブのカメラのタイマーで、精密解析が録画を読まず、Swift がカメラの全フレーム（240fps）を読んだ結果だけで解きます。次のソルブから効きます。開発用の「書き出す」に読んだ結果と、何枚読めたかが入ります</span>
             </label>
             <label class="field" style={{ marginTop: 12 }}>
               <span>カメラの固定（ネイティブのカメラ）</span>

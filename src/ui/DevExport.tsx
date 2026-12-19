@@ -30,6 +30,9 @@ export function DevExport() {
   const ready = mine && !!cap.bundle;
   const label = !mine ? (t.analysis === "pending" ? "解析中" : "録画なし") : !settled ? "解析中" : !ready ? "準備中" : "書き出す";
   const lines = ready ? summaryLines(summaryOf(cap!)) : [];
+  // 精密解析を Swift で全部読んだとき（設定の「Swift で全部読む」）: 何枚読めたか
+  const nr = ready ? cap!.nativeReads?.stats : null;
+  if (nr) lines.unshift(`Swift で読んだ ${nr.read} 枚（${nr.readFps} 枚/秒・読めず ${nr.dropped}/${nr.offered}）・検出 ${nr.detectMs.mean ?? "?"}ms・当てはめ ${nr.fitMs.mean ?? "?"}ms・最大の遅れ ${nr.maxLagMs}ms`);
   return (
     <div class="dev-export">
       <div class="dev-export-head">
