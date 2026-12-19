@@ -25,24 +25,50 @@ export const setNativeReadOn = (on: boolean): void => {
   }
 };
 
+const LIVE_KEY = "cv-nativelive";
+/** 設定の「ライブも Swift で読む」（端末に覚える。既定はオフ）か ?nativelive=1 */
+export const nativeLiveOn = (): boolean => {
+  const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("nativelive");
+  if (q !== null) return q === "1";
+  try {
+    return localStorage.getItem(LIVE_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+export const setNativeLiveOn = (on: boolean): void => {
+  try {
+    localStorage.setItem(LIVE_KEY, on ? "1" : "0");
+  } catch {
+    /* 覚えられなくても次に URL で */
+  }
+};
+
+/** ライブに入れる Swift の読みの間隔（ms。?nativelivegap=。既定 15 = 60 枚/秒ほど: src/track/shape/nativeLive.ts） */
+export const nativeLiveGap = (): number => {
+  const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("nativelivegap");
+  return q !== null && Number.isFinite(Number(q)) ? Number(q) : 15;
+};
+
 export interface NativeReads {
   /** readStart の答え（焦点距離・画角・縦にした大きさ・fps） */
   info: { focal: number; fov: number; width: number; height: number; fps: number };
-  /** 届いてまだ渡していない読み（つないだもの。なければ null） */
-  take(): Float64Array | null;
+  /** 届いた読みを受け取る（受け取る側ごとに別の配列: 渡して使えなくしてよい）。戻り値で受け取りをやめる */
+  subscribe(fn: (d: Float64Array) => void): () => void;
   /** 撮影時刻（ms）→ アプリの時間軸に足す値 */
   offsetMs(): number;
-  /** 読むのをやめ、読みかけを読み終えて残りを受け取る（take で取れる）。Swift の様子を返す */
+  /** 今の時点までに読んだ分を受け取り切る（読みかけが追いつくのを少し待ってから、届かなくなるまで問い合わせる） */
+  flush(): Promise<void>;
+  /** 読むのをやめ、読みかけを読み終えて残りを受け取る。Swift の様子を返す */
   stop(): Promise<NativeReadStats | null>;
-  /** 受け取った読み全部（keep のときだけ。書き出し用） */
-  kept(): Float64Array[];
   stats(): { fetches: number; empty: number; failed: number; bytes: number; last: number };
 }
 
-const POLL_MS = 100;
+const POLL_MS = 50;
+const FLUSH_WAIT_MS = 60;
 const OFFSET_SPAN_MS = 5000;
 
-export async function startNativeReads(ns: NativeStream, keep: boolean): Promise<NativeReads | null> {
+export async function startNativeReads(ns: NativeStream): Promise<NativeReads | null> {
   let info: NativeReads["info"];
   try {
     info = await HighFps.readStart({});
@@ -56,12 +82,12 @@ export async function startNativeReads(ns: NativeStream, keep: boolean): Promise
   let failed = 0;
   let bytes = 0;
   let n = 0;
-  const pending: Float64Array[] = [];
-  const all: Float64Array[] = [];
+  const subs = new Set<(d: Float64Array) => void>();
   let offset: number | undefined;
   let running = true;
-  // 1 回問い合わせる（届いたら true）
-  const once = async (): Promise<boolean> => {
+  // 問い合わせは 1 本ずつ（同じ通し番号を 2 回受け取らない）
+  let busy: Promise<boolean> | null = null;
+  const fetchOnce = async (): Promise<boolean> => {
     fetches++;
     const res = await fetch(`${ns.base}/reads?after=${last}&n=${++n}`);
     if (res.status === 204) {
@@ -74,9 +100,24 @@ export async function startNativeReads(ns: NativeStream, keep: boolean): Promise
     last = seq;
     bytes += buf.byteLength;
     const d = new Float64Array(buf);
-    pending.push(d);
-    if (keep) all.push(d.slice());
+    let k = 0;
+    for (const fn of subs) fn(k++ === subs.size - 1 ? d : d.slice());
     return true;
+  };
+  const once = (): Promise<boolean> => {
+    if (busy) return busy;
+    busy = fetchOnce().finally(() => (busy = null));
+    return busy;
+  };
+  const drainAll = async () => {
+    for (let k = 0; k < 40; k++) {
+      try {
+        if (!(await once())) break;
+      } catch {
+        failed++;
+        break;
+      }
+    }
   };
   const loop = (async () => {
     while (running) {
@@ -90,26 +131,23 @@ export async function startNativeReads(ns: NativeStream, keep: boolean): Promise
   })();
   return {
     info,
-    take() {
-      if (!pending.length) return null;
-      const len = pending.reduce((s, d) => s + d.length, 0);
-      const out = new Float64Array(len);
-      let k = 0;
-      for (const d of pending.splice(0)) {
-        out.set(d, k);
-        k += d.length;
-      }
-      return out;
+    subscribe(fn) {
+      subs.add(fn);
+      return () => subs.delete(fn);
     },
     offsetMs() {
       if (offset !== undefined) return offset;
       let best = Infinity;
       const now = performance.now();
       for (const c of ns.clock(now - OFFSET_SPAN_MS)) best = Math.min(best, c.at - c.pts * 1000);
-      // 描いたフレームがまだない（ありえないが）: 0 のまま渡すとアプリの時間軸から大きく外れるので、決まるまで待たずに今の差を使う
+      // 描いたフレームがまだない（ありえないが）: 決まるまで 0
       if (!Number.isFinite(best)) return 0;
       offset = best;
       return offset;
+    },
+    async flush() {
+      await new Promise((r) => setTimeout(r, FLUSH_WAIT_MS));
+      await drainAll();
     },
     async stop() {
       let stats: NativeReadStats | null = null;
@@ -121,18 +159,35 @@ export async function startNativeReads(ns: NativeStream, keep: boolean): Promise
       }
       running = false;
       await loop;
-      // 読み終えた残り（届かなくなるまで）
-      for (let k = 0; k < 20; k++) {
-        try {
-          if (!(await once())) break;
-        } catch {
-          failed++;
-          break;
-        }
-      }
+      await drainAll();
+      subs.clear();
       return stats;
     },
-    kept: () => all,
     stats: () => ({ fetches, empty, failed, bytes, last }),
   };
+}
+
+/** 受け取った読みを貯めるもの（精密解析の 1 回分: 渡すまで取っておく・書き出し用に全部持つ） */
+export class ReadsCollector {
+  private pending: Float64Array[] = [];
+  readonly all: Float64Array[] = [];
+  readonly off: () => void;
+  constructor(reads: NativeReads, keep: boolean) {
+    this.off = reads.subscribe((d) => {
+      this.pending.push(d);
+      if (keep) this.all.push(d.slice());
+    });
+  }
+  /** 貯まった分をつないで返す（なければ null） */
+  take(): Float64Array | null {
+    if (!this.pending.length) return null;
+    const len = this.pending.reduce((s, d) => s + d.length, 0);
+    const out = new Float64Array(len);
+    let k = 0;
+    for (const d of this.pending.splice(0)) {
+      out.set(d, k);
+      k += d.length;
+    }
+    return out;
+  }
 }

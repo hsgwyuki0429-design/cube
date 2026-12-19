@@ -9,7 +9,7 @@ import { exportLiveLog } from "./liveLogExport";
 import { exportRecording } from "./recordingExport";
 import { isNative } from "../native/highFps";
 import { camLockDenom, nativeCamOn, setCamLockDenom, setNativeCamOn } from "../native/nativeCamera";
-import { nativeReadOn, setNativeReadOn } from "../native/nativeReads";
+import { nativeLiveOn, nativeReadOn, setNativeLiveOn, setNativeReadOn } from "../native/nativeReads";
 import { DetectBenchPanel } from "./DetectBenchPanel";
 import { FrameProbePanel } from "./FrameProbePanel";
 import { GrabProbePanel } from "./GrabProbePanel";
@@ -114,6 +114,7 @@ export function SettingsPage() {
   const [nativeOn, setNativeOn] = useState(nativeCamOn());
   const [lockDenom, setLockDenom] = useState(camLockDenom());
   const [readOn, setReadOn] = useState(nativeReadOn());
+  const [liveOn, setLiveOn] = useState(nativeLiveOn());
   const facing = useStore(settingsStore, (s) => s.facingMode);
   const cameraId = useStore(settingsStore, (s) => s.cameraId);
   const devOn = useStore(settingsStore, (s) => s.debug || s.devExport);
@@ -255,6 +256,23 @@ export function SettingsPage() {
                 />
               </span>
               <span class="desc">ネイティブのカメラのタイマーで、精密解析が録画を読まず、Swift がカメラの全フレーム（240fps）を読んだ結果だけで解きます。次のソルブから効きます。開発用の「書き出す」に読んだ結果と、何枚読めたかが入ります</span>
+            </label>
+            <label class="field" style={{ marginTop: 12 }}>
+              <span>ライブも Swift で読む（試し）</span>
+              <span>
+                <input
+                  type="checkbox"
+                  checked={liveOn}
+                  onChange={(e) => {
+                    const on = (e.target as HTMLInputElement).checked;
+                    setNativeLiveOn(on);
+                    setLiveOn(on);
+                    // 動いているネイティブのカメラは始め直して効かせる
+                    if (controller.native) void controller.startCamera();
+                  }}
+                />
+              </span>
+              <span class="desc">ネイティブのカメラで、ライブの追跡と 3D も Swift が読んだ結果（キューブ当てはめ）で動かします（1 秒 60 枚ほどに間引いて）。上の「精密解析を Swift で全部読む」と一緒なら、Swift が読むのは 1 回だけで両方が同じ読みを使います</span>
             </label>
             <label class="field" style={{ marginTop: 12 }}>
               <span>カメラの固定（ネイティブのカメラ）</span>

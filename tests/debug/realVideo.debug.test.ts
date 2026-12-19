@@ -115,7 +115,8 @@ import { ShowFeed } from "../../src/vision/showFeed";
 import { DEFAULT_PIPELINE } from "../../src/vision/pipeline";
 import { summaryLines } from "../../src/app/solveSummary";
 import { type StatFrame, compareResults, exportLayout, exportPlan, loadExport, loadNativeReads, readExportFrames, readStats, statFrame } from "./lib/recording";
-import { decodeLat } from "../../src/track/shape/latticeWire";
+import { decodeLat, encodeLat } from "../../src/track/shape/latticeWire";
+import { NativeLive, type NativeLiveFrame } from "../../src/track/shape/nativeLive";
 import type { SightFrame } from "../../src/track/sight";
 import { loadTestOpenCv } from "../cv";
 import { writePng } from "./png";
@@ -419,6 +420,18 @@ it("実際のプレイ動画", async () => {
     const m = nativeLiveReader.use(t, { faces: [], quads: [] }, markers, nativeLiveTracker.step(t, markers, []));
     return { ...m, faces: m.faces.map((f) => ({ ...f, held: false, shift: shiftsOf(f.H, f.ids ?? [], markers) })) };
   };
+  // REAL_LIVE_NATIVE_GAP=15（REAL_LIVE_NATIVE と一緒に）: 本体の ?nativelive=1 と同じ形。当てはめは全フレームで進め（Swift と同じ）、ライブには
+  // 書き方（latticeWire）を通して NativeLive で間引いた読みだけを入れる（REAL_FPS・REAL_K・REAL_FIX は使わない）
+  const LIVE_NATIVE_GAP = process.env.REAL_LIVE_NATIVE_GAP ? Number(process.env.REAL_LIVE_NATIVE_GAP) : null;
+  const nativeLiveApp = LIVE_NATIVE && LIVE_NATIVE_GAP !== null ? new NativeLive(LIVE_NATIVE_GAP, process.env.REAL_LIVE_NATIVE_REFIT === "1") : null;
+  const nativeLiveAll = (img: Img, t: number): NativeLiveFrame[] => {
+    processFrame(cv as never, img, t, nativeLiveCfg, nativeLiveMem);
+    const markers = markersOf(nativeLiveMem) ?? [];
+    nativeLiveTracker ??= new LatticeTracker({ f: LIVE_NATIVE, cx: img.width / 2, cy: img.height / 2 });
+    const cam = { f: LIVE_NATIVE, cx: img.width / 2, cy: img.height / 2 };
+    const out = nativeLiveTracker.step(t, markers, []);
+    return nativeLiveApp!.read(decodeLat(encodeLat([{ t, cam, markers, quads: [] }], [out])));
+  };
   const liveMemories = Array.from({ length: Number(process.env.REAL_LIVE_WORKERS ?? 1) }, () => ({}));
   let liveTurn = 0;
   const pieces = process.env.REAL_PIECES ? { pieces: process.env.REAL_PIECES === "v1" ? ("v1" as const) : ("and" as const) } : {};
@@ -657,12 +670,12 @@ it("実際のプレイ動画", async () => {
   const dump = !!process.env.REAL_DUMP;
   const picked: { img: Img; t: number }[] = [];
   const readings: FrameReading[] = []; // REAL_READINGS=ファイル: ライブが処理したフレームの読みを書き出す（liveReplay.debug.test.ts で追跡だけを繰り返し測る）
-  const liveFrame = (img: Img, t: number) => {
+  const liveFrame = (img: Img, t: number, pre?: FrameResult) => {
     if (process.env.REAL_PROFILE && picked.length < 120) picked.push({ img, t });
     const a = performance.now();
     idFunnel.tag = "L";
     const liveMem = liveMemories[liveTurn++ % liveMemories.length];
-    let r = LIVE_NATIVE ? nativeLiveFrame(img, t) : processFrame(cv as never, img, t, liveCfg, liveMem);
+    let r = pre ?? (LIVE_NATIVE ? nativeLiveFrame(img, t) : processFrame(cv as never, img, t, liveCfg, liveMem));
     // 面の割り当ての入れ替わりを撮った順に見る（本体のライブの主の Worker と同じ: arucoSlotJump "ordered"）
     if (liveCfg.arucoSlotJump === "ordered" && orderedSlotJump(liveOrder, r.faces, t)) r = { ...r, faces: [] };
     // REAL_SHARE=1: 精密解析に渡すライブの読み（本体の controller と同じく、スロットがありえないフレームは渡さない）
@@ -722,6 +735,8 @@ it("実際のプレイ動画", async () => {
     frames++;
     if (noLive) {
       // ライブを省く（精密解析だけを本体と同じ条件で測るとき）
+    } else if (nativeLiveApp) {
+      for (const f of nativeLiveAll(img, t)) liveFrame(img, f.t, f.result);
     } else if (!K && !FIX) liveFrame(img, t);
     else {
       // 実機のように: 結果の来ていないフレームは 3 枚まで（visionClient の MAX_INFLIGHT）。空いたら動きのいちばん小さいもの

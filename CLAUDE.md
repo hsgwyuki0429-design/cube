@@ -117,6 +117,10 @@ src/vision Vision             ← 映像 → マーカー → 見えている面
   キューブ当てはめに通した読み（`NativeReader.swift` → `cvframe://localhost/reads` → `src/native/nativeReads.ts` → Worker の `stream-native` →
   `Refiner.fromNative`。書き方は `src/track/shape/latticeWire.ts`）だけで解く。録画はやり直しと書き出しのため。書き出しに読みが入り、手元は `REAL_NATIVE_READS=1`。
   Swift の読みの代わりを Node で作るのは `realVideo` の `REAL_NATIVE_SIM=焦点距離`
+- **ライブも Swift の読みで回す**（設定の「ライブも Swift で読む」か `?nativelive=1`。既定はオフ・ネイティブのカメラの間ずっと）: カメラのフレームはライブの Worker に渡さず、
+  Swift の読みを 15ms 以上あけて間引いて（`?nativelivegap=`）当てはめた面をライブの読みにする（`controller.startLiveReads` → `VisionClient.submitNative` →
+  Worker の `native-live` → `src/track/shape/nativeLive.ts`）。精密解析も Swift で読むなら同じ読みを分けて使う（`ReadsCollector`。Swift が読むのは 1 回）。
+  手元は `realVideo` の `REAL_LIVE_NATIVE=焦点距離 REAL_LIVE_NATIVE_GAP=15`
 - **Swift のマーカーの検出とキューブ当てはめ**（`native/detect`。240fps を全部 Swift で読む準備。本体はまだ使わない）は `src/aruco/quadDetect.ts`・
   `src/track/shape/lattice.ts` と**同じ結果**にすること（変えたら両方。当てはめは 1 ビットまで同じ: 式の順番は JS のまま、`sin`・`cos`・`acos` は
   V8 と同じ `FdLibm.swift`、`hypot`・`round`・`max` は `JSMath`）。`tests/debug/nativeDetect.debug.test.ts`・`nativeLattice.debug.test.ts` → `swift test`、
