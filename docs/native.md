@@ -157,7 +157,7 @@ GitHub のリリースにそのまま上げる（`src/native/upload.ts`・`nativ
   読みが入り（uuid `cubevision-nrd01`）、手元では `REAL_VIDEO=書き出し REAL_NATIVE_READS=1` で同じ読みから解析し直せる。焦点距離は形式の画角から（決めたまま）
 - **ライブも Swift の読みで**（設定の「ライブも Swift で読む」か `?nativelive=1`。既定はオフ）: ネイティブのカメラを始めたら Swift の読みを始め（カメラの間ずっと）、
   ライブの Worker にはカメラのフレームを渡さず、Swift の読みを 15ms 以上あけて間引いて当てはめた面を読みにする（`src/track/shape/nativeLive.ts`。今の追跡が
-  60 枚/秒前後に合わせてあるため。`?nativelivegap=`）。精密解析も Swift で読むなら同じ読みを使う（Swift が読むのは 1 回）。画素を読まないので撮り方の案内の
+  60 枚/秒前後に合わせてあるため。`?nativelivegap=`。当てはめが層の回転を見ているフレームは使わない）。精密解析も Swift で読むなら同じ読みを使う（Swift が読むのは 1 回）。画素を読まないので撮り方の案内の
   明るさは出ない
 
 ## まだのこと

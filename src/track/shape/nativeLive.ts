@@ -20,16 +20,21 @@ export class NativeLive {
   private reader: LatticeReader | null = null;
   private tracker: LatticeTracker | null = null;
   private lastT = -Infinity;
-  /** refit: Swift の当てはめ（全フレームで進めたもの）を使わず、間引いて残ったフレームのマーカーだけで当てはめ直す（JS。1 枚 2〜3ms） */
+  /**
+   * refit: Swift の当てはめ（全フレームで進めたもの）を使わず、間引いて残ったフレームのマーカーだけで当てはめ直す（JS。1 枚 2〜3ms）。
+   * skipTurn: 当てはめが層の回転を見ているフレームは使わない（次の回っていないフレームを使う）。速い手の途中では当てはめが回っている層を
+   * 取り違え（違う軸の層とみる）、そのマスを止まった位置として読むので、ライブがありもしない手を作って外れたままになった
+   */
   constructor(
     readonly gapMs = 15,
     readonly refit = false,
+    readonly skipTurn = true,
   ) {}
   /** 届いた読み（撮った順）のうち、間引いて残ったものを読みにする */
   read(frames: LatFrame[]): NativeLiveFrame[] {
     const out: NativeLiveFrame[] = [];
     for (const f of frames) {
-      if (f.t - this.lastT < this.gapMs) continue;
+      if (f.t - this.lastT < this.gapMs || (this.skipTurn && f.out.turn)) continue;
       this.lastT = f.t;
       const width = Math.round(f.cam.cx * 2);
       const height = Math.round(f.cam.cy * 2);
@@ -48,3 +53,4 @@ export class NativeLive {
     return out;
   }
 }
+
