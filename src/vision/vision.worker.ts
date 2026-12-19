@@ -30,7 +30,7 @@ let engine: TrackerEngine | null = null;
 // ライブの記録（src/track/liveLog.ts。設定画面の「ライブの記録を書き出す」）: 追跡に渡した読みと結果の要点を直近 120 秒だけ残す
 const liveLog = new LiveLog();
 // 1 秒ごとの処理の様子（src/app/perfLog.ts）: この Worker が処理していた時間・枚数の累計
-const perf = { busyMs: 0, frames: 0 };
+const perf = { busyMs: 0, frames: 0, grabMs: 0, recMs: 0 };
 let doneReadMs = 0; // 終わった解析の、画素にした時間
 let lastLight = -Infinity;
 const LIGHT_EVERY_MS = 250;
@@ -460,9 +460,13 @@ function processLiveFrame(msg: QueuedFrame): void {
   bitmap.close();
   const img = ctx!.getImageData(0, 0, w, h);
   if (vframe && msg.ref && frameTurn.update(msg.ref, sampleGray(img.data, w, h))) post({ type: "vframe-turn", turn: frameTurn.turn });
+  const t1 = performance.now();
   const result: FrameResult = cv || !wantCv ? processFrame(cv as CV, img, msg.t, focus?.length ? { ...config, focus } : config, memory) : { faces: [], quads: [] };
-  const procMs = performance.now() - t0;
+  const t2 = performance.now();
+  const procMs = t2 - t0;
   perf.busyMs += procMs;
+  perf.grabMs += t1 - t0;
+  perf.recMs += t2 - t1;
   perf.frames++;
   // 撮り方の案内の明るさ（主の Worker だけ。250ms に 1 回ほど。1ms もかからない）
   let light: { cube: number; frame: number } | undefined;
@@ -585,7 +589,9 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           readMs += s.decoder?.readMs ?? 0;
           behindMs = Math.max(0, s.fedUntil - s.refiner.lastT);
         }
-        post({ type: "perf", id: msg.id, perf: { busyMs: perf.busyMs + readMs + doneReadMs, frames: streams.size ? refined : perf.frames, decoded, ...(behindMs !== undefined ? { behindMs } : {}) } });
+        // 1 フレームの内訳: ライブは取り出し・認識、精密解析は画素にする時間（streams がある = 精密解析の Worker）
+        const parts = streams.size ? { grabMs: readMs + doneReadMs } : { grabMs: perf.grabMs, recMs: perf.recMs };
+        post({ type: "perf", id: msg.id, perf: { busyMs: perf.busyMs + readMs + doneReadMs, frames: streams.size ? refined : perf.frames, decoded, ...(behindMs !== undefined ? { behindMs } : {}), ...parts } });
         return;
       }
       case "track-query":
