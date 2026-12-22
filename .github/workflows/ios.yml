@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   ipa:
-    runs-on: macos-15
+    runs-on: macos-15-intel # arm の Mac（macos-15）は混むと 15 分待っても取れないことがある
     timeout-minutes: 40
     env:
       CV_BUILD: ${{ github.run_number }}
