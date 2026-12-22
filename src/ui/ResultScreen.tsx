@@ -3,7 +3,8 @@
 //   キューブを大きく（記録のリプレイ ReplayCube。答えが出た時点で 1 回、最初から実際の速さで再生する）、その横にタイム
 //   タイムライン（ソルブ全体を 1 本）: ブロックの帯（クロス・間・F2L 1・間…。フェーズと、フェーズの間で手を回していなかった時間を色分けして。
 //     押すとその始めへ）・TPS の曲線・再生位置の線と丸・帯の上を流れる手順（再生位置のまわり 2.4 秒。一定の速さで流れる）。なぞると再生位置が動く
-//   再生・一時停止・速さ（1×・½・¼）・F2L のペアを光らせる・再生位置の秒数。3D の向きは「実際の向き」（カメラから見えていた向き）と
+//   再生・一時停止・速さ（1×・½・¼）・F2L のペアを光らせる・再生位置の秒数。3D の向きは「手順の向き」（既定。正面を固定した見せる動き:
+//     src/cube/solveShow.ts。手順はいまのまとまりを並べて出す）・「実際の向き」（カメラから見えていた向き）・
 //   「見やすい向き」（クロスの面を下に、上・右から見下ろし、次に入るスロットを手前の右に）を 3D の下で切り替える（端末に覚える）
 //   下: 今いるブロックの名前・一言・時間・手数・TPS・止まり（間は時間だけ。クロスはおすすめの X クロスも）
 //   次のソルブ（形のあるボタンはこれだけ）・共有・+2・DNF・削除（PenaltyRow）・開発用の書き出し
@@ -16,7 +17,7 @@ import { settingsStore } from "../app/settings";
 import { type Solve, averageOf, effectiveTime, formatTime } from "../app/storage";
 import { useStore } from "../app/store";
 import { newScramble } from "../app/timer";
-import { f2lPlan } from "../cube/f2l";
+import { f2lLook, f2lPlan } from "../cube/f2l";
 import { holdWithDown } from "../cube/hold";
 import {
   type CubeState,
@@ -41,7 +42,9 @@ import {
 import { optimalXCross } from "../cube/solver";
 import { countMoves, groupLabels, joinedMoves } from "../cube/wideMoves";
 import { DevExport } from "./DevExport";
+import { solveShow } from "../cube/solveShow";
 import { type ReplayApi, ReplayCube } from "./ReplayCube";
+import { SolveCube, SolveLine } from "./SolveCube";
 import { replayMoves } from "./replayMoves";
 import { type ResultInk, drawTicker, drawTrack } from "./resultDraw";
 import { shareSolve } from "./shareCard";
@@ -264,8 +267,11 @@ function ResultBody({
   const selfView = viewpoint === "user" && !demo;
   const hold = holdWithDown(d.face);
   const [speed, setSpeed] = useState(1); // 再生の速さ（1 = 実際・2 = ½・4 = ¼）
-  const [view, setView] = usePref<"camera" | "down">("view", "camera");
-  const [glow, setGlow] = usePref<boolean>("f2lGlow", true);
+  const [view, setView] = usePref<"show" | "camera" | "down">("view2", "show");
+  // F2L のペアを光らせる。手順の向きは色がそのまま見える方を既定に（ほかの向きとは別に覚える）
+  const [glowOther, setGlowOther] = usePref<boolean>("f2lGlow", true);
+  const [glowShow, setGlowShow] = usePref<boolean>("f2lGlowShow", false);
+  const [glow, setGlow] = view === "show" ? [glowShow, setGlowShow] : [glowOther, setGlowOther];
   const plan = useMemo(() => f2lPlan(d.start, d.ids, d.face), [r.id]);
   const rmoves = useMemo(() => replayMoves(r.moves, d.ids), [r.id, r.moves]);
   // 2 層回し・中層回しは 1 手で（中層回しの 2 手目は空: src/cube/wideMoves.ts）
@@ -291,6 +297,18 @@ function ResultBody({
     () => tpsCurve(statsInputFromSolve(r).moves, d.from, d.to, STEP_MS),
     [r.id],
   );
+  // 手順の向き（既定）: 手順のまとまりの間は正面を固定し、のぞき込んだ傾き・持ち替えを入れた「見せる動き」（src/cube/solveShow.ts）
+  const shown = useMemo(
+    () =>
+      view === "show"
+        ? solveShow(
+            { start: d.start, moves: rmoves, timeMs: d.to, crossFace: d.stats.crossFace, poses: r.motion?.poses ?? r.poses, flip: selfView, wide: r.motion?.wide },
+            (d.stats.phases ?? []).map((p) => p.to),
+          )
+        : null,
+    [r.id, r.moves, view === "show", selfView],
+  );
+  const [step, setStep] = useState(-1);
   const api = useRef<ReplayApi | null>(null);
   const [playing, setPlaying] = useState(false);
   const [blockIdx, setBlockIdx] = useState(0);
@@ -330,7 +348,7 @@ function ResultBody({
     if (clock.current) clock.current.textContent = sec(tc - d.from);
     if (head.current)
       head.current.style.transform = `translateX(${((tc - d.from) / span) * (trackSize.current.w || 0)}px)`;
-    if (tickerCanvas.current)
+    if (tickerCanvas.current && !tickerCanvas.current.hidden)
       drawTicker(
         tickerCanvas.current,
         tickerSize.current,
@@ -403,8 +421,12 @@ function ResultBody({
   };
   // 答えが出た時点で 1 回、最初から実際の速さで再生する
   const onApi = (a: ReplayApi) => {
+    const first = !api.current;
     api.current = a;
-    playFrom(d.from);
+    // 見え方を切り替えたときは、いまの再生位置のまま（再生していれば続ける）
+    if (first) playFrom(d.from);
+    else if (steady.current) playFrom(tRef.current);
+    else a.seek(tRef.current);
   };
   // 速さを変えたら、いまの再生位置からその速さで（3D も同じ時刻から）
   const speedSeen = useRef(speed);
@@ -458,37 +480,62 @@ function ResultBody({
   const b = blocks[blockIdx];
   // ペアを光らせるのは F2L のブロック（とその前の間）だけ（タイムラインと同じ区切り。OLL・PLL・クロスでは光らせない）
   const f2lNow = !!b && (b.kind === "phase" ? b.name.startsWith("F2L") : (b.name.split("→")[1] ?? "").startsWith("F2L"));
+  const look = useMemo(() => (glow && f2lNow ? (k: number) => f2lLook(d.face, plan[k] ?? null) : undefined), [glow, f2lNow, plan]);
   const pct = (t: number) => `${(((t - d.from) / span) * 100).toFixed(3)}%`;
   return (
     <>
       <div class="rs-hero">
         <div class="rs-cube">
-          <ReplayCube
-            bare
-            exact
-            view={view}
-            slotFront
-            glow={glow && f2lNow}
-            slow={speed}
-            setupAlg={r.scramble}
-            moves={rmoves}
-            from={0}
-            poses={r.poses}
-            {...(r.motion ? { motion: r.motion } : {})}
-            onTurn={() => controller.turnSound()}
-            mirror={mirror && !demo}
-            solverFlip={selfView}
-            downOrient={hold.o}
-            downLabel=""
-            crossFace={d.face}
-            plan={plan}
-            labels={labels}
-            api={onApi}
-            onPlaying={(p) => {
-              setPlaying(p);
-              if (!p && !steady.current) show(tRef.current);
-            }}
-          />
+          {shown ? (
+            <>
+              <SolveCube
+                show={shown}
+                start={d.start}
+                moves={d.ids}
+                from={d.from}
+                to={d.to}
+                slow={speed}
+                look={look}
+                api={onApi}
+                onStep={setStep}
+                onTurn={() => controller.turnSound()}
+                onPlaying={(p) => {
+                  setPlaying(p);
+                  if (!p && !steady.current) show(tRef.current);
+                }}
+              />
+              <span class="rs-now" aria-hidden="true">
+                {shown.steps[step]?.label ?? ""}
+              </span>
+            </>
+          ) : (
+            <ReplayCube
+              bare
+              exact
+              view={view === "down" ? "down" : "camera"}
+              slotFront
+              glow={glow && f2lNow}
+              slow={speed}
+              setupAlg={r.scramble}
+              moves={rmoves}
+              from={0}
+              poses={r.poses}
+              {...(r.motion ? { motion: r.motion } : {})}
+              onTurn={() => controller.turnSound()}
+              mirror={mirror && !demo}
+              solverFlip={selfView}
+              downOrient={hold.o}
+              downLabel=""
+              crossFace={d.face}
+              plan={plan}
+              labels={labels}
+              api={onApi}
+              onPlaying={(p) => {
+                setPlaying(p);
+                if (!p && !steady.current) show(tRef.current);
+              }}
+            />
+          )}
           {/* 再生の操作は 3D の左上・再生位置は右上に文字だけ（M: 2026-12 のデザインの一新） */}
           <div class="rs-ovl">
             <button type="button" class="rs-playbtn" onClick={toggle} aria-label={playing ? "一時停止" : "再生"}>
@@ -507,6 +554,7 @@ function ResultBody({
             <div class="rs-views" role="radiogroup" aria-label="3D の向き">
               {(
                 [
+                  ["show", "手順の向き"],
                   ["camera", "実際の向き"],
                   ["down", "見やすい向き"],
                 ] as const
@@ -525,9 +573,11 @@ function ResultBody({
       </div>
       <div class="rs-right">
         <section class="rs-timeline" aria-label="タイムライン">
+          {shown && <SolveLine show={shown} step={step} />}
           <canvas
             ref={tickerCanvas}
             class="rs-ticker"
+            hidden={!!shown}
             aria-label="再生位置のまわりの手順"
           />
           <div class="rs-blocks">
