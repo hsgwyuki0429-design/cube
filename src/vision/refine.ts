@@ -21,7 +21,7 @@ import type { Lab } from "./color";
 import { type PatchFrame, facePatch, refineEnd, refineStart } from "./fineTiming";
 import type { CV, PixelSource } from "./image";
 import type { DecodeInfo } from "./videoDecoder";
-import { type MotionTrack, buildMotion } from "../track/shape/latticeMotion";
+import { DEFAULT_MOTION, type MotionTrack, buildMotion } from "../track/shape/latticeMotion";
 import type { MarkerObs } from "../track/shape/fit";
 import { type LatticeOut, LatticeTracker } from "../track/shape/lattice";
 import { LatticeReader } from "../track/shape/latticeRead";
@@ -60,6 +60,9 @@ export interface RefineInput {
   // ID なしの四角は使わない。?lattice=one・REAL_LATTICE=one）
   // "only": 面を組まず、検出 → キューブ当てはめの読みだけで面を作る（設計メモの 1「面を先に組むのをやめる」。?lattice=only・REAL_LATTICE=only）
   lattice?: boolean | "one" | "only";
+  // 見えた通りの 3D（motion）で、見えている層だけが短い時間で 90° 回ったのを「キューブ全体が回った」でなく「その層を回した」と決め直す
+  // （案B: src/track/shape/layerRedo.ts。既定 true。false で前の通り: URL の ?layerredo=0）
+  layerRedo?: boolean;
   // 1 回目の解き直しで、読みが薄い観測（とその後しばらく）だけ候補の数・深く探す仮説の数を広げる（src/track/offline.ts の ThinOptions。
   // 省くか "light" は THIN_LIGHT（既定）、true は THIN_OFFLINE（URL の ?thin=1）、false は広げない（前の通り: ?thin=0）。オブジェクトは THIN_OFFLINE に上書き）
   thin?: boolean | "light" | Partial<ThinOptions>;
@@ -1182,7 +1185,7 @@ export class Refiner {
       raw: timed.map((m) => ({ move: m.move, t0: m.t0, t: m.t, start: m.start, end: m.end, inferred: m.inferred })),
       ...(quick ? { quick: true } : {}),
       // 格子の追跡（RefineInput.lattice）があれば、見えた通りの 3D 再生の材料
-      ...(this.latticeReader ? { motion: buildMotion(this.latticeReader.log, merged, off.startState ?? this.input.state, undefined, this.latticeReader.cam) } : {}),
+      ...(this.latticeReader ? { motion: buildMotion(this.latticeReader.log, merged, off.startState ?? this.input.state, this.input.layerRedo === false ? { ...DEFAULT_MOTION, redo: null } : DEFAULT_MOTION, this.latticeReader.cam) } : {}),
     };
   }
 }
