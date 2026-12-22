@@ -21,7 +21,7 @@ import type { Lab } from "./color";
 import { type PatchFrame, facePatch, refineEnd, refineStart } from "./fineTiming";
 import type { CV, PixelSource } from "./image";
 import type { DecodeInfo } from "./videoDecoder";
-import { DEFAULT_MOTION, type MotionTrack, buildMotion } from "../track/shape/latticeMotion";
+import { DEFAULT_MOTION, type MotionOptions, type MotionTrack, buildMotion } from "../track/shape/latticeMotion";
 import type { MarkerObs } from "../track/shape/fit";
 import { type LatticeOut, LatticeTracker } from "../track/shape/lattice";
 import { LatticeReader } from "../track/shape/latticeRead";
@@ -66,8 +66,8 @@ export interface RefineInput {
   // 1 回目の解き直しで、読みが薄い観測（とその後しばらく）だけ候補の数・深く探す仮説の数を広げる（src/track/offline.ts の ThinOptions。
   // 省くか "light" は THIN_LIGHT（既定）、true は THIN_OFFLINE（URL の ?thin=1）、false は広げない（前の通り: ?thin=0）。オブジェクトは THIN_OFFLINE に上書き）
   thin?: boolean | "light" | Partial<ThinOptions>;
-  // 読みの多い観測だけ、後ろ向き（止めた後の待ちのほとんど）の候補を絞る（OfflineOptions.rich。試すときだけ: true は RICH、URL の ?rich=1。
-  // 省くか false で絞らない）。1 回目の解き直しだけで、つながらなければ絞らずに 1 回目をやり直す（2 回目の深い解き直しは絞らない）
+  // 読みの多い観測だけ、後ろ向き（止めた後の待ちのほとんど）の候補を絞る（OfflineOptions.rich。省くか true は RICH（既定）、
+  // false は絞らない: 前の通り。URL の ?rich=0）。1 回目の解き直しだけで、つながらなければ絞らずに 1 回目をやり直す（2 回目の深い解き直しは絞らない）
   // → docs/history.md の「止めた後の待ちを縮める（後ろ向きを絞る）」
   rich?: boolean | RichOptions;
   // false: 1 回目でつながらなくても 2 回目の深い解き直し（DEEP_DECODER）をしない（調査用: 比べるとき。省けば今まで通りする）
@@ -239,6 +239,7 @@ export interface RefineResult {
   endApproxMs?: number;
   raw?: { move: number; t0?: number; t: number; start: number; end: number; inferred?: boolean }[]; // まとめる前の手（調査用）
   motion?: MotionTrack; // 見えた通りの 3D 再生の材料（RefineInput.lattice のときだけ: src/track/shape/latticeMotion.ts）
+  motionPending?: boolean; // motion は層の進みを測り直す前のもの。残りは後から届く（Refiner.fullMotion・refine-motion）
   // 録画を復号した様子と、精密に処理したフレーム（refined）・軽い検査で飛ばしたフレーム（gated）の数（調査用。録画を解析した Worker が足す）
   // stream: ソルブ中から進めた解析のとき、回し始めの知らせ（solvingAt）・止めた知らせ（endAt）が届いたときに最後に来ていたフレームの時刻と、
   // 最後の間引きの境（fullFrom）。手元で同じフレームを同じように処理し直すため（tests/debug/realVideo.debug.test.ts）
@@ -425,6 +426,9 @@ export class Refiner {
       decoder: { ...opts.decoder, ...REFINE_ENGINE.decoder },
       logMs: Infinity,
       keepObservations: true,
+      // 前向きは OfflineForward が解くので、同じ観測をデコーダにも通すのは要るときだけ（backupDecoder）。当てはめだけで読むときに限る:
+      // ほかの読みはデコーダが確信した観測で代表色を寄せていて、色の読みが変わる
+      deferDecoder: input.lattice === "only" && input.keepPatchesMs === undefined,
       repeatMs: 0,
     }, input.orients);
     this.forward = input.keepPatchesMs === undefined ? new OfflineForward(Uint8Array.from(input.state), this.offlineOptions()) : null;
@@ -461,7 +465,7 @@ export class Refiner {
       backwardMs: BACKWARD_MS,
       startCheck: (s, until) => this.checkBackwardStart(s, until),
       ...(th === false ? {} : { thin: th === undefined || th === "light" ? THIN_LIGHT : { ...THIN_OFFLINE, ...(typeof th === "object" ? th : {}) } }),
-      ...(this.input.rich ? { rich: this.input.rich === true ? RICH : this.input.rich } : {}),
+      ...(this.input.rich === false ? {} : { rich: typeof this.input.rich === "object" ? this.input.rich : RICH }),
       ...this.input.cap,
     };
   }
@@ -475,11 +479,10 @@ export class Refiner {
     return v.ok;
   }
 
-  // 途中結果: 前向きにここまで解いた最良の仮説（遅れの表示用。ライブの追跡には反映しない）
-  partial(): { t: number; state: number[]; orient: number; moves: DecodedMove[]; status: string } {
-    const dec = this.engine.decoder;
-    const best = dec.best();
-    return { t: this.lastT, state: Array.from(best.state), orient: best.orient, moves: dec.bestMoves(), status: dec.status };
+  // 終わりに届かなかったときの控えの前向き（TrackerEngine のデコーダ）。ためてある観測を通してから返す
+  private backupDecoder() {
+    this.engine.catchUp();
+    return this.engine.decoder;
   }
 
   push(img: PixelSource, t: number): void {
@@ -750,7 +753,7 @@ export class Refiner {
       return t0;
     });
     // 手のときの姿勢（認識のスロットと合うもの。手の時刻の判定がスロットで層を見る）: その手の後、いちばん近いフレーム
-    let orient = this.engine.decoder.best().orient;
+    let orient = this.backupDecoder().best().orient;
     for (const fr of frames)
       if (fr.orient >= 0) {
         orient = fr.orient;
@@ -879,7 +882,6 @@ export class Refiner {
   // 解き直しの答え（off）から結果を作る（タイムの端・まとめ・止めた時刻での打ち切り）。quick: 2 回目の前に先に出す結果（RefineResult.quick。
   // 完成までつながっていなければ見えなかった手を足さず、後ろ向きに追えた最後の手でタイムの終わりを決める）
   private finish(off: OfflineResult, stage: RefineResult["decodeStage"], pieces: OfflineResult | null, target: CubeState | null, tick: (() => void) | undefined, onPhase: ((phase: "decode" | "timing") => void) | undefined, quick = false): RefineResult {
-    const dec = this.engine.decoder;
     // 1 回目の meet 以外の答え（1 回目の bridge・2 回目）の確定の手を確かめる（RefineInput.confirmCheck。省けば all）。印を付けるのは
     // 手順・時刻・まとめ方が決まった後（下）: inferred は「見えなかった手」として端の時刻の決め方・まとめ方にも効くので、前に付けると
     // 時刻と手順が変わる（全部を推定にすると、終わりを「完成が見え始めたフレーム」で決め直して始まりの近くになった）
@@ -887,12 +889,13 @@ export class Refiner {
     const mode = this.input.confirmCheck ?? "all";
     const check = mode !== "off" && !pieces && off.reachedEnd && (stage === "deep" || off.method === "bridge") ? mode : undefined;
     let moves = off.moves;
-    let solved = target ? off.reachedEnd && isSolved(target) : isSolved(dec.best().state);
+    let solved = target ? off.reachedEnd && isSolved(target) : isSolved(this.backupDecoder().best().state);
     let forced = off.method === "forward-finish" ? off.moves.filter((m) => m.inferred && m.t === this.lastT).length : 0;
     this.fallback = "";
     if (!off.reachedEnd) {
       // 再構成で終わりに届かなければ、リアルタイムと同じ前向きの結果に戻す
       this.fallback = "forward";
+      const dec = this.backupDecoder();
       moves = dec.bestMoves();
       solved = isSolved(dec.best().state);
       forced = 0;
@@ -1169,7 +1172,7 @@ export class Refiner {
       ...(gapEnd !== null ? { gapped: true } : {}),
       ...(off.startState ? { startState: Array.from(off.startState) } : {}),
       frames: this.frames,
-      status: dec.status,
+      status: (this.forward?.fwd ?? this.backupDecoder()).status,
       inferred: merged.filter((m) => m.inferred).length,
       forced,
       method: this.method,
@@ -1184,9 +1187,26 @@ export class Refiner {
       ...(endApproxMs !== undefined ? { endApproxMs } : {}),
       raw: timed.map((m) => ({ move: m.move, t0: m.t0, t: m.t, start: m.start, end: m.end, inferred: m.inferred })),
       ...(quick ? { quick: true } : {}),
-      // 格子の追跡（RefineInput.lattice）があれば、見えた通りの 3D 再生の材料
-      ...(this.latticeReader ? { motion: buildMotion(this.latticeReader.log, merged, off.startState ?? this.input.state, this.input.layerRedo === false ? { ...DEFAULT_MOTION, redo: null } : DEFAULT_MOTION, this.latticeReader.cam) } : {}),
+      ...(quick ? {} : this.motionOf(merged, off.startState ?? this.input.state)),
     };
+  }
+
+  // 見えた通りの 3D 再生の材料（格子の追跡 RefineInput.lattice があるとき）。止めた後の待ちの 2 割ほどが、層の進みを測り直す所（fillCurve）
+  // なので、deferMotion なら測り直す前の材料で先に返し（motionPending）、残りは後で fullMotion で作る
+  deferMotion = false;
+  private motionArgs: { moves: RefinedMove[]; start: CubeState | number[] } | null = null;
+  private motionOf(moves: RefinedMove[], start: CubeState | number[]): Pick<RefineResult, "motion" | "motionPending"> {
+    if (!this.latticeReader) return {};
+    this.motionArgs = { moves, start };
+    if (!this.deferMotion) return { motion: this.fullMotion()! };
+    return { motion: buildMotion(this.latticeReader.log, moves, start, { ...this.motionOptions(), fill: false }, this.latticeReader.cam), motionPending: true };
+  }
+  private motionOptions(): MotionOptions {
+    return this.input.layerRedo === false ? { ...DEFAULT_MOTION, redo: null } : DEFAULT_MOTION;
+  }
+  fullMotion(): MotionTrack | null {
+    const a = this.motionArgs;
+    return a && this.latticeReader ? buildMotion(this.latticeReader.log, a.moves, a.start, this.motionOptions(), this.latticeReader.cam) : null;
   }
 }
 
