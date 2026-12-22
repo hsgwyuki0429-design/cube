@@ -30,11 +30,11 @@ describe("止めた後の画面の知らせ（Worker 側）", () => {
     expect(d.show().t).toBe(600);
   });
 
-  it("一番よい仮説の手（端から。後ろ向きは実際に回した向き）と、上位の仮説のコストの差", () => {
+  it("一番よい仮説の手（端から。後ろ向きは実際に回した向き）と、ほかの仮説が分かれた所", () => {
     const tail = node(node(null, 0), 3);
     const f = new DirTracker();
     f.step(100, [hyp(node(null, 6), 4), hyp(tail, 1)]);
-    expect(f.show()).toMatchObject({ path: [0, 3], rivals: [0, 3] });
+    expect(f.show()).toMatchObject({ path: [0, 3], rivals: [[0, 6]] });
     const b = new DirTracker(true);
     b.step(100, [hyp(tail, 1)]);
     expect(b.show().path).toEqual([inverseMove(0), inverseMove(3)]);

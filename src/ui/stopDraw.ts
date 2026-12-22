@@ -1,5 +1,5 @@
-// 止めた後の画面（src/ui/StoppedScreen.tsx）の canvas の絵: 2D の等角のキューブ（録画を読む段の早送りが見せられないとき）。探索の木は
-// src/ui/searchTree.ts。描くだけで、状態は持たない。1 回の描画の時間を数える（drawStats。E2E が読む）
+// 止めた後の画面（src/ui/StoppedScreen.tsx）の canvas の絵: 2D の等角のキューブ（録画を読む段の早送りが見せられないとき）。解き直しの段は
+// src/ui/searchRoad.ts。描くだけで、状態は持たない。1 回の描画の時間を数える（drawStats。E2E が読む）
 import { COLDIR, NORMAL, ROWDIR } from "../cube/model";
 
 // 描いた回数・時間（ms）の合計・最大・2ms を超えた回数。sized: canvas の大きさを決め直した描画（初めの 1 回・画面の大きさが変わった）の

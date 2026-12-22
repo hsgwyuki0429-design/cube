@@ -37,8 +37,8 @@ export interface DirShow {
   seen: number; // ここまでに調べた仮説の数（観測ごとの仮説の数の合計）
   // 一番よい仮説の手（ソルブの端 = 崩した状態・揃った状態の側から、今探している所へ。後ろ向きも実際に回した向きの手）
   path?: number[];
-  // コストのよい仮説（RIVALS 本まで）の、一番よい仮説とのコストの差（小さい順。先頭は 0）
-  rivals?: number[];
+  // コストのよいほかの仮説（一番よい仮説を除いて RIVALS - 1 本まで。コストの順）: [一番よい仮説と同じ手の数, 分かれた後の手…（RIVAL_MOVES 手まで）]
+  rivals?: number[][];
 }
 
 // 解き直しの段: 1 回目（first）・つながらなかったときの深い 2 回目（deep）・止めた時刻で打ち切るときの解き直し（stop）
@@ -58,4 +58,5 @@ export type ShowMessage = ReadShow | SearchShow;
 
 export const SHOW_EVERY_MS = 100; // 1 秒 10 回まで
 export const RIVALS = 12;
+export const RIVAL_MOVES = 3;
 export const NEAR_COST = 3; // 有力な枝: 1 手（1）+ マスの矛盾 1 つ（1.5）ほど

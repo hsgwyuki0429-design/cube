@@ -6,7 +6,7 @@ import type { Hypothesis } from "../track/decoder";
 import type { SearchStep } from "../track/offline";
 import { type FaceLayer, cellH } from "../aruco/cube";
 import { type Mat3, applyH } from "./homography";
-import { type DirShow, NEAR_COST, type ReadShow, SHOW_EVERY_MS, type SearchShow, type SearchStage, type ShowMessage, RIVALS } from "./showProtocol";
+import { type DirShow, NEAR_COST, type ReadShow, SHOW_EVERY_MS, type SearchShow, type SearchStage, type ShowMessage, RIVALS, RIVAL_MOVES } from "./showProtocol";
 
 // 見失っている観測: 一番よい仮説の観測の矛盾がこれ以上（offline.ts の LOST_COST と同じ）。3 つ続いたら、その始まりで「進んだ所」を止める
 const LOST_COST = 3;
@@ -74,13 +74,23 @@ export class DirTracker {
     return { t, hyps: this.hyps, near: this.near, dropped: this.dropped, steps: this.steps, seen: this.seen, ...this.best() };
   }
 
-  // 一番よい仮説の手と、上位の仮説のコストの差（送るときだけ作る: 1 秒 10 回まで）
-  private best(): { path: number[]; rivals: number[] } {
+  // 一番よい仮説の手と、ほかの上位の仮説が分かれた所（送るときだけ作る: 1 秒 10 回まで）
+  private best(): { path: number[]; rivals: number[][] } {
     const top = [...this.lastHyps].sort((a, b) => a.cost - b.cost).slice(0, RIVALS);
     if (!top.length) return { path: [], rivals: [] };
-    const path: number[] = [];
-    for (let n = top[0].tail; n; n = n.prev) path.push(this.back ? inverseMove(n.move) : n.move);
-    return { path: path.reverse(), rivals: top.map((h) => h.cost - top[0].cost) };
+    const movesOf = (h: Hypothesis) => {
+      const out: number[] = [];
+      for (let n = h.tail; n; n = n.prev) out.push(this.back ? inverseMove(n.move) : n.move);
+      return out.reverse();
+    };
+    const path = movesOf(top[0]);
+    const rivals = top.slice(1).map((h) => {
+      const m = movesOf(h);
+      let k = 0;
+      while (k < m.length && m[k] === path[k]) k++;
+      return [k, ...m.slice(k, k + RIVAL_MOVES)];
+    });
+    return { path, rivals };
   }
 }
 
