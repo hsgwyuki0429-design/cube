@@ -7,6 +7,7 @@ import { type CubeState, ORIENTATIONS, applyMove } from "../cube/model";
 import { EASY_STEP, type Pace } from "../cube/easyView";
 import { BODY_STEP, type SolveShow, beat, showAt } from "../cube/solveShow";
 import { CubeScene, type PieceMask, approach, matToQuat } from "./cubeScene";
+import { aimTurn, dragAim, isAimed, noAim } from "./viewAim";
 
 const EYE_LAT = (30 * Math.PI) / 180; // 上の面・正面・右の面が見える（正面がいちばん大きい）
 const EYE_LON = (24 * Math.PI) / 180;
@@ -18,6 +19,7 @@ export interface ReplayApi {
   playFrom: (t: number) => void; // 時刻 t（ms、計測開始から）から再生
   seek: (t: number) => void; // 止めて、t の絵にする
   pause: () => void;
+  resetAim: () => void; // 指で決めた見る角度をやめて、元の角度へなめらかに戻す
 }
 
 export interface SolveCubeProps {
@@ -35,6 +37,7 @@ export interface SolveCubeProps {
   onClock?: (t: number) => void;
   onPlaying?: (playing: boolean) => void;
   onTurn?: () => void;
+  onAim?: (aimed: boolean) => void; // 見る角度を指で変えているか
 }
 
 export function SolveCube(props: SolveCubeProps) {
@@ -56,7 +59,14 @@ export function SolveCube(props: SolveCubeProps) {
     for (const m of p.current.moves) states.push(applyMove(states[states.length - 1], m));
     const holds = ORIENTATIONS.map((m) => matToQuat(m));
     const show0 = p.current.show;
-    const drag = { on: false, x: 0, y: 0, q: new Quaternion() };
+    // 指で決めた見る角度。離しても残る。見え方（手順の向き・見やすい向き）ごとに持つ
+    const aims = { show: noAim(), easy: noAim() };
+    const aimNow = () => (p.current.path?.length ? aims.easy : aims.show);
+    const drag = { id: -1, x: 0, y: 0 };
+    let back = false; // 元の角度へ戻している途中
+    let aimed = false;
+    p.current.onAim?.(false);
+    const blend = new Quaternion(); // 見え方を切り替えたときの、前の向きからの残り
     const none = new Quaternion();
     let run: { wall0: number; w0: number; pace: Pace } | null = null;
     let pathSeen = p.current.path;
@@ -68,6 +78,10 @@ export function SolveCube(props: SolveCubeProps) {
     let drawn = NaN;
 
     const fromCamera = p.current.camera && show0.tilt ? eye.clone().multiply(new Quaternion(...(show0.tilt as [number, number, number, number]))) : null;
+
+    const UP = new Vector3(0, 1, 0);
+    const upCamera = fromCamera ? UP.clone().applyQuaternion(fromCamera) : UP;
+    const upNow = () => (p.current.path?.length ? UP : upCamera); // キューブの縦の軸（世界）
 
     // 向きの並び（間隔 step ごとの四元数）の、x 番目（小数）の向き
     const along = (q: Quaternion, path: number[][], x: number, at: number): Quaternion => {
@@ -94,12 +108,14 @@ export function SolveCube(props: SolveCubeProps) {
         along(q, show.body, t / BODY_STEP, 1);
         if (fromCamera) q.premultiply(fromCamera);
       }
+      q.premultiply(aimTurn(aimNow(), eye, upNow()));
       // 見え方を切り替えたら、いまの向きからなめらかに移る
       if (path !== pathSeen) {
         pathSeen = path;
-        drag.q.copy(root.quaternion).multiply(q.clone().invert());
+        blend.copy(root.quaternion).multiply(q.clone().invert());
       }
-      root.quaternion.copy(drag.q).multiply(q);
+      root.quaternion.copy(blend).multiply(q);
+      if (isAimed(aimNow()) !== aimed) p.current.onAim?.((aimed = !aimed));
       // ペアは入れ終える手が止まるまで目立たせ、止まったら次のペアに移る
       const k = !s || step < 0 ? 0 : active ? s.from : s.from + s.moves.length;
       if (k !== lookAt || p.current.look !== lookSeen) {
@@ -123,8 +139,15 @@ export function SolveCube(props: SolveCubeProps) {
         }
         p.current.onClock?.(t);
       }
-      if (!drag.on) approach(drag.q, none, dt, 110);
-      const moving = drag.on || drag.q.angleTo(none) > 1e-3;
+      approach(blend, none, dt, 110);
+      if (back) {
+        const a = aimNow();
+        const k = Math.exp(-dt / 110);
+        Object.assign(a, isAimed(a) ? { yaw: a.yaw * k, pitch: a.pitch * k } : noAim());
+        back = isAimed(a);
+        drawn = NaN;
+      }
+      const moving = blend.angleTo(none) > 1e-3;
       if (!run && !moving && drawn === t && p.current.look === lookSeen && p.current.path === pathSeen) return false;
       drawn = t;
       draw(root);
@@ -150,22 +173,30 @@ export function SolveCube(props: SolveCubeProps) {
         run = null;
         p.current.onPlaying?.(false);
       },
+      resetAim: () => {
+        // 何周も回していても、近い方から戻る
+        const a = aimNow();
+        a.yaw = Math.atan2(Math.sin(a.yaw), Math.cos(a.yaw));
+        back = true;
+      },
     });
 
-    // ドラッグ: 指のとおりに回し、離すと戻る
+    // ドラッグ: 見る角度を変える（離してもそのまま）
     const el = host.current!;
     const down = (e: PointerEvent) => {
-      Object.assign(drag, { on: true, x: e.clientX, y: e.clientY });
+      if (drag.id >= 0) return; // 2 本目の指は使わない
+      Object.assign(drag, { id: e.pointerId, x: e.clientX, y: e.clientY });
+      back = false;
       el.setPointerCapture(e.pointerId);
     };
     const move = (e: PointerEvent) => {
-      if (!drag.on) return;
-      const turn = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), (e.clientX - drag.x) * 0.012).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), (e.clientY - drag.y) * 0.012));
-      drag.q.premultiply(turn);
+      if (e.pointerId !== drag.id) return;
+      dragAim(aimNow(), e.clientX - drag.x, e.clientY - drag.y, eye, upNow());
       Object.assign(drag, { x: e.clientX, y: e.clientY });
+      drawn = NaN;
     };
-    const up = () => {
-      drag.on = false;
+    const up = (e: PointerEvent) => {
+      if (e.pointerId === drag.id) drag.id = -1;
     };
     el.addEventListener("pointerdown", down);
     el.addEventListener("pointermove", move);
