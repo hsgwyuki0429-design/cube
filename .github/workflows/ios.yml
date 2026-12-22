@@ -17,7 +17,8 @@ permissions:
 
 concurrency:
   group: ios-${{ github.ref }}
-  cancel-in-progress: true
+  # main は作りかけを最後まで作る（続けてマージすると ipa がいつまでも出ないため）。待つのはいちばん新しい 1 つだけ（GitHub が古い待ちを消す）
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ipa:
