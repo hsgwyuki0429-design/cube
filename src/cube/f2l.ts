@@ -1,5 +1,5 @@
 // F2L のスロット: クロスの面を下にしたときの 4 つ（コーナー 1 つ + エッジ 1 つの組）と、手順のどの時点でどのペアを入れているか
-// （段階の区切りは src/cube/stages.ts）。リザルト画面の 3D で、いま入れているペアを目立たせる・入るスロットの側から見せるのに使う。DOM を知らない
+// （段階の区切りは src/cube/stages.ts）。リザルト画面の 3D で、いま入れているペアを目立たせる・追うのに使う。DOM を知らない
 import { type CubeState, NORMAL, OPPOSITE, faceletGeometry } from "./model";
 import type { Stages } from "./stages";
 
@@ -46,8 +46,8 @@ export function f2lPlan(stages: Stages | null, n: number): (F2LStep | null)[] {
   });
 }
 
-// スロットの向き（キューブ固定の座標で、クロスの面に平行な方向）
-export const slotDir = ([a, b]: Slot): [number, number, number] => add(NORMAL[a], NORMAL[b]) as [number, number, number];
+// クロスを作っている間に、クロスのエッジ 4 つを目立たせる見せ方
+export const crossLook = (c: number) => (colors: number[]): PairLook => (colors.length === 1 ? "solved" : colors.length === 2 && colors.includes(c) ? "pair" : "rest");
 
 // いま入れているペアを目立たせる見せ方（ピースの色の組 → pair / solved / rest）。F2L の途中でなければ null（全部ふつう）
 export type PairLook = "pair" | "solved" | "rest";
