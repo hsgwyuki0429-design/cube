@@ -8,6 +8,7 @@ import { useStore } from "../app/store";
 import { HelpPage } from "./HelpPage";
 import { DevSettings } from "./DevSettings";
 import { Card, Field, Segments, SettingsLink, Toggle } from "./settingsParts";
+import { VersionLine } from "./VersionLine";
 
 // 使うカメラ: 端末が持っているカメラ（前面・背面・超広角など）から選ぶ。名前の一覧はカメラを一度許可すると取れるので、
 // それまではインカメラ / 背面の 2 つだけ
@@ -141,6 +142,7 @@ export function SettingsPage() {
         <SettingsLink label="使い方" onClick={() => setView("help")} />
         <SettingsLink label="開発・試し用" note="書き出し・スマートキューブ・Swift の試し" onClick={() => setView("dev")} />
       </nav>
+      <VersionLine />
     </div>
   );
 }

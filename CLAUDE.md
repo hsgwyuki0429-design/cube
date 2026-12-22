@@ -459,6 +459,7 @@ history の「ステッカーの動きの方程式による解き直し」「表
 - **設定**（`SettingsPage.tsx`・部品は `settingsParts.tsx`）の最初の画面は、ふだん使う好み（カメラ・タイマー・表示）だけ。使い方（`HelpPage.tsx`）と
   「開発・試し用」（`DevSettings.tsx`: 書き出し・読み取りの表示・スマートキューブ・ネイティブ版の試し・送り先・測る）は 1 段奥。試しの設定を足すときは奥に。性能に関わる値（鏡像・持ち方基準の向き・解像度・fps・精密解析・
   認識の調整）は選ばせず既定の値で動かす（`src/app/settings.ts` の `FIXED`）。鏡像と表記の向きはカメラの向きから自動（`facingOf`）
+  いちばん下に動いている版（`src/app/version.ts`・`VersionLine.tsx`。ネイティブ版は最新かも。番号は ipa のファイル名・リリースと同じで、書き出しの `app` にも入る: `docs/native.md`）
 
 ---
 
