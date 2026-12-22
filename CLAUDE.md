@@ -328,8 +328,10 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
     2 回目の後ろ向きは 60 秒か評価した候補 150 万の先に来た方まで（`DEEP_BACK_EVALS`）。2 回目の時間の上限（`DEEP_MS`・`searchDeadline`）は既定でなし
     （`?deepms=30` で試せる）。**読みが薄い観測（ID 3 以下か前から 300ms 以上）だけ前向きの候補を 512・深く 64 に広げる**（`RefineInput.thin` の既定 `THIN_LIGHT`。
     `?thin=0` で広げない・`?thin=1` はその後 300ms も広げる `THIN_OFFLINE`）。1 回目で 2 手で説明できても上位の仮説は
-    3〜4 手まで探す `RefineInput.firstDeepAlways`（`?deepalways=16`。→「正しい道が切られるわけ」）と、読みの多い観測だけ 1 回目の後ろ向きの候補を絞る
-    `RefineInput.rich`（`?rich=1`。つながらなければ絞らずにやり直す。→「止めた後の待ちを縮める（後ろ向きを絞る）」）は試すときだけ
+    3〜4 手まで探す `RefineInput.firstDeepAlways`（`?deepalways=16`。→「正しい道が切られるわけ」）は試すときだけ。**読みの多い観測だけ 1 回目の後ろ向きの
+    候補を絞る**（`RefineInput.rich` の既定 `RICH`。つながらなければ絞らずにやり直す。`?rich=0` で絞らない →「止めた後の待ちと二重の探索」）
+  - 前向きは `OfflineForward` だけがソルブ中に解く。`TrackerEngine` のデコーダは観測をためるだけで、答えが要るとき（完成に届かなかったときの控えなど）に
+    `catchUp` で追いつかせる（`EngineOptions.deferDecoder`。`lattice: "only"` のときだけ）
   - それでも届かなければ見えなかった手を足してつなぐ（`finishDeep`。足した手は inferred）
   - **2 回目に入る前にタイムを先に出す**（`?quicktime=1` のときだけ。既定はオフ。`Refiner.result` の `onQuick`・Worker の `refine-quick`）: 1 回目の答え（前向きの最初の手・後ろ向きに終わりから
     追えた最後の手）で両端がフレームから決まっていれば、タイムだけ書き換える（`Solve.quickTime`。止めた後の画面に「タイム確定」。GAN タイマーは除く）。
@@ -345,7 +347,8 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
   当てはめた面だけを読みにする。焦点距離は 30 フレームに 1 回だけ面を組んで決める。`?lattice=one` は今の認識の読みに足す（前の既定）・`?lattice=0` で使わない・
   `?lattice=1` は画像全体を別に検出。`RefineInput` を直接作る所・ふつうの動画の realVideo は指定したときだけ: `REAL_LATTICE`）: 状態を持たない格子の当てはめの読みを解き直しに使い、
   見えた通りの 3D の材料（`RefineResult.motion` → `Solve.motion`。リザルト画面の 3D がその向き・層の進みでなぞる）を出す。検出は今の認識と同じもの
-  （`markersOf`）。層の回転を見つけられなかった答えの手は、その手の層に絞って角度を測り直す（`fillCurve`）。見えている層だけが 250ms 以内に 90° 回ったのを当てはめが「キューブ全体が回った」と見た区間は、前後のフレームで「その層を回した」に決め直す（`layerRedo.ts`・`RefineInput.layerRedo`。`?layerredo=0` で前の通り → 「当てはめの層の取り違え」）。マスを写すのは回っていない層を使い回す
+  （`markersOf`）。層の回転を見つけられなかった答えの手は、その手の層に絞って角度を測り直す（`fillCurve`。時間がかかるので、タイマーでは手順とタイムを先に返し、測り直した材料は
+  `refine-motion` で後から届けて記録に差し替える: `Refiner.deferMotion`・`fullMotion`）。見えている層だけが 250ms 以内に 90° 回ったのを当てはめが「キューブ全体が回った」と見た区間は、前後のフレームで「その層を回した」に決め直す（`layerRedo.ts`・`RefineInput.layerRedo`。`?layerredo=0` で前の通り → 「当てはめの層の取り違え」）。マスを写すのは回っていない層を使い回す
   （`SlotProj`。軽くしても結果は全く同じにすること: `latticeBench` の `LB_REF`）。2 層回し・中層回しは当てはめが見た動きと答えの向きで 1 手の組にし
   （`src/cube/wideMoves.ts`・`MotionTrack.wide` → `Solve.motion.wide`。表示・手数・TPS は組で、状態と手の列はそのまま）、3D は中層回しの 2 手を一緒に回して
   その間の向きをセンターと一緒に回す →「追跡の作り直し」「追跡の作り直し 2」「追跡の作り直し 3」

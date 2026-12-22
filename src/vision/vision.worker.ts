@@ -11,6 +11,7 @@ import type { DecodeInfo } from "./videoDecoder";
 import type { Recording } from "./recorder";
 import { StillSkipper } from "./motion";
 import { type LatFrame, decodeLat } from "../track/shape/latticeWire";
+import type { MotionTrack } from "../track/shape/latticeMotion";
 import { FrameTurn, drawTurned, sampleGray } from "./frameTurn";
 import { FocalTracker, rotationAngle } from "./pose";
 import { type RefineInput, Refiner } from "./refine";
@@ -115,7 +116,7 @@ function pumpNative(id: number, s: Stream, all = false): void {
   }
   if (s.refiner.lastT - s.lastPartial >= 400) {
     s.lastPartial = s.refiner.lastT;
-    const partial: StreamPartial = { ...s.refiner.partial(), frames: s.refiner.frames, behindMs: Math.max(0, s.nativeLatest - s.refiner.lastT - (s.fullFrom === Infinity ? HOLD_MS : 0)) };
+    const partial: StreamPartial = { t: s.refiner.lastT, frames: s.refiner.frames, behindMs: Math.max(0, s.nativeLatest - s.refiner.lastT - (s.fullFrom === Infinity ? HOLD_MS : 0)) };
     post({ type: "stream-partial", id, partial });
   }
 }
@@ -285,7 +286,7 @@ async function streamFrame(id: number, s: Stream, img: PixelSource, t: number): 
   if (s.refiner.lastT - s.lastPartial >= 400) {
     s.lastPartial = s.refiner.lastT;
     // 遅れ（インスペクションの間は、わざと遅らせている分を除く）
-    const partial: StreamPartial = { ...s.refiner.partial(), frames: s.refiner.frames, behindMs: Math.max(0, s.fedUntil - s.refiner.lastT - (s.fullFrom === Infinity ? HOLD_MS : 0)) };
+    const partial: StreamPartial = { t: s.refiner.lastT, frames: s.refiner.frames, behindMs: Math.max(0, s.fedUntil - s.refiner.lastT - (s.fullFrom === Infinity ? HOLD_MS : 0)) };
     post({ type: "stream-partial", id, partial });
   }
 }
@@ -846,6 +847,8 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           const t1 = performance.now();
           post({ type: "refine-phase", id: msg.id, phase: "decode" });
           const tr = performance.now();
+          // 手順とタイムを先に返し、3D の材料のうち時間のかかる分は後から送る（refine-motion）
+          s.refiner.deferMotion = true;
           const result = s.refiner.result(msg.target ? Uint8Array.from(msg.target) : null, phasePoster(msg.id), (quick) => post({ type: "refine-quick", id: msg.id, result: quick }));
           perf.busyMs += performance.now() - tr;
           s.show?.feed.end();
@@ -854,6 +857,17 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           // 調査用: 止めた時点の遅れ・残りの処理・解き直しの時間
           console.info(`[analysis] behind ${behind.toFixed(0)}ms${liveOn ? ` live ${s.liveUsed} matched ${s.refiner.liveMatched} merged ${s.refiner.liveMerged} waited ${s.liveWaited}` : ""} rest ${(t1 - t0).toFixed(0)}ms result ${(performance.now() - t1).toFixed(0)}ms frames ${s.refiner.frames} gated ${s.refiner.gated} copied ${s.decoder?.copied ?? 0} pool ${pool}`);
           post({ type: "refine-result", id: msg.id, result });
+          if (result.motionPending) {
+            const tm = performance.now();
+            let motion: MotionTrack | null = null;
+            try {
+              motion = s.refiner.fullMotion();
+            } catch (e) {
+              console.warn("3D の材料を作れませんでした", e);
+            }
+            perf.busyMs += performance.now() - tm;
+            post({ type: "refine-motion", id: msg.id, motion });
+          }
         } catch (e) {
           post({ type: "refine-error", id: msg.id, message: errorMessage(e) });
         } finally {
