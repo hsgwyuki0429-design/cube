@@ -1,4 +1,4 @@
-// 設定画面の「スマートキューブ」（開発用: 開発用の書き出しがオンのときだけ出す）。MoYu のスマートキューブとつなぎ、回した手と時刻を記録する。
+// 設定画面の「スマートキューブ」（開発・試し用の画面）。MoYu のスマートキューブとつなぎ、回した手と時刻を記録する。
 // つないだまま計測すると、開発用の「書き出す」にその範囲の記録が入る（手元で動画の正解にする: docs/native.md の「スマートキューブ」）
 import { connectSmartCube, disconnectSmartCube, smartCubeLog, smartCubeStore } from "../app/smartCube";
 import { useStore } from "../app/store";
@@ -16,17 +16,17 @@ async function exportCubeLog(): Promise<void> {
 export function SmartCubeCard() {
   const s = useStore(smartCubeStore, (x) => x);
   return (
-    <div class="card" style={{ marginTop: 12 }}>
-      <div class="card-head">スマートキューブ（開発用）</div>
+    <section class="card">
+      <h3 class="card-head">スマートキューブ</h3>
       <div class="card-body">
-        <p class="small muted" style={{ margin: "0 0 10px" }}>
+        <p class="desc">
           {s.status === "connected"
             ? `${s.name} とつながっています。${s.battery !== null ? `電池 ${s.battery}%・` : ""}${s.moves} 手${s.lost ? `・抜け ${s.lost}` : ""}。つないだまま計測すると、開発用の「書き出す」に手と時刻が入ります（アプリの読み取りには使いません）。`
             : s.status === "unsupported"
               ? "Bluetooth が使えません（ネイティブ版か、Bluetooth に対応したブラウザで開いてください）。"
               : s.status === "connecting"
                 ? "つないでいます…"
-                : "MoYu のスマートキューブ（WeiLong AI・Super WeiLong V2 AI など）とつなぎ、回した手と時刻を記録します。動画の正解を作るためのものです。"}
+                : "MoYu のスマートキューブ（WeiLong AI・Super WeiLong V2 AI など）とつなぎ、回した手と時刻を記録します。動画の正解を作るためのものです（「開発用の書き出し」をオンにして使います）。"}
         </p>
         {s.message && <p class="small" style={{ margin: "0 0 10px" }}>{s.message}</p>}
         {s.status === "connected" && s.recent.length > 0 && (
@@ -49,6 +49,6 @@ export function SmartCubeCard() {
           </button>
         </div>
       </div>
-    </div>
+    </section>
   );
 }

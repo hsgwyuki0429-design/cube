@@ -3,6 +3,7 @@ import { createStore } from "./store";
 
 export interface Settings {
   cameraId: string;
+  cameraFacing: { id: string; facing: "user" | "environment" } | null; // cameraId のカメラの向き（開いたときに覚える。起動直後は一覧が空で名前から分からない: src/app/cameraPick.ts）
   facingMode: "user" | "environment";
   resolution: 720 | 1080;
   mirror: boolean; // プレビューを鏡像表示（インカメラ向け）
@@ -21,13 +22,13 @@ export interface Settings {
   rotationCost: number;
   showReadings: boolean; // 読み取りを表示（カメラの映像の上に面の格子・マス・面の札。既定はオフ: src/ui/CameraView.tsx）
   captureAdvice: boolean; // 撮り方の案内（近づける・明るく・真ん中に…）を出す（src/app/captureAdvice.ts）
-  look: "brutal" | "terminal" | "magazine"; // プレイ画面の見た目（2026-12 のデザインの一新: src/split.css）
-  accent: string; // アクセントの色（src/ui/accent.ts の ACCENTS。auto は見た目ごとの既定）
+  accent: string; // アクセントの色（src/ui/accent.ts の ACCENTS）
   devExport: boolean; // 開発用の書き出し: 止めた後の画面に「書き出す」と最後のソルブの様子を出す（?debug でも出る: src/ui/DevExport.tsx）
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   cameraId: "",
+  cameraFacing: null,
   facingMode: "user",
   resolution: 720,
   mirror: true,
@@ -47,8 +48,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showReadings: false,
   captureAdvice: true,
   devExport: false,
-  look: "brutal",
-  accent: "auto",
+  accent: "yellow",
 };
 
 const KEY = "cubevision.settings.v1";
@@ -80,6 +80,9 @@ function load(): Settings {
       if (saved.cube3dView === "user") saved.cube3dView = "camera";
       // ステッカーの配置は 1 個だけにした（4 個の配置は 2026-12-11 に消した）
       delete saved.stickerLayout;
+      // 見た目はブルータリズムだけにした（ターミナル風・雑誌は 2026-12-22 に消した）。「見た目に合わせる」と、雑誌のための赤もなくした
+      delete saved.look;
+      if (saved.accent === "auto" || saved.accent === "red") delete saved.accent;
       return { ...DEFAULT_SETTINGS, ...saved, ...urlFlags() };
     }
   } catch {

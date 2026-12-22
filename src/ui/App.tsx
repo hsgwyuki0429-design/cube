@@ -32,14 +32,12 @@ export function App() {
   const current = screen === "solve" ? "data" : screen;
   // インスペクション・タイマーの計測中は下のバーを隠す
   const focus = useNavHidden() && screen === "play";
-  const look = useStore(settingsStore, (s) => s.look);
   const accent = useStore(settingsStore, (s) => s.accent);
   return (
     <div
       class={`shell${focus ? " focus" : ""}`}
       data-screen={screen}
-      data-look={look}
-      style={accent && accent !== "auto" ? { "--stage-accent": accentColor(look, accent) } : undefined}
+      style={{ "--stage-accent": accentColor(accent) }}
     >
       <nav class="appnav" aria-label="画面" aria-hidden={focus || undefined}>
         {NAV.map(({ id, label, icon: Icon }) => (

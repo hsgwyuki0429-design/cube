@@ -135,6 +135,12 @@ try {
     // E2E_VIEWPORT=393x852: 画面の大きさ（偽のカメラで重さを比べるときは iPhone の大きさにする。ヘッドレスの Chromium は描画も CPU なので、大きい画面の描画が fps を下げる）
     const [vw, vh] = (process.env.E2E_VIEWPORT ?? "1400x900").split("x").map(Number);
     const page = await browser.newPage({ viewport: { width: vw, height: vh } });
+    // E2E_SAFE=上,右,下,左: iPhone の安全領域（画素）を真似る（例: 縦持ち 59,0,34,0・横持ち 0,59,21,59）
+    if (process.env.E2E_SAFE) {
+      const [top, right, bottom, left] = process.env.E2E_SAFE.split(",").map(Number);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top, right, bottom, left } });
+    }
     const logs = [];
     page.on("console", (m) => logs.push(`[${m.type()}] ${m.text()}`));
     page.on("pageerror", (e) => logs.push(`[pageerror] ${e.message}`));
@@ -160,8 +166,7 @@ try {
         });
       }, Number(process.env.E2E_VFRAME_FAIL));
     // E2E_READINGS=1: 設定の「読み取りを表示」をオンにして始める（src/ui/CameraView.tsx）。E2E_BUNDLE: 「開発用の書き出し」をオンに。
-    // E2E_LOOK=brutal・terminal・magazine: 設定の「見た目」
-    if (process.env.E2E_READINGS || process.env.E2E_BUNDLE || process.env.E2E_LOOK)
+    if (process.env.E2E_READINGS || process.env.E2E_BUNDLE)
       await page.addInitScript((on) => {
         const k = "cubevision.settings.v1";
         let cur = {};
@@ -169,7 +174,7 @@ try {
           cur = JSON.parse(localStorage.getItem(k) ?? "{}");
         } catch {}
         localStorage.setItem(k, JSON.stringify({ ...cur, ...on }));
-      }, { ...(process.env.E2E_READINGS ? { showReadings: true } : {}), ...(process.env.E2E_BUNDLE ? { devExport: true } : {}), ...(process.env.E2E_LOOK ? { look: process.env.E2E_LOOK } : {}) });
+      }, { ...(process.env.E2E_READINGS ? { showReadings: true } : {}), ...(process.env.E2E_BUNDLE ? { devExport: true } : {}) });
     // E2E_PB=1: 遅い記録を 1 つ入れて始める（今回のソルブが自己ベストになる: リザルト画面の札と演出を撮るため）
     if (process.env.E2E_PB)
       await page.addInitScript(() => {
@@ -291,7 +296,7 @@ try {
               await page.locator(".rs-speeds button", { hasText: "½" }).click();
               const f2 = page.locator(".rs-block", { hasText: "F2L 2" });
               if (await f2.count()) await f2.first().click();
-              else await page.locator(".rs-block").nth(2).click();
+              else await page.locator(".rs-block").last().click();
               await page.waitForTimeout(900);
               await page.screenshot({ path: `${dir}/seed${seed}-5-easy.png` });
               console.log(`  止めた後の画面: ${dir}/seed${seed}-5-easy.png`);
@@ -529,6 +534,7 @@ try {
         const dir = process.env.E2E_LIVELOG;
         mkdirSync(dir, { recursive: true });
         await page.evaluate(() => window.__cubevision.store.set({ screen: "settings" }));
+        await page.getByRole("button", { name: "開発・試し用" }).click();
         const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 30000 }), page.getByRole("button", { name: "ライブの記録を書き出す" }).click()]);
         const file = `${dir}/seed${seed}-${dl.suggestedFilename()}`;
         await dl.saveAs(file);
@@ -539,6 +545,7 @@ try {
         const dir = process.env.E2E_EXPORT;
         mkdirSync(dir, { recursive: true });
         await page.evaluate(() => window.__cubevision.store.set({ screen: "settings" }));
+        await page.getByRole("button", { name: "開発・試し用" }).click();
         const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 30000 }), page.getByRole("button", { name: "録画を書き出す" }).click()]);
         const file = `${dir}/seed${seed}-${dl.suggestedFilename()}`;
         await dl.saveAs(file);
