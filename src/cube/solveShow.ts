@@ -50,7 +50,7 @@ export interface ShowPart {
 export interface SolveShow {
   steps: ShowStep[];
   parts: ShowPart[];
-  sway: number[][]; // 持ち方からの傾き [ms, x, y, z]: のぞき込みなど（回転ベクトル、rad）。SWAY_STEP ごと
+  body: number[][]; // 見せる向き [ms, x, y, z, w]（キューブ固定 → 解いた人から見た向き）。BODY_STEP ごと。読みが足りなければ空
 }
 
 const DEG = 180 / Math.PI;
@@ -133,6 +133,16 @@ const quatMat = ([, x, y, z, w]: number[]): Mat3 => [
   2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
   2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y),
 ];
+// 行優先の回転行列 → 四元数 [x, y, z, w]
+function quatOf(m: readonly number[]): number[] {
+  const t = [1 + m[0] - m[4] - m[8], 1 - m[0] + m[4] - m[8], 1 - m[0] - m[4] + m[8], 1 + m[0] + m[4] + m[8]];
+  const k = t.indexOf(Math.max(...t));
+  const s = 2 * Math.sqrt(t[k]);
+  if (k === 3) return [(m[7] - m[5]) / s, (m[2] - m[6]) / s, (m[3] - m[1]) / s, s / 4];
+  if (k === 0) return [s / 4, (m[1] + m[3]) / s, (m[2] + m[6]) / s, (m[7] - m[5]) / s];
+  if (k === 1) return [(m[1] + m[3]) / s, s / 4, (m[5] + m[7]) / s, (m[2] - m[6]) / s];
+  return [(m[2] + m[6]) / s, (m[5] + m[7]) / s, s / 4, (m[3] - m[1]) / s];
+}
 const angle = (a: readonly number[], b: readonly number[]) => {
   let tr = 0;
   for (let i = 0; i < 9; i++) tr += a[i] * b[i];
@@ -159,6 +169,8 @@ function cameraPitch(mats: Mat3[]): number {
 const pitch = (th: number): Mat3 => [1, 0, 0, 0, Math.cos(th), -Math.sin(th), 0, Math.sin(th), Math.cos(th)];
 
 interface Seen {
+  quat: Q4[]; // 見下ろしを除いた向き
+  weight: number[]; // 読みの重さ（0〜1。速く回っているように見える読みほど軽い）
   cost: number[][]; // [手][持ち方]
   times: number[]; // 向きの記録の時刻と、[記録][持ち方] の食い違い（0〜1）
   near: number[][];
@@ -166,13 +178,15 @@ interface Seen {
 }
 // 手ごとの、持ち方 o と見えていた向きの食い違い（0〜1）と、その重さ。手の前後の向きを使う: 続けて回している間は前後 160ms、止まっている
 // 間は止まりの半分（600ms まで。長く同じ向きで見えていたほど重く）。離れた読み（一瞬の傾き・読み違い）は 90° で頭打ちにする
-function seenCost(input: ShowInput): Seen {
+function seenCost(input: ShowInput, opt: BodyOptions): Seen {
   const { moves, flip } = input;
   const F = flip ? mul(ROTATION.y, ROTATION.y) : I3; // 反対側から見ていたら y2
   const poses = (input.poses ?? []).filter((p) => p.length >= 5);
   const mats = poses.map((p) => mul(F, quatMat(p)));
   const T = transpose(pitch(cameraPitch(mats.filter((_, i) => i % 4 === 0))));
   const tilt = mats.map((m) => mul(T, m));
+  const quat = tilt.map((m) => qunit(quatOf(m) as Q4));
+  const weight = readWeight(poses.map((p) => p[0]), quat, moves, opt);
   const near = tilt.map((r) => ORIENTATIONS.map((Q) => Math.min(1, angle(r, Q) / (Math.PI / 2))));
   const cost = moves.map((m, i) => {
     const s = Math.min(m.s, m.t);
@@ -183,15 +197,16 @@ function seenCost(input: ShowInput): Seen {
     let n = 0;
     for (let j = 0; j < poses.length; j++) {
       if (poses[j][0] < s - before || poses[j][0] > m.t + after) continue;
-      for (let o = 0; o < NUM_ORIENTATIONS; o++) out[o] += near[j][o];
-      n++;
+      const g = 0.05 + weight[j];
+      for (let o = 0; o < NUM_ORIENTATIONS; o++) out[o] += g * near[j][o];
+      n += g;
     }
     if (n) return out.map((v) => (w * v) / n);
     if (m.orient === null) return out;
     const Q0 = mul(F, ORIENTATIONS[m.orient]);
     return ORIENTATIONS.map((Q) => Math.min(1, angle(Q0, Q) / (Math.PI / 2)));
   });
-  return { cost, times: poses.map((p) => p[0]), near, tilt };
+  return { cost, times: poses.map((p) => p[0]), near, tilt, quat, weight };
 }
 
 // 持ち替え a → b の時刻: 前後の手の間（lo〜hi）で、前は a・後は b がいちばんよく合う分け目。向きの記録がなければ真ん中
@@ -253,7 +268,7 @@ function holdPath(input: ShowInput, seenAll: Seen): { label: string; moves: numb
         // 持ち方 o で始めたときの手 = 手順の手を o で読み替えたもの
         if (moveFace(relativeMove(names[i], o)) % 3 !== moveFace(alg.moves[0]) % 3) continue;
         const rel = canon(names.slice(i, i + L).map((m) => relativeMove(m, o)));
-        if (rel.every((m, k) => String(m) === alg.key[k])) hits.set(i, [...(hits.get(i) ?? []), { o, alg }]);
+        if ((down[o] || !crossed[i]) && rel.every((m, k) => String(m) === alg.key[k])) hits.set(i, [...(hits.get(i) ?? []), { o, alg }]);
       }
   }
   const wide = new Map((input.wide ?? []).map((g) => [g.i, g]));
@@ -365,10 +380,10 @@ export function spreadTimes(want: number[], weight: number[], len: number[], lo:
 const PART_GAP = 450; // これより長い止まりは、手順のまとまりを分ける
 const PART_MAX = 16; // 手順の行に一度に出す動きの数
 
-export function solveShow(input: ShowInput, phaseAt: number[] = []): SolveShow {
+export function solveShow(input: ShowInput, phaseAt: number[] = [], body: BodyOptions = DEFAULT_BODY): SolveShow {
   const ms = input.moves;
-  if (!ms.length) return { steps: [], parts: [], sway: [] };
-  const seen = seenCost(input);
+  if (!ms.length) return { steps: [], parts: [], body: [] };
+  const seen = seenCost(input, body);
   const path = holdPath(input, seen);
   const mid = (i: number) => (Math.min(ms[i].s, ms[i].t) + ms[i].t) / 2;
   const want: number[] = [];
@@ -421,118 +436,211 @@ export function solveShow(input: ShowInput, phaseAt: number[] = []): SolveShow {
   parts.forEach((p, k) => {
     for (let i = p.from; i < p.to; i++) steps[i].part = k;
   });
-  return { steps, parts, sway: swayOf(seen, steps, Math.max(input.timeMs, 1)) };
+  return { steps, parts, body: bodyOf(seen, steps, Math.max(input.timeMs, 1), body) };
 }
 
-// 持ち方からの傾き: 他の面を見るためにキューブを傾けた・のぞき込んだ所は「読んでいる」動きなので残し、細かい揺れは消す。
-// - 当てはめの格子は 90° 回しても同じ形なので、向きの読みは 90° ずれることがある。形の傾きは正しいので、24 通りの読み替えのうち、時間の
-//   つながりと決めた持ち方への近さでいちばん無理のないものを選ぶ（動的計画法。上の面が正面を向くまで倒しても、手前の続きとして追える）
-// - 短い飛びは前後の中央の向きで除き、なめらかにする。いつもの傾き（全体の中央の値）は引く
-// - 小さな傾きは消し（SWAY_DEAD）、大きな傾きは大きさを少し抑えて出す（SWAY_GAIN・SWAY_MAX）。続けて回している間は、正面が読みやすいように控えめに
-export const SWAY_STEP = 40;
-const SWAY_SIGMA = 70; // ms
-const SWAY_DEAD = 10 / DEG;
-const SWAY_GAIN = 0.85;
-const SWAY_MAX = 42 / DEG;
-const SWAY_BUSY = 0.7; // 続けて回している間の大きさ
-const RELABEL = 0.6; // 記録の向きを 90° 単位で読み替えるときの手間
-const SAME = ORIENTATIONS.findIndex((m) => m.every((v, i) => v === I3[i]));
-const rotVec = (d: Mat3): number[] => {
-  const th = angle(d, I3);
-  if (th > Math.PI - 0.05) return [th, 0, 0]; // ほぼ裏返し（使わない: 選ばれない）
-  const k = th < 1e-4 ? 0.5 : th / (2 * Math.sin(th));
-  return [(d[7] - d[5]) * k, (d[2] - d[6]) * k, (d[3] - d[1]) * k];
-};
-const dist = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const SAME = ORIENTATIONS.findIndex((m) => m.every((v, i) => v === I3[i])); // 読み替えなし
 
-function swayOf(seen: Seen, steps: ShowStep[], end: number): number[][] {
-  // 1. 記録ごとの、24 通りの読み替えの傾き（持ち替えの間は使わない）
-  const at: { t: number; seg: number; v: number[][] }[] = [];
-  let i = 0;
-  let seg = 0;
-  seen.tilt.forEach((m, j) => {
-    const t = seen.times[j];
-    while (i + 1 < steps.length && steps[i + 1].t0 <= t) if (steps[++i].hold0 !== steps[i].hold1) seg++;
-    const s = steps[i];
-    if ((s.hold0 !== s.hold1 && t < s.t1 + 40) || (at.length && t - at[at.length - 1].t < 24)) return;
-    const Q = ORIENTATIONS[t < s.t0 ? s.hold0 : s.hold1];
-    // 近い 6 通りで足りる（90° 以上の傾きは出さない）
-    // 先頭は記録の向きそのまま
-    const v = ORIENTATIONS.map((S) => rotVec(mul(m, transpose(mul(Q, S)))));
-    const [own, ...rest] = [v[SAME], ...v.filter((_, x) => x !== SAME).sort((a, b) => Math.hypot(...a) - Math.hypot(...b))];
-    at.push({ t, seg, v: [own, ...rest.slice(0, 5)] });
+// 見せる向き: 映像から読んだキューブの向きを、そのままなぞる（佑樹さん 2026-12-22「もう少し読んでいるキューブの向きに忠実に」）。
+// 正面（持ち方）は手の名前と、向きの読みを直す手がかりにだけ使い、傾き・持ち替えの途中・手を回しながらの動きは読みのとおりに出す。
+// - 指で弾いた層の回転を、当てはめがキューブ全体の回転と見ることがある（1 秒に 800° を超える）。止まった所の向きは正しいので、速く回った
+//   ように見える読みほど軽くして、前後の読みでつなぐ
+// - 当てはめの格子は 90° 回しても同じ形なので、24 通りの読み替えのうち、時間のつながりと持ち方への近さでいちばん無理のないものを選ぶ
+// - いつもの傾き（全体の中央の値）を引く。見下ろす角度は描く側の目で決める
+// - 中層回し・2 層回しで持ち方が変わる分は、読みではなく動きの進みで回す（層の動きとずれないように）
+export const BODY_STEP = 20;
+export interface BodyOptions {
+  sigma: number; // ならす幅（ms）
+  fast: number; // これ（度/秒）より速く回った読みを軽くする
+  hold: number; // 読み替えを選ぶときの、持ち方から離れる手間（rad² あたり）
+  relabel: number; // 90° 単位で読み替える手間
+  jump: number; // 向きが急に飛ぶ手間の上限
+  turnFast: number; // 回している手の軸のまわりの回転は、これより速ければ軽くする
+}
+export const DEFAULT_BODY: BodyOptions = { sigma: 45, fast: 600, turnFast: 300, hold: 0.15, relabel: 0.8, jump: 2.5 };
+
+type Q4 = [number, number, number, number]; // x y z w
+const qmul = (a: Q4, b: Q4): Q4 => [
+  a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+  a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+  a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+];
+const qinv = (a: Q4): Q4 => [-a[0], -a[1], -a[2], a[3]];
+const qdot = (a: Q4, b: Q4) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+const qang = (a: Q4, b: Q4) => 2 * Math.acos(Math.min(1, Math.abs(qdot(a, b))));
+const qunit = (a: Q4): Q4 => {
+  const n = Math.hypot(...a) || 1;
+  return [a[0] / n, a[1] / n, a[2] / n, a[3] / n];
+};
+const qslerp = (a: Q4, b: Q4, k: number): Q4 => {
+  const s = qdot(a, b) < 0 ? -1 : 1;
+  const th = Math.acos(Math.min(1, Math.abs(qdot(a, b))));
+  if (th < 1e-5) return a;
+  const [x, y] = [Math.sin((1 - k) * th) / Math.sin(th), (s * Math.sin(k * th)) / Math.sin(th)];
+  return qunit([0, 1, 2, 3].map((i) => a[i] * x + b[i] * y) as Q4);
+};
+const AXIS_OF_FACE = [1, 0, 2, 1, 0, 2]; // U R F D L B の軸（x y z）
+const HOLDQ = ORIENTATIONS.map((m) => qunit(quatOf(m) as Q4));
+
+// 動きの進み（0〜1）→ 層の進み。動き出しと止まりがはっきり分かり、行き過ぎない
+export const beat = (u: number) => (u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u));
+
+// 読みの重さ: 格子として（90° の読み替えを除いて）どれだけ速く回っているか。指で弾いた層の回転を、当てはめがキューブ全体の回転と見た所は速い
+function readWeight(times: number[], q: Q4[], ms: ShowMove[], o: BodyOptions): number[] {
+  const speed = (a: number, b: number): { v: number; ax: number; vax: number } => {
+    const d = qmul(qinv(q[a]), q[b]); // キューブ固定の向きで見た回転
+    let best = Infinity;
+    let e: Q4 = d;
+    for (const S of HOLDQ) {
+      const x = qmul(d, S);
+      const th = qang(x, [0, 0, 0, 1]);
+      if (th < best) [best, e] = [th, x];
+    }
+    const dt = Math.max(1, times[b] - times[a]);
+    const v = [Math.abs(e[0]), Math.abs(e[1]), Math.abs(e[2])];
+    const ax = v.indexOf(Math.max(...v));
+    return { v: (best * DEG * 1000) / dt, ax, vax: (2 * Math.asin(Math.min(1, v[ax])) * DEG * 1000) / dt };
+  };
+  const step = q.map((_, j) => (j + 1 < q.length && times[j + 1] - times[j] <= 80 ? speed(j, j + 1) : null));
+  let mi = 0;
+  return q.map((_, j) => {
+    const t = times[j];
+    while (mi < ms.length && ms[mi].t + 60 < t) mi++;
+    let g = 1;
+    for (const s of [step[j - 1], step[j]]) {
+      if (!s) continue;
+      g = Math.min(g, 1 / (1 + (s.v / o.fast) ** 4));
+      let turning = false;
+      for (let k = mi; k < ms.length && ms[k].s - 60 <= t; k++) turning ||= AXIS_OF_FACE[moveFace(ms[k].move)] === s.ax;
+      if (turning) g = Math.min(g, 1 / (1 + (s.vax / o.turnFast) ** 4));
+    }
+    return g;
   });
-  if (at.length < 10) return [];
-  // 2. つながりのよい読み替えを選ぶ
-  const own = (v: number[], x: number) => 0.3 * Math.hypot(...v) ** 2 + (x ? RELABEL : 0);
-  let cost = at[0].v.map(own);
+}
+
+const TURN_40 = ((800 * 40) / 1000 / 180) * Math.PI; // 速い持ち替え（800°/秒）で 40ms に回る角度
+function bodyOf(seen: Seen, steps: ShowStep[], end: number, o: BodyOptions): number[][] {
+  const n = seen.times.length;
+  if (n < 10) return [];
+  // 中層回し・2 層回しで変わった持ち方の分（G）。持ち替えは読みに入っている
+  const wide = steps.filter((s) => s.moves.length && s.hold0 !== s.hold1).map((s) => ({ s, d: qmul(HOLDQ[s.hold1], qinv(HOLDQ[s.hold0])) }));
+  const wideAt = (t: number): Q4 => {
+    let g: Q4 = [0, 0, 0, 1];
+    for (const { s, d } of wide) if (t > s.t0) g = qmul(t >= s.t1 ? d : qslerp([0, 0, 0, 1], d, beat((t - s.t0) / (s.t1 - s.t0))), g);
+    return g;
+  };
+  const inWide = (t: number) => wide.some(({ s }) => t > s.t0 - 60 && t < s.t1 + 60);
+  // 決めた持ち方の動き（読みがない所と、読み替えを選ぶときの手がかり）
+  let hi = 0;
+  const holdAt = (t: number): [Q4, Q4] => {
+    if (hi && steps[hi].t0 > t) hi = 0;
+    while (hi + 1 < steps.length && steps[hi + 1].t0 <= t) hi++;
+    const s = steps[hi];
+    // 持ち替えの前後は、どちらの持ち方でもよい
+    const near = steps.slice(Math.max(0, hi - 1), hi + 2).find((x) => !x.moves.length && t > x.t0 - 250 && t < x.t1 + 250) ?? s;
+    return near.moves.length ? (t < s.t0 ? [HOLDQ[s.hold0], HOLDQ[s.hold0]] : [HOLDQ[s.hold1], HOLDQ[s.hold1]]) : [HOLDQ[near.hold0], HOLDQ[near.hold1]];
+  };
+  const q = seen.quat;
+  const w = seen.weight.map((x, j) => (inWide(seen.times[j]) ? 0 : x));
+  // 2. 読み替えを選ぶ（軽い読みは選ぶのに使わない）
+  const keep = q.map((_, j) => j).filter((j) => w[j] > 0.3);
+  if (keep.length < 10) return [];
+  const cand = keep.map((j, i) => {
+    const span = i ? Math.min(1, (seen.times[j] - seen.times[keep[i - 1]]) / 40) : 1; // 読みの細かさによらず、時間あたりで数える
+    const g = qinv(wideAt(seen.times[j]));
+    const h = holdAt(seen.times[j]);
+    const all = HOLDQ.map((S, x) => {
+      const c = qmul(q[j], S);
+      const d = Math.min(qang(c, h[0]), qang(c, h[1]));
+      return { q: qmul(g, c), own: span * (o.hold * d * d + (x === SAME ? 0 : o.relabel)) };
+    });
+    return [all[SAME], ...all.filter((_, x) => x !== SAME).sort((a, b) => a.own - b.own).slice(0, 7)];
+  });
+  let cost = cand[0].map((c) => c.own);
   const back: number[][] = [];
-  for (let j = 1; j < at.length; j++) {
-    const gap = at[j].seg !== at[j - 1].seg ? Infinity : (at[j].t - at[j - 1].t) / 40;
+  for (let j = 1; j < keep.length; j++) {
+    const gap = Math.max(0.2, (seen.times[keep[j]] - seen.times[keep[j - 1]]) / 40);
     const from: number[] = [];
-    cost = at[j].v.map((v, x) => {
+    cost = cand[j].map((c) => {
       let best = Infinity;
       let k = 0;
-      at[j - 1].v.forEach((u, y) => {
-        const c = cost[y] + (gap === Infinity ? 0 : Math.min(1.2, (2 * dist(u, v)) / Math.max(1, gap)));
-        if (c < best) [best, k] = [c, y];
+      cand[j - 1].forEach((p, y) => {
+        const v = cost[y] + Math.min(o.jump, 0.5 * gap * (qang(p.q, c.q) / gap / TURN_40) ** 2);
+        if (v < best) [best, k] = [v, y];
       });
       from.push(k);
-      return best + own(v, x);
+      return best + c.own;
     });
     back.push(from);
   }
-  const pts: number[][] = new Array(at.length);
+  const pts: { t: number; q: Q4; w: number }[] = new Array(keep.length);
   let k = cost.indexOf(Math.min(...cost));
-  for (let j = at.length - 1; j >= 0; j--) {
-    pts[j] = [at[j].t, ...at[j].v[k]];
+  for (let j = keep.length - 1; j >= 0; j--) {
+    pts[j] = { t: seen.times[keep[j]], q: cand[j][k].q, w: w[keep[j]] };
     if (j) k = back[j - 1][k];
   }
-  // 3. 短い飛びを除く（前後 75ms の中央の値）・いつもの傾きを引く
-  const med = (xs: number[]) => xs.sort((a, b) => a - b)[xs.length >> 1];
-  const base = [1, 2, 3].map((c) => med(pts.map((p) => p[c])));
-  const clean = pts.map((p, j) => {
-    const near: number[][] = [];
-    for (let x = j; x >= 0 && p[0] - pts[x][0] <= 75; x--) near.push(pts[x]);
-    for (let x = j + 1; x < pts.length && pts[x][0] - p[0] <= 75; x++) near.push(pts[x]);
-    return [p[0], ...[1, 2, 3].map((c) => med(near.map((q) => q[c])) - base[c - 1])];
+  // 3. 前後の読みから離れた読み（短い読み違い）を外す: 前後 60ms の読みとの角度の中央の値が大きい
+  const ok = pts.filter((p, j) => {
+    const d: number[] = [];
+    for (let x = j - 1; x >= 0 && p.t - pts[x].t <= 60; x--) d.push(qang(p.q, pts[x].q));
+    for (let x = j + 1; x < pts.length && pts[x].t - p.t <= 60; x++) d.push(qang(p.q, pts[x].q));
+    return d.length < 2 || d.sort((a, b) => a - b)[d.length >> 1] < 0.3;
   });
-  // 4. なめらかにして、小さな揺れを消す
-  const smooth = (t: number) => {
-    let w = 0.6;
-    const v = [0, 0, 0];
-    for (const p of clean) {
-      const x = (p[0] - t) / SWAY_SIGMA;
-      if (Math.abs(x) > 3) continue;
-      const g = Math.exp(-0.5 * x * x);
-      w += g;
-      for (let c = 0; c < 3; c++) v[c] += g * p[c + 1];
+  // 4. ならす（読みが少ない所は幅を広げる）
+  let lo = 0;
+  const mean = (t: number): Q4 | null => {
+    while (lo < ok.length && ok[lo].t < t - 1200) lo++;
+    for (let s = o.sigma; s < 400; s *= 1.6) {
+      let ref: Q4 | null = null;
+      const v = [0, 0, 0, 0];
+      let sum = 0;
+      for (let i = lo; i < ok.length && ok[i].t <= t + 3 * s; i++) {
+        const p = ok[i];
+        if (p.t < t - 3 * s) continue;
+        const g = p.w * Math.exp(-0.5 * ((p.t - t) / s) ** 2);
+        ref ??= p.q;
+        const sg = qdot(ref, p.q) < 0 ? -g : g;
+        for (let c = 0; c < 4; c++) v[c] += sg * p.q[c];
+        sum += g;
+      }
+      if (sum > 1.2) return qunit(v as Q4);
     }
-    return v.map((x) => x / w);
+    return null;
   };
-  // 止まっている間か（200ms 以上手がない所。前後 100ms でなだらかに）
-  const rests: [number, number][] = [];
-  const turns = steps.filter((s) => s.moves.length);
-  turns.forEach((s, j) => {
-    const a = j ? turns[j - 1].t1 : 0;
-    if (s.t0 - a >= 200) rests.push([a, s.t0]);
-  });
-  const rest = (t: number) => {
-    let r = 0;
-    for (const [a, b] of rests) r = Math.max(r, 1 - Math.max(0, a - t, t - b) / 120);
-    return r * r * (3 - 2 * r);
-  };
-  const raw: number[][] = [];
-  for (let t = 0; t <= end + SWAY_STEP; t += SWAY_STEP) {
-    const d = smooth(t);
-    const n = Math.hypot(...d);
-    const g = SWAY_GAIN * (n * n) / (n * n + SWAY_DEAD * SWAY_DEAD) * (SWAY_BUSY + (1 - SWAY_BUSY) * rest(t));
-    const len = SWAY_MAX * Math.tanh((n * g) / SWAY_MAX);
-    raw.push([t, ...d.map((x) => (n > 1e-6 ? (x / n) * len : 0))]);
+  const raw: { t: number; q: Q4 | null }[] = [];
+  for (let t = 0; t <= end + BODY_STEP; t += BODY_STEP) raw.push({ t, q: mean(t) });
+  // 5. いつもの傾き（持ち方からの回転の中央の値）を引き、中層回しの分を戻す
+  const med = (xs: number[]) => xs.sort((a, b) => a - b)[xs.length >> 1] ?? 0;
+  const dev: number[][] = [];
+  for (const p of raw) {
+    const h = holdAt(p.t);
+    if (!p.q || h[0] !== h[1]) continue;
+    const d = qmul(qmul(wideAt(p.t), p.q), qinv(h[0]));
+    const s = d[3] < 0 ? -1 : 1;
+    const th = 2 * Math.acos(Math.min(1, Math.abs(d[3])));
+    const f = th < 1e-4 ? 2 : th / Math.sin(th / 2);
+    if (th < Math.PI / 3) dev.push([d[0] * s * f, d[1] * s * f, d[2] * s * f]);
   }
-  // 5. 大きさを変えた後の角をもう一度ならす（前後 2 点）
-  const W = [0.12, 0.24, 0.28, 0.24, 0.12];
-  return raw.map((p, j) => [p[0], ...[1, 2, 3].map((c) => W.reduce((q, w, x) => q + w * raw[Math.min(raw.length - 1, Math.max(0, j + x - 2))][c], 0))]);
+  const b = [0, 1, 2].map((c) => med(dev.map((d) => d[c])));
+  const th = Math.hypot(...b);
+  const base: Q4 = th < 1e-6 ? [0, 0, 0, 1] : [...b.map((x) => (-x / th) * Math.sin(th / 2)), Math.cos(th / 2)] as Q4;
+  // 読みがない所は決めた持ち方のまま。幅を広げた所・読みのない所との境を、もう一度ならす
+  const path = raw.map((p) => (p.q ? qmul(base, qmul(wideAt(p.t), p.q)) : holdAt(p.t)[1]));
+  const K = [0.06, 0.24, 0.4, 0.24, 0.06];
+  for (let pass = 0; pass < 2; pass++) {
+    const from = [...path];
+    path.forEach((c, j) => {
+      const v = [0, 0, 0, 0];
+      K.forEach((g, x) => {
+        const p = from[Math.min(from.length - 1, Math.max(0, j + x - 2))];
+        const sg = qdot(c, p) < 0 ? -g : g;
+        for (let i = 0; i < 4; i++) v[i] += sg * p[i];
+      });
+      path[j] = qunit(v as Q4);
+    });
+  }
+  return path.map((c, j) => [raw[j].t, ...c]);
 }
 
 // 時刻 t の動き: 回し終えた手の数 k・今の動き（なければ −1）・その進み u（0〜1、そのままの割合）
