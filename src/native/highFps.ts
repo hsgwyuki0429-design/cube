@@ -26,6 +26,11 @@ interface HighFpsPlugin {
   recStart(options: { bitrate?: number; turn?: number }): Promise<void>;
   recStop(): Promise<NativeRecording | Record<string, never>>;
   removeFile(options: { path: string }): Promise<void>;
+  /** 一時ファイルの録画を、消えない場所に name で残す（同じ中身を指すだけなので、一瞬で容量も増えない）。src/app/clips.ts */
+  keepFile(options: { path: string; name: string }): Promise<void>;
+  keptFile(options: { name: string }): Promise<{ path: string }>;
+  /** 残した録画のうち keep にないものを消す */
+  pruneKept(options: { keep: string[] }): Promise<void>;
   frameServer(): Promise<{ port: number; error?: string }>;
   readStart(options: { threads?: number; maxInflight?: number; focal?: number; quads?: boolean }): Promise<{ focal: number; fov: number; width: number; height: number; fps: number }>;
   readStop(): Promise<NativeReadStats | Record<string, never>>;

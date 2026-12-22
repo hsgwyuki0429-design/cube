@@ -30,6 +30,7 @@ export interface SolveCubeProps {
   to: number;
   look?: (k: number) => PieceMask | null; // k 手回した後のピースの見せ方（F2L のペアを目立たせる）
   pace: Pace; // 再生の時間とソルブの時刻の対応（速さ）
+  clock?: () => number | null; // 再生中の時刻をほかの時計（動画: src/ui/CompareVideo.tsx）に合わせる。null なら自分の時計
   camera?: boolean; // 撮ったカメラと同じ角度から見る（映像と同じ見え方。読んだ向きがなければ、いつもの見下ろす角度）
   path?: number[][] | null; // 再生の時間 EASY_STEP ごとの、キューブ → 画面の向き
   api?: (a: ReplayApi) => void;
@@ -131,7 +132,13 @@ export function SolveCube(props: SolveCubeProps) {
     };
     scene.onFrame = (now, dt, root) => {
       if (run) {
-        t = run.pace.at(run.w0 + now - run.wall0);
+        const c = p.current.clock?.() ?? null;
+        if (c === null) t = run.pace.at(run.w0 + now - run.wall0);
+        else {
+          t = c;
+          run.wall0 = now;
+          run.w0 = run.pace.wall(c);
+        }
         if (t >= p.current.to) {
           t = p.current.to;
           run = null;
