@@ -1,5 +1,5 @@
-// 「見せる動き」の 3D（src/cube/solveShow.ts の組み立てを描く）: 向きは映像から読んだキューブの向きをなぞり（読みがなければ決めた持ち方の
-// まま）、手は 1 つずつ始まりと終わりをはっきり見せる。絵は時刻だけから決まるので、遅れが溜まらず、どの時刻へ飛んでも・どの速さでも同じ。
+// 「見せる動き」の 3D（src/cube/solveShow.ts の組み立てを描く）: 向きは映像から読んだキューブの向きを、撮ったカメラと同じ角度でなぞり
+// （読みがなければ決めた持ち方のまま）、手は 1 つずつ始まりと終わりをはっきり見せる。絵は時刻だけから決まるので、遅れが溜まらず、どの時刻へ飛んでも・どの速さでも同じ。
 // path を渡すと、向きはその並びをなぞる（いまそろえているピースを追う「見やすい向き」: src/cube/easyView.ts）
 import { useEffect, useRef } from "preact/hooks";
 import { Quaternion, Vector3 } from "three";
@@ -28,6 +28,7 @@ export interface SolveCubeProps {
   to: number;
   look?: (k: number) => PieceMask | null; // k 手回した後のピースの見せ方（F2L のペアを目立たせる）
   pace: Pace; // 再生の時間とソルブの時刻の対応（速さ）
+  camera?: boolean; // 撮ったカメラと同じ角度から見る（映像と同じ見え方。読んだ向きがなければ、いつもの見下ろす角度）
   path?: number[][] | null; // 再生の時間 EASY_STEP ごとの、キューブ → 画面の向き
   api?: (a: ReplayApi) => void;
   onStep?: (step: number) => void; // いまの動きの番号（始まる前は −1）
@@ -54,6 +55,7 @@ export function SolveCube(props: SolveCubeProps) {
     const states = [p.current.start];
     for (const m of p.current.moves) states.push(applyMove(states[states.length - 1], m));
     const holds = ORIENTATIONS.map((m) => matToQuat(m));
+    const show0 = p.current.show;
     const drag = { on: false, x: 0, y: 0, q: new Quaternion() };
     const none = new Quaternion();
     let run: { wall0: number; w0: number; pace: Pace } | null = null;
@@ -64,6 +66,8 @@ export function SolveCube(props: SolveCubeProps) {
     let lookSeen: SolveCubeProps["look"];
     let lookAt = -1;
     let drawn = NaN;
+
+    const fromCamera = p.current.camera && show0.tilt ? eye.clone().multiply(new Quaternion(...(show0.tilt as [number, number, number, number]))) : null;
 
     // 向きの並び（間隔 step ごとの四元数）の、x 番目（小数）の向き
     const along = (q: Quaternion, path: number[][], x: number, at: number): Quaternion => {
@@ -86,7 +90,10 @@ export function SolveCube(props: SolveCubeProps) {
       }
       const path = p.current.path;
       if (path?.length) along(q, path, p.current.pace.wall(t) / EASY_STEP, 0).premultiply(eye);
-      else if (show.body.length) along(q, show.body, t / BODY_STEP, 1);
+      else if (show.body.length) {
+        along(q, show.body, t / BODY_STEP, 1);
+        if (fromCamera) q.premultiply(fromCamera);
+      }
       // 見え方を切り替えたら、いまの向きからなめらかに移る
       if (path !== pathSeen) {
         pathSeen = path;

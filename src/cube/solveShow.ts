@@ -51,6 +51,7 @@ export interface SolveShow {
   steps: ShowStep[];
   parts: ShowPart[];
   body: number[][]; // 見せる向き [ms, x, y, z, w]（キューブ固定 → 解いた人から見た向き）。BODY_STEP ごと。読みが足りなければ空
+  tilt: number[] | null; // body から引いた、カメラの見下ろしといつもの傾き（x y z w）。body の前に掛けると、カメラの映像と同じ角度になる
 }
 
 const DEG = 180 / Math.PI;
@@ -175,6 +176,7 @@ interface Seen {
   times: number[]; // 向きの記録の時刻と、[記録][持ち方] の食い違い（0〜1）
   near: number[][];
   tilt: Mat3[]; // カメラの見下ろしを除いた向き
+  pitch: number; // 除いた見下ろし（x 軸のまわり、rad）
 }
 // 手ごとの、持ち方 o と見えていた向きの食い違い（0〜1）と、その重さ。手の前後の向きを使う: 続けて回している間は前後 160ms、止まっている
 // 間は止まりの半分（600ms まで。長く同じ向きで見えていたほど重く）。離れた読み（一瞬の傾き・読み違い）は 90° で頭打ちにする
@@ -183,7 +185,8 @@ function seenCost(input: ShowInput, opt: BodyOptions): Seen {
   const F = flip ? mul(ROTATION.y, ROTATION.y) : I3; // 反対側から見ていたら y2
   const poses = (input.poses ?? []).filter((p) => p.length >= 5);
   const mats = poses.map((p) => mul(F, quatMat(p)));
-  const T = transpose(pitch(cameraPitch(mats.filter((_, i) => i % 4 === 0))));
+  const down = cameraPitch(mats.filter((_, i) => i % 4 === 0));
+  const T = transpose(pitch(down));
   const tilt = mats.map((m) => mul(T, m));
   const quat = tilt.map((m) => qunit(quatOf(m) as Q4));
   const weight = readWeight(poses.map((p) => p[0]), quat, moves, opt);
@@ -206,7 +209,7 @@ function seenCost(input: ShowInput, opt: BodyOptions): Seen {
     const Q0 = mul(F, ORIENTATIONS[m.orient]);
     return ORIENTATIONS.map((Q) => Math.min(1, angle(Q0, Q) / (Math.PI / 2)));
   });
-  return { cost, times: poses.map((p) => p[0]), near, tilt, quat, weight };
+  return { cost, times: poses.map((p) => p[0]), near, tilt, quat, weight, pitch: down };
 }
 
 // 持ち替え a → b の時刻: 前後の手の間（lo〜hi）で、前は a・後は b がいちばんよく合う分け目。向きの記録がなければ真ん中
@@ -382,7 +385,7 @@ const PART_MAX = 16; // 手順の行に一度に出す動きの数
 
 export function solveShow(input: ShowInput, phaseAt: number[] = [], body: BodyOptions = DEFAULT_BODY): SolveShow {
   const ms = input.moves;
-  if (!ms.length) return { steps: [], parts: [], body: [] };
+  if (!ms.length) return { steps: [], parts: [], body: [], tilt: null };
   const seen = seenCost(input, body);
   const path = holdPath(input, seen);
   const mid = (i: number) => (Math.min(ms[i].s, ms[i].t) + ms[i].t) / 2;
@@ -436,7 +439,7 @@ export function solveShow(input: ShowInput, phaseAt: number[] = [], body: BodyOp
   parts.forEach((p, k) => {
     for (let i = p.from; i < p.to; i++) steps[i].part = k;
   });
-  return { steps, parts, body: bodyOf(seen, steps, Math.max(input.timeMs, 1), body) };
+  return { steps, parts, ...bodyOf(seen, steps, Math.max(input.timeMs, 1), body) };
 }
 
 const SAME = ORIENTATIONS.findIndex((m) => m.every((v, i) => v === I3[i])); // 読み替えなし
@@ -446,7 +449,7 @@ const SAME = ORIENTATIONS.findIndex((m) => m.every((v, i) => v === I3[i])); // �
 // - 指で弾いた層の回転を、当てはめがキューブ全体の回転と見ることがある（1 秒に 800° を超える）。止まった所の向きは正しいので、速く回った
 //   ように見える読みほど軽くして、前後の読みでつなぐ
 // - 当てはめの格子は 90° 回しても同じ形なので、24 通りの読み替えのうち、時間のつながりと持ち方への近さでいちばん無理のないものを選ぶ
-// - いつもの傾き（全体の中央の値）を引く。見下ろす角度は描く側の目で決める
+// - いつもの傾き（全体の中央の値）を引く。引いた分は tilt に残し、描く側で戻すとカメラと同じ角度になる（src/ui/SolveCube.tsx）
 // - 中層回し・2 層回しで持ち方が変わる分は、読みではなく動きの進みで回す（層の動きとずれないように）
 export const BODY_STEP = 20;
 export interface BodyOptions {
@@ -454,10 +457,10 @@ export interface BodyOptions {
   fast: number; // これ（度/秒）より速く回った読みを軽くする
   hold: number; // 読み替えを選ぶときの、持ち方から離れる手間（rad² あたり）
   relabel: number; // 90° 単位で読み替える手間
-  jump: number; // 向きが急に飛ぶ手間の上限
+  jump: number; // 向きが急に飛ぶ手間の上限（16ms で 90° 飛ぶと 10 くらい。低いと、答えが手を見落とした所で 90° 回って戻る）
   turnFast: number; // 回している手の軸のまわりの回転は、これより速ければ軽くする
 }
-export const DEFAULT_BODY: BodyOptions = { sigma: 45, fast: 600, turnFast: 300, hold: 0.15, relabel: 0.8, jump: 2.5 };
+export const DEFAULT_BODY: BodyOptions = { sigma: 45, fast: 600, turnFast: 300, hold: 0.15, relabel: 0.8, jump: 12 };
 
 type Q4 = [number, number, number, number]; // x y z w
 const qmul = (a: Q4, b: Q4): Q4 => [
@@ -520,9 +523,10 @@ function readWeight(times: number[], q: Q4[], ms: ShowMove[], o: BodyOptions): n
 }
 
 const TURN_40 = ((800 * 40) / 1000 / 180) * Math.PI; // 速い持ち替え（800°/秒）で 40ms に回る角度
-function bodyOf(seen: Seen, steps: ShowStep[], end: number, o: BodyOptions): number[][] {
+function bodyOf(seen: Seen, steps: ShowStep[], end: number, o: BodyOptions): Pick<SolveShow, "body" | "tilt"> {
   const n = seen.times.length;
-  if (n < 10) return [];
+  const none = { body: [], tilt: null };
+  if (n < 10) return none;
   // 中層回し・2 層回しで変わった持ち方の分（G）。持ち替えは読みに入っている
   const wide = steps.filter((s) => s.moves.length && s.hold0 !== s.hold1).map((s) => ({ s, d: qmul(HOLDQ[s.hold1], qinv(HOLDQ[s.hold0])) }));
   const wideAt = (t: number): Q4 => {
@@ -545,7 +549,7 @@ function bodyOf(seen: Seen, steps: ShowStep[], end: number, o: BodyOptions): num
   const w = seen.weight.map((x, j) => (inWide(seen.times[j]) ? 0 : x));
   // 2. 読み替えを選ぶ（軽い読みは選ぶのに使わない）
   const keep = q.map((_, j) => j).filter((j) => w[j] > 0.3);
-  if (keep.length < 10) return [];
+  if (keep.length < 10) return none;
   const cand = keep.map((j, i) => {
     const span = i ? Math.min(1, (seen.times[j] - seen.times[keep[i - 1]]) / 40) : 1; // 読みの細かさによらず、時間あたりで数える
     const g = qinv(wideAt(seen.times[j]));
@@ -640,7 +644,7 @@ function bodyOf(seen: Seen, steps: ShowStep[], end: number, o: BodyOptions): num
       path[j] = qunit(v as Q4);
     });
   }
-  return path.map((c, j) => [raw[j].t, ...c]);
+  return { body: path.map((c, j) => [raw[j].t, ...c]), tilt: qmul([Math.sin(seen.pitch / 2), 0, 0, Math.cos(seen.pitch / 2)], qinv(base)) };
 }
 
 // 時刻 t の動き: 回し終えた手の数 k・今の動き（なければ −1）・その進み u（0〜1、そのままの割合）

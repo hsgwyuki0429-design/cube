@@ -43,6 +43,8 @@ export function recordingMeta(cap: SolveRecording): Record<string, unknown> {
     perf: controller.perf.between(cap.input.from - 30000),
     rests: controller.perf.rests.filter((r) => (r.t1 ?? Infinity) >= cap.input.from),
     framePath: controller.framePath(),
+    // 録画を撮らなかった（?jsrec=0）: 時刻の基準は解析の始まり（録画があれば muxRecording が最初のフレームの時刻を入れる）
+    ...(chunks.length ? {} : { timeOriginUs: Math.round(cap.input.from * 1000) }),
   };
 }
 

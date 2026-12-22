@@ -50,12 +50,13 @@
 ## Swift で読む（検出とキューブ当てはめ。`native/detect`）
 
 方針: カメラの全フレームを Swift が 1 回だけ読み（検出 → キューブ当てはめ）、ライブも精密解析も同じ読みを使う。JS に残るのは探索（解き直し）・ライブの追跡・画面。
-経緯と数字は history の「Swift で読む」「全部 Swift の 240fps で読む」。どちらも既定はオフで、実機では未確認。
+経緯と数字は history の「Swift で読む」「全部 Swift の 240fps で読む」。精密解析は既定でオン（実機の 1 本で確認）、ライブは既定でオフ。
 
 - 改善は Swift だけに入れる（2026-12-22 に決定）。Swift は 240fps・JS は 60fps なので、同じ仕組みにそろえなくてよい。JS（`src/aruco/quadDetect.ts`・`src/track/shape/lattice.ts`）は今の形のまま、
-  実機で Swift の 240fps を確かめるまでの予備
+  Web 版と、Swift の読みが使えないときの予備
 - `NativeReader.swift` が 1 フレームごとに読み、`cvframe://localhost/reads` で渡す（受け側は `src/native/nativeReads.ts`、書き方は `src/track/shape/latticeWire.ts`）
-- 精密解析（設定の「精密解析を Swift で全部読む」）: 録画は読まず、この読みだけで解く（Worker の `stream-native` → `Refiner.fromNative`）。録画はやり直しと書き出しのために残す
+- 精密解析（ネイティブのカメラのタイマーの既定。外すのは `?nativeread=0`）: 録画は読まず、この読みだけで解く（Worker の `stream-native` → `Refiner.fromNative`）。読みを始められない・録画はあるのに
+  読みが 0.5 秒より長く途切れた（`src/vision/readGaps.ts`）なら録画で解き直す。JS の録画はそのため・早送りの画面・書き出しのために撮る（`?jsrec=0` で撮らずに比べられる）
 - ライブ（設定の「ライブも Swift で読む」）: カメラのフレームは Worker に渡さず、読みを 15ms 以上あけて使う（間引きは応急処置）。当てはめが層の回転を見ているフレームは使わない（`NativeLive.skipTurn`）。
   `controller.startLiveReads` → `VisionClient.submitNative` → Worker の `native-live` → `src/track/shape/nativeLive.ts`。精密解析も Swift で読むなら同じ読みを分けて使う（`ReadsCollector`）
 - どちらで読んだかは、止めた後の画面と要約の先頭に出る。ネイティブのカメラが動いていなければ、設定がオンでも 60fps の録画を読む
@@ -146,11 +147,11 @@ GitHub のリリースにそのまま上げる（`src/native/upload.ts`・`nativ
 - 実機で測る: 設定の「Swift の検出を測る」（`src/ui/DetectBenchPanel.tsx` → `HighFps.detectBench` → `DetectBench.swift`）。ネイティブのカメラのフレームを
   別の queue で 1 枚ずつ検出し（前の 1 枚を読み終えていなければ読まない）、読めた枚数/秒・1 枚の時間・段ごと・熱を 4 通り × 8 秒（240fps・周りだけ／録画あり／毎回全体、
   120fps）
-- **精密解析を Swift の読みだけで**（設定の「精密解析を Swift で全部読む」か `?nativeread=1`。既定はオフ。ネイティブのカメラのタイマーだけ）: インスペクションの始まりから、Swift がカメラの全フレームを
+- **精密解析を Swift の読みだけで**（設定の「精密解析を Swift で全部読む」。ネイティブのカメラのタイマーの既定で、外すのは `?nativeread=0`）: インスペクションの始まりから、Swift がカメラの全フレームを
   検出（`LiveDetector`。縮めない）→ 撮った順にキューブ当てはめ（`LatticeTracker`。JS と 1 ビットまで同じ）に通し（`NativeReader.swift`。検出は queue 2 本で並べ、
   途中のフレームが 6 枚を超えたら読まずに数える）、`cvframe://localhost/reads?after=通し番号` で出す（書き方は `src/track/shape/latticeWire.ts`）。JS は 50ms ごとに
   受け取り（`src/native/nativeReads.ts`）、精密解析の Worker が録画を読まずに `Refiner.fromNative` に入れる（`stream-native`。インスペクションの間は録画と同じく
-  3 秒遅らせて 60ms に 1 枚）。時刻は撮影時刻 + 描いた時刻との差のいちばん小さい値。録画はやり直しの解析と書き出しのために撮る。開発用の書き出しに
+  3 秒遅らせて 60ms に 1 枚）。時刻は撮影時刻 + 描いた時刻との差のいちばん小さい値。JS の録画はやり直しの解析（読みを始められない・0.5 秒より長く途切れた）と書き出しのために撮り、設定の「JS の録画を止める（試し）」で撮らずに比べられる。開発用の書き出しに
   読みが入り（uuid `cubevision-nrd01`）、手元では `REAL_VIDEO=書き出し REAL_NATIVE_READS=1` で同じ読みから解析し直せる。焦点距離は形式の画角から（決めたまま）
 - **ライブも Swift の読みで**（設定の「ライブも Swift で読む」か `?nativelive=1`。既定はオフ）: ネイティブのカメラを始めたら Swift の読みを始め（カメラの間ずっと）、
   ライブの Worker にはカメラのフレームを渡さず、Swift の読みを 15ms 以上あけて間引いて当てはめた面を読みにする（`src/track/shape/nativeLive.ts`。今の追跡が

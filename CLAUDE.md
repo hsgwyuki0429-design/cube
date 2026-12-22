@@ -40,7 +40,7 @@
 （`node scripts/aruco-stickers.mjs designs`）。4 個の配置は消した。4 個で撮った材料は消す前の版 `c0d7c79` の worktree で測る。
 
 読み取りは JS（60fps）と Swift（240fps。`native/detect`）の 2 つがある。読み取り（検出・キューブ当てはめ）の改善は Swift だけに入れる。JS の読み取りは今の形のまま、
-実機で Swift の 240fps を確かめるまでの予備。2 つを同じ結果にそろえる必要はない（`docs/native.md` の「Swift で読む」）。
+Web 版と、Swift の読みが使えないときの予備。2 つを同じ結果にそろえる必要はない（`docs/native.md` の「Swift で読む」）。
 
 ピース方式の解き直し（`src/track/pieces`）はお蔵入りで、再開しない（同じ表をライブの状態の推定が使うので、コードは残す）。
 古い方式の部品を消すのは、スマートキューブの正解で比べてから。
