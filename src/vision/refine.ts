@@ -41,6 +41,9 @@ import { type Mat3, applyH } from "./homography";
 export const SAME_APART_MS = 100;
 const FAST_GAP_MS = 10;
 const CURVE_FACING = 0.5;
+// timeByCurves のタイムの終わり: 最後の手の層の回転を答えの回し終わりの後これだけ（ms）見る・進みがこれ以上なら回り切った
+const LAST_CURVE_MS = 300;
+const LAST_CURVE_DONE = 0.8;
 
 export interface RefineInput {
   state: number[]; // 解析範囲の始まりの状態（スクランブル後）
@@ -1249,7 +1252,8 @@ export class Refiner {
       if (first && !first.inferred && !lead0 && hit(first.start, first.end)) this.confirmEdges.start = !edgeTiming(first, "start", timingOf).sure;
       if (last && !last.inferred && gapEnd === null && hit(last.start, last.end)) this.confirmEdges.end = !edgeTiming(last, "end", timingOf).sure;
     }
-    return {
+    this.curveLastEnd = null;
+    const res: RefineResult = {
       moves: merged,
       solved,
       start: merged.length ? (lead0 ? first.start : merged[0].start) : null,
@@ -1274,6 +1278,12 @@ export class Refiner {
       ...(quick ? { quick: true } : {}),
       ...(quick ? {} : this.motionOf(merged, off.startState ?? this.input.state)),
     };
+    // timeByCurves（motionOf の中）が、最後の手の層が答えより後まで回っていたのを見つけた: タイムの終わりもそこへ
+    if (this.curveLastEnd !== null && gapEnd === null && res.end !== null && this.curveLastEnd > res.end) {
+      res.end = this.curveLastEnd;
+      merged[merged.length - 1].end = this.curveLastEnd;
+    }
+    return res;
   }
 
   // 見えた通りの 3D 再生の材料（格子の追跡 RefineInput.lattice があるとき）。止めた後の待ちの 2 割ほどが、層の進みを測り直す所（fillCurve）
@@ -1288,10 +1298,20 @@ export class Refiner {
     return { motion: buildMotion(this.motionFrames(), moves, start, { ...this.motionOptions(), fill: false }, this.latticeReader.cam), motionPending: true };
   }
   curveTimed = 0;
+  private curveLastEnd: number | null = null;
   // RefineInput.curveTiming: 層の進み（測り直す前の材料）の始めと終わりで手の時刻を直す。タイムの端（最初と最後の手）は変えない
   private timeByCurves(moves: RefinedMove[], start: CubeState | number[]): void {
     const facing = new Map<number, number>();
-    const mo = buildMotion(this.motionFrames(), moves, start, { ...this.motionOptions(), fill: false, answerRedo: null, facing }, this.latticeReader!.cam);
+    const mo = buildMotion(this.motionFrames(), moves, start, { ...this.motionOptions(), fill: false, answerRedo: null, facing, lastPad: LAST_CURVE_MS }, this.latticeReader!.cam);
+    // タイムの終わり: 最後の手の層の回転を、答えの回し終わりの後 LAST_CURVE_MS まで見て、1/4 の倍数近くまで回り切ったのが答えより後なら
+    // そこを回し終わりにする（遅らせるだけ。手の時刻の早すぎる「確定」をなくす: 15.65 秒の実機で最後の B' が 86ms 早かった）
+    this.curveLastEnd = null;
+    const li = moves.length - 1;
+    if (li > 0 && !moves[li].inferred) {
+      const c = mo.curves.find((x) => x.i === li);
+      const p = c?.pts[c.pts.length - 1];
+      if (p && p[0] > moves[li].end && p[1] >= LAST_CURVE_DONE && p[1] <= 2 - LAST_CURVE_DONE / 2) this.curveLastEnd = p[0];
+    }
     for (const c of mo.curves) {
       if (c.i === 0 || c.i === moves.length - 1) continue;
       const m = moves[c.i];

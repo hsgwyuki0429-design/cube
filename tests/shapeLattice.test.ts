@@ -169,4 +169,24 @@ describe("見えた通りの 3D: 当てはめが見た層の回転を答えの�
     expect(facing.get(0)!).toBeLessThan(-0.2);
     expect(facing.get(0)!).toBeGreaterThan(-1);
   });
+  it("最後の手だけ、回し終わりの後 lastPad まで層の回転を見る（答えの回し終わりが早すぎるときのタイムの終わり）", () => {
+    const tr = new LatticeTracker(cam);
+    const still = tr.step(0, render(solvedShape(), pose0, null), []);
+    const snap = cameraSlots(still.pose!);
+    const sight = new Int16Array(54);
+    for (let k = 0; k < 54; k++) sight[k] = still.sight![snap[k]];
+    const frames: LatticeFrame[] = [];
+    for (let t = 0; t <= 600; t += 4) {
+      const u = Math.min(1, Math.max(0, (t - 300) / 80));
+      frames.push({ t, R: still.pose!.R, turn: u > 0 && u < 1 ? { axis: 2, layer: -1, angle: (u * Math.PI) / 2 } : null, sight });
+    }
+    // 答えでは U が 150〜250ms（本当は 300〜380ms に回した）
+    const moves = [{ move: moveIndex("R"), start: 20, end: 60 }, { move: moveIndex("U"), start: 150, end: 250 }];
+    const near = buildMotion(frames, moves, solvedState(), { ...DEFAULT_MOTION, fill: false });
+    expect(near.curves.find((c) => c.i === 1)).toBeUndefined();
+    const far = buildMotion(frames, moves, solvedState(), { ...DEFAULT_MOTION, fill: false, lastPad: 300 });
+    const c = far.curves.find((x) => x.i === 1)!.pts;
+    expect(Math.abs(c[c.length - 1][0] - 380)).toBeLessThan(10);
+    expect(c[c.length - 1][1]).toBeGreaterThan(0.8);
+  });
 });
