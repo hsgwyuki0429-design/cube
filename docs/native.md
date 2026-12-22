@@ -78,10 +78,10 @@ iOS では WebView の getUserMedia とネイティブの AVCaptureSession が�
   `cvframe://localhost/latest?after=通し番号` で JS へ（`WKURLSchemeHandler`。App の `MainViewController.swift` が登録し、`SceneDelegate.swift` がそれを根にする（12/13 まで
   `CAPBridgeViewController` のままで登録されず、実機で Load failed → history の「ネイティブの受け渡しが Load failed」）。ホストは `localhost`）。予備は 127.0.0.1 だけで待つ HTTP（`LoopbackServer.swift`）。
   JS はカメラを持つ前に使える受け口を確かめ（`pickFrameBase`）、どれもだめなら WebView のカメラに戻る。JS は 60fps（`?nativepull=`）まで受け取り、
-  時計回りに 90° 回して canvas に描き、`canvas.captureStream()` を今までのカメラ（`CameraSource.attach`）に渡す → ライブ・JS の録画・精密解析は今のまま
+  端末の持ち方に合わせて 90° ずつ回して（`turnOf`: 縦持ちは時計回りに 1 回。横持ちは映像も横長になる）canvas に描き、`canvas.captureStream()` を今までのカメラ（`CameraSource.attach`）に渡す → ライブ・JS の録画・精密解析は今のまま
 - **タイマーの録画をネイティブでも**: 解析を始めたとき（`controller.startAnalysis`）から止めたときまで、撮ったままの fps で HEVC（24Mbps）に書く。
   時刻は撮影時刻（ホストの時計）。描いた時刻（performance.now）との組（`clock`）を残し、書き出しのメタデータ `native` に `offsetMs`（描いた時刻 − 撮影時刻の
-  いちばん小さい値）を入れる
+  いちばん小さい値）を入れる。フレームはセンサーの向きのまま書くので、回す回数を `turn` に残す
 - **書き出し**: 開発用の「書き出す」が 2 つのファイルになる（今までの `….mp4` と、同じ名前に `-native240.mov`）。手元では
   `REAL_VIDEO=….mp4 REAL_NATIVE=…-native240.mov` で、精密解析とライブをネイティブの録画のフレームで、アプリの時間軸のまま通す（`realVideo`）
 - 受け渡しの費用は設定の「フレームの受け渡しを測る」で測る（4 通り × 8 秒。結果をコピーして送る。受け口ごとの結果 `tries`・使った受け口 `base`・

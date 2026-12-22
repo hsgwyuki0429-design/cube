@@ -4,6 +4,7 @@
 // 時刻は撮影時刻（ホストの時計の ms）。アプリの時間軸には offsetMs を足す: 描いた時刻 − 撮影時刻 のいちばん小さい値（描くまでの遅れが
 // いちばん短いフレーム。書き出しのネイティブの録画と同じ合わせ方: src/ui/bundleExport.ts の nativeOf）
 import { HighFps, type NativeReadStats } from "./highFps";
+import { turnLat } from "../track/shape/latticeWire";
 import type { NativeStream } from "./nativeCamera";
 
 const READ_KEY = "cv-nativeread";
@@ -99,7 +100,8 @@ export async function startNativeReads(ns: NativeStream): Promise<NativeReads | 
     if (!buf.byteLength || !Number.isFinite(seq)) return false;
     last = seq;
     bytes += buf.byteLength;
-    const d = new Float64Array(buf);
+    // Swift の読みはいつも縦持ちの向き。横持ちなら映像（nativeCamera.ts の描き方）と同じ向きに回す
+    const d = turnLat(new Float64Array(buf), ns.turn() - 1);
     let k = 0;
     for (const fn of subs) fn(k++ === subs.size - 1 ? d : d.slice());
     return true;

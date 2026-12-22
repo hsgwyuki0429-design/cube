@@ -696,7 +696,7 @@ class Controller {
     };
     if (!(await this.recorder.start(this.camera.video, s.workWidth, opts.timed ? 150000 : 20000)) || this.session !== session) return abandon();
     // ネイティブのカメラなら、タイマーの録画をネイティブでも（撮ったままの fps・HEVC。書き出しに添える: src/native/nativeCamera.ts）
-    if (opts.timed && this.native) session.nativeRec = await nativeRecStart();
+    if (opts.timed && this.native) session.nativeRec = await nativeRecStart(this.native.turn());
     session.from = performance.now();
     session.input = {
       state: Array.from(opts.state),

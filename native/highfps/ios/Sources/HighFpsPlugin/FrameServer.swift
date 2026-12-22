@@ -275,8 +275,8 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
     }
 
-    /// 録画を始める（前の録画が残っていれば捨てる）。最初のフレームの時刻から書く
-    func recStart(bitrate: Int) throws {
+    /// 録画を始める（前の録画が残っていれば捨てる）。最初のフレームの時刻から書く。turn: 見るときに時計回りに何回（× 90°）回すか（縦持ちは 1）
+    func recStart(bitrate: Int, turn: Int = 1) throws {
         let u = FileManager.default.temporaryDirectory.appendingPathComponent("cubevision-native-\(Int(Date().timeIntervalSince1970 * 1000)).mov")
         let w = try AVAssetWriter(outputURL: u, fileType: .mov)
         let i = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -286,7 +286,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: bitrate, AVVideoExpectedSourceFrameRateKey: Int(chosen.fps)],
         ])
         i.expectsMediaDataInRealTime = true
-        i.transform = CGAffineTransform(rotationAngle: .pi / 2) // 背面カメラを縦持ちで（見るときに縦になる。フレームそのものは横のまま）
+        i.transform = CGAffineTransform(rotationAngle: .pi / 2 * CGFloat(turn)) // 持ち方に合わせて（見るときに正しい向きになる。フレームそのものはセンサーの向きのまま）
         guard w.canAdd(i) else { throw NSError(domain: "camera", code: 5, userInfo: [NSLocalizedDescriptionKey: "録画を用意できません"]) }
         w.add(i)
         queue.sync {

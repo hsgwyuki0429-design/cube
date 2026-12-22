@@ -95,7 +95,7 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func recStart(_ call: CAPPluginCall) {
         guard let c = camera else { return call.reject("カメラが動いていません") }
         do {
-            try c.recStart(bitrate: call.getInt("bitrate") ?? 24_000_000)
+            try c.recStart(bitrate: call.getInt("bitrate") ?? 24_000_000, turn: call.getInt("turn") ?? 1)
             call.resolve([:])
         } catch {
             call.reject(error.localizedDescription)
