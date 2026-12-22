@@ -1,7 +1,7 @@
 // 全部 Swift の 240fps で読む（佑樹さんの方針 2026-12-19。docs/native.md の「Swift で読む」）: カメラの全フレームを Swift でマーカー検出し
 // （いくつかの queue で並べて）、撮った順にキューブ当てはめ（native/detect の LatticeTracker。JS と 1 ビットまで同じ答え）に通す。
 // JS は cvframe://localhost/reads?after=通し番号 で受け取り、精密解析に渡す（src/native/nativeReads.ts → Refiner.fromNative）。
-// - マーカーの座標は JS の映像と同じ向き（縦持ち: バッファを時計回りに 90°。src/native/nativeCamera.ts の描き方と同じ）
+// - マーカーの座標は JS の映像と同じ向き（いつも縦持ち: バッファを時計回りに 90°。横持ちのときは JS が受け取ってから回す: nativeReads.ts の turnLat）
 // - 時刻は撮影時刻（ホストの時計の ms）。JS がアプリの時間軸に合わせる
 // - 焦点距離は形式の画角から（videoFieldOfView）。読み切れない（検出の途中のフレームが多すぎる）フレームは読まずに数える（dropped）
 // 1 フレームの書き方は tests/debug/nativeLattice.debug.test.ts の .lat と同じ（t, f, cx, cy, マーカーの数, 0, マーカー…, 答え 81 個。Float64）

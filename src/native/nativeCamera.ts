@@ -3,6 +3,7 @@
 // 動かし、タイマーの録画をネイティブで HEVC に書く（native/highfps の FrameServer.swift の NativeCamera）。アプリ（JS）には、いちばん新しいフレームを
 // cvframe://localhost（だめなら 127.0.0.1 の HTTP: pickFrameBase）から受け取って canvas に縦にして描き、canvas.captureStream() を今までのカメラ（Camera.attach）に渡す。ライブ・JS の録画・精密解析は今のまま
 // この映像で動く（60fps まで）。ネイティブの録画は書き出しに添える（src/ui/bundleExport.ts）。
+// 向き: フレームはいつもセンサーの向き（横）。端末の持ち方に合わせて 90° ずつ回して描く（deviceTurn。横持ちにすると映像も横長になる）
 // 時刻: フレームを描いたときの performance.now と、そのフレームの撮影時刻（ホストの時計の秒）の組を残す（clock）。手元でネイティブの録画をアプリの
 // 時間軸に合わせるのに使う（描くまでの遅れの分だけずれる: いちばん小さい差がいちばん近い）
 import { HighFps, type NativeRecording, fetchFrame, isNative, pickFrameBase } from "./highFps";
@@ -18,10 +19,10 @@ export interface NativeStream {
   stream: MediaStream;
   /** フレームの受け口（cvframe://localhost か 127.0.0.1 の HTTP）。Swift の読みも同じ所から（/reads） */
   base: string;
-  width: number;
-  height: number;
   fps: number;
   stop(): void;
+  /** 今、フレームを時計回りに何回（× 90°）回して描いているか（縦持ちは 1） */
+  turn(): number;
   /** 渡したフレームの数・受け取りにかかった時間など */
   stats(): { pulled: number; empty: number; failed: number; fetchMs: number };
   /** 時刻の組（直近 MAX_CLOCK 個） */
@@ -89,6 +90,13 @@ const pullFps = (): number => {
   return q && Number.isFinite(n) && n > 0 ? n : 60;
 };
 
+/**
+ * 背面カメラのフレームを、画面で正しい向きにするのに時計回りに何回（× 90°）回すか。センサーの向きは、端末の上を左にした横持ち
+ * （window.orientation が 90）でそのまま正しい。縦持ち（0）は 1・上を右にした横持ち（−90）は 2・逆さの縦持ち（180）は 3
+ */
+export const turnOf = (orientation: number): number => (((1 - Math.round(orientation / 90)) % 4) + 4) % 4;
+const deviceTurn = (): number => turnOf(typeof window.orientation === "number" ? window.orientation : (screen.orientation?.angle ?? 0));
+
 export async function startNativeStream(): Promise<NativeStream> {
   // カメラを持つ前に受け口を確かめる。どれもだめなら投げて、呼んだ側が WebView のカメラに戻る（controller.startCamera）
   const pick = await pickFrameBase();
@@ -96,10 +104,18 @@ export async function startNativeStream(): Promise<NativeStream> {
   if (!base) throw new Error(`フレームの受け口がありません: ${pick.tries.map((t) => `${t.base} ${t.error ?? t.status}`).join("・")}`);
   const lock = camLockDenom();
   const cam = await HighFps.camStart({ fps: nativeCamFps(), ...(lock > 0 ? { lockShutter: 1 / lock, lockFocus: true, lockWb: true } : {}) });
-  // 背面カメラのフレームは横（センサーの向き）。縦持ちに合わせて時計回りに 90° 回して描く
   const canvas = document.createElement("canvas");
-  canvas.width = cam.height;
-  canvas.height = cam.width;
+  let turn = -1;
+  // 持ち方が変わったら、映像の縦横も入れ替える
+  const fit = () => {
+    const q = deviceTurn();
+    if (q === turn) return;
+    turn = q;
+    const [w, h] = q % 2 ? [cam.height, cam.width] : [cam.width, cam.height];
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
+  };
+  fit();
   const ctx = canvas.getContext("2d", { alpha: false })!;
   const stream = canvas.captureStream();
   const clock: ClockSample[] = [];
@@ -139,7 +155,11 @@ export async function startNativeStream(): Promise<NativeStream> {
       if (!running) break;
       try {
         const vf = new VideoFrame(buf, { format: "NV12", codedWidth: w, codedHeight: h, timestamp: Math.round(pts * 1e6) });
-        ctx.setTransform(0, 1, -1, 0, canvas.width, 0); // 時計回りに 90°
+        fit();
+        if (turn === 0) ctx.setTransform(1, 0, 0, 1, 0, 0);
+        else if (turn === 1) ctx.setTransform(0, 1, -1, 0, canvas.width, 0);
+        else if (turn === 2) ctx.setTransform(-1, 0, 0, -1, canvas.width, canvas.height);
+        else ctx.setTransform(0, -1, 1, 0, 0, canvas.height);
         ctx.drawImage(vf, 0, 0, w, h);
         vf.close();
       } catch {
@@ -156,8 +176,7 @@ export async function startNativeStream(): Promise<NativeStream> {
   return {
     stream,
     base,
-    width: canvas.width,
-    height: canvas.height,
+    turn: () => turn,
     fps: cam.fps,
     stop() {
       running = false;
@@ -169,10 +188,12 @@ export async function startNativeStream(): Promise<NativeStream> {
   };
 }
 
-/** タイマーの録画（ネイティブ）。失敗しても本体は止めない（JS の録画はいつも通り） */
-export async function nativeRecStart(): Promise<boolean> {
+let recTurn = 1; // 録画を始めたときの回し方（フレームはセンサーの向きのまま書くので、書き出しに添えて手元で回す）
+/** タイマーの録画（ネイティブ）。turn: 見るときに時計回りに何回（× 90°）回すか。失敗しても本体は止めない（JS の録画はいつも通り） */
+export async function nativeRecStart(turn: number): Promise<boolean> {
   try {
-    await HighFps.recStart({});
+    await HighFps.recStart({ turn });
+    recTurn = turn;
     return true;
   } catch (e) {
     console.warn("ネイティブの録画を始められませんでした", e);
@@ -183,7 +204,7 @@ export async function nativeRecStart(): Promise<boolean> {
 export async function nativeRecStop(): Promise<NativeRecording | null> {
   try {
     const r = await HighFps.recStop();
-    return "first" in r ? (r as NativeRecording) : null;
+    return "first" in r ? { ...(r as NativeRecording), turn: recTurn } : null;
   } catch (e) {
     console.warn("ネイティブの録画を止められませんでした", e);
     return null;

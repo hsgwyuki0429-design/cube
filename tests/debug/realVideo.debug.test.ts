@@ -21,7 +21,7 @@
 //   REAL_REFINE_FPS=30（精密解析に実際の時間で 1 秒 N 枚までだけ渡す。間引いたときの正確さ。REAL_REFINE_EVERY と違い元の fps によらない）
 //   REAL_NATIVE=ファイル（ネイティブ版の書き出しに添えたネイティブの録画 …-native240.mov。REAL_VIDEO の書き出しと組で、精密解析とライブはこちらの
 //     フレームを撮ったままの fps で読む。時刻は書き出しの native.offsetMs でアプリの時間軸に: アプリの時刻 = (native.first + ファイルの時刻) × 1000 + offsetMs。
-//     REAL_NATIVE_OFFSET=ms で上書き。フレームは横のまま撮れているので時計回りに 90° 回す: src/native/nativeCamera.ts と同じ）
+//     REAL_NATIVE_OFFSET=ms で上書き。フレームは横のまま撮れているので native.turn に合わせて回す: src/native/nativeCamera.ts と同じ）
 //   REAL_DEEP_ALWAYS=0（1 回目の解き直しで、2 手で説明できても 3〜4 手まで探す仮説の数: RefineInput.firstDeepAlways。0 で前の通り）・
 //   REAL_DEEP_ALWAYS_BACK=0（そのうち後ろ向きだけ: RefineInput.firstDeepAlwaysBack）
 //   REAL_START_FILE=ファイル（始まりの状態: JSON の startState か start）
@@ -246,7 +246,7 @@ it("実際のプレイ動画", async () => {
   const allTimes: number[] = []; // 読んだフレームの時刻（ms。REAL_STATS_OUT の fps・抜け）
   // REAL_NATIVE: ネイティブの録画（撮ったままの fps）を書き出しの時間軸で読む
   const nativeFile = exp ? process.env.REAL_NATIVE : undefined;
-  const nativeMeta = (exp as unknown as { native?: { first: number; offsetMs: number | null; fps: number; width: number; height: number } } | null)?.native;
+  const nativeMeta = (exp as unknown as { native?: { first: number; offsetMs: number | null; fps: number; width: number; height: number; turn?: number } } | null)?.native;
   if (nativeFile && !nativeMeta) throw new Error("REAL_NATIVE: 書き出しにネイティブの録画の情報（native）がありません");
   const nativeOffset = Number(process.env.REAL_NATIVE_OFFSET ?? nativeMeta?.offsetMs ?? Number.NaN);
   if (nativeFile && !Number.isFinite(nativeOffset)) throw new Error("REAL_NATIVE: 時刻を合わせる offsetMs がありません（REAL_NATIVE_OFFSET=ms で渡す）");
@@ -261,10 +261,11 @@ it("実際のプレイ動画", async () => {
   const readFrames = async (each: (img: Img, t: number) => void, until = to) => {
     allTimes.length = 0;
     if (nativeFile) {
-      // 横（センサーの向き）のまま書いてあるので、自動の回転を切って時計回りに 90° 回す
-      const nw = nativeMeta!.height;
-      const nh = nativeMeta!.width;
-      const proc = spawn("ffmpeg", ["-v", "error", "-noautorotate", "-i", nativeFile, "-vf", "transpose=1", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]);
+      // 横（センサーの向き）のまま書いてあるので、自動の回転を切って、撮ったときの持ち方（turn。なければ縦持ち）に合わせて回す
+      const turn = nativeMeta!.turn ?? 1;
+      const [nw, nh] = turn % 2 ? [nativeMeta!.height, nativeMeta!.width] : [nativeMeta!.width, nativeMeta!.height];
+      const vf = ["null", "transpose=1", "transpose=1,transpose=1", "transpose=2"][turn];
+      const proc = spawn("ffmpeg", ["-v", "error", "-noautorotate", "-i", nativeFile, "-vf", vf, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]);
       const size = nw * nh * 4;
       let buf = Buffer.alloc(0);
       let k = 0;
