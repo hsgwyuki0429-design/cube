@@ -83,6 +83,12 @@ export interface NativeRecording {
   turn?: number; // 正しい向きにするのに時計回りに何回（× 90°）回すか（なければ 1 = 縦持ち）
   bytes?: number;
   recorded?: boolean;
+  // カメラが捨てた枚数（late = 受け取りが遅れた・buffers = 置き場がない）・始めと終わりの熱・低電力モード・止めたときのシャッター（秒）と ISO
+  drops?: { late?: number; buffers?: number; other?: number };
+  thermal?: string[];
+  lowPower?: boolean;
+  shutter?: number;
+  iso?: number;
 }
 
 export const HighFps = registerPlugin<HighFpsPlugin>("HighFps");

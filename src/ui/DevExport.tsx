@@ -6,8 +6,14 @@ import { settingsStore } from "../app/settings";
 import { summaryLines } from "../app/solveSummary";
 import { useStore } from "../app/store";
 import { timerStore } from "../app/timer";
+import type { NativeRecording } from "../native/highFps";
 import { hasToken, uploadAvailable } from "../native/upload";
 import { bundleStore, devExportOn, exportBundle, prepareBundle, sendBundle, sendStore, summaryOf } from "./bundleExport";
+
+const dropsText = (d: NonNullable<NativeRecording["drops"]>): string => {
+  const n = (d.late ?? 0) + (d.buffers ?? 0) + (d.other ?? 0);
+  return n ? `${n}（遅れ ${d.late ?? 0}・置き場なし ${d.buffers ?? 0}・ほか ${d.other ?? 0}）` : "0";
+};
 
 export function DevExport() {
   const on = useStore(settingsStore, (s) => devExportOn(s));
@@ -33,6 +39,9 @@ export function DevExport() {
   // 精密解析を Swift で全部読んだとき（設定の「Swift で全部読む」）: 何枚読めたか
   const nr = ready ? cap!.nativeReads?.stats : null;
   if (nr) lines.unshift(`Swift で読んだ ${nr.read} 枚（${nr.readFps} 枚/秒・読めず ${nr.dropped}/${nr.offered}）・検出 ${nr.detectMs.mean ?? "?"}ms・当てはめ ${nr.fitMs.mean ?? "?"}ms・最大の遅れ ${nr.maxLagMs}ms`);
+  // カメラが捨てた枚数と本体の熱（ネイティブの録画）
+  const nm = ready ? (cap!.bundle!.native?.meta as Partial<NativeRecording> | undefined) : undefined;
+  if (nm?.drops) lines.unshift(`カメラ 撮れた ${nm.captured} 枚・抜け ${dropsText(nm.drops)}・熱 ${nm.thermal?.join("→") ?? "?"}${nm.lowPower ? "・低電力モード" : ""}`);
   return (
     <div class="dev-export">
       <div class="dev-export-head">
