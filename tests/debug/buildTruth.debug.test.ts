@@ -1,4 +1,4 @@
-// 確かな読みに全部合う「正解」を作る（これまでの正解 = 原画質の精密解析の手順は、途中の状態が局所的に間違っていた: CLAUDE.md）。
+// 確かな読みに全部合う「正解」を作る（これまでの正解 = 原画質の精密解析の手順は、途中の状態が局所的に間違っていた: docs/history.md）。
 // 確かな読み = 直接読んだマス（4 マス以上の面）で、5 枚続けて同じマスに同じステッカー（5 枚以上）。exact.ts の decodeExact を、これを
 // アンカー（絶対の条件）にし、ほかの読みでは候補を落とさない（並べ替えにだけ使う）設定で、動画の最初から完成まで通す。
 //   BT_DIR=dump BT_REF=bm（これまでの正解: 始まりの状態とソルブの始まりの時刻に使う）BT_OUT=フォルダ npx vitest run -c vitest.debug.config.ts tests/debug/buildTruth.debug.test.ts --silent=false

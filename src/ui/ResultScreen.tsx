@@ -311,6 +311,7 @@ function ResultBody({
   const [step, setStep] = useState(-1);
   const api = useRef<ReplayApi | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [aimed, setAimed] = useState(false); // 3D を見る角度を指で変えている
   const [blockIdx, setBlockIdx] = useState(0);
   const [trackW, setTrackW] = useState(0); // タイムラインの幅（px。ブロックの名前が入るかを決める）
   const tRef = useRef(d.from);
@@ -473,6 +474,7 @@ function ResultBody({
             api={onApi}
             onStep={setStep}
             onTurn={() => controller.turnSound()}
+            onAim={setAimed}
             onPlaying={(p) => {
               setPlaying(p);
               if (!p && !steady.current) show(tRef.current);
@@ -512,6 +514,11 @@ function ResultBody({
           <span class="rs-clock">
             <span ref={clock}>0.00</span>
           </span>
+          {aimed && (
+            <button type="button" class="rs-aim" onClick={() => api.current?.resetAim()} aria-label="見る角度を元に戻す">
+              ↺ 元に戻す
+            </button>
+          )}
         </div>
 
       </div>

@@ -1,0 +1,34 @@
+# マーカーの認識（`src/aruco`・`src/vision/arucoFrame.ts`）
+
+JS の読み取り。改善は Swift（`native/detect`）に入れ、ここは今の形のまま予備にする（`docs/native.md` の「Swift で読む」）。
+
+1 フレームは `processFrame`（`src/vision/pipeline.ts`）→ `processAruco`: 検出 → 面の組み立て → 格子で読む → 色で補う → ID なし追跡 → 回転途中の形。
+どの段を使うかはライブと精密解析で違う（`src/vision/CLAUDE.md` の表）。精密解析の既定は検出だけで、面はキューブ当てはめが作る（`src/track/CLAUDE.md`）。
+面の各セルを代表色（`ARUCO_REFS`）の Lab にして `FrameResult` で返すので、観測器・デコーダ・スキャン・精密解析は色の読みと同じ形で動く。
+`memory`（フレームの間で引き継ぐもの）は映像ごとに 1 つ。
+
+- 検出: 専用の検出器（`quadDetect.ts`。二値化は WASM SIMD の `threshWasm.ts`、同じ結果の JS もある）。明るさは max(R, G, B)。直前のフレームのマーカーの周りだけで検出する
+  （`arucoRegion`）。二値化の窓は 3 通り（減らすと崩れる）。認識の Worker は OpenCV を読み込まない
+- 面の組み立て（`reconstructFaces`、`cube.ts`）: マーカーの ID と向きから面の真ん中を決め（`centerOffset`）、3×3 の格子を当てる。1 列・1 枚の面も使う（`partial`）。
+  正面は、いちばんカメラを向いた面でも 62° より傾いていれば作らない（`FRONT_MIN_Z`）
+- 回している途中の層は別の格子（`splitLayer`・`applyTurnLayers`）。同じステッカーは 1 か所だけ（`dedupeStickers`）
+- 格子で読む（`gridRead.ts`、`arucoGrid`）: 面の格子からマーカーの位置を決めて明暗を直接読む
+- 色で補う（`colorFill.ts`）: マーカーの黒い枠のすぐ外側だけで色を測る
+- ID なし追跡（`idTrack.ts`）・回転途中の形（`turn.ts`。`arucoTurn`）
+- 面の割り当ての入れ替わり（`slotJump`）: ライブは Worker 2 つの結果を、撮った順に主の Worker の追跡で見る（`arucoSlotJump: "ordered"`・`orderedSlotJump`）
+- スロットがありえないフレーム（`src/track/slotCheck.ts`。センターの ID と面の接し方から決まる置き方に合わない）: ライブの追跡には「何も見えなかった」として渡す
+  （見え方は `src/track/sight.ts`）。精密解析は、反対の面が同時に見えたことになるフレームだけを捨てる（`RefineInput.slotCheck`）
+- 読み直し（`reread.ts`、`arucoReread`）はライブ・精密解析とも使わない
+- ライブは毎フレーム検出して、組み立てた面の読めなかったマスを格子で読む（`liveMarkers`・`arucoGridTrack: false`）。検出を省くと、新しく見えた面と回し終えた層のマスを読み落とす
+
+1 個の配置の決まり:
+
+- 格子で読むときの明るい所は、マーカーの外の色の縁（ステッカーの 0.42〜0.5）の真ん中を回る点。明るさの基準は符号の明るいマス（上から 1/4）と比べて明るい方、色は符号の明るいマス（`Marker.rgb` と同じ）
+- ライブで読めたとみなす数は 4 枚（`GRID_MIN`）。枠の欠けたマーカー（`weak`）は捨てる。指で隠れたマーカーはそのマスごと読めない
+- `cellShifts`・`ringGeometry` は配置の `at` から決まる
+
+配置の通り道: `stickerPipeline()`（`arucoQuad: true`。省くと OpenCV なので、配置だけ指定したテストは OpenCV）→ `controller.pipelineConfig` を通り、ライブ・精密解析・スキャン・開始と停止・
+動画ファイルの解析・デモの合成キューブが同じ配置になる。記録の `Solve.stickers`・書き出しの `stickers` に残る。知らない配置の名前は `designOf` が止める。
+ほかの符号（`aruco12`・`aruco`）と 1 個の大きさ違い（`half`・`third`）はテスト・比較用（`PipelineConfig.stickers`・`arucoDesign`・`stickerPipelineOf`）。
+
+読めた ID が各段でどれだけ残ったかは `tests/debug/idFunnel.debug.test.ts`（`idFunnel`・`setFaceTrace` は本体では使わない）。
