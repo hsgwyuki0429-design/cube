@@ -302,7 +302,7 @@ function ReadStage({ startT, endT }: { startT: number; endT: number }) {
           <span>マス読めた</span>
         </div>
         <p class="st-sub">
-          フレーム {read ? `${read.done} / ${read.total}` : "—"}
+          {read ? `${read.source === "swift" ? "Swift で" : "録画を"} ${read.done.toLocaleString()} / ${read.total.toLocaleString()} 枚${read.fps ? `（${read.fps}fps）` : ""}` : "—"}
           {frames ? `・1 フレーム平均 ${(total / frames).toFixed(1)} マス` : ""}
         </p>
         <div class="st-strip-head">時間ごとに読めた量（へこみ = 指で隠れた所）</div>
