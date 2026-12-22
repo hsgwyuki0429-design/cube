@@ -23,7 +23,7 @@ interface HighFpsPlugin {
   probeStop(): Promise<Record<string, unknown>>;
   camStart(options: { fps: number; minWidth?: number; lockShutter?: number; lockFocus?: boolean; lockWb?: boolean; lockAfter?: number }): Promise<{ width: number; height: number; fps: number }>;
   camStop(): Promise<Record<string, unknown>>;
-  recStart(options: { bitrate?: number }): Promise<void>;
+  recStart(options: { bitrate?: number; turn?: number }): Promise<void>;
   recStop(): Promise<NativeRecording | Record<string, never>>;
   removeFile(options: { path: string }): Promise<void>;
   frameServer(): Promise<{ port: number; error?: string }>;
@@ -75,6 +75,7 @@ export interface NativeRecording {
   width: number;
   height: number;
   fps: number;
+  turn?: number; // 正しい向きにするのに時計回りに何回（× 90°）回すか（なければ 1 = 縦持ち）
   bytes?: number;
   recorded?: boolean;
 }
