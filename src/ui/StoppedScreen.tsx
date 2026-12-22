@@ -1,7 +1,8 @@
 // 止めた後の画面（タイマーの done の間）: カメラの映像を隠し（カメラは止めない）、真ん中にキューブを出して、精密解析の待ちを見せ場にする。
 // 画面録画がそのまま縦動画になる。3 つの段:
-//   1. 録画を読む: 録画を早送りで流し（精密解析が読んだ時刻に合わせて送る。キューブの所を切り抜く）、直接読めたマーカーに枠。読めたマスの
-//      合計のカウンター・時間ごとの読めた量の帯。録画が大きすぎる・まだないときは 2D の等角のキューブ（左と下の面は鏡に映して）
+//   1. 録画を読む: ソルブ中と同じ 2 つの正方形。上は録画の早送り（精密解析が読んだ時刻に合わせて送る。キューブの所を切り抜く。直接読めた
+//      マーカーに枠）に、読めたマスの合計と時間ごとの読めた量を重ねる。録画が大きすぎる・ないときは数字だけ。下は読めたマスだけに色の付いた
+//      3D（映像と同じ角度: src/ui/ReadCube.tsx）
 //   2. 解き直し: 「太い道」（src/ui/searchRoad.ts）。崩した状態と揃った状態から手の箱の道が伸び、外れた枝は × で切れ、つながったら
 //      1 本の道と「つながった」。下に調べた仮説の数
 //   3. 答えが出たら、リザルト画面（src/ui/ResultScreen.tsx。タイムラインを中心に、最初から実際の速さで 1 回再生する）
@@ -15,9 +16,11 @@ import { useStore } from "../app/store";
 import { timerStore } from "../app/timer";
 import { ARUCO_NAMES } from "../aruco/palette";
 import type { ReadShow, SearchShow } from "../vision/showProtocol";
+import { Band } from "./Band";
 import { DevExport } from "./DevExport";
+import { ReadCube } from "./ReadCube";
 import { ResultScreen, resultData } from "./ResultScreen";
-import { type LabelAt, type Size, drawIsoCube, drawTimed, fitCanvas, watchSize } from "./stopDraw";
+import { type Size, drawTimed, fitCanvas, watchSize } from "./stopDraw";
 import { CropFollower, cropFor } from "./cubeCrop";
 import { Road, roadGoal } from "./searchRoad";
 import { muxRecording } from "../vision/mp4Mux";
@@ -30,46 +33,9 @@ type Stage = "read" | "search" | "result";
 
 const sec1 = (ms: number) => (Math.max(0, ms) / 1000).toFixed(1);
 
-// ---- 2D の等角のキューブ（canvas） ----
-
-function IsoCanvas({ colors, mirrors, dim, cls }: { colors: (string | null)[]; mirrors: boolean; dim?: number; cls: string }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  const size = useRef<Size>({ w: 0, h: 0 });
-  const key = colors.join();
-  const [labels, setLabels] = useState<{ left: LabelAt; down: LabelAt }>({ left: null, down: null });
-  useEffect(() => {
-    const c = ref.current;
-    if (!c) return;
-    const draw = () => {
-      const at = drawIsoCube(c, size.current, { colors, mirrors, dim });
-      // 札の位置は大きさが変わったときだけ変わる
-      setLabels((p) => (p.left?.x === at.left?.x && p.left?.y === at.left?.y && p.down?.x === at.down?.x && p.down?.y === at.down?.y ? p : at));
-    };
-    draw();
-    return watchSize(c, size.current, draw);
-  }, [key, mirrors, dim]);
-  // 鏡の札は DOM で（canvas に日本語の文字を描くと、初めの 1 回が 10ms を超えた）
-  return (
-    <div class={`sp-canvas ${cls}`}>
-      <canvas ref={ref} aria-hidden="true" />
-      {labels.left && (
-        <span class="sp-label" style={{ left: `${labels.left.x}px`, top: `${labels.left.y}px`, transform: "translateX(-50%)" }}>
-          左（鏡）
-        </span>
-      )}
-      {labels.down && (
-        <span class="sp-label" style={{ left: `${labels.down.x}px`, top: `${labels.down.y}px`, transform: "translateY(-50%)" }}>
-          下（鏡）
-        </span>
-      )}
-    </div>
-  );
-}
-
-
 // ---- 1. 録画を読む: 録画の早送り（読めたマーカーに枠）・読めたマスの合計・時間ごとの読めた量 ----
 
-const FF_MAX_BYTES = 48 * 1024 * 1024; // これより大きい録画は早送りを見せない（MP4 に組み直す写しを持つため。2D のキューブにする）
+const FF_MAX_BYTES = 48 * 1024 * 1024; // これより大きい録画は早送りを見せない（MP4 に組み直す写しを持つため。数字だけにする）
 
 // 直近のソルブの録画（止めた後に圧縮し終えたら controller.lastRecording に入る）を MP4 にして video で開く。読んだ時刻に合わせて送る
 function useRecordingUrl(): { url: string; originUs: number; w: number; h: number } | null | "none" {
@@ -106,7 +72,7 @@ function useRecordingUrl(): { url: string; originUs: number; w: number; h: numbe
 }
 
 const CUBE_IN_MARKS = 5; // 画面のキューブの幅は、マーカーの 1 辺のおよそ何個分か（切り抜きの大きさの下限）
-const PAINT_WAIT_MS = 2500; // 録画の絵がこれだけ待っても出なければ、2D のキューブに切り替える
+const PAINT_WAIT_MS = 2500; // 録画の絵がこれだけ待っても出なければ、数字だけにする
 
 // video に絵が出ているか（真っ黒でないか）を小さく描いて確かめる。iPhone は一度も再生していない video を送っても絵を出さないことがある
 let probe: CanvasRenderingContext2D | null = null;
@@ -127,7 +93,7 @@ function painted(v: HTMLVideoElement): boolean {
   }
 }
 
-function FastForward({ rec, read, speed, fallback }: { rec: { url: string; originUs: number; w: number; h: number }; read: ReadShow | null; speed: number; fallback: preact.ComponentChildren }) {
+function FastForward({ rec, read, speed, onNone }: { rec: { url: string; originUs: number; w: number; h: number }; read: ReadShow | null; speed: number; onNone: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<HTMLDivElement>(null);
@@ -136,7 +102,7 @@ function FastForward({ rec, read, speed, fallback }: { rec: { url: string; origi
   const crop = useRef(new CropFollower());
   const readRef = useRef(read);
   readRef.current = read;
-  // 絵が出るまでは 2D のキューブを見せる（真っ黒な枠を見せない）。待っても出なければ、そのまま 2D にする
+  // 絵が出るまでは数字だけを見せる。待っても出なければ、そのまま数字だけにする
   const [state, setState] = useState<"wait" | "ok" | "none">("wait");
   useEffect(() => {
     const v = video.current;
@@ -241,14 +207,16 @@ function FastForward({ rec, read, speed, fallback }: { rec: { url: string; origi
       off();
     };
   }, [rec.url]);
-  if (state === "none") return <>{fallback}</>;
+  useEffect(() => {
+    if (state === "none") onNone();
+  }, [state]);
+  if (state === "none") return null;
   return (
     <div class={`st-ff${state === "ok" ? "" : " wait"}`} ref={host}>
       <div class="st-ff-view" ref={view}>
         <video ref={video} src={rec.url} muted playsInline preload="auto" />
       </div>
       <canvas ref={canvas} aria-hidden="true" />
-      {state === "wait" && fallback}
       <span class="st-ff-tag">
         ▶▶ ×{Math.max(1, Math.round(speed))}　録画 {read ? sec1(Math.max(0, read.t * 1000 - rec.originUs) / 1000) : "0.0"} 秒
       </span>
@@ -282,42 +250,42 @@ function ReadStage({ startT, endT }: { startT: number; endT: number }) {
   const rec = useRecordingUrl();
   const dur = Math.max(1, endT - startT);
   const pos = read ? Math.min(dur, Math.max(0, read.t - startT)) : 0;
-  const colors = useMemo(() => (read ? read.ids.map((id) => (id >= 0 ? STICKER[Math.floor(id / 9)] : null)) : new Array<string | null>(45).fill(null)), [read]);
   const bins = useMemo(() => readBins(chunks, startT, endT, BINS), [chunks, startT, endT]);
   const total = useMemo(() => chunks.reduce((a, c) => a + c.sum, 0), [chunks]);
-  const frames = useMemo(() => chunks.reduce((a, c) => a + c.n, 0), [chunks]);
   const shown = useCountUp(total);
   const top = Math.max(6, ...bins.map((v) => v ?? 0));
   // 早送りの速さ: 録画の時刻の進み ÷ かかった時間
   const began = useRef<{ at: number; t: number } | null>(null);
   if (read && !began.current) began.current = { at: performance.now(), t: read.t };
   const speed = read && began.current ? (read.t - began.current.t) / Math.max(1, performance.now() - began.current.at) : 1;
-  const iso = <IsoCanvas cls="sp-iso" colors={colors} mirrors />;
+  // 早送りが見せられなければ、上の枠は数字だけにする
+  const [none, setNone] = useState(false);
+  const film = rec && rec !== "none" && !none ? rec : null;
   return (
-    <>
-      <div class="st-media">{rec && rec !== "none" ? <FastForward rec={rec} read={read} speed={speed} fallback={iso} /> : iso}</div>
-      <section class="st-count" aria-label="録画を読んでいます">
-        <div class="st-big">
-          <b>{shown.toLocaleString()}</b>
-          <span>マス読めた</span>
-        </div>
-        <p class="st-sub">
-          {read ? `${read.source === "swift" ? "Swift で" : "録画を"} ${read.done.toLocaleString()} / ${read.total.toLocaleString()} 枚${read.fps ? `（${read.fps}fps）` : ""}` : "—"}
-          {frames ? `・1 フレーム平均 ${(total / frames).toFixed(1)} マス` : ""}
-        </p>
-        <div class="st-strip-head">時間ごとに読めた量（へこみ = 指で隠れた所）</div>
-        <div class="st-strip" aria-hidden="true">
-          {bins.map((v, i) => (
-            <i key={i} class={v === null ? "none" : (i + 0.5) / BINS > pos / dur ? "later" : ""} style={{ height: `${v === null ? 4 : Math.max(6, (v / top) * 100)}%` }} />
-          ))}
-          <em style={{ left: `${(pos / dur) * 100}%` }} />
-        </div>
-        <div class="st-axis">
-          <span>0.0</span>
-          <span>{sec1(dur)}</span>
-        </div>
-      </section>
-    </>
+    <div class="pl-halves">
+      <div class="pl-cam">
+        {film && <FastForward rec={film} read={read} speed={speed} onNone={() => setNone(true)} />}
+        <section class={`st-count${film ? "" : " alone"}`} aria-label="録画を読んでいます">
+          <div class="st-big">
+            <b>{shown.toLocaleString()}</b>
+            <span>マス読めた</span>
+          </div>
+          <div class="st-strip" aria-hidden="true">
+            {bins.map((v, i) => (
+              <i key={i} class={v === null ? "none" : (i + 0.5) / BINS > pos / dur ? "later" : ""} style={{ height: `${v === null ? 4 : Math.max(6, (v / top) * 100)}%` }} />
+            ))}
+            <em style={{ left: `${(pos / dur) * 100}%` }} />
+          </div>
+          <p class="st-sub">
+            {read ? `${read.source === "swift" ? "Swift で" : "録画を"} ${read.done.toLocaleString()} / ${read.total.toLocaleString()} 枚${read.fps ? `（${read.fps}fps）` : ""}` : "—"}
+          </p>
+        </section>
+      </div>
+      <div class="pl-rule" aria-hidden="true" />
+      <div class="pl-3d">
+        <ReadCube read={read} />
+      </div>
+    </div>
   );
 }
 
@@ -360,7 +328,7 @@ function SearchStage({ startT, endT }: { startT: number; endT: number }) {
         <span class="st-road-end start">崩した状態</span>
         <span class="st-road-end goal">揃った</span>
       </div>
-      <section class={`st-count st-road-count ${met ? "is-met" : ""}`} aria-label="手順を探しています">
+      <section class={`st-road-count ${met ? "is-met" : ""}`} aria-label="手順を探しています">
         <b>{met ? "つながった" : seen}</b>
         <span>{met ? `${seen} 通りから 1 つ` : "通り調べた"}</span>
       </section>
@@ -374,20 +342,20 @@ function StoppedTop({ r, stage }: { r: Solve; stage: Stage }) {
   const search = useStore(showStore, (s) => s.search?.stage ?? "first");
   const tag = stage === "read" ? "① 録画を読む" : `② ${STAGE_NAME[search]}`;
   return (
-    <header class="st-band">
-      <div class="st-band-top">
-        <span>{r.quickTime ? "止めた／タイム確定" : "止めた／速報"}</span>
-      </div>
-      <div class="st-band-row">
-        <div class="st-time" key={`t-${r.id}`}>
+    <Band
+      label={r.quickTime ? "止めた／タイム確定" : "止めた／速報"}
+      main={
+        <span key={`t-${r.id}`}>
           {formatTime(effectiveTime(r))}
           {r.penalty === "+2" && <small> +2</small>}
-        </div>
+        </span>
+      }
+      side={
         <span class="st-tag" key={stage}>
           {tag}
         </span>
-      </div>
-    </header>
+      }
+    />
   );
 }
 

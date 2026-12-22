@@ -6,6 +6,7 @@ import type { Hypothesis } from "../track/decoder";
 import type { SearchStep } from "../track/offline";
 import { type FaceLayer, cellH } from "../aruco/cube";
 import { type Mat3, applyH } from "./homography";
+import { FocalTracker } from "./pose";
 import { type DirShow, NEAR_COST, type ReadShow, SHOW_EVERY_MS, type SearchShow, type SearchStage, type ShowFrames, type ShowMessage, RIVALS, RIVAL_MOVES } from "./showProtocol";
 
 // 見失っている観測: 一番よい仮説の観測の矛盾がこれ以上（offline.ts の LOST_COST と同じ）。3 つ続いたら、その始まりで「進んだ所」を止める
@@ -157,6 +158,7 @@ export class ShowFeed {
   private b = new DirTracker(true);
   private meetT: number | null = null;
   private step: SearchShow["step"];
+  private readonly focal = new FocalTracker();
   private sum = 0;
   private n = 0;
   private t0 = Infinity;
@@ -169,8 +171,15 @@ export class ShowFeed {
     private readonly now: () => number = () => performance.now(),
   ) {}
 
-  // 処理したフレーム（Refiner.onFrame）
-  frame(t: number, r: { faces: readonly ShowFace[] }): void {
+  // キューブの傾き（送るフレームだけ。ライブの 3D と同じ求め方）
+  private tilt(faces: readonly ShowFace[], [w, h]: readonly [number, number]): number[] | null {
+    const seen = faces.flatMap((f) => (f.H && !f.layer ? [{ slot: f.slot, H: f.H, rot: 0 }] : []));
+    const p = this.focal.estimate(seen, w, h);
+    return p && p.err < Math.max(4, w / 100) ? p.R : null;
+  }
+
+  // 処理したフレーム（Refiner.onFrame）。size: そのフレームの大きさ（画素）
+  frame(t: number, r: { faces: readonly ShowFace[] }, size?: readonly [number, number]): void {
     this.sum += countDirect(r.faces);
     this.n++;
     if (t < this.t0) this.t0 = t;
@@ -180,7 +189,8 @@ export class ShowFeed {
     if (now - this.lastPost < SHOW_EVERY_MS) return;
     this.lastPost = now;
     const { ids, cells } = directIds(r.faces);
-        const msg: ReadShow = { kind: "read", token: this.token, t, ids, cells, sum: this.sum, n: this.n, t0: this.t0, t1: this.t1, ...this.frames(), marks: directMarks(r.faces) };
+    const tilt = size && this.tilt(r.faces, size);
+    const msg: ReadShow = { kind: "read", token: this.token, t, ids, cells, sum: this.sum, n: this.n, t0: this.t0, t1: this.t1, ...this.frames(), marks: directMarks(r.faces), ...(tilt ? { tilt } : {}) };
     this.sum = 0;
     this.n = 0;
     this.t0 = Infinity;

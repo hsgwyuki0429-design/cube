@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { inverseMove } from "../src/cube/model";
+import { projectedFace } from "../src/aruco/turn";
+import { F, U, inverseMove } from "../src/cube/model";
 import type { Hypothesis } from "../src/track/decoder";
 import { DirTracker, ShowFeed, showFrames } from "../src/vision/showFeed";
+import { defaultFocal, rotationAngle } from "../src/vision/pose";
 import type { ShowMessage } from "../src/vision/showProtocol";
 import { LiveReads, directCells } from "../src/app/liveReads";
 import { readBins } from "../src/app/stopShow";
@@ -46,6 +48,24 @@ describe("止めた後の画面の知らせ（Worker 側）", () => {
     // まだ 1 枚も届いていない・1 枚だけ
     expect(showFrames([], 0, 1000, -Infinity, "video")).toEqual({ done: 0, total: 0, fps: 0, source: "video" });
     expect(showFrames([5], -Infinity, Infinity, 5, "video")).toMatchObject({ done: 1, total: 1, fps: 0 });
+  });
+
+  it("キューブの傾き: 見えている面の格子から求める（映像と同じ角度の 3D 用）。面が足りなければ付けない", () => {
+    const [w, h] = [640, 480];
+    // 縦に 35°・横に 20° 傾けたキューブの、正面と上の面
+    const [a, b] = [0.61, 0.35];
+    const R = [Math.cos(b), 0, Math.sin(b), Math.sin(a) * Math.sin(b), Math.cos(a), -Math.sin(a) * Math.cos(b), -Math.cos(a) * Math.sin(b), Math.sin(a), Math.cos(a) * Math.cos(b)];
+    const pose = { R, t: [0, 0, -14] as [number, number, number], err: 0, faces: 2, focal: defaultFocal(w, h) };
+    const faces = [F, U].map((slot) => ({ slot, H: projectedFace(pose, { width: w, height: h }, slot)! }));
+    const out: ShowMessage[] = [];
+    let now = 0;
+    const feed = new ShowFeed((m) => out.push(m), 1, undefined, () => now);
+    feed.frame(0, { faces }, [w, h]);
+    now = 200;
+    feed.frame(10, { faces: [] }, [w, h]);
+    const [x, y] = out;
+    expect(x.kind === "read" && x.tilt && rotationAngle(x.tilt, R)).toBeLessThan(0.03);
+    expect(y.kind === "read" && y.tilt).toBeUndefined();
   });
 
   it("1 秒 10 回まで・読んだマスの合計と枚数・段が変わったらすぐ送る", () => {

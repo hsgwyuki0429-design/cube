@@ -201,6 +201,15 @@ try {
           if (k) window.__adviceLog.push([window.__cubevisionTimer.get().phase, k]);
         }, 100);
       });
+      // 上の帯の高さと正方形の大きさ（どの画面でも同じはず: src/split.css）。画面の名前 → [帯, 正方形…]
+      const frames = {};
+      const measure = async (name) => {
+        frames[name] = await page.evaluate(() => {
+          const h = (e) => Math.round(e.getBoundingClientRect().height);
+          const shown = (e) => e.checkVisibility({ visibilityProperty: true }) && e.getBoundingClientRect().height > 0;
+          return [".pl-band", ".pl-cam, .pl-3d, .rs-cube, .rs-video-view"].map((q) => [...document.querySelectorAll(q)].filter(shown).map(h));
+        });
+      };
       try {
         // E2E_SHOTS=フォルダ: スクランブル中（3 手目から）・インスペクション（1 秒後）・ソルブ中（2 秒後）の画面を撮る
         if (process.env.E2E_SHOTS) {
@@ -216,6 +225,7 @@ try {
             if (wait !== undefined && !shot[ph.phase] && Date.now() - since[ph.phase] >= wait && (ph.phase !== "scrambling" || ph.done >= 3)) {
               shot[ph.phase] = true;
               await page.screenshot({ path: `${process.env.E2E_SHOTS}/seed${seed}-${ph.phase}.png` });
+              await measure(ph.phase);
               console.log(`  画面: ${process.env.E2E_SHOTS}/seed${seed}-${ph.phase}.png`);
             }
             await page.waitForTimeout(100);
@@ -276,6 +286,7 @@ try {
             if (!seen.resultShot && since >= 2500) {
               seen.resultShot = true;
               await page.screenshot({ path: `${dir}/seed${seed}-3-result.png` });
+              await measure("result");
               console.log(`  止めた後の画面: ${dir}/seed${seed}-3-result.png`);
             }
             // 自動の再生が終わった: 再生中のメインスレッド、続けて 3 秒止まっている間
@@ -292,14 +303,33 @@ try {
               await page.screenshot({ path: `${dir}/seed${seed}-4-phase.png` });
               console.log(`  止めた後の画面: ${dir}/seed${seed}-4-phase.png`);
               // 見やすい向き（はじめから ¼）で F2L の 2 つ目から（ペアが光る）
-              await page.locator(".rs-views button", { hasText: "見やすい向き" }).click();
+              await page.locator(".rs-easy").click();
               const f2 = page.locator(".rs-block", { hasText: "F2L 2" });
               if (await f2.count()) await f2.first().click();
               else await page.locator(".rs-block").last().click();
               await page.waitForTimeout(900);
               await page.screenshot({ path: `${dir}/seed${seed}-5-easy.png` });
               console.log(`  止めた後の画面: ${dir}/seed${seed}-5-easy.png`);
-              await page.locator(".rs-views button", { hasText: "手順の向き" }).click();
+              await page.locator(".rs-easy").click();
+              // 1 画面に収まる: 「次のソルブ」の行が、流さなくても下のバー（横持ちは画面の下）より上に終わる
+              const spill = await page.evaluate(() => {
+                const box = document.querySelector(".sp-is-result");
+                return Math.round(document.querySelector(".rs").getBoundingClientRect().height - box.clientHeight);
+              });
+              if (spill > 1) failures++;
+              console.log(`  リザルトが 1 画面に収まる: ${spill > 1 ? `NG（${spill}px はみ出す）` : "OK"}`);
+              // X クロス: 押すと上の 3D の場所で回して見せ、もう一度押すと戻る
+              const xc = page.locator(".rs-xc:not([disabled])");
+              if (await xc.count()) {
+                await xc.click();
+                await page.waitForTimeout(1500);
+                await page.screenshot({ path: `${dir}/seed${seed}-5b-xcross.png` });
+                const on = await page.locator(".rs-x").count();
+                await xc.click();
+                const off = await page.locator(".rs-x").count();
+                if (on !== 1 || off !== 0) failures++;
+                console.log(`  X クロスの再生: ${on === 1 && off === 0 ? "OK" : "NG"}`);
+              }
               await page.locator(".rs-speeds button", { hasText: "1×" }).click();
               // 動画と比べる: 2 分割の画面が開き、動画のフレームの時刻と 3D・タイムラインの時刻が合っているか。戻れるか
               const toCmp = page.locator(".rs-tocmp");
@@ -311,6 +341,7 @@ try {
                 await page.waitForSelector(".rs-video .rs-tag", { timeout: 15000 }).catch(() => undefined);
                 await page.waitForTimeout(2600);
                 await page.screenshot({ path: `${dir}/seed${seed}-7b-compare.png` });
+                await measure("compare");
                 // 再生中、出たフレームごとの 動画の時刻 − 画面の秒数: 初めと終わりの 10 枚の中央の差（たまっていくずれ）と、揺れの幅（機械の重さで変わるので見るだけ）
                 const drift = await page.evaluate(
                   () =>
@@ -336,7 +367,7 @@ try {
                   await page.waitForTimeout(500);
                   await page.screenshot({ path: `${dir}/seed${seed}-7c-hop${i}.png` });
                 }
-                await page.locator(".rs-cmp-back").click();
+                await page.locator(".rs-cmp-back:visible").click();
                 await page.waitForTimeout(700);
                 const back = (await page.locator(".rs-cmp").count()) === 0 && (await page.locator(".rs-phase").count()) === 1;
                 const ok = drift !== null && drift.drift < 0.05 && back;
@@ -349,12 +380,16 @@ try {
               // データの画面から開いた記録も同じリザルト画面
               await page.locator('.appnav button[aria-label="データ"]').click();
               await page.waitForTimeout(500);
+              await measure("data");
               await page.locator(".history-list button").first().click();
               await page.waitForTimeout(2500);
               const saved = await page.locator(".solve-view .rs-timeline").count();
               await page.screenshot({ path: `${dir}/seed${seed}-6-saved.png` });
               console.log(`  止めた後の画面: ${dir}/seed${seed}-6-saved.png（リザルト画面 ${saved ? "OK" : "なし"}）`);
-              await page.locator(".sv-back").click();
+              await page.locator(".solve-view .rs-next").click();
+              await page.locator('.appnav button[aria-label="設定"]').click();
+              await page.waitForTimeout(300);
+              await measure("settings");
               await page.locator('.appnav button[aria-label="プレイ"]').click();
               break;
             }
@@ -364,6 +399,7 @@ try {
               const name = st.stage === "search" ? "2-search" : "1-read";
               await page.screenshot({ path: `${dir}/seed${seed}-${name}.png` });
               console.log(`  止めた後の画面: ${dir}/seed${seed}-${name}.png`);
+              await measure(st.stage);
               if (st.stage === "read") readShots++;
               if (st.stage === "search" && since >= 300) seen.searchLate = true;
             }
@@ -372,6 +408,10 @@ try {
         }
         const ds = await page.evaluate(() => ({ draw: { ...window.__cubevisionShowDraw }, received: window.__cubevisionShow?.get().received }));
         console.log(`  止めた後の画面: 段 ${Object.keys(seen).filter((k) => !["resultShot", "searchLate", "crossShot"].includes(k)).join("→")}・知らせ ${ds.received}・描画 ${ds.draw.n} 回 平均 ${(ds.draw.total / Math.max(1, ds.draw.n)).toFixed(2)}ms 最大 ${ds.draw.max.toFixed(2)}ms・2ms を超えた ${ds.draw.over2} 回（canvas の大きさを決めた描画 ${ds.draw.sized} 回・最大 ${ds.draw.sizedMax.toFixed(2)}ms、それ以外の最大 ${ds.draw.steadyMax.toFixed(2)}ms）`);
+        const sizes = Object.values(frames);
+        const same = new Set(sizes.flatMap((f) => f[0])).size === 1 && new Set(sizes.flatMap((f) => f[1])).size === 1;
+        if (!same) failures++;
+        console.log(`  帯の高さと正方形: ${same ? "OK" : "NG"}（${Object.entries(frames).map(([k, f]) => `${k} ${f[0]}/${f[1].join("・") || "-"}`).join("、")}）`);
         if (mainLine) console.log(`  リザルト画面: ${mainLine}`);
       }
       // E2E_PENALTY=1: リザルト画面で +2・DNF を付けて外す・インスペクションで自動で付いた +2 が出て外せる・削除（確かめてから）。今の動きと同じか

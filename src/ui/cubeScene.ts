@@ -33,6 +33,8 @@ import { turnMs } from "./turnTiming";
 
 // 面 U R F D L B の色（明るい標準配色。スピードキューブのステッカーに近い色）
 export const FACE_COLORS = ["#f4f5f0", "#e3263a", "#13b255", "#ffd42a", "#ff7a12", "#1f5fe0"];
+// 状態の色の番号にこれを入れたステッカーは黒で描く（読めていないマス: src/ui/ReadCube.tsx）
+export const UNREAD = 6;
 
 // 見る目線: 定点のときは少し上（緯度）・少し右（経度）から（3 面が見える）。カメラの向きに合わせるときは真正面から（カメラと同じ）
 const EYE_LAT = (26 * Math.PI) / 180;
@@ -107,6 +109,7 @@ export class CubeScene {
     this.setEye(false);
 
     this.mats = FACE_COLORS.map((c) => (opts.flat ? new MeshBasicMaterial({ color: new Color(c) }) : new MeshStandardMaterial({ color: new Color(c), roughness: 0.28, metalness: 0, envMapIntensity: 0.55 })));
+    this.mats.push(new MeshBasicMaterial({ color: 0x26262a }));
     // F2L のペアを目立たせる: ペアはふつうの色と黒い本体のまま、ほかは色を白っぽく・本体も明るい灰色にする（入れ終えた所は少し濃く残す）。
     // 前はほかを暗くしていて、ペアの黒い本体と暗くした色が混ざり、キューブ全体も見えにくかった
     this.paleMats = { solved: FACE_COLORS.map((c) => pale(c, 0.45)), rest: FACE_COLORS.map((c) => pale(c, 0.85)) };

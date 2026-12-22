@@ -141,12 +141,12 @@ function Timeline({ solves, width }: { solves: Solve[]; width: number }) {
         <path class="viz-line s2" d={path(ao5)} />
         <path class="viz-line s3" d={path(ao12)} />
         {l5 >= 0 && (
-          <text class="viz-label" x={X(l5) + 4} y={Y(ao5[l5]!) + 3}>
+          <text class="viz-label" x={X(l5) + 4} y={Y(ao5[l5]!) + 3 + (l12 >= 0 && Math.abs(Y(ao5[l5]!) - Y(ao12[l12]!)) < 12 ? (ao5[l5]! <= ao12[l12]! ? 6 : -6) : 0)}>
             ao5
           </text>
         )}
         {l12 >= 0 && (
-          <text class="viz-label" x={X(l12) + 4} y={Y(ao12[l12]!) + 12}>
+          <text class="viz-label" x={X(l12) + 4} y={Y(ao12[l12]!) + 3 + (l5 >= 0 && Math.abs(Y(ao5[l5]!) - Y(ao12[l12]!)) < 12 ? (ao5[l5]! <= ao12[l12]! ? -6 : 6) : 0)}>
             ao12
           </text>
         )}

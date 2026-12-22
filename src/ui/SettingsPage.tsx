@@ -5,6 +5,7 @@ import { controller } from "../app/controller";
 import { settingsStore, updateSettings } from "../app/settings";
 import { connectPad, disconnectPad, padStore } from "../app/ganTimer";
 import { useStore } from "../app/store";
+import { Band } from "./Band";
 import { HelpPage } from "./HelpPage";
 import { DevSettings } from "./DevSettings";
 import { Card, Field, Segments, SettingsLink, Toggle } from "./settingsParts";
@@ -92,20 +93,23 @@ export function SettingsPage() {
   if (view !== "main")
     return (
       <div class="page settings" ref={page} key={view}>
-        <header class="set-head">
-          <h2>{view === "help" ? "使い方" : "開発・試し用"}</h2>
-          <button class="set-back" onClick={() => setView("main")}>
-            ← 設定に戻る
-          </button>
-        </header>
-        {view === "help" ? <HelpPage /> : <DevSettings />}
+        <Band
+          title
+          label={
+            <button class="pl-back" onClick={() => setView("main")}>
+              ‹ 設定に戻る
+            </button>
+          }
+          main={view === "help" ? "使い方" : "開発・試し用"}
+        />
+        <div class="set-cols">{view === "help" ? <HelpPage /> : <DevSettings />}</div>
       </div>
     );
   return (
     <div class="page settings" ref={page} key={view}>
-      <header class="set-head">
-        <h2>設定</h2>
-      </header>
+      <Band title main="設定" />
+      <div class="set-cols">
+      <div class="set-col">
       <Card title="カメラ">
         <Field label="使うカメラ" desc={info ? `使用中: ${info.label || "カメラ"}（${info.width}×${info.height}${info.frameRate ? `・${Math.round(info.frameRate)}fps` : ""}）` : "カメラを一度許可すると、超広角なども選べます"}>
           <CameraSelect />
@@ -124,6 +128,8 @@ export function SettingsPage() {
         </Field>
       </Card>
 
+      </div>
+      <div class="set-col">
       <Card title="表示">
         <Field label="手順の表記" desc="持ち方: いまの持ち方で見た R・U。色: 白を U・緑を F に固定" group>
           <Segments k="notation" options={[["relative", "持ち方"], ["absolute", "色"]]} />
@@ -143,6 +149,8 @@ export function SettingsPage() {
         <SettingsLink label="開発・試し用" note="書き出し・スマートキューブ・Swift の試し" onClick={() => setView("dev")} />
       </nav>
       <VersionLine />
+      </div>
+      </div>
     </div>
   );
 }
