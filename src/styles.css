@@ -1794,22 +1794,6 @@ input[type="range"] {
   flex-direction: column;
   flex: 1;
 }
-.help-details {
-  margin-top: 16px;
-}
-.help-details summary {
-  cursor: pointer;
-  font-weight: 800;
-  font-size: 18px;
-  padding: 10px 0;
-}
-.help-details .page {
-  padding: 0;
-}
-.help-details .page h2 {
-  display: none;
-}
-
 /* ===================== データ ===================== */
 .chart-grid {
   display: grid;
@@ -2161,41 +2145,6 @@ button.mv,
   border-radius: 12px;
   padding: 14px 4px;
   font-size: 14px;
-}
-
-/* 設定: 1 行に「ラベル | 選択欄・スイッチ」。説明はその下に小さく */
-.settings h2 {
-  margin: 4px 0 10px;
-}
-.settings .card-head {
-  padding: 10px 14px 0;
-}
-.settings .card-body.form {
-  padding: 4px 14px 10px;
-  gap: 0;
-}
-.settings .field {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 2px 12px;
-  align-items: center;
-  padding: 8px 0;
-}
-.settings .field .desc {
-  grid-column: 1 / -1;
-  margin: 0;
-}
-.settings .field select {
-  width: auto;
-  max-width: 58vw;
-}
-.settings .field input[type="checkbox"] {
-  width: 20px;
-  height: 20px;
-  accent-color: var(--accent);
-}
-.settings .card + .card {
-  margin-top: 8px !important;
 }
 
 /* 記録の詳しい画面の 3D の再生（src/ui/ReplayCube.tsx） */

@@ -65,10 +65,8 @@ export function DetectBenchPanel() {
   };
 
   return (
-    <div style={{ marginTop: 12 }}>
-      <p class="small muted" style={{ margin: "0 0 8px" }}>
-        Swift で読む試し: 撮ったフレームのマーカーを Swift で検出して、1 枚の時間と 1 秒に何枚読めるかを 4 通り × {SECONDS} 秒で測ります。キューブをカメラに向けて、ふつうに回してください。
-      </p>
+    <div class="field-block">
+      <p class="desc">Swift の検出の速さ: 1 枚の時間と 1 秒に読める枚数を、4 通り × {SECONDS} 秒で測ります。キューブを映して、ふつうに回してください。</p>
       <div class="btn-row">
         <button class="btn" disabled={busy} onClick={() => void run()}>
           {busy ? "測っています…" : "Swift の検出を測る"}

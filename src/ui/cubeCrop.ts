@@ -20,8 +20,9 @@ export interface Crop {
 
 export const NO_CROP: Crop = { k: 1, tx: 0, ty: 0 };
 
-// 枠（W×H）の中の点 pts を囲む四角を真ん中に、CROP_FILL の大きさで映す切り抜き
-export function cropFor(pts: Pt[], W: number, H: number): Crop | null {
+// 枠（W×H）の中の点 pts を囲む四角を真ん中に、CROP_FILL の大きさで映す切り抜き。minBox: 四角がこれより小さければこの大きさとみなす
+// （読めたマーカーが 1〜2 個だけのとき、そのマーカーだけを大きく映してキューブがはみ出さないように）
+export function cropFor(pts: Pt[], W: number, H: number, minBox = 1): Crop | null {
   if (pts.length < 3 || W <= 0 || H <= 0) return null;
   let x0 = Infinity;
   let y0 = Infinity;
@@ -33,8 +34,8 @@ export function cropFor(pts: Pt[], W: number, H: number): Crop | null {
     if (y < y0) y0 = y;
     if (y > y1) y1 = y;
   }
-  const bw = Math.max(x1 - x0, 1);
-  const bh = Math.max(y1 - y0, 1);
+  const bw = Math.max(x1 - x0, minBox);
+  const bh = Math.max(y1 - y0, minBox);
   const k = Math.min(CROP_MAX, Math.max(1, CROP_FILL * Math.min(W / bw, H / bh)));
   return clampCrop({ k, tx: -k * ((x0 + x1) / 2 - W / 2), ty: -k * ((y0 + y1) / 2 - H / 2) }, W, H);
 }

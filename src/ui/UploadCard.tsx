@@ -1,4 +1,4 @@
-// 設定画面の「送り先（開発用・ネイティブ版）」: 開発用の書き出しを iPhone からワンタップで GitHub のリリースに送るための鍵と送り先（src/native/upload.ts）。
+// 設定画面の「送り先」（開発・試し用の画面・ネイティブ版だけ）: 開発用の書き出しを iPhone からワンタップで GitHub のリリースに送るための鍵と送り先（src/native/upload.ts）。
 // 鍵は端末のキーチェーンに入れる（画面には末尾も出さない）。作り方は docs/native.md の「ワンタップで送る」
 import { useEffect, useState } from "preact/hooks";
 import { hasToken, setToken, setUploadTarget, uploadTarget } from "../native/upload";
@@ -22,11 +22,11 @@ export function UploadCard() {
     }
   };
   return (
-    <div class="card" style={{ marginTop: 12 }}>
-      <div class="card-head">送り先（開発用）</div>
+    <section class="card">
+      <h3 class="card-head">送り先</h3>
       <div class="card-body">
-        <p class="small muted" style={{ margin: "0 0 10px" }}>
-          鍵を入れると、止めた後の画面に「送る」が出て、書き出し（録画・240fps の録画・ライブの記録・解析の結果・スマートキューブの記録）を 1 回で GitHub のリリースに送ります。鍵は GitHub の「細かい権限のトークン」（このリポジトリだけ・Contents の読み書きだけ）。{saved === null ? "" : saved ? "鍵は入っています。" : "鍵はまだありません。"}
+        <p class="desc">
+          鍵を入れると、止めた後の画面の「書き出す」の隣に「送る」が出て、書き出しを 1 回で GitHub のリリースに送れます。鍵は GitHub の「細かい権限のトークン」（このリポジトリだけ・Contents の読み書きだけ）。{saved === null ? "" : saved ? "鍵は入っています。" : "鍵はまだありません。"}
         </p>
         <div class="form">
           <label class="field">
@@ -77,6 +77,6 @@ export function UploadCard() {
           )}
         </div>
       </div>
-    </div>
+    </section>
   );
 }
