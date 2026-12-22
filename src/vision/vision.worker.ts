@@ -18,6 +18,7 @@ import { type RefineInput, Refiner } from "./refine";
 import { DetectPool, ParallelFeeder, poolSize } from "./detectPool";
 import { stickerScheme } from "../aruco/codes";
 import { detectWithHint, detectorFor, markersOf, orderedSlotJump } from "./arucoFrame";
+import { readGap } from "./readGaps";
 import { NativeLive } from "../track/shape/nativeLive";
 import { DEFAULT_PIPELINE, type FrameResult, type PipelineConfig, frameReading, processFrame } from "./pipeline";
 import type { FrameMessage, FromWorker, LiveMarker, LiveRead, StreamPartial, ToWorker } from "./protocol";
@@ -88,6 +89,8 @@ interface Stream {
   nativeLatest: number; // 届いた Swift の読みの最後の時刻
   nativeUsed: number; // 追跡に入れた Swift の読みの数
   nativeGot: number; // 届いた Swift の読みの数
+  readTimes: number[]; // 届いた Swift の読みと録画のフレームの時刻（ms。読みが途切れていないか: src/vision/readGaps.ts）
+  recTimes: number[];
 }
 
 // Swift が読んだフレームを追跡に入れる（RefineInput.native。録画のフレームの streamFrame と同じ決まりで間引く・遅れを知らせる）
@@ -725,7 +728,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           if (!msg.input) return;
           const refiner = newRefiner(msg.input);
           const par = parallelFeeder(refiner, msg.input.parallel === undefined ? 0 : poolFor(msg.input));
-          s = { refiner, decoder: null, fedUntil: 0, lastPartial: -Infinity, still: new StillSkipper(), fullFrom: msg.inspection ? Infinity : -Infinity, held: [], lastInspect: -Infinity, par, lastSeen: -Infinity, solvingAt: null, endAt: null, duty: 1, lazy: false, show: null, fed: [], liveFrom: Infinity, live: [], size: null, liveT: -Infinity, liveUsed: 0, liveLatest: -Infinity, liveWake: null, liveWaited: 0, native: msg.input.native ? [] : null, nativeLatest: -Infinity, nativeUsed: 0, nativeGot: 0 };
+          s = { refiner, decoder: null, fedUntil: 0, lastPartial: -Infinity, still: new StillSkipper(), fullFrom: msg.inspection ? Infinity : -Infinity, held: [], lastInspect: -Infinity, par, lastSeen: -Infinity, solvingAt: null, endAt: null, duty: 1, lazy: false, show: null, fed: [], liveFrom: Infinity, live: [], size: null, liveT: -Infinity, liveUsed: 0, liveLatest: -Infinity, liveWake: null, liveWaited: 0, native: msg.input.native ? [] : null, nativeLatest: -Infinity, nativeUsed: 0, nativeGot: 0, readTimes: [], recTimes: [] };
           const made = s;
           s.show = showFor(refiner, msg.input, () => streamFrames(made));
           if (pendingLazy.delete(msg.id)) s.lazy = true;
@@ -737,6 +740,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         // Swift の読みで解析するときは録画を読まない（受け取った時刻だけ数える）
         if (st.native) {
           st.fedUntil = Math.max(st.fedUntil, rec.chunks[rec.chunks.length - 1].timestamp / 1000);
+          for (const c of rec.chunks) st.recTimes.push(c.timestamp / 1000);
           return;
         }
         if (!st.decoder) {
@@ -775,6 +779,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         for (const f of frames)
           if (f.t > Math.max(s.nativeLatest, s.lastSeen)) {
             s.native.push(f);
+            s.readTimes.push(f.t);
             if (s.show) s.fed.push(f.t);
           }
         s.nativeGot += frames.length;
@@ -839,6 +844,9 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           // share はライブが読まなかったフレームを録画から読むので、いつも最後まで
           if (!liveOn || s.refiner.liveFeed?.share || s.lastSeen < s.liveFrom) await s.decoder?.flush();
           if (liveOn) pumpLive(s, msg.to);
+          // Swift の読みが途切れていて録画はあるなら、ここで失敗にして録画全体で解き直してもらう（controller.endAnalysis）
+          const gap = s.native ? readGap(s.readTimes, s.recTimes, s.fullFrom, msg.to) : 0;
+          if (gap) throw new Error(`Swift の読みが ${(gap / 1000).toFixed(1)} 秒途切れました`);
           pumpNative(msg.id, s, true);
           const par = await s.par;
           await par?.feeder.flush();

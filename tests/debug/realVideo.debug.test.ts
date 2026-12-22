@@ -287,6 +287,18 @@ it("実際のプレイ動画", async () => {
       }
       return;
     }
+    // JS の録画を撮らなかった書き出し（?jsrec=0）: 映像がないので、Swift の読みの時刻だけを進める（REAL_NATIVE_READS=1 で）
+    if (exp && !exp.recorder.chunks) {
+      const reads = loadNativeReads(file);
+      if (!reads || process.env.REAL_NATIVE_READS !== "1") throw new Error("映像のない書き出しです（REAL_NATIVE_READS=1 か REAL_NATIVE=…-native240.mov で）");
+      const none = { data: new Uint8ClampedArray(4), width: 1, height: 1 };
+      for (const f of decodeLat(reads, (exp as unknown as { nativeReads: { offsetMs: number } }).nativeReads.offsetMs)) {
+        if (f.t > until * 1000) break;
+        allTimes.push(f.t);
+        if (f.t >= from * 1000) each(none, f.t);
+      }
+      return;
+    }
     if (exp) {
       await readExportFrames(file, exp, (img, tUs) => {
         const t = tUs / 1000;

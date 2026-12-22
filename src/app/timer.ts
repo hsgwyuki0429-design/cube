@@ -337,7 +337,7 @@ function finish(u: TrackUpdate | null, how: StopReason, lookT?: number, pad?: Pa
   const timeMs = pad ? pad.ms : Math.max(0, endT - s.startT);
   const inspectionMs = s.startT - s.inspectionStart;
   const penalty: Solve["penalty"] = settingsStore.get().inspection ? (inspectionMs > 17000 ? "DNF" : inspectionMs > 15000 ? "+2" : "") : "";
-  const analyze = recording && controller.recorder.recording;
+  const analyze = recording && controller.capturing;
   const reads = liveReads.sum(s.startT, endT);
   const solve: Solve = {
     id: `${Date.now()}`,
