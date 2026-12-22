@@ -85,6 +85,9 @@ export interface MotionOptions {
   fillGain: number; // 回っているとした方が、回っていないとしたときよりこれだけ合う（latticeCost の単位: 合わないマーカー 1 枚 = 1）
   // 案B: 見えている層だけが短い時間で 90° 回ったのを「体が回った」でなく「その層を回した」と決め直す（layerRedo.ts。null で決め直さない）
   redo: RedoOptions | null;
+  pad?: number; // 答えの手の時刻の前後これだけ（ms）の回っているフレームを、その手の進みにする（既定 30）
+  // 渡すと、層の進みを見た手ごとに、その手の面の外向きの法線がカメラを向いた度合い（デコーダのカメラフレームの z の平均。1 = 真正面）を入れる
+  facing?: Map<number, number>;
 }
 export const DEFAULT_MOTION: MotionOptions = { every: 8, minAgree: 3, fill: true, fillGain: 0.3, redo: DEFAULT_REDO };
 
@@ -166,6 +169,7 @@ export function buildMotion(given: LatticeFrame[], moves: { move: number; start:
   }
   const poses: number[][] = [];
   const curves = new Map<number, number[][]>();
+  const faceZ = new Map<number, number[]>();
   let k = 0;
   let lastO = -1;
   let lastT = -Infinity;
@@ -234,7 +238,7 @@ export function buildMotion(given: LatticeFrame[], moves: { move: number; start:
     if (!fr.turn) continue;
     for (let i = Math.max(0, k - 1); i < Math.min(moves.length, k + 2); i++) {
       const m = moves[i];
-      if (fr.t < m.start - 30 || fr.t > m.end + 30) continue;
+      if (fr.t < m.start - (o.pad ?? 30) || fr.t > m.end + (o.pad ?? 30)) continue;
       const n2 = apply(L, NORMAL[moveFace(m.move)]);
       const ax = n2.findIndex((v) => v !== 0);
       const sign = n2[ax];
@@ -245,6 +249,12 @@ export function buildMotion(given: LatticeFrame[], moves: { move: number; start:
       const pts = curves.get(i) ?? [];
       pts.push([Math.round(fr.t * 10) / 10, Math.round(Math.max(-0.2, Math.min(1.2, u)) * 1000) / 1000]);
       curves.set(i, pts);
+      if (o.facing) {
+        const C = camRot(fr.R);
+        const z = C[6] * n2[0] + C[7] * n2[1] + C[8] * n2[2];
+        const f = faceZ.get(i) ?? [0, 0];
+        faceZ.set(i, [f[0] + z, f[1] + 1]);
+      }
     }
   }
   const out: MotionTrack["curves"] = [];
@@ -254,6 +264,8 @@ export function buildMotion(given: LatticeFrame[], moves: { move: number; start:
     if (inGroup.has(i)) continue;
     const c = cleanCurve(pts);
     if (c) out.push({ i, pts: c });
+    const z = faceZ.get(i);
+    if (c && z && o.facing) o.facing.set(i, z[0] / z[1]);
   }
   // 中層回し: 2 手とも同じ進みで回し、その間の向きはセンターと一緒に回す（外の 2 層がカメラから見て止まったまま）
   for (const x of seenSlices) {

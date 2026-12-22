@@ -6,7 +6,7 @@
 //   npx vitest run -c vitest.debug.config.ts tests/debug/layerMiss.debug.test.ts --silent=false
 // 手ごとの行（LM_LIST）の終わりの 2 文字は、層の進みが取れたか（fill なし・あり）。「時刻がありえる手だけ」（違う軸の手と 10ms 以上同時・25ms 未満の
 // 手を除く）の数え方は history の節を見る
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { it } from "vitest";
 import { MOVE_NAMES, NORMAL, ORIENTATIONS, apply, applyMove, faceletAt, faceletGeometry, moveFace, solvedState } from "../../src/cube/model";
@@ -34,7 +34,8 @@ const pct = (a: number[], q: number) => {
   return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : Number.NaN;
 };
 
-// LM_FRAMES=ファイル（realVideo の REAL_MOTION_FRAMES）: 当てはめは通さず、書き出したフレームで見えた通りの 3D の層の進みだけ数える
+// LM_FRAMES=ファイル（realVideo の REAL_MOTION_FRAMES）: 当てはめは通さず、書き出したフレームで見えた通りの 3D の層の進みだけ数える。
+// LM_START（答えが揃った状態から始まらないとき）・LM_NOFILL=1・LM_PAD=ms・LM_CURVES_OUT=ファイル（手ごとの曲線の始めと終わりと facing。curveTiming の測り）
 it("書き出したフレームで層の進み", () => {
   const file = process.env.LM_FRAMES;
   if (!file) return;
@@ -43,7 +44,11 @@ it("書き出したフレームで層の進み", () => {
   const ans = JSON.parse(readFileSync(process.env.LM_ANS!, "utf8")) as { moves: { move: number; start: number; end: number }[] };
   const solveFrom = Number(process.env.LM_SOLVE ?? 0) * 1000;
   const redo = process.env.LM_NOREDO ? null : { ...DEFAULT_REDO, ...(d.quads ? { turnFrames: true } : {}), ...JSON.parse(process.env.LM_REDO ?? "{}") };
-  const mo = buildMotion(frames, ans.moves as never, solvedState(), { ...DEFAULT_MOTION, redo }, d.cam);
+  // LM_START=ファイル（{"startState":[…]}。目で読んだ正解の .ref.json など）: 答えが揃った状態から始まらないとき
+  const startState = process.env.LM_START ? (JSON.parse(readFileSync(process.env.LM_START, "utf8")).startState as number[]) : solvedState();
+  const facing = new Map<number, number>();
+  const mo = buildMotion(frames, ans.moves as never, startState, { ...DEFAULT_MOTION, redo, facing, ...(process.env.LM_NOFILL ? { fill: false } : {}), ...(process.env.LM_PAD ? { pad: Number(process.env.LM_PAD) } : {}) }, d.cam);
+  if (process.env.LM_CURVES_OUT) writeFileSync(process.env.LM_CURVES_OUT, JSON.stringify(mo.curves.map((c) => ({ i: c.i, t0: c.pts[0][0], t1: c.pts[c.pts.length - 1][0], z: facing.get(c.i) }))));
   const got = new Set(mo.curves.map((c) => c.i));
   const solve = ans.moves.flatMap((m, i) => (m.start >= solveFrom ? [i] : []));
   const n = solve.filter((i) => got.has(i)).length;

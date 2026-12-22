@@ -40,6 +40,7 @@ import { type Mat3, applyH } from "./homography";
 // 同じ面に同じ向きで続けた 2 手を分ける、間で層が止まっていた長さ（RefineInput.sameApart の既定。高い fps のときだけ）。目で読んだ正解（スロー 2 本）で 60・100 は同じ、200 は少し悪い
 export const SAME_APART_MS = 100;
 const FAST_GAP_MS = 10;
+const CURVE_FACING = 0.5;
 
 export interface RefineInput {
   state: number[]; // 解析範囲の始まりの状態（スクランブル後）
@@ -114,6 +115,10 @@ export interface RefineInput {
   // まとめない（src/track/merge.ts の separateMotions の sameMs）。省けば、高い fps（通したフレームの半分より多くが 10ms 未満の間隔）のとき
   // SAME_APART_MS、そうでなければ前の通り（打ち消し合う組だけ。60fps だと半回転の途中で止まって見え、1 回の U2 が 2 手に分かれる）。"off" で前の通り
   sameApart?: number | "off";
+  // 答えの手（最初と最後を除く）の回し終わりを、見えた通りの 3D の材料で当てはめがその手の層の回転を見た所の終わりに、カメラを向いた面
+  // （法線のカメラ向きの成分が CURVE_FACING より大きい）の手は回し始めもそこに直す。側面のマーカーが斜めにしか見えない面の手の時刻が
+  // 数十〜数百 ms ずれていた。省けば高い fps のときだけ（Refiner.highFps）。false で直さない（?curvetiming=0）
+  curveTiming?: boolean;
   // 2 回目の後ろ向きで評価してよい候補の数（src/track/offline.ts の backwardEvals。省けば DEEP_BACK_EVALS。Infinity で前の通り時間だけ）
   deepBackEvals?: number;
   // 2 回目の探す所（前向き・後ろ向き）の時間の上限（ms。省けば DEEP_MS。Infinity で上限なし）。過ぎたら橋渡し・前向きを補う所へ進む
@@ -1274,8 +1279,25 @@ export class Refiner {
   private motionOf(moves: RefinedMove[], start: CubeState | number[]): Pick<RefineResult, "motion" | "motionPending"> {
     if (!this.latticeReader) return {};
     this.motionArgs = { moves, start };
+    if (this.input.curveTiming ?? this.highFps) this.timeByCurves(moves, start);
     if (!this.deferMotion) return { motion: this.fullMotion()! };
     return { motion: buildMotion(this.motionFrames(), moves, start, { ...this.motionOptions(), fill: false }, this.latticeReader.cam), motionPending: true };
+  }
+  curveTimed = 0;
+  // RefineInput.curveTiming: 層の進み（測り直す前の材料）の始めと終わりで手の時刻を直す。タイムの端（最初と最後の手）は変えない
+  private timeByCurves(moves: RefinedMove[], start: CubeState | number[]): void {
+    const facing = new Map<number, number>();
+    const mo = buildMotion(this.motionFrames(), moves, start, { ...this.motionOptions(), fill: false, facing }, this.latticeReader!.cam);
+    for (const c of mo.curves) {
+      if (c.i === 0 || c.i === moves.length - 1) continue;
+      const m = moves[c.i];
+      const t1 = c.pts[c.pts.length - 1][0];
+      const s = (facing.get(c.i) ?? -1) > CURVE_FACING ? c.pts[0][0] : m.start;
+      if (t1 <= s) continue;
+      m.start = s;
+      m.end = t1;
+      this.curveTimed++;
+    }
   }
   // 四角ありの 2 つ目の当てはめ（RefineInput.latticeQuads）があればそちら
   private motionFrames() {
