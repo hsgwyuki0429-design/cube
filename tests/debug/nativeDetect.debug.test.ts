@@ -1,6 +1,6 @@
 // Swift に移したマーカーの検出（native/detect）が JS（src/aruco/quadDetect.ts）と同じ結果か照らすための画像を書き出す。
 // 合成の場面（tests/arucoScenes.ts: 指・ぶれ・遠さ）と、実機の書き出しの録画のフレームを RGBA のまま（名前.rgba）、JS の検出の結果を名前.json に。
-// 半分は切り出し（region）でも検出する（ライブは直前のマーカーの周りだけで検出する）。
+// 半分は切り出し（region）でも検出する（ライブは直前のマーカーの周りだけで検出する）。ID の読めない四角（unread）も書く。
 //   NDET_OUT=フォルダ [NDET_N=距離ごとの場面の数（既定 4）] [NDET_REAL=書き出しのファイル,…] [NDET_REAL_EVERY=何フレームおき（既定 30）]
 //   npx vitest run -c vitest.debug.config.ts tests/debug/nativeDetect.debug.test.ts --silent=false
 // その後: cd native/detect && CUBEDETECT_FIXTURES=フォルダ swift test（照合）・swift run -c release cubedetect-bench フォルダ（1 枚の時間）
@@ -22,6 +22,8 @@ it("Swift の検出と照らす画像を書き出す", async () => {
   if (!out) throw new Error("NDET_OUT=フォルダ");
   mkdirSync(out, { recursive: true });
   const det = new QuadDetector("unique54", { forceJs: true });
+  // ID の読めない四角も集める検出（キューブ当てはめに渡す: QuadOptions.unread）。Swift の QuadOptions.unread と照らす
+  const detU = new QuadDetector("unique54", { forceJs: true, unread: true });
   let n = 0;
   let markers = 0;
   let ms = 0;
@@ -37,7 +39,15 @@ it("Swift の検出と照らす画像を書き出す", async () => {
     markers += found.length;
     n++;
     writeFileSync(join(out, `${name}.rgba`), img.data);
-    writeFileSync(join(out, `${name}.json`), JSON.stringify({ width: img.width, height: img.height, region: region ?? null, jsMs: best, markers: found }));
+    detU.detect(img, region);
+    // 値は 1 ビットまで照らすので、JSON の数（読み方で最後の桁がずれうる）ではなく Float64 のビットを 16 進で
+    const bits = (x: number) => {
+      const b = Buffer.alloc(8);
+      b.writeDoubleBE(x);
+      return b.toString("hex");
+    };
+    const unread = detU.unread.map((q) => ({ corners: q.corners.map(bits), side: bits(q.side) }));
+    writeFileSync(join(out, `${name}.json`), JSON.stringify({ width: img.width, height: img.height, region: region ?? null, jsMs: best, markers: found, unread }));
   };
   // 切り出し: 見つかったマーカーの外接する矩形を辺の 1.5 倍広げたもの（ライブの arucoRegion に近い）
   const regionOf = (img: Img): Region | undefined => {

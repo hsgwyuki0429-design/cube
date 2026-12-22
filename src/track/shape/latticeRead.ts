@@ -7,7 +7,7 @@ import { QuadDetector } from "../../aruco/quadDetect";
 import { ORIENTATIONS, apply, faceletAt } from "../../cube/model";
 import type { DetectedFace, FrameResult } from "../../vision/pipeline";
 import { FocalTracker, type PoseFace } from "../../vision/pose";
-import { type Camera, type MarkerObs, type Pose, projectPt } from "./fit";
+import { type Camera, type MarkerObs, type Pose, type QuadObs, projectPt } from "./fit";
 import { LatticeTracker, type LatticeOut, SLOTS, cameraSlots } from "./lattice";
 import type { LatticeFrame } from "./latticeMotion";
 
@@ -54,6 +54,9 @@ export class LatticeReader {
   readonly stats: LatticeReadStats = { frames: 0, added: 0, newFaces: 0, rotated: 0, conflicts: 0, skipped: 0 };
   last: LatticeOut | null = null;
   readonly log: LatticeFrame[] = []; // 見えた通りの 3D 再生の材料（latticeMotion.ts）
+  // ID の読めない四角も渡した当てはめ（RefineInput.latticeQuads）: 見えた通りの 3D の材料だけに使う（読みは四角なしの tracker のまま）
+  private motion: LatticeTracker | null = null;
+  readonly motionLog: LatticeFrame[] = [];
   private n = 0;
   private lastO: { o: number; R: number[] } | null = null;
   constructor(width: number, height: number) {
@@ -63,7 +66,8 @@ export class LatticeReader {
 
   // img: RGBA。r: 今の認識の結果（書き換えたものを返す）。markers: 今の認識が検出したマーカー（渡せば検出し直さない。ID なしの四角は使わない）
   // focalFaces: r に面がないとき、焦点距離を決める面を作る（精密解析の当てはめだけ: RefineInput.lattice = "only"。30 フレームに 1 回だけ呼ぶ）
-  read(img: { data: Uint8ClampedArray | Uint8Array; width: number; height: number }, t: number, r: FrameResult, given?: MarkerObs[], focalFaces?: () => PoseFace[]): FrameResult {
+  // givenQuads: given と一緒に渡す ID の読めない四角（RefineInput.latticeQuads）
+  read(img: { data: Uint8ClampedArray | Uint8Array; width: number; height: number }, t: number, r: FrameResult, given?: MarkerObs[], focalFaces?: () => PoseFace[], givenQuads?: QuadObs[]): FrameResult {
     // 焦点距離は今の認識の面から（30 フレームに 1 回）
     if (this.n++ % 30 === 0) {
       const faces: PoseFace[] = r.faces.length ? r.faces : (focalFaces?.() ?? []);
@@ -73,8 +77,22 @@ export class LatticeReader {
       }
     }
     const markers = given ?? this.det.detect(img);
-    const quads = given ? [] : this.det.unread.map((u) => ({ corners: u.corners, side: u.side }));
+    const quads = given ? (givenQuads ?? []) : this.det.unread.map((u) => ({ corners: u.corners, side: u.side }));
     return this.use(t, r, markers, this.tracker.step(t, markers, quads));
+  }
+
+  // 見えた通りの 3D の材料だけの当てはめ（四角も渡す）を 1 フレーム進める。焦点距離は読みの当てはめと同じ（cam を共有）
+  stepMotion(t: number, markers: MarkerObs[], quads: QuadObs[]): void {
+    this.motion ??= new LatticeTracker(this.cam);
+    this.useMotion(t, markers, this.motion.step(t, markers, quads));
+  }
+  // 2 つ目の当てはめ（四角あり）の答え（Swift が送ったもの・stepMotion）を見えた通りの 3D の材料に
+  useMotion(t: number, markers: MarkerObs[], out: LatticeOut): void {
+    if (!out.sight || !out.pose) return;
+    const snap = cameraSlots(out.pose);
+    const sight = new Int16Array(54);
+    for (let s = 0; s < 54; s++) sight[s] = out.sight[snap[s]];
+    this.motionLog.push({ t, R: out.pose.R, turn: out.turn, sight, pose: out.pose, markers: markers.map((mk) => ({ id: mk.id, corners: mk.corners, side: mk.side })) });
   }
 
   // 当てはめ済みの結果（out: Swift のキューブ当てはめ native/detect の Lattice.swift が JS と同じ答えで出したもの）を使う。markers: 当てはめに渡したマーカー

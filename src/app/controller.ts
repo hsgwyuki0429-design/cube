@@ -10,7 +10,7 @@ import { analyzeState, type StateProblem } from "../cube/pattern";
 import type { EngineOptions, TrackUpdate } from "../track/engine";
 import { type CameraInfo, CameraSource, cameraErrorMessage, listCameras } from "../vision/camera";
 import { type NativeStream, discardNative, nativeRecStart, nativeRecStop, startNativeStream, useNativeCamera } from "../native/nativeCamera";
-import { type NativeReads, ReadsCollector, jsRecOn, nativeLiveGap, nativeLiveOn, nativeReadOn, startNativeReads } from "../native/nativeReads";
+import { type NativeReads, ReadsCollector, jsRecOn, latticeQuadsOn, nativeLiveGap, nativeLiveOn, nativeReadOn, startNativeReads } from "../native/nativeReads";
 import { type NativeReadStats, isNative } from "../native/highFps";
 import { nativeCameraNote, requestedFacing } from "./cameraPick";
 import { type Lab, NAMED_COLORS } from "../vision/color";
@@ -132,7 +132,9 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 // ?lattice=one: 今の認識に当てはめの読みを足す（前の既定）・?lattice=0: 使わない・?lattice=1: 画像全体を別に検出する（ID なしの四角も使う）。
 // 既定も入力に書く（書き出しを通し直すとき、古い書き出しは前の通り）
 // ?layerredo=0: 見えた通りの 3D で、見えている層だけが速く 90° 回ったのを「その層を回した」と決め直さない（RefineInput.layerRedo。前の通り）
-function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways" | "lattice" | "seenApart" | "slotCheck" | "rich" | "layerRedo"> {
+// ?sameapart=0: 高い fps でも、同じ面に同じ向きで続けた 2 手をまとめる（RefineInput.sameApart。前の通り）
+// ?latquads=1: ID の読めない四角もキューブ当てはめに渡す（RefineInput.latticeQuads。Swift の読みも）
+function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways" | "lattice" | "seenApart" | "slotCheck" | "rich" | "layerRedo" | "latticeQuads" | "sameApart"> {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   const v = q?.get("refinepool") ?? null;
   const p = q?.get("pieces");
@@ -149,6 +151,8 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
     slotCheck: q?.get("slotcheck") !== "0", // 既定も入力に書く（書き出しを手元で通し直すとき、書いていない古い書き出しは前の通りにするため）
     rich: q?.get("rich") !== "0", // 同じ理由で既定も入力に書く
     ...(q?.get("layerredo") === "0" ? { layerRedo: false } : {}),
+    ...(latticeQuadsOn() ? { latticeQuads: true } : {}),
+    ...(q?.get("sameapart") === "0" ? { sameApart: "off" as const } : {}),
   };
 }
 

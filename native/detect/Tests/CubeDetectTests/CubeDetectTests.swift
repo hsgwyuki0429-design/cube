@@ -22,6 +22,31 @@ final class CubeDetectTests: XCTestCase {
         XCTAssertGreaterThan(total, fixtures.count * 5)
     }
 
+    // ID の読めない四角（QuadOptions.unread）も JS と同じ並び・同じ四隅で、マーカーは unread なしと同じ
+    func testUnreadSameAsJs() throws {
+        guard let dir = ProcessInfo.processInfo.environment["CUBEDETECT_FIXTURES"] else { throw XCTSkip("CUBEDETECT_FIXTURES がない") }
+        let fixtures = try loadFixtures(dir)
+        var opt = QuadOptions()
+        opt.unread = true
+        let det = QuadDetector(options: opt)
+        var total = 0
+        for f in fixtures {
+            let found = f.rgba.withUnsafeBufferPointer { p in
+                det.detect(PackedImage(data: p.baseAddress!, width: f.width, height: f.height, rowBytes: f.width * 4), region: f.region)
+            }
+            let c = compare(f.markers, found)
+            XCTAssertTrue(c.jsOnly.isEmpty && c.swiftOnly.isEmpty && c.differ.isEmpty, "\(f.name): unread ありでマーカーが違う")
+            XCTAssertEqual(det.unread.count, f.unread.count, "\(f.name): 四角の数")
+            for (a, b) in zip(f.unread, det.unread) {
+                XCTAssertEqual(a.corners, b.corners, "\(f.name): 四角の四隅")
+                // 辺の長さは JS の Math.hypot が JIT の段で最後の 1 ビットが変わる（同じ JS でも）ので、マーカーの辺と同じく差 1e-9 まで
+                XCTAssertEqual(a.side, b.side, accuracy: 1e-9, "\(f.name): 四角の辺")
+            }
+            total += f.unread.count
+        }
+        XCTAssertGreaterThan(total, 0)
+    }
+
     // カメラの YUV（BT.709 のフルレンジ・4:2:0）にした画像でも、ほぼ同じマーカーが読める（色の変換が違うので値までは比べない。合成の画像は
     // 色の解像度が半分になって 1 割ほど落ちる。実機の書き出しのフレームはもともと YUV なのでほぼ同じ）
     func testYuv() throws {

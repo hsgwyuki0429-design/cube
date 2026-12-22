@@ -8,6 +8,7 @@ public struct Fixture {
     public let rgba: [UInt8]
     public let region: Region?
     public let markers: [Marker] // JS の検出の結果
+    public let unread: [UnreadQuad] // JS の ID の読めない四角（QuadOptions.unread。古い書き出しは空）
 }
 
 public func loadFixtures(_ dir: String) throws -> [Fixture] {
@@ -24,7 +25,10 @@ public func loadFixtures(_ dir: String) throws -> [Fixture] {
                 id: Int(num(m["id"])), corners: (m["corners"] as! [Any]).map(num), side: num(m["side"]), angle: num(m["angle"]),
                 rgb: (m["rgb"] as! [Any]).map { Int(num($0)) }, contrastGray: Int(num(m["contrastGray"])), contrastMax: Int(num(m["contrastMax"])), fit: num(m["fit"]))
         }
-        return Fixture(name: base, width: json["width"] as! Int, height: json["height"] as! Int, rgba: rgba, region: region, markers: markers)
+        // 四角の値は Float64 のビットの 16 進（JSON の数の読み方で最後の桁がずれないように）
+        let bits = { (v: Any?) -> Double in Double(bitPattern: UInt64(v as! String, radix: 16)!) }
+        let unread = (json["unread"] as? [[String: Any]] ?? []).map { q in UnreadQuad(corners: (q["corners"] as! [Any]).map(bits), side: bits(q["side"])) }
+        return Fixture(name: base, width: json["width"] as! Int, height: json["height"] as! Int, rgba: rgba, region: region, markers: markers, unread: unread)
     }
 }
 

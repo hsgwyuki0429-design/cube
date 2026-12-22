@@ -27,7 +27,7 @@ interface HighFpsPlugin {
   recStop(): Promise<NativeRecording | Record<string, never>>;
   removeFile(options: { path: string }): Promise<void>;
   frameServer(): Promise<{ port: number; error?: string }>;
-  readStart(options: { threads?: number; maxInflight?: number; focal?: number }): Promise<{ focal: number; fov: number; width: number; height: number; fps: number }>;
+  readStart(options: { threads?: number; maxInflight?: number; focal?: number; quads?: boolean }): Promise<{ focal: number; fov: number; width: number; height: number; fps: number }>;
   readStop(): Promise<NativeReadStats | Record<string, never>>;
   detectBench(options: { fps: number; seconds: number; mode: "live" | "full"; record?: boolean; minWidth?: number }): Promise<DetectBenchResult>;
 }

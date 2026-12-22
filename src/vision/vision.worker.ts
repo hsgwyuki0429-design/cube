@@ -108,7 +108,7 @@ function pumpNative(id: number, s: Stream, all = false): void {
       if (f.t - s.lastInspect < INSPECT_EVERY_MS) continue;
       s.lastInspect = f.t;
     }
-    s.refiner.fromNative(f.t, f.markers, f.out, f.cam.cx * 2, f.cam.cy * 2, f.cam.f);
+    s.refiner.fromNative(f.t, f.markers, f.out, f.cam.cx * 2, f.cam.cy * 2, f.cam.f, f.motion);
     s.nativeUsed++;
   }
   q.splice(0, n);
