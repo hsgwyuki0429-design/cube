@@ -73,6 +73,37 @@ describe("格子の追跡", () => {
     expect(last.outliers).toBe(0);
     expect(rotDiff(last.pose!.R, pose0.R) % (Math.PI / 2)).toBeLessThan(0.02);
   });
+  it("カメラを向いた面だけが写っていて速く回ったら、holdBody では体はそのまま・その層を回したと見る（既定では体が回る）", () => {
+    // ほぼ正面から 1 つの面（格子の z の負の側）だけを写す
+    const pose: Pose = { R: expRot([0.04, 0.03, 0]), t: [0, 0, 14] };
+    const run = (o: Partial<ConstructorParameters<typeof LatticeTracker>[1]>) => {
+      const tr = new LatticeTracker(cam, o);
+      let t = 0;
+      let first = null as ReturnType<LatticeTracker["step"]> | null;
+      for (let k = 0; k < 5; k++) first = tr.step((t += 4), render(solvedShape(), pose, null), []);
+      const ends: NonNullable<ReturnType<LatticeTracker["step"]>["ended"]>[] = [];
+      // 40ms で 90°（2.25°/ms。持ち替えは 0.8°/ms まで）
+      for (let a = 9; a <= 90; a += 9) {
+        const out = tr.step((t += 4), render(solvedShape(), pose, { axis: 2, angle: [(a * Math.PI) / 180, 0, 0] }), []);
+        expect(out.inliers).toBeGreaterThanOrEqual(4);
+        if (out.ended) ends.push(out.ended);
+      }
+      const s = turnSlice(solvedShape(), 2, -1, 1);
+      let last = null as ReturnType<LatticeTracker["step"]> | null;
+      for (let k = 0; k < 6; k++) {
+        last = tr.step((t += 4), render(s, pose, null), []);
+        if (last.ended) ends.push(last.ended);
+      }
+      return { ends, body: rotDiff(last!.pose!.R, first!.pose!.R) };
+    };
+    const held = run({ holdBody: 0.6 });
+    expect(held.ends.length).toBe(1);
+    expect(Math.abs(held.ends[0].quarters)).toBe(1);
+    expect(held.body).toBeLessThan(0.1);
+    const free = run({});
+    expect(free.ends.length).toBe(0);
+    expect(free.body).toBeGreaterThan(1.2);
+  });
 });
 
 describe("見えた通りの 3D の層の進み（cleanCurve・curveEase）", () => {

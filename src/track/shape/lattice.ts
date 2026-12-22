@@ -408,6 +408,11 @@ export interface LatticeOptions {
   lostMs: number;
   endAngle: number; // 1/4 回転の倍数からこれ以内で、層が止まって見えたら回し終わり
   stopRate: number; // 層が止まったとみなす角度の変わり（ラジアン/ms）
+  // 試し（0 = しない）: 見えているマーカーが全部 1 つの層にあるとき、体がこれ（度/ms）より速く回ったことになるなら、体は前のフレームの
+  // 向きのまま、その層が回ったとする候補も比べる（カメラを向いた面を回すと、ほかの層のマーカーが写らず「キューブごと回った」と見るため）
+  holdBody: number;
+  holdPenalty: number; // そのとき、体が速く回ったとする候補に足す
+  holdMin: number; // 合ったマーカーがこれより少なければ比べない（2〜3 枚だと層の向きが決まらず、ありえない回転を作る）
 }
 export const DEFAULT_LATTICE: LatticeOptions = {
   fit: DEFAULT_FIT,
@@ -418,7 +423,15 @@ export const DEFAULT_LATTICE: LatticeOptions = {
   lostMs: 400,
   endAngle: (12 * Math.PI) / 180,
   stopRate: 0.004,
+  holdBody: 0,
+  holdPenalty: 1,
+  holdMin: 4,
 };
+
+// Swift の当てはめ（native/detect の Lattice.swift の LatticeOptions の既定）が JS の既定と違う所。読み取りの改善は Swift だけに入れるので
+// （CLAUDE.md）、Swift の代わりを JS で作るとき（Refiner.simNative・NativeLive の当てはめ直し）と、Swift と同じ答えかを照らす材料
+// （tests/debug/nativeLattice.debug.test.ts）はこれを渡す。3D 用の 2 つ目の当てはめ（四角あり）には入れない
+export const SWIFT_LATTICE: Partial<LatticeOptions> = { holdBody: 0.6 };
 
 // 1 フレームの結果
 export interface LatticeOut {
@@ -448,6 +461,7 @@ export class LatticeTracker {
   private lastSeen = -Infinity;
   private prev: { t: number; pose: Pose; angle: number } | null = null;
   private lastT = Number.NaN;
+  private calm: { t: number; pose: Pose } | null = null; // holdBody: 体がゆっくりだった最後のフレームの姿勢（速く回り始める前）
   readonly options: LatticeOptions;
   constructor(readonly cam: Camera, options: Partial<LatticeOptions> = {}) {
     this.options = { ...DEFAULT_LATTICE, ...options };
@@ -493,6 +507,7 @@ export class LatticeTracker {
       if (this.turn && h.axis === this.turn.axis && h.layer === this.turn.layer) continue;
       add({ ...h, angle: 0 }, QUARTER / 2, true);
     }
+    if (o.holdBody > 0 && t > prevT) this.addHold(cands, t, t - prevT, markers, quads);
     let best = cands.reduce<C | null>((a, c) => (!a || c.score < a.score ? c : a), null);
     // 合うものが少ない: 1 枚ずつのマーカーから姿勢を出し直す
     if (!best || best.cost.inliers < Math.max(o.minHits, markers.length - best.cost.inliers)) {
@@ -523,11 +538,55 @@ export class LatticeTracker {
         this.turn = null;
       }
     }
+    if (o.holdBody > 0 && t > prevT && rotDeg(this.pose.R, best.pose.R) / (t - prevT) <= o.holdBody / 3) this.calm = { t, pose: best.pose };
     this.prev = { t, pose: best.pose, angle: best.turn ? best.turn.angle : 0 };
     this.pose = best.pose;
     this.lastSeen = t;
     out.ended = ended;
     return this.emit(out, best.pose, this.turn ? { axis: this.turn.axis, layer: this.turn.layer, angle: this.turn.base + this.turn.angle } : null, best.cost, markers, best.turn);
+  }
+
+  // holdBody: 回っていないとした候補（cands[0]）の合ったマーカーが 1 つの層にあり（外れ 1 枚まで）、体が速く回ったことになるなら、体の向きの
+  // その層の軸のまわりの回りを層の回転に移した候補を足し、体が速く回ったことになる候補にはペナルティを足す
+  private addHold(cands: { pose: Pose; turn: LatticeTurn | null; cost: LatticeCost; score: number; fresh: boolean }[], t: number, dt: number, markers: MarkerObs[], quads: QuadObs[]): void {
+    const o = this.options;
+    const c0 = cands[0];
+    if (!c0 || c0.turn || !this.pose) return;
+    if (rotDeg(this.pose.R, c0.pose.R) / dt <= o.holdBody) return;
+    // 回し始めた層なら、体は速く回り始める前（ゆっくりだった最後のフレーム。150ms 以内）の向きのまま
+    const fresh0 = !this.turn;
+    const base = fresh0 && this.calm && t - this.calm.t < 150 ? this.calm.pose : this.pose;
+    const D = mulRR(transpose(base.R), c0.pose.R);
+    const hit = c0.cost.matches.filter((m) => m.obs < markers.length);
+    if (hit.length < o.holdMin) return;
+    for (let a = 0; a < 3; a++) {
+      // 層を回している間は、その層のほかは比べない（別の軸に乗り換えると、回している途中の層の向きが飛ぶ）
+      if (this.turn && this.turn.axis !== a) continue;
+      // 合ったマーカーのうち層の外は 1 枚まで（案B と同じ）
+      let layer = 0;
+      for (const l of [-1, 1]) if (hit.filter((m) => SLOTS[m.slot].pos[a] === l).length >= hit.length - 1) layer = l;
+      if (!layer || hit.filter((m) => SLOTS[m.slot].pos[a] === layer).length < o.holdMin - 1) continue;
+      if (this.turn && this.turn.layer !== layer) continue;
+      // 軸 a のまわりの回り φ を層へ: 体 = c0 · Rot_a(−φ)（cos・sin の成分から。Swift と 1 ビットまで同じにするため atan2 は使わない）
+      const c = a === 0 ? D[4] : D[0];
+      const s = a === 0 ? D[7] : a === 1 ? D[2] : D[3];
+      const h = Math.hypot(c, s);
+      if (!(h > 1e-9)) continue;
+      const phi = s < 0 ? -Math.acos(c / h) : Math.acos(c / h);
+      const cs = c / h;
+      const sn = -s / h;
+      const Ra = a === 0 ? [1, 0, 0, 0, cs, -sn, 0, sn, cs] : a === 1 ? [cs, 0, sn, 0, 1, 0, -sn, 0, cs] : [cs, -sn, 0, sn, cs, 0, 0, 0, 1];
+      const pose: Pose = { R: orthonormal(mulRR(c0.pose.R, Ra)), t: c0.pose.t };
+      const same = !!this.turn && this.turn.axis === a && this.turn.layer === layer;
+      // 続けて回している層なら、体は回し始めの前の向きのままなので φ はその層の角度（1/4 回転のつなぎは step が数える）
+      const turn: LatticeTurn = { axis: a, layer, angle: phi };
+      const cost = latticeCost(this.cam, pose, turn, markers, quads, o.fit);
+      if (!cost.freeHits) continue;
+      // 体が速く回ったことになる候補（回っていないとしたものも、ほかの層が少し回ったとしたものも）にペナルティ
+      for (const x of cands) if (rotDeg(this.pose.R, x.pose.R) / dt > o.holdBody) x.score += o.holdPenalty;
+      cands.push({ pose, turn, cost, score: cost.cost + o.freePenalty + (same ? 0 : o.startPenalty), fresh: !same });
+      return;
+    }
   }
 
   private endOf(tr: { axis: number; layer: number; base: number; angle: number; start: number }, t: number): LatticeOut["ended"] {
@@ -580,6 +639,11 @@ export class LatticeTracker {
   }
 }
 
+function rotDeg(A: number[], B: number[]): number {
+  let tr = 0;
+  for (let k = 0; k < 9; k++) tr += A[k] * B[k];
+  return (Math.acos(Math.max(-1, Math.min(1, (tr - 1) / 2))) * 180) / Math.PI;
+}
 function transpose(R: number[]): number[] {
   return [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]];
 }

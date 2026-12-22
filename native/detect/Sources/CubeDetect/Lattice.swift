@@ -226,6 +226,11 @@ func orthonormal(_ R: [Double]) -> [Double] {
     return [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]]
 }
 
+private func rotDeg(_ A: [Double], _ B: [Double]) -> Double {
+    var tr = 0.0
+    for k in 0..<9 { tr += A[k] * B[k] }
+    return (FdLibm.acos(JSMath.max(-1, JSMath.min(1, (tr - 1) / 2))) * 180) / Double.pi
+}
 private func transpose(_ R: [Double]) -> [Double] { [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]] }
 
 private func logRot(_ R: [Double]) -> [Double] {
@@ -715,6 +720,13 @@ public struct LatticeOptions {
     public var lostMs = 400.0
     public var endAngle = (12 * Double.pi) / 180
     public var stopRate = 0.004
+    /// 見えているマーカーが 1 つの層にあるとき（外れ 1 枚まで）、体がこれ（度/ms）より速く回ったことになるなら、体は前の向きのまま、
+    /// その層が回ったとする候補も比べ、体が速く回ったことになる候補にはペナルティを足す（0 = しない。JS の LatticeOptions.holdBody。
+    /// JS の既定は 0 で、Swift の既定は SWIFT_LATTICE）
+    public var holdBody = 0.6
+    public var holdPenalty = 1.0
+    /// 合ったマーカーがこれより少なければ比べない（2〜3 枚だと層の向きが決まらない）
+    public var holdMin = 4
     public init() {}
 }
 
@@ -755,6 +767,7 @@ public final class LatticeTracker {
     private var lastSeen = -Double.infinity
     private var prev: (t: Double, pose: LatticePose, angle: Double)?
     private var lastT = Double.nan
+    private var calm: (t: Double, pose: LatticePose)? // holdBody: 体がゆっくりだった最後のフレームの姿勢
     public var cam: LatticeCamera // 焦点距離は外から変えてよい（JS の LatticeReader は 30 フレームに 1 回）
     public let options: LatticeOptions
     let work = LatticeWork()
@@ -804,6 +817,39 @@ public final class LatticeTracker {
             if let tr = turn, h.axis == tr.axis, h.layer == tr.layer { continue }
             add(LatticeTurn(axis: h.axis, layer: h.layer, angle: 0), QUARTER / 2, true)
         }
+        if o.holdBody > 0 && t > prevT, let c0 = cands.first, c0.turn == nil {
+            let dt = t - prevT
+            if rotDeg(cur.R, c0.pose.R) / dt > o.holdBody {
+                let hit = c0.cost.matches.filter { $0.obs < markers.count }
+                if hit.count >= o.holdMin {
+                    let base = turn == nil && calm != nil && t - calm!.t < 150 ? calm!.pose : cur
+                    let D = mulRR(transpose(base.R), c0.pose.R)
+                    for a in 0..<3 {
+                        // 層を回している間は、その層のほかは比べない
+                        if let tr = turn, tr.axis != a { continue }
+                        var layer = 0
+                        for l in [-1, 1] where hit.filter({ SLOTS[$0.slot].pos[a] == l }).count >= hit.count - 1 { layer = l }
+                        if layer == 0 || hit.filter({ SLOTS[$0.slot].pos[a] == layer }).count < o.holdMin - 1 { continue }
+                        if let tr = turn, tr.layer != layer { continue }
+                        // 軸 a のまわりの回り φ（cos・sin の成分から。JS と同じ計算）を層へ: 体 = c0 · Rot_a(−φ)
+                        let c = a == 0 ? D[4] : D[0], s = a == 0 ? D[7] : a == 1 ? D[2] : D[3]
+                        let h = JSMath.hypot([c, s])
+                        if !(h > 1e-9) { continue }
+                        let phi = s < 0 ? -FdLibm.acos(c / h) : FdLibm.acos(c / h)
+                        let cs = c / h, sn = -s / h
+                        let Ra = a == 0 ? [1, 0, 0, 0, cs, -sn, 0, sn, cs] : a == 1 ? [cs, 0, sn, 0, 1, 0, -sn, 0, cs] : [cs, -sn, 0, sn, cs, 0, 0, 0, 1]
+                        let hp = LatticePose(R: orthonormal(mulRR(c0.pose.R, Ra)), t: c0.pose.t)
+                        let same = turn != nil && turn!.axis == a && turn!.layer == layer
+                        let ht = LatticeTurn(axis: a, layer: layer, angle: phi)
+                        let cost = latticeCost(self.cam, hp, ht, markers, quads, o.fit, self.work)
+                        if cost.freeHits == 0 { continue }
+                        for k in cands.indices where rotDeg(cur.R, cands[k].pose.R) / dt > o.holdBody { cands[k].score += o.holdPenalty }
+                        cands.append(C(pose: hp, turn: ht, cost: cost, score: cost.cost + o.freePenalty + (same ? 0 : o.startPenalty)))
+                        break
+                    }
+                }
+            }
+        }
         var best: C? = nil
         for c in cands where best == nil || c.score < best!.score { best = c }
         if best == nil || Double(best!.cost.inliers) < JSMath.max(o.minHits, Double(markers.count - best!.cost.inliers)) {
@@ -833,6 +879,7 @@ public final class LatticeTracker {
                 turn = nil
             }
         }
+        if o.holdBody > 0 && t > prevT && rotDeg(cur.R, b.pose.R) / (t - prevT) <= o.holdBody / 3 { calm = (t, b.pose) }
         prev = (t, b.pose, b.turn?.angle ?? 0)
         pose = b.pose
         lastSeen = t

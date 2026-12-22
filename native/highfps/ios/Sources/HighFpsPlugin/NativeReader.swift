@@ -126,7 +126,12 @@ final class NativeReader {
             }
             v.append(contentsOf: encodeOut(out))
             if quads {
-                if motionTracker == nil { motionTracker = LatticeTracker(cam: tr.cam) }
+                if motionTracker == nil {
+                    // 3D 用の当てはめには holdBody を入れない（四角ありでは 3D の層の一致が下がった。JS の Refiner.simNative と同じ）
+                    var mo = LatticeOptions()
+                    mo.holdBody = 0
+                    motionTracker = LatticeTracker(cam: tr.cam, options: mo)
+                }
                 let mo = motionTracker!.step(p.t, p.markers, p.quads)
                 v.append(contentsOf: [p.t, -1, tr.cam.cx, tr.cam.cy, 0, 0])
                 v.append(contentsOf: encodeOut(mo))

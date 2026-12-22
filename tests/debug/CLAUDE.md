@@ -6,7 +6,7 @@
 | 見たいもの | 道具 |
 |---|---|
 | 実物の動画を本体のライブと精密解析に通す | `realVideo`（`REAL_VIDEO=…`。ffmpeg で読む）。精密解析だけなら `REAL_NOLIVE=1 REAL_STILL=1`。揃うまでなら `REAL_END=solved` |
-| 240fps の録画・Swift の読み | `realVideo` の `REAL_NATIVE=`（録画）・`REAL_NATIVE_READS=1`（書き出しに入った読み）・`REAL_NATIVE_SIM=焦点距離`（Swift の読みの代わりを JS で作る）・`REAL_LIVE_NATIVE=焦点距離 REAL_LIVE_NATIVE_GAP=15`（ライブ） |
+| 240fps の録画・Swift の読み | `realVideo` の `REAL_NATIVE=`（録画）・`REAL_NATIVE_READS=1`（書き出しに入った読み。`REAL_NATIVE_REFIT=1` で当てはめを今の Swift の設定でやり直す）・`REAL_NATIVE_SIM=焦点距離`（Swift の読みの代わりを JS で作る）・`REAL_LIVE_NATIVE=焦点距離 REAL_LIVE_NATIVE_GAP=15`（ライブ） |
 | 当てはめの層が正解と合うか | `layerMiss`・`latticeBench`（`LB_REF` で前と同じ結果か）・`motionGap`（見えたマスが 3D の同じマスにあるか） |
 | 答えがフレームの読みに合うか | `ansCompare`・`betweenMoves`（手と手の間の状態が読めたか） |
 | 合成の手順とタイムの誤差 | `seqBench` |

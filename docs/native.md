@@ -60,9 +60,10 @@
 - ライブ（設定の「ライブも Swift で読む」）: カメラのフレームは Worker に渡さず、読みを 15ms 以上あけて使う（間引きは応急処置）。当てはめが層の回転を見ているフレームは使わない（`NativeLive.skipTurn`）。
   `controller.startLiveReads` → `VisionClient.submitNative` → Worker の `native-live` → `src/track/shape/nativeLive.ts`。精密解析も Swift で読むなら同じ読みを分けて使う（`ReadsCollector`）
 - どちらで読んだかは、止めた後の画面と要約の先頭に出る。ネイティブのカメラが動いていなければ、設定がオンでも 60fps の録画を読む
-- 良し悪しは目で読んだ正解との一致で決める。今の CI（`.github/workflows/detect.yml`）は、まだ JS と同じ結果かを照らす形（検出は `nativeDetect`、当てはめは `nativeLattice` の書き出し → `swift test`）。
-  Swift だけを変えるとここが失敗するので、最初に Swift だけを変える PR で、照らす相手を Swift の前の結果か正解に替える
-- 手元の `REAL_NATIVE_SIM`（JS で Swift の読みの代わりを作る）は、Swift だけを変えた後は Swift と同じ結果にならない。Swift の読みは書き出し（`REAL_NATIVE_READS=1`）か `swift run` で作る
+- 良し悪しは目で読んだ正解との一致で決める。CI（`.github/workflows/detect.yml`）は JS と同じ結果かを照らす形（検出は `nativeDetect`、当てはめは `nativeLattice` の書き出し → `swift test`）。
+  Swift の当てはめの既定が JS と違う所は、JS では既定オフの設定にして、`SWIFT_LATTICE`（`lattice.ts`）に Swift の既定を書く。照らす材料・`Refiner.simNative`・`NativeLive` の当てはめ直しはこれを渡す
+  （今は `holdBody`: カメラを向いた面だけが写っていて体が速く回ったことになるなら、体はそのまま・その層を回したと見る。3D 用の 2 つ目の当てはめには入れない）
+- 前の版で撮った書き出しを今の Swift の当てはめで読むのは `realVideo` の `REAL_NATIVE_READS=1 REAL_NATIVE_REFIT=1`（Swift が検出したマーカーを `SWIFT_LATTICE` の JS の当てはめに通す）
 - 実機の 1 フレームの時間は、設定の「Swift の検出を測る」
 
 使えるものと使えないもの: 映像は WebView に 240fps で渡せない（getUserMedia は 60fps まで、生のフレームは毎秒数百 MB）。Vision（四角の検出）・Core ML・Neural Engine は ArUco の読みに向かない（汎用で遅い・
