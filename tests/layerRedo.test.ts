@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SLOTS } from "../src/track/shape/lattice";
-import { redoLayerTurns } from "../src/track/shape/layerRedo";
+import { DEFAULT_REDO, redoLayerTurns } from "../src/track/shape/layerRedo";
 import type { LatticeFrame } from "../src/track/shape/latticeMotion";
 
 const rotX = (a: number) => [1, 0, 0, 0, Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a)];
@@ -60,5 +60,25 @@ describe("案B: 見えている層だけ速く回ったら層を回したとす�
   });
   it("90° の倍数で止まらなければ決め直さない", () => {
     expect(redoLayerTurns(frames((50 * Math.PI) / 180, 12, 4.17, () => sightOn(1))).segments).toHaveLength(0);
+  });
+  it("当てはめが途中で別の層を回したと見たフレームがあっても、turnFrames なら見えている層の回転として決め直す", () => {
+    const f = frames(Math.PI / 2, 12, 4.17, () => sightOn(1));
+    // 回っている途中の 3 フレームは、見えていない層（x 軸の -1）が回っていると見た（体の向きはそのまま）
+    for (const k of [8, 9, 10]) f[k] = { ...f[k], turn: { axis: 0, layer: -1, angle: 0.3 } };
+    expect(redoLayerTurns(f).segments).toHaveLength(0);
+    const r = redoLayerTurns(f, { ...DEFAULT_REDO, turnFrames: true });
+    expect(r.segments).toHaveLength(1);
+    expect(r.segments[0].axis).toBe(1);
+    expect(r.frames[r.segments[0].to].turn!.angle).toBeCloseTo(Math.PI / 2, 5);
+  });
+  it("turnFrames: 見えている層そのものが回っていると見たフレームは、体 · 層の回転を見えている向きにする", () => {
+    const f = frames(Math.PI / 2, 12, 4.17, () => sightOn(1));
+    // 途中の 3 フレームは体を回し始めの前に戻し、見えている層（y 軸の 1）が同じだけ回ったと見た
+    const R0 = f[4].R;
+    for (const k of [8, 9, 10]) f[k] = { ...f[k], R: R0, turn: { axis: 1, layer: 1, angle: (Math.PI / 2) * ((k - 4) / 12) } };
+    const r = redoLayerTurns(f, { ...DEFAULT_REDO, turnFrames: true });
+    expect(r.segments).toHaveLength(1);
+    expect(r.segments[0].deg).toBeCloseTo(90, 0);
+    for (let k = r.segments[0].from + 1; k <= r.segments[0].to; k++) expect(r.frames[k].turn!.angle).toBeCloseTo((Math.PI / 2) * Math.min(1, (k - 4) / 12), 5);
   });
 });

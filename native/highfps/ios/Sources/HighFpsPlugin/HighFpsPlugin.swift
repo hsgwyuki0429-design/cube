@@ -108,13 +108,14 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// 全部 Swift で読む（NativeReader.swift）: 動いているカメラの全フレームを検出してキューブ当てはめに通し、cvframe://localhost/reads で出す。
-    /// threads: 検出を並べる数（既定 2）・maxInflight: 検出の途中に置けるフレーム（既定 6。超えたら読まずに数える）・focal: 焦点距離（画素。既定は画角から）
+    /// threads: 検出を並べる数（既定 2）・maxInflight: 検出の途中に置けるフレーム（既定 6。超えたら読まずに数える）・focal: 焦点距離（画素。既定は画角から）・
+    /// quads: ID の読めない四角も当てはめに渡す（既定 false）
     @objc func readStart(_ call: CAPPluginCall) {
         guard let c = camera else { return call.reject("カメラが動いていません") }
         let w = Double(c.chosen.width)
         let fov = c.fov > 1 ? c.fov : 70
         let focal = call.getDouble("focal") ?? (w / 2) / tan(fov * .pi / 360)
-        let r = NativeReader(focal: focal, threads: call.getInt("threads") ?? 2, maxInflight: call.getInt("maxInflight") ?? 6)
+        let r = NativeReader(focal: focal, threads: call.getInt("threads") ?? 2, maxInflight: call.getInt("maxInflight") ?? 6, quads: call.getBool("quads") ?? false)
         FrameServer.shared.reader = r
         c.frameHook = { buf, t in r.offer(buf, t) }
         call.resolve(["focal": focal, "fov": fov, "width": c.chosen.height, "height": c.chosen.width, "fps": c.chosen.fps])

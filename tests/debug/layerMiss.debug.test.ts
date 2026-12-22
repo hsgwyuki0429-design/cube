@@ -1,7 +1,7 @@
 // キューブ当てはめが回っている層を取り違えたフレームと、見えた通りの 3D で層の進みが取れた手を、答え（精密解析の手と時刻）の手の窓の中で
 // 数える（docs/history.md の「当てはめの層の取り違え」）。markerDump の書き出しを LatticeTracker に通す（四角ありは dumpq）。
 //   LM_DUMP=dump.jsonl.gz LM_F=焦点距離（5667 1102・5669 971.5） LM_ANS=答え.json LM_SOLVE=ソルブの始まりの秒（5667 18.5・5669 29.0）
-//   [LM_OPTS='{"freePenalty":0.3}'（LatticeOptions）] [LM_NOREDO=1（案B の決め直しをしない）] [LM_LIST=1（手ごと）] [LM_AT=39.2,39.9（取り違えたフレーム）]
+//   [LM_OPTS='{"freePenalty":0.3}'（LatticeOptions）] [LM_NOREDO=1（案B の決め直しをしない）] [LM_REDO='{"turnFrames":true}'（RedoOptions）] [LM_LIST=1（手ごと）] [LM_AT=39.2,39.9（取り違えたフレーム）]
 //   [LM_SPOTS=1（前後の手の層を見たフレーム）] [LM_TRACE=45.9,46.5（フレームごと）]
 //   npx vitest run -c vitest.debug.config.ts tests/debug/layerMiss.debug.test.ts --silent=false
 // 手ごとの行（LM_LIST）の終わりの 2 文字は、層の進みが取れたか（fill なし・あり）。「時刻がありえる手だけ」（違う軸の手と 10ms 以上同時・25ms 未満の
@@ -14,7 +14,8 @@ import { stickerIds } from "../../src/cube/stickers";
 import type { MarkerObs, QuadObs } from "../../src/track/shape/fit";
 import { LatticeTracker, type LatticeOut, SLOTS, SlotProj, cameraSlots, latticeCost, projectSlots, refineLattice } from "../../src/track/shape/lattice";
 import { DEFAULT_MOTION, type LatticeFrame, buildMotion } from "../../src/track/shape/latticeMotion";
-import { redoLayerTurns } from "../../src/track/shape/layerRedo";
+import { DEFAULT_REDO, redoLayerTurns } from "../../src/track/shape/layerRedo";
+import { DEFAULT_INHERIT, IdInheritor } from "../../src/track/shape/inherit";
 
 const TO_LATTICE: Uint8Array[] = ORIENTATIONS.map((Q) =>
   Uint8Array.from({ length: 54 }, (_, f) => {
@@ -33,6 +34,22 @@ const pct = (a: number[], q: number) => {
   return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : Number.NaN;
 };
 
+// LM_FRAMES=ファイル（realVideo の REAL_MOTION_FRAMES）: 当てはめは通さず、書き出したフレームで見えた通りの 3D の層の進みだけ数える
+it("書き出したフレームで層の進み", () => {
+  const file = process.env.LM_FRAMES;
+  if (!file) return;
+  const d = JSON.parse(readFileSync(file, "utf8")) as { cam: { f: number; cx: number; cy: number }; quads: boolean; frames: (Omit<LatticeFrame, "sight"> & { sight: number[] })[] };
+  const frames: LatticeFrame[] = d.frames.map((f) => ({ ...f, sight: Int16Array.from(f.sight) }));
+  const ans = JSON.parse(readFileSync(process.env.LM_ANS!, "utf8")) as { moves: { move: number; start: number; end: number }[] };
+  const solveFrom = Number(process.env.LM_SOLVE ?? 0) * 1000;
+  const redo = process.env.LM_NOREDO ? null : { ...DEFAULT_REDO, ...(d.quads ? { turnFrames: true } : {}), ...JSON.parse(process.env.LM_REDO ?? "{}") };
+  const mo = buildMotion(frames, ans.moves as never, solvedState(), { ...DEFAULT_MOTION, redo }, d.cam);
+  const got = new Set(mo.curves.map((c) => c.i));
+  const solve = ans.moves.flatMap((m, i) => (m.start >= solveFrom ? [i] : []));
+  const n = solve.filter((i) => got.has(i)).length;
+  console.log(`書き出したフレーム ${frames.length} 枚（四角あり ${d.quads}）・層の進みが取れた手 ${n}/${solve.length}（${((100 * n) / solve.length).toFixed(0)}%）・取れなかった手 ${solve.filter((i) => !got.has(i)).map((i) => `${MOVE_NAMES[ans.moves[i].move]}@${(ans.moves[i].start / 1000).toFixed(2)}`).join(" ")}`);
+});
+
 it("当てはめの層の取り違え", () => {
   const file = process.env.LM_DUMP;
   if (!file) return;
@@ -46,12 +63,15 @@ it("当てはめの層の取り違え", () => {
   const outs: LatticeOut[] = [];
   const mks: MarkerObs[][] = [];
   const qds: QuadObs[][] = [];
+  // 案4（inherit.ts）: ID の読めない四角に前のフレームの ID を引き継ぐ（LM_INHERIT='{}' か '{"maxAge":12}'）
+  const inheritor = process.env.LM_INHERIT ? new IdInheritor({ ...DEFAULT_INHERIT, ...JSON.parse(process.env.LM_INHERIT) }) : null;
   const t0 = performance.now();
   for (const l of lines.slice(1)) {
     const f = JSON.parse(l) as { t: number; mk: number[][]; q?: number[][] };
     const markers: MarkerObs[] = f.mk.map((m) => ({ id: m[0], side: m[1], corners: m.slice(2, 10) }));
     const quads: QuadObs[] = (f.q ?? []).map((m) => ({ side: m[0], corners: m.slice(1, 9) }));
-    const o = tr.step(f.t, markers, quads);
+    const inh = inheritor?.step(markers, quads);
+    const o = inh ? tr.step(f.t, inh.markers, inh.quads) : tr.step(f.t, markers, quads);
     // sight はカメラのマスの番号 → 格子のマスの番号に
     if (o.sight && o.pose) {
       const snap = cameraSlots(o.pose);
@@ -60,19 +80,20 @@ it("当てはめの層の取り違え", () => {
       o.sight = sg;
     }
     outs.push(o);
-    mks.push(markers);
-    qds.push(quads);
+    mks.push(inh ? inh.markers : markers);
+    qds.push(inh ? inh.quads : quads);
   }
   const ms = (performance.now() - t0) / outs.length;
   // 見えた通りの 3D と同じ物差し（層の進みが取れた手）
   const frames: LatticeFrame[] = [];
   outs.forEach((o, j) => o.status === "track" && o.pose && o.sight && frames.push({ t: o.t, R: o.pose.R, turn: o.turn, sight: o.sight, pose: o.pose, markers: mks[j] }));
   // 案B（layerRedo.ts）で決め直した区間
-  const segs = process.env.LM_NOREDO ? [] : redoLayerTurns(frames).segments.map((g) => ({ s: g.from, e: g.to, axis: g.axis, layer: g.layer, th: g.deg }));
+  const redoOpt = { ...DEFAULT_REDO, ...JSON.parse(process.env.LM_REDO ?? "{}") };
+  const segs = process.env.LM_NOREDO ? [] : redoLayerTurns(frames, redoOpt).segments.map((g) => ({ s: g.from, e: g.to, axis: g.axis, layer: g.layer, th: g.deg }));
   const solveIdx = moves.flatMap((m, i) => (m.start >= solveFrom ? [i] : []));
   const res: string[] = [];
   for (const fill of [false, true]) {
-    const mo = buildMotion(frames, moves, solvedState(), { ...DEFAULT_MOTION, fill, ...(process.env.LM_NOREDO ? { redo: null } : {}) }, cam);
+    const mo = buildMotion(frames, moves, solvedState(), { ...DEFAULT_MOTION, fill, redo: process.env.LM_NOREDO ? null : redoOpt }, cam);
     const got = new Set(mo.curves.map((c) => c.i));
     // 時刻がありえる手（違う軸の手と 10ms 以上同時に回っていない・25ms 以上かけて回した）だけ
     const axOf = (mv: number) => [1, 0, 2, 1, 0, 2][moveFace(mv)];
@@ -281,7 +302,7 @@ it("当てはめの層の取り違え", () => {
     });
   }
   const tot = cnt.ok + cnt.none + cnt.wrong + cnt.coast;
-  res.push(`1 フレーム ${ms.toFixed(2)}ms`);
+  res.push(`1 フレーム ${ms.toFixed(2)}ms${inheritor ? `・引き継いだ ID ${inheritor.inherited}（1 フレーム ${(inheritor.inherited / outs.length).toFixed(2)}）` : ""}`);
   if (!process.env.LM_NOREDO) {
     // 決め直した区間が答えの手（その層）と重なるか
     let hit = 0;

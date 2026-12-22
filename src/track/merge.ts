@@ -80,10 +80,12 @@ interface MotionTiming {
   exact?: boolean;
   endExact?: boolean;
 }
-export function separateMotions(a: MotionTiming, b: MotionTiming): boolean {
+// sameMs: 打ち消し合わない組（U U・U U2）も、間で層がこれ（ms）より長く止まっていれば残す（RefineInput.sameApart。240fps なら半回転の途中で
+// こんなに長く止まって見えることはない）
+export function separateMotions(a: MotionTiming, b: MotionTiming, sameMs?: number): boolean {
   if (!a.moved || !b.moved || a.inferred || b.inferred || !a.endExact || !b.exact) return false;
   if (a.start === undefined || a.end === undefined || b.start === undefined || a.end <= a.start) return false;
-  if ((((a.move % 3) + 1 + (b.move % 3) + 1) % 4) !== 0) return false;
+  if ((((a.move % 3) + 1 + (b.move % 3) + 1) % 4) !== 0) return sameMs !== undefined && b.start - a.end > sameMs;
   return b.start - a.end > SEPARATE_MS;
 }
 
