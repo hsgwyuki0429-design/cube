@@ -5,6 +5,10 @@
   --pl-ink: #000;
   --pl-paper: #fff;
   --pl-rule: 3px;
+  /* 下のバーの高さ（文字 + iPhone の下の線の分）と、横持ちで左に並べるときの列の幅（Dynamic Island の分も） */
+  --nav-pad: max(8px, calc(env(safe-area-inset-bottom) - 10px));
+  --nav-h: calc(44px + var(--nav-pad));
+  --nav-col: calc(62px + env(safe-area-inset-left));
   --pl-num: "Archivo Black", "Arial Black", var(--font);
 }
 .stage.split {
@@ -12,12 +16,13 @@
   flex-direction: column;
 }
 .stage.split:not(.stopped) {
+  --accent: #000;
   --text: #000;
   --muted: rgba(0, 0, 0, 0.55);
   --card: #fff;
   --card-2: #eee;
   --line: #000;
-  color-scheme: var(--pl-scheme, light);
+  color-scheme: light;
   background: var(--pl-paper);
   color: var(--pl-ink);
 }
@@ -82,6 +87,12 @@
   height: 20px;
   padding: 0 8px;
   cursor: pointer;
+}
+/* 指で触る端末にはスペースキーの札を出さない */
+@media (hover: none) {
+  .pl-stop .kbd {
+    display: none;
+  }
 }
 .pl-stop .kbd {
   font-size: 10px;
@@ -287,6 +298,12 @@
   align-self: auto;
   filter: none;
 }
+/* 縦持ち: メニューが出ている間は、その上に収める（キューブに文字を重ねない） */
+@media (orientation: portrait) {
+  .stage.split:not(.focus) .cube-inset {
+    bottom: var(--nav-h);
+  }
+}
 .stage.split .cube-inset .cube3d .loading {
   color: rgba(0, 0, 0, 0.45);
 }
@@ -301,12 +318,20 @@
   left: 12px;
   right: 12px;
   top: 12px;
-  max-height: calc(100% - 24px - 56px - env(safe-area-inset-bottom));
+  max-height: calc(100% - 24px - var(--nav-h));
   overflow-y: auto;
   padding: 12px 14px;
   background: var(--pl-paper);
   border: var(--pl-rule) solid var(--pl-ink);
   color: var(--pl-ink);
+}
+/* スキャンの「やり直す・キャンセル」は、板が縦に流れてもいつも見えている */
+.pl-sheet .btn-row {
+  position: sticky;
+  bottom: -12px;
+  padding: 8px 0 12px;
+  margin-bottom: -12px;
+  background: var(--pl-paper);
 }
 .stage.split:not(.stopped) .btn {
   border: var(--pl-rule) solid var(--pl-ink);
@@ -338,7 +363,7 @@
 .shell[data-screen="play"] .appnav {
   left: 50%;
   top: auto;
-  bottom: calc(14px + env(safe-area-inset-bottom));
+  bottom: var(--nav-pad);
   width: auto;
   transform: translateX(-50%);
   display: flex;
@@ -373,9 +398,6 @@
   opacity: 1;
   background: none;
   border-bottom-color: var(--stage-accent);
-}
-.shell[data-screen="play"]:has(.stage.stopped) .appnav button {
-  color: #fff;
 }
 .shell.focus[data-screen="play"] .appnav {
   opacity: 0;
@@ -425,21 +447,30 @@
     width: var(--pl-rule);
     height: auto;
   }
+  /* 左の列にメニュー（ノッチ・Dynamic Island もここに入る）、その右に正方形のカメラ、残りが 3D */
+  .pl-halves {
+    container-type: size;
+  }
+  .pl-cam {
+    flex: 0 0 min(56cqw, calc(var(--nav-col) + 100cqh));
+  }
+  .pl-cam .camera {
+    left: var(--nav-col);
+    width: min(100cqw - var(--nav-col), 100cqh);
+    height: min(100cqw - var(--nav-col), 100cqh);
+    transform: translateY(-50%);
+  }
+  .pl-cam .capture-advice {
+    left: calc((100% + var(--nav-col)) / 2);
+    max-width: calc(100% - var(--nav-col) - 24px);
+  }
   .shell[data-screen="play"] .appnav {
-    left: calc(16px + env(safe-area-inset-left));
+    left: calc(8px + env(safe-area-inset-left));
     top: 50%;
     bottom: auto;
     transform: translateY(-50%);
     flex-direction: column;
     gap: 22px;
-  }
-  .shell[data-screen="play"] .appnav button {
-    color: #fff;
-    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
-    opacity: 0.6;
-  }
-  .shell[data-screen="play"] .appnav button[aria-current="page"] {
-    opacity: 1;
   }
   .shell.focus[data-screen="play"] .appnav {
     transform: translate(-16px, -50%);
@@ -449,133 +480,16 @@
   }
 }
 
-/* ===================== ターミナル風（設定の「見た目」: .shell[data-look="terminal"]） =====================
-   黒い地・細い等幅の文字（IBM Plex Mono）・線は引かない（2 つの半分の間は細い隙間だけ）。アクセントは琥珀色 */
-.shell[data-look="terminal"] {
-  --pl-ink: #d8e6dd;
-  --pl-paper: #000;
-  --pl-dim: #5f6f66;
-  --pl-rule: 2px;
-  --pl-num: "IBM Plex Mono", var(--mono);
-  --pl-scheme: dark;
-  --stage-accent: #ffb000;
-}
-.shell[data-look="terminal"] .stage.split:not(.stopped) {
-  --text: #d8e6dd;
-  --muted: #5f6f66;
-  --card: #000;
-  --card-2: #111;
-  --line: #2a332e;
-  font-family: "IBM Plex Mono", var(--mono), var(--font);
-}
-.shell[data-look="terminal"] .pl-band {
-  border-bottom: 0;
-  padding-bottom: 10px;
-}
-.shell[data-look="terminal"] .pl-label,
-.shell[data-look="terminal"] .pl-line,
-.shell[data-look="terminal"] .pl-side-note {
-  font-weight: 400;
-  color: var(--pl-dim);
-}
-.shell[data-look="terminal"] .pl-side-note {
-  color: var(--pl-ink);
-}
-.shell[data-look="terminal"] .pl-status {
-  font-weight: 400;
-  color: var(--pl-dim);
-}
-.shell[data-look="terminal"] .pl-status .dot {
-  border-radius: 50%;
-}
-.shell[data-look="terminal"] .pl-time {
-  font-weight: 300;
-  letter-spacing: -0.02em;
-  line-height: 1.05;
-}
-.shell[data-look="terminal"] .pl-band.solving .pl-time,
-.shell[data-look="terminal"] .pl-band.inspection .pl-time {
-  color: var(--stage-accent);
-}
-.shell[data-look="terminal"] .pl-moves .mv {
-  font-size: 15px;
-}
-.shell[data-look="terminal"] .pl-moves .mv.gone,
-.shell[data-look="terminal"] .pl-line.rest {
-  color: var(--pl-dim);
-}
-.shell[data-look="terminal"] .pl-moves .mv.next {
-  font-size: 26px;
-  background: none;
-  color: var(--stage-accent);
-  padding: 0;
-}
-.shell[data-look="terminal"] .pl-moves .mv.next.half {
-  background: none;
-  outline: 0;
-  text-decoration: underline dashed;
-}
-.shell[data-look="terminal"] .pl-moves.fix .mv.next {
-  background: none;
-  color: #ff5f56;
-}
-.shell[data-look="terminal"] .pl-line.warn {
-  background: none;
-  color: var(--stage-accent);
-  padding: 0;
-}
-.shell[data-look="terminal"] .pl-stop {
-  border: 1px solid var(--pl-dim);
-  font-family: inherit;
-  font-weight: 400;
-  background: none;
-}
-.shell[data-look="terminal"] .pl-rule {
-  background: var(--pl-paper);
-}
-.shell[data-look="terminal"] .pl-cam .capture-advice {
-  background: rgba(0, 0, 0, 0.75);
-  color: var(--stage-accent);
-  font-weight: 400;
-}
-.shell[data-look="terminal"] .pl-sheet {
-  border: 1px solid var(--line);
-}
-.shell[data-look="terminal"] .stage.split:not(.stopped) .btn {
-  border-width: 1px;
-  border-color: var(--pl-dim);
-  font-weight: 400;
-  background: none;
-}
-.shell[data-look="terminal"] .stage.split:not(.stopped) .btn.primary {
-  background: none;
-  border-color: var(--stage-accent);
-  color: var(--stage-accent);
-}
-.shell[data-look="terminal"][data-screen="play"] .appnav button {
-  font-weight: 400;
-  font-size: 13px;
-  color: var(--pl-dim);
-  opacity: 1;
-  border-bottom: 0;
-  text-shadow: none;
-}
-.shell[data-look="terminal"][data-screen="play"] .appnav button[aria-current="page"] {
-  color: var(--stage-accent);
-}
-
 /* ===================== 止めた後の画面（読む・探す。src/ui/StoppedScreen.tsx）: プレイと同じ見た目 =====================
    上に速報のタイムの帯、真ん中に録画の早送り（読む）か探索の木（探す）、下にカウンター。リザルト画面はまだ今までの見た目 */
 .stage.split.stopped:has(.st-screen) {
   background: var(--pl-paper);
   color: var(--pl-ink);
-  color-scheme: var(--pl-scheme, light);
-}
-.shell[data-screen="play"]:has(.stage.split.stopped .st-screen) .appnav button {
-  color: var(--pl-ink);
+  color-scheme: light;
 }
 .stop-screen.st-screen {
   inset: 0;
+  display: flex;
   gap: 0;
   font-family: var(--font);
 }
@@ -644,6 +558,13 @@
   inset: 0;
   background: #1b1b1b;
 }
+/* 録画の絵が出るまで（2D のキューブを見せる） */
+.st-ff.wait {
+  background: none;
+}
+.st-ff.wait :is(.st-ff-view, .st-ff-tag, .st-ff-view + canvas) {
+  visibility: hidden;
+}
 .st-ff-view {
   position: absolute;
   inset: 0;
@@ -651,7 +572,7 @@
   will-change: transform;
 }
 .st-ff video,
-.st-ff canvas {
+.st-ff > canvas {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -695,7 +616,7 @@
 /* カウンター */
 .st-count {
   flex: none;
-  padding: 12px 16px calc(60px + env(safe-area-inset-bottom));
+  padding: 12px 16px 8px;
   border-top: var(--pl-rule) solid var(--pl-ink);
 }
 .st-big {
@@ -767,65 +688,81 @@
   opacity: 0.6;
   font-variant-numeric: tabular-nums;
 }
+/* 開発用の書き出し: 数字の下に 1 行。下のメニューの高さもここで空ける */
 .st-screen .sp-dev {
-  position: absolute;
-  right: 12px;
-  bottom: calc(52px + env(safe-area-inset-bottom));
+  display: block;
+  min-height: 0;
+  padding: 0 16px var(--nav-h);
+}
+.stop-screen :is(.dev-export, .sp-label) {
+  color: rgba(0, 0, 0, 0.62);
+}
+.stop-screen .dev-export .pill {
+  height: 34px;
+  padding: 0 10px;
+  border: 1.5px solid var(--pl-ink);
+  border-radius: 0;
+  color: var(--pl-ink);
+  font-size: 12px;
+  font-weight: 900;
+  text-shadow: none;
+}
+.stop-screen .dev-export .pill[disabled] {
+  border-color: transparent;
+  padding: 0;
   opacity: 0.6;
 }
-.st-screen .dev-export {
-  color: inherit;
-}
-
-/* ターミナル風 */
-.shell[data-look="terminal"] .st-band {
-  border-bottom: 0;
-}
-.shell[data-look="terminal"] .st-band-top,
-.shell[data-look="terminal"] .st-tag,
-.shell[data-look="terminal"] .st-sub,
-.shell[data-look="terminal"] .st-done,
-.shell[data-look="terminal"] .st-strip-head,
-.shell[data-look="terminal"] .st-axis,
-.shell[data-look="terminal"] .st-big span,
-.shell[data-look="terminal"] .st-tree-label {
-  font-weight: 400;
-  color: var(--pl-dim);
-  opacity: 1;
-}
-.shell[data-look="terminal"] .st-screen {
-  font-family: "IBM Plex Mono", var(--mono), var(--font);
-}
-.shell[data-look="terminal"] .st-time {
-  font-weight: 300;
-  color: var(--stage-accent);
-  letter-spacing: -0.02em;
-}
-.shell[data-look="terminal"] .st-big b {
-  font-weight: 300;
-  color: #3dff9a;
-}
-.shell[data-look="terminal"] .st-count {
-  border-top: 0;
-}
-.shell[data-look="terminal"] .st-strip i {
-  background: #3dff9a;
-}
-.shell[data-look="terminal"] .st-strip em {
-  background: var(--stage-accent);
-}
-.shell[data-look="terminal"] .st-ff {
-  background: #000;
-}
-.shell[data-look="terminal"] .st-ff-tag {
-  background: none;
-  color: var(--stage-accent);
-  font-weight: 400;
-}
-.shell[data-look="terminal"] .st-screen .capture-advice {
-  background: none;
-  color: var(--stage-accent);
-  font-weight: 400;
+/* 横持ち: 帯はプレイと同じ高さで横いっぱい、その下を 左の列（メニュー）| 録画か木 | 数字 */
+@media (orientation: landscape) {
+  .stop-screen.st-screen {
+    display: grid;
+    grid-template-columns: var(--nav-col) minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  .st-band {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 18px;
+    padding: max(4px, env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 4px calc(14px + env(safe-area-inset-left));
+  }
+  .st-band {
+    grid-area: 1 / 1 / 2 / -1;
+  }
+  .st-band-top {
+    order: 3;
+  }
+  .st-band-row {
+    align-items: center;
+    gap: 18px;
+    height: clamp(36px, 10dvh, 50px);
+  }
+  .st-time {
+    font-size: clamp(34px, 9dvh, 48px);
+  }
+  .st-tag {
+    padding-bottom: 0;
+  }
+  .st-screen .capture-advice {
+    grid-area: 1 / 3 / 2 / 4;
+    place-self: center end;
+    margin: 0 calc(14px + env(safe-area-inset-right)) 0 0;
+  }
+  .st-media {
+    grid-area: 2 / 2 / 4 / 3;
+    border: solid var(--pl-ink);
+    border-width: 0 var(--pl-rule);
+  }
+  .st-count {
+    grid-area: 2 / 3 / 3 / 4;
+    align-self: center;
+    border-top: 0;
+    padding-right: max(16px, env(safe-area-inset-right));
+  }
+  .st-screen .sp-dev {
+    grid-area: 3 / 3 / 4 / 4;
+    padding: 0 max(16px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) 16px;
+  }
 }
 
 /* ===================== リザルト画面（src/ui/ResultScreen.tsx。M: 2026-12 のデザインの一新）=====================
@@ -835,15 +772,13 @@
 .stage.solve-view {
   background: var(--pl-paper);
   color: var(--pl-ink);
-  color-scheme: var(--pl-scheme, light);
-}
-.shell[data-screen="play"]:has(.stage.split.stopped .sp-is-result) .appnav button {
-  color: var(--pl-ink);
+  color-scheme: light;
 }
 .stop-screen.sp-is-result {
   left: 0;
   right: 0;
   top: 0;
+  bottom: var(--nav-h);
 }
 .sp-is-result .rs {
   gap: 10px;
@@ -892,6 +827,7 @@
   white-space: nowrap;
 }
 .sp-is-result .rs-top.pb .rs-time {
+  text-shadow: none;
   color: var(--pl-ink);
 }
 .sp-is-result .rs-pb {
@@ -919,7 +855,7 @@
 /* 3D: 真ん中に。操作は左上・再生位置は右上に文字だけ */
 .sp-is-result .rs-hero {
   align-items: center;
-  min-height: 230px;
+  min-height: 200px;
   max-height: 400px;
 }
 .sp-is-result .rs-cube {
@@ -1060,7 +996,40 @@
   border: 1.5px dashed var(--pl-ink);
   color: var(--pl-ink);
 }
-/* 下: 次のソルブは黒い箱、ほかは文字だけ */
+/* 下: 次のソルブは黒い箱、ほかは文字だけ。中身が長くても、いつも画面の下に見えている */
+.sp-is-result .rs-actions {
+  display: contents;
+}
+.sp-is-result .rs-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: auto 14px 0;
+  padding: 6px 0;
+  background: var(--pl-paper);
+}
+.sp-is-result .rs-bar .rs-next {
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.sp-is-result .rs-bar .rs-links :is(.sp-text, .seg) {
+  min-width: 40px;
+  padding: 0 5px;
+  text-shadow: none;
+}
+.sp-is-result .rs-actions .dev-export {
+  margin: 0 14px 8px;
+}
+.sp-is-result .rs-bar .rs-links {
+  flex-wrap: nowrap;
+  margin: 0 auto;
+}
 .stage .sp-is-result .btn.primary.rs-next {
   border-radius: 0;
   background: var(--pl-ink);
@@ -1092,7 +1061,7 @@
 @media (min-width: 900px), (orientation: landscape) and (max-height: 540px) {
   .sp-is-result .rs {
     grid-template-rows: auto minmax(0, 1fr);
-    row-gap: 10px;
+    row-gap: 8px;
   }
   .sp-is-result .rs-top {
     grid-column: 1 / -1;
@@ -1101,66 +1070,61 @@
   .sp-is-result .rs-hero {
     grid-row: 2;
     margin-right: 0;
-    margin-bottom: 10px;
+    min-height: 0;
   }
   .sp-is-result .rs-right {
     grid-row: 2;
     padding-top: 0;
+    padding-bottom: 0;
   }
   .sp-is-result .rs-right > * {
     margin-left: 0;
+    margin-right: max(14px, env(safe-area-inset-right));
   }
 }
-@media (orientation: landscape) and (max-height: 540px) {
-  .stop-screen.sp-is-result {
-    top: 0;
-    left: calc(76px + env(safe-area-inset-left));
+@media (orientation: landscape) {
+  .sp-is-result .rs-top {
+    flex-direction: row;
+    align-items: center;
+    gap: 18px;
+    padding: max(4px, env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 4px calc(14px + env(safe-area-inset-left));
+  }
+  .sp-is-result .rs-top-label {
+    order: 3;
+    margin-left: auto;
   }
   .sp-is-result .rs-top-row {
-    height: 44px;
+    align-items: center;
+    gap: 18px;
+    height: clamp(36px, 10dvh, 50px);
   }
   .sp-is-result .rs-time {
-    font-size: 44px;
+    font-size: clamp(34px, 9dvh, 48px);
+  }
+  .sp-is-result :is(.rs-sub, .rs-pb) {
+    margin: 0;
+  }
+  .sp-is-result .rs-right .rs-bar {
+    margin: auto max(14px, env(safe-area-inset-right)) 0 0;
+  }
+  .stop-screen.sp-is-result {
+    bottom: max(4px, calc(env(safe-area-inset-bottom) - 10px));
+  }
+  .stage.split .sp-is-result .rs-hero {
+    margin-left: calc(var(--nav-col) + 8px);
+  }
+  /* 記録を開いた画面はメニューが下にある */
+  .stage.solve-view .stop-screen.sp-is-result {
+    bottom: var(--nav-h);
+  }
+  .stage.solve-view .sp-is-result .rs-hero {
+    margin-left: max(14px, env(safe-area-inset-left));
+  }
+  .stage.solve-view .sp-is-result .rs-top {
+    padding-left: calc(14px + env(safe-area-inset-left));
+    padding-right: calc(60px + env(safe-area-inset-right));
   }
 }
-/* ターミナル風: 線を減らす */
-.shell[data-look="terminal"] .sp-is-result .rs-block {
-  background: none;
-  box-shadow: inset 0 0 0 1px var(--c);
-  opacity: 0.7;
-}
-.shell[data-look="terminal"] .sp-is-result .rs-block span {
-  color: var(--c);
-  font-weight: 400;
-}
-.shell[data-look="terminal"] .sp-is-result .rs-block.on {
-  opacity: 1;
-  background: var(--c);
-}
-.shell[data-look="terminal"] .sp-is-result .rs-block.on span {
-  color: #000;
-}
-.shell[data-look="terminal"] .sp-is-result .rs-nums,
-.shell[data-look="terminal"] .sp-is-result .rs-nums > div + div {
-  border: 0;
-}
-.shell[data-look="terminal"] .sp-is-result .rs-nums > div {
-  padding-left: 0;
-}
-.shell[data-look="terminal"] .sp-is-result .rs-pb {
-  background: none;
-  color: var(--stage-accent);
-  padding: 0;
-}
-.shell[data-look="terminal"] .stage .sp-is-result .btn.primary.rs-next {
-  background: none;
-  color: var(--stage-accent);
-  box-shadow: inset 0 0 0 1px var(--stage-accent);
-}
-.shell[data-look="terminal"] .stage .sp-is-result .rs-links .penalty-row .seg.danger {
-  color: #ff6961;
-}
-
 /* ===================== データ・設定の画面もプレイと同じ見た目（2026-12 のデザインの一新） =====================
    色の変数をプレイの紙とインクに差し替え、角を落として線で区切る。下のバーは紙の帯に文字だけ */
 .shell:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]),
@@ -1180,29 +1144,10 @@
   --viz-grid: rgba(0, 0, 0, 0.12);
   background: var(--pl-paper);
   color: var(--pl-ink);
-  color-scheme: var(--pl-scheme, light);
-}
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]),
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .viz {
-  --muted: var(--pl-dim);
-  --series-1: #d8e6dd;
-  --series-2: #ffb000;
-  --series-3: #3dd6ff;
-  --viz-grid: rgba(216, 230, 221, 0.12);
+  color-scheme: light;
 }
 .shell:is([data-screen="data"], [data-screen="settings"]) .page {
   font-family: var(--font);
-}
-.shell[data-screen="settings"] .page > h2 {
-  margin: 4px 0 14px;
-  padding-bottom: 8px;
-  border-bottom: var(--pl-rule) solid var(--pl-ink);
-  font-size: 34px;
-  font-weight: 900;
-  letter-spacing: -0.03em;
-}
-.shell[data-look="terminal"][data-screen="settings"] .page > h2 {
-  border-bottom: 0;
 }
 .stage.solve-view .sv-back {
   color: var(--pl-ink);
@@ -1215,8 +1160,7 @@
   padding-bottom: 8px;
   border-bottom: var(--pl-rule) solid var(--pl-ink);
 }
-.shell:is([data-screen="data"], [data-screen="settings"]) .page-title h1,
-.shell[data-screen="settings"] .page > h1 {
+.shell:is([data-screen="data"], [data-screen="settings"]) .page-title h1 {
   font-weight: 900;
   letter-spacing: -0.03em;
 }
@@ -1288,57 +1232,6 @@
 .shell:is([data-screen="data"], [data-screen="settings"]) input[type="checkbox"] {
   accent-color: var(--pl-ink);
 }
-/* ターミナル風: 線は引かない（区切りは薄い線と余白だけ）。選んだもの・ベストは琥珀色 */
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) :is(.card, .tile) {
-  border: 0;
-  border-top: 1px solid var(--pl-dim);
-}
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) :is(.card-head, .page-title) {
-  border-bottom: 0;
-}
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) .tile {
-  padding-left: 0;
-}
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) .card-head {
-  padding-left: 0;
-  color: var(--pl-dim);
-  font-weight: 400;
-  font-family: var(--pl-num);
-}
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) .card-body {
-  padding-left: 0;
-  padding-right: 0;
-}
-.shell[data-look="terminal"][data-screen="data"] .history-list button {
-  padding-left: 0;
-  padding-right: 0;
-}
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) .tile.hl {
-  background: none;
-  color: var(--stage-accent);
-}
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) .tile.hl .k {
-  color: var(--stage-accent);
-}
-.shell[data-look="terminal"][data-screen="data"] .history-list .t.best {
-  background: none;
-  color: var(--stage-accent);
-}
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) :is(.btn, .page select, .chart-select) {
-  border: 1px solid var(--pl-dim);
-  font-weight: 400;
-  font-family: var(--pl-num);
-}
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) .chip {
-  border: 0;
-  padding: 0;
-  color: var(--pl-dim);
-  font-weight: 400;
-}
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) input[type="checkbox"] {
-  accent-color: var(--stage-accent);
-}
-
 /* 下のバー: 紙の帯に文字だけ（プレイと同じ文字。横持ち・広い画面でも下に） */
 .shell:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav {
   left: 0;
@@ -1352,7 +1245,7 @@
   flex-direction: row;
   justify-content: center;
   gap: 36px;
-  padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
+  padding: 5px 0 var(--nav-pad);
   border: 0;
   border-top: var(--pl-rule) solid var(--pl-ink);
   border-radius: 0;
@@ -1381,19 +1274,9 @@
   background: none;
   border-bottom-color: var(--stage-accent);
 }
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav {
-  border-top: 1px solid var(--pl-dim);
-}
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav button {
-  font-family: var(--pl-num);
-  font-weight: 400;
-}
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav button[aria-current="page"] {
-  color: var(--stage-accent);
-}
 .shell:is([data-screen="data"], [data-screen="settings"]) .screen {
-  padding-bottom: calc(56px + env(safe-area-inset-bottom));
-  padding-left: 0;
+  padding-bottom: calc(var(--nav-h) + 6px);
+  padding-left: env(safe-area-inset-left);
 }
 .shell:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav button span {
   display: inline;
@@ -1404,13 +1287,12 @@
   padding: max(10px, env(safe-area-inset-top)) 12px 10px;
   font-size: 13px;
 }
-.shell:is([data-screen="data"], [data-screen="settings"]) .page-title,
-.shell[data-screen="settings"] .page > h2 {
+.shell:is([data-screen="data"], [data-screen="settings"]) .page-title {
   margin: 2px 0 8px;
   padding-bottom: 5px;
 }
 .shell:is([data-screen="data"], [data-screen="settings"]) .page-title h1,
-.shell[data-screen="settings"] .page > :is(h1, h2) {
+.shell[data-screen="settings"] .page > h1 {
   font-size: 22px;
 }
 .shell:is([data-screen="data"], [data-screen="settings"]) .page-sub {
@@ -1464,25 +1346,6 @@
   font-size: 10px;
   padding: 0 5px;
 }
-.shell[data-screen="settings"] .card-head {
-  padding: 6px 10px 0;
-}
-.shell[data-screen="settings"] .card-body.form {
-  padding: 2px 10px 6px;
-}
-.shell[data-screen="settings"] .field {
-  padding: 5px 0;
-  font-size: 13px;
-  gap: 1px 10px;
-}
-.shell[data-screen="settings"] .field .desc {
-  font-size: 11px;
-  line-height: 1.35;
-}
-.shell[data-screen="settings"] .field input[type="checkbox"] {
-  width: 17px;
-  height: 17px;
-}
 .shell:is([data-screen="data"], [data-screen="settings"]) :is(.page select, .chart-select) {
   padding: 4px 26px 4px 8px;
   font-size: 12px;
@@ -1520,436 +1383,216 @@
   min-height: 0;
 }
 
-/* ===================== 雑誌（設定の「見た目」: .shell[data-look="magazine"]。12/19 佑樹さんが 3 つ目に） =====================
-   生成りの紙・大きなセリフ体の数字（DM Serif Display）・明朝の見出し・細い罫線・赤ひとつ（--stage-accent は文字と下線に使う）。
-   カメラと止めた後の録画は白黒の写真のように。下地はブルータリズムの形のまま、色・線・文字だけ差し替える */
-.shell[data-look="magazine"] {
-  --pl-ink: #1a1a1a;
-  --pl-paper: #fbf8f1;
-  --pl-dim: #6f6a60;
-  --pl-rule: 1px;
-  --pl-num: "DM Serif Display", "Hiragino Mincho ProN", "Yu Mincho", serif;
-  --pl-serif: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif;
-  --stage-accent: #d11f2a;
+/* ===================== 設定（src/ui/SettingsPage.tsx・DevSettings.tsx・settingsParts.tsx） =====================
+   太い枠の囲みに黒い帯の見出し。1 行に「ラベル | スイッチ・選択」、説明はその下に小さく。押す所は四角く、選んだものは黒かアクセントの色 */
+.shell[data-screen="settings"] .page {
+  max-width: 640px;
 }
-.shell[data-look="magazine"] .stage.split:not(.stopped) {
-  --text: #1a1a1a;
-  --muted: #6f6a60;
-  --card: #fbf8f1;
-  --card-2: #f1ece0;
-  --line: #1a1a1a;
+.set-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 2px 0 12px;
 }
-/* 細い字: 太字は明朝の見出しだけ */
-.shell[data-look="magazine"] :is(.pl-label, .pl-line, .pl-status, .pl-side-note, .pl-stop, .st-tag, .st-sub, .st-done, .st-strip-head, .st-axis, .st-tree-label, .st-big span, .st-ff-tag, .rs-top-label, .rs-nums small, .rs-note, .rs-ovl button, .rs-links .sp-text) {
-  font-weight: 500;
-}
-/* 上の帯: 2 本線の見出し行（場面の名前は赤）と、下に 1 本線 */
-.shell[data-look="magazine"] :is(.pl-band, .st-band) {
-  border-bottom: 1px solid var(--pl-ink);
-}
-.shell[data-look="magazine"] :is(.pl-band-top, .st-band-top) {
-  border-bottom: 2px solid var(--pl-ink);
-  padding-bottom: 3px;
-  margin-bottom: 4px;
-}
-.shell[data-look="magazine"] :is(.pl-label, .st-tag) {
-  color: var(--stage-accent);
-  font-weight: 700;
-}
-.shell[data-look="magazine"] .pl-status,
-.shell[data-look="magazine"] .pl-line,
-.shell[data-look="magazine"] .pl-line.rest {
-  color: var(--pl-dim);
-}
-.shell[data-look="magazine"] .pl-line {
-  border-top: 1px solid var(--pl-ink);
-  padding-top: 3px;
-}
-.shell[data-look="magazine"] .pl-status .dot {
-  border-radius: 50%;
-}
-.shell[data-look="magazine"] :is(.pl-time, .st-time, .rs-time) {
-  font-weight: 400;
+.settings .set-head h2 {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 900;
+  line-height: 1.1;
   letter-spacing: -0.03em;
 }
-.shell[data-look="magazine"] .pl-band.inspection .pl-time {
-  color: var(--stage-accent);
-}
-.shell[data-look="magazine"] .pl-band:is(.preparing, .scrambling, .idle) .pl-time {
-  opacity: 0.25;
-}
-/* 手: 今の手は赤の下線 */
-.shell[data-look="magazine"] .pl-moves .mv.gone {
-  color: var(--pl-dim);
-}
-.shell[data-look="magazine"] .pl-moves .mv.next {
-  font-size: 28px;
-  background: none;
-  color: var(--stage-accent);
-  padding: 0;
-  border-bottom: 2px solid var(--stage-accent);
-}
-.shell[data-look="magazine"] .pl-moves .mv.next.half {
-  background: none;
-  outline: 0;
-  border-bottom-style: dashed;
-}
-.shell[data-look="magazine"] .pl-moves.fix .mv.next {
+.set-back {
+  border: 0;
+  min-height: 44px;
   background: none;
   color: var(--pl-ink);
-  border-bottom-color: var(--pl-ink);
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
 }
-.shell[data-look="magazine"] .pl-side-note {
-  font-family: var(--pl-serif);
+.shell[data-screen="settings"] .settings .card {
+  margin: 0 0 12px;
 }
-.shell[data-look="magazine"] .pl-line.warn {
-  background: none;
-  color: var(--stage-accent);
-  padding: 3px 0 0;
+.shell[data-screen="settings"] .settings .card-head {
+  margin: 0;
+  padding: 5px 10px;
+  border: 0;
+  background: var(--pl-ink);
+  color: var(--pl-paper);
+  font-size: 13px;
+  font-weight: 900;
 }
-.shell[data-look="magazine"] .pl-last {
-  font-family: var(--pl-num);
-  font-style: italic;
+.shell[data-screen="settings"] .settings .card-body.form {
+  display: block;
+  padding: 0 10px;
+}
+.settings .field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 12px;
+  min-height: 48px;
+  padding: 7px 0;
+  font-size: 14px;
+  font-weight: 800;
+}
+.settings .field + :is(.field, .field-block) {
+  border-top: 1.5px solid var(--pl-ink);
+}
+.settings .field-block {
+  padding: 8px 0 10px;
+}
+.settings .desc {
+  margin: 0;
+  color: rgba(0, 0, 0, 0.62);
   font-size: 12px;
-  color: var(--stage-accent);
-  text-decoration: none;
+  font-weight: 500;
+  line-height: 1.45;
 }
-.shell[data-look="magazine"] .pl-stop {
-  border-width: 1px;
+.settings .field .desc {
+  grid-column: 1 / -1;
 }
-/* 2 つの半分: 紙の余白の中に図版として置く。カメラは白黒 */
-.shell[data-look="magazine"] .pl-halves {
-  padding: 10px 14px 0;
-  gap: 10px;
+.settings p.desc {
+  margin-bottom: 8px;
 }
-.shell[data-look="magazine"] .pl-rule {
-  display: none;
+.settings .field :is(select, input:not([type="checkbox"])) {
+  width: auto;
+  max-width: 52vw;
 }
-.shell[data-look="magazine"] .pl-cam .camera :is(video, canvas.backdrop) {
-  filter: grayscale(1) contrast(1.1);
-}
-.shell[data-look="magazine"] .pl-cam .capture-advice {
+.settings .field input:not([type="checkbox"]) {
+  padding: 6px 8px;
+  border: 1.5px solid var(--pl-ink);
+  border-radius: 0;
   background: var(--pl-paper);
   color: var(--pl-ink);
-  border: 1px solid var(--pl-ink);
-  font-weight: 500;
-  font-family: var(--pl-serif);
+  font-size: 16px; /* 16px より小さいと iPhone が入力のときに拡大する */
 }
-.shell[data-look="magazine"] .pl-sheet {
-  border-width: 2px 0 1px;
-  font-family: var(--pl-serif);
+/* スイッチ: 四角い枠の中を黒い四角が動く。オンはアクセントの色 */
+.shell[data-screen="settings"] .settings input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
+  position: relative;
+  width: 48px;
+  height: 26px;
+  margin: 0;
+  border: 2px solid var(--pl-ink);
+  border-radius: 0;
+  background: var(--pl-paper);
+  cursor: pointer;
 }
-.shell[data-look="magazine"] .stage.split:not(.stopped) .btn {
-  border-width: 1px;
-  font-weight: 500;
+.settings input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  background: var(--pl-ink);
+  transition: transform 0.12s;
 }
-.shell[data-look="magazine"] .stage.split:not(.stopped) .btn.primary {
+.shell[data-screen="settings"] .settings input[type="checkbox"]:checked {
+  background: var(--stage-accent);
+}
+.settings input[type="checkbox"]:checked::after {
+  transform: translateX(22px);
+}
+/* 横に並べた選択: 選んだ方は黒 */
+.set-seg {
+  display: flex;
+  border: 2px solid var(--pl-ink);
+}
+.set-seg button {
+  border: 0;
+  min-height: 34px;
+  padding: 0 11px;
+  border-radius: 0;
+  background: none;
+  color: var(--pl-ink);
+  font-size: 13px;
+  font-weight: 900;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.set-seg button[aria-pressed="true"] {
   background: var(--pl-ink);
   color: var(--pl-paper);
 }
-/* 下のバー: 斜体のセリフ、今の画面は赤 */
-.shell[data-look="magazine"] .appnav button {
-  font-family: "DM Serif Display", var(--pl-serif);
-  font-style: italic;
-  font-weight: 400;
+.set-colors {
+  display: flex;
+  gap: 5px;
+}
+.set-colors button {
+  width: 26px;
+  height: 34px;
+  padding: 0;
+  border: 1.5px solid var(--pl-ink);
+  border-radius: 0;
+  cursor: pointer;
+}
+.set-colors button[aria-pressed="true"] {
+  box-shadow: inset 0 -8px 0 var(--pl-ink);
+}
+.shell[data-screen="settings"] .settings .btn {
+  min-height: 36px;
+  font-size: 13px;
+}
+.settings .btn-row {
+  gap: 6px;
+}
+/* 奥の画面への行 */
+.set-links {
+  border: var(--pl-rule) solid var(--pl-ink);
+}
+.set-links button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  width: 100%;
+  min-height: 52px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--pl-ink);
+  text-align: left;
   font-size: 15px;
+  font-weight: 900;
+  cursor: pointer;
 }
-.shell[data-look="magazine"] .appnav button[aria-current="page"] {
-  color: var(--stage-accent);
-  border-bottom-color: transparent;
+.set-links button + button {
+  border-top: var(--pl-rule) solid var(--pl-ink);
 }
-
-/* 止めた後: 白黒の録画に赤い枠（StoppedScreen）。数字は大きなセリフ体 */
-.shell[data-look="magazine"] .st-ff video {
-  filter: grayscale(1) contrast(1.1);
-}
-.shell[data-look="magazine"] .st-ff-tag {
-  background: var(--pl-paper);
-  color: var(--pl-ink);
-}
-.shell[data-look="magazine"] .st-count {
-  border-top-width: 2px;
-}
-.shell[data-look="magazine"] .st-big b {
-  font-weight: 400;
-}
-.shell[data-look="magazine"] .st-strip em {
-  background: var(--stage-accent);
-}
-.shell[data-look="magazine"] :is(.st-sub, .st-done, .st-strip-head) {
-  font-family: var(--pl-serif);
-}
-
-/* リザルト: 1 本の記事のように */
-.shell[data-look="magazine"] .sp-is-result .rs-pb {
-  background: none;
-  color: var(--stage-accent);
-  padding: 0 0 1px;
-  border-bottom: 2px solid var(--stage-accent);
+.set-links small {
+  grid-row: 2;
+  color: rgba(0, 0, 0, 0.62);
+  font-size: 12px;
   font-weight: 500;
 }
-.shell[data-look="magazine"] .sp-is-result .rs-ovl button {
-  font-family: "DM Serif Display", var(--pl-serif);
-  font-style: italic;
-  font-weight: 400;
+.set-links b {
+  grid-area: 1 / 2 / span 2;
+  font-size: 20px;
 }
-.shell[data-look="magazine"] .sp-is-result .rs-block {
-  box-shadow: none;
-  opacity: 0.45;
+.settings :is(button, select, input):focus-visible {
+  outline: 3px solid var(--stage-accent);
+  outline-offset: 2px;
 }
-.shell[data-look="magazine"] .sp-is-result .rs-block span {
-  color: #fff;
-  font-weight: 600;
+.settings .help {
+  font-size: 14px;
+  line-height: 1.6;
 }
-.shell[data-look="magazine"] .sp-is-result .rs-block.on {
-  opacity: 1;
-  box-shadow: none;
-  outline: 2px solid var(--pl-ink);
-  outline-offset: 1px;
-  z-index: 1;
+.settings .help h3 {
+  margin: 18px 0 4px;
+  padding-top: 8px;
+  border-top: var(--pl-rule) solid var(--pl-ink);
+  font-size: 16px;
+  font-weight: 900;
 }
-.shell[data-look="magazine"] .sp-is-result .rs-phase {
-  border-top-width: 2px;
+.settings .help ul {
+  margin: 0;
+  padding-left: 18px;
 }
-.shell[data-look="magazine"] .sp-is-result .rs-phase-head h2 {
-  font-family: var(--pl-serif);
-}
-.shell[data-look="magazine"] .sp-is-result .rs-nums {
-  border-width: 1px 0;
-}
-.shell[data-look="magazine"] .sp-is-result .rs-nums > div + div {
-  border-left: 1px solid #cfc8b8;
-}
-.shell[data-look="magazine"] .sp-is-result .rs-nums b {
-  font-weight: 400;
-}
-.shell[data-look="magazine"] .sp-is-result .rs-tip {
-  border: 0;
-  border-left: 2px solid var(--stage-accent);
-  font-family: var(--pl-serif);
-}
-.shell[data-look="magazine"] .stage .sp-is-result .btn.primary.rs-next {
-  background: none;
-  color: var(--stage-accent);
-  border: 0;
-  border-top: 1px solid var(--pl-ink);
-  border-bottom: 1px solid var(--pl-ink);
-  font-family: "DM Serif Display", var(--pl-serif);
-  font-style: italic;
-  font-weight: 400;
-  font-size: 18px;
-}
-.shell[data-look="magazine"] .stage .sp-is-result .rs-links .penalty-row .seg {
-  font-weight: 500;
-}
-
-/* データ・設定: 明朝の見出し・細い線・自己ベストは赤い文字 */
-.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]),
-.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .viz {
-  --muted: var(--pl-dim);
-  --series-1: #1a1a1a;
-  --series-2: #d11f2a;
-  --series-3: #3d5a80;
-  --viz-grid: rgba(26, 26, 26, 0.12);
-}
-.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) :is(.page-title h1, .page > h2, .card-head) {
-  font-family: var(--pl-serif);
-}
-.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) :is(.page-title, .page > h2) {
-  border-bottom-width: 2px;
-}
-.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) :is(.card, .tile) {
-  border: 0;
-  border-top: 1px solid var(--pl-ink);
-}
-.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) .card-head {
-  border-bottom: 0;
-  padding-left: 0;
-}
-.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) :is(.card-body, .tile) {
-  padding-left: 0;
-  padding-right: 0;
-}
-.shell[data-look="magazine"][data-screen="data"] .history-list button {
-  padding-left: 0;
-  padding-right: 0;
-}
-.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) .tile .k {
-  font-weight: 500;
-}
-.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) .tile.hl {
-  background: none;
-  color: var(--stage-accent);
-}
-.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) .tile.hl .k {
-  color: var(--stage-accent);
-}
-.shell[data-look="magazine"][data-screen="data"] .history-list .t.best {
-  background: none;
-  color: var(--stage-accent);
-  padding: 0;
-}
-.shell[data-look="magazine"][data-screen="data"] .history-list li + li {
-  border-top-color: #cfc8b8;
-}
-.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) :is(.btn, .page select, .chart-select) {
-  border-width: 1px;
-  font-weight: 500;
-}
-.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) .chip {
-  border: 0;
-  padding: 0;
-  color: var(--pl-dim);
-  font-weight: 500;
-}
-.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"]) input[type="checkbox"] {
-  accent-color: var(--stage-accent);
-}
-.shell[data-look="magazine"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav {
-  border-top: 1px solid var(--pl-ink);
-}
-@media (orientation: landscape) {
-  .shell[data-look="magazine"] .pl-band-top {
-    border-bottom: 0;
-    padding-bottom: 0;
-    margin-bottom: 0;
-  }
-  .shell[data-look="magazine"] .pl-halves {
-    padding: 10px 14px;
-  }
-}
-
-/* ===================== ターミナル風をもっとターミナルらしく（12/19 佑樹さん） =====================
-   文字の光（蛍光体のにじみ）・走査線・プロンプト記号（$ と >）・点滅するブロックのカーソル・[ ] で囲んだメニューとボタン・点線の区切り */
-.shell[data-look="terminal"] {
-  --term-glow: 0 0 6px color-mix(in srgb, currentColor 45%, transparent);
-}
-.shell[data-look="terminal"] :is(.stage, .page, .appnav) {
-  text-shadow: var(--term-glow);
-}
-/* 走査線と画面の端の暗さ（ブラウン管）。押せるものの邪魔はしない */
-.shell[data-look="terminal"]::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  pointer-events: none;
-  background:
-    radial-gradient(130% 100% at 50% 50%, transparent 62%, rgba(0, 0, 0, 0.45)),
-    repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 0 1px, transparent 1px 3px);
-}
-/* プロンプト: 場面の名前・見出しの前に $ */
-.shell[data-look="terminal"] :is(.pl-label, .st-band-top > span, .rs-top-label > span)::before {
-  content: "$ ";
-  color: var(--stage-accent);
-}
-.shell[data-look="terminal"] :is(.st-tag, .rs-phase-head h2, .card-head, .page-title h1, .page > h2)::before {
-  content: "> ";
-  color: var(--stage-accent);
-}
-/* 点滅するカーソル: タイムの後ろ（ソルブ中・インスペクション・止めた後）と画面の見出しの後ろ */
-@keyframes term-blink {
-  50% {
-    opacity: 0;
-  }
-}
-.shell[data-look="terminal"] :is(.pl-band.solving .pl-time, .pl-band.inspection .pl-time, .st-time, .page-title h1, .page > h2)::after {
-  content: "";
-  display: inline-block;
-  width: 0.45em;
-  height: 0.72em;
-  margin-left: 0.08em;
-  vertical-align: -0.05em;
-  background: currentColor;
-  box-shadow: var(--term-glow);
-  animation: term-blink 1.06s steps(1) infinite;
-}
-.shell[data-look="terminal"] :is(.page-title h1, .page > h2)::after {
-  color: var(--stage-accent);
-}
-/* 区切りは点線 */
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"]) :is(.card, .tile),
-.shell[data-look="terminal"] .sp-is-result .rs-phase,
-.shell[data-look="terminal"] .st-count {
-  border-top: 1px dashed var(--pl-dim);
-}
-.shell[data-look="terminal"]:is([data-screen="data"], [data-screen="settings"], [data-screen="solve"]) .appnav {
-  border-top-style: dashed;
-}
-.shell[data-look="terminal"] .pl-band {
-  border-bottom: 1px dashed var(--pl-dim);
-}
-/* メニュー: [プレイ] のように括弧。今の画面は反転 */
-.shell[data-look="terminal"] .appnav button,
-.shell[data-look="terminal"] .appnav button span {
-  white-space: nowrap;
-}
-.shell[data-look="terminal"] .appnav button span::before {
-  content: "[";
-  opacity: 0.6;
-}
-.shell[data-look="terminal"] .appnav button span::after {
-  content: "]";
-  opacity: 0.6;
-}
-.shell[data-look="terminal"] .appnav button[aria-current="page"] span {
-  background: var(--stage-accent);
-  color: #000;
-  text-shadow: none;
-  box-shadow: 0 0 8px color-mix(in srgb, var(--stage-accent) 60%, transparent);
-}
-.shell[data-look="terminal"] .appnav button[aria-current="page"] {
-  border-bottom-color: transparent;
-}
-/* ボタン: 枠ではなく [ ] で囲む */
-.shell[data-look="terminal"] .stage .sp-is-result .btn.primary.rs-next {
-  border: 0;
-  background: none;
-}
-.shell[data-look="terminal"] .stage .sp-is-result .btn.primary.rs-next::before {
-  content: "[ ";
-}
-.shell[data-look="terminal"] .stage .sp-is-result .btn.primary.rs-next::after {
-  content: " ]";
-}
-.shell[data-look="terminal"] .stage .sp-is-result .btn.primary.rs-next:hover {
-  background: var(--stage-accent);
-  color: #000;
-  text-shadow: none;
-}
-/* 今の手・自己ベストは反転（ブロックのカーソルと同じ） */
-.shell[data-look="terminal"] .pl-moves .mv.next {
-  background: var(--stage-accent);
-  color: #000;
-  padding: 0 4px;
-  text-shadow: none;
-}
-.shell[data-look="terminal"] .pl-moves .mv.next.half {
-  background: linear-gradient(90deg, var(--stage-accent) 50%, transparent 50%);
-  color: var(--pl-ink);
-  text-decoration: none;
-  outline: 1px solid var(--stage-accent);
-}
-.shell[data-look="terminal"] .sp-is-result .rs-pb {
-  background: var(--stage-accent);
-  color: #000;
-  padding: 0 4px;
-  text-shadow: none;
-}
-/* 止めた後の数字も同じ琥珀色に（緑はやめて色をそろえる） */
-.shell[data-look="terminal"] .st-big b {
-  color: var(--stage-accent);
-}
-.shell[data-look="terminal"] .st-strip i {
-  background: var(--stage-accent);
-  opacity: 0.85;
-}
-/* 日本語も等幅で（ある端末だけ） */
-.shell[data-look="terminal"] :is(.stage, .page, .appnav) {
-  font-family: "IBM Plex Mono", "Osaka-Mono", "MS Gothic", "Noto Sans Mono CJK JP", var(--mono), monospace;
-}
-@media (prefers-reduced-motion: reduce) {
-  .shell[data-look="terminal"] *::after {
-    animation: none !important;
-  }
+.settings .help .oss {
+  font-size: 12px;
 }

@@ -10,7 +10,6 @@
 // データの画面から記録を開いたとき（src/ui/SolveScreen.tsx）も同じ画面（saved: 次のソルブ・開発用の書き出しの代わりに戻る。ライブは休ませない）
 // 数字は src/cube/solveStats.ts から。再生している間はライブの認識を休ませる（controller.liveRest.replay。止めたら解く）。
 // 速報値（failed）はタイムと速報値の印だけ（タイムラインは出さない）。一部推定（partial）は端が不確かなことを出す
-import { accentColor } from "./accent";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
@@ -44,7 +43,7 @@ import { countMoves, groupLabels, joinedMoves } from "../cube/wideMoves";
 import { DevExport } from "./DevExport";
 import { type ReplayApi, ReplayCube } from "./ReplayCube";
 import { replayMoves } from "./replayMoves";
-import { DARK_INK, type ResultInk, drawTicker, drawTrack } from "./resultDraw";
+import { type ResultInk, drawTicker, drawTrack } from "./resultDraw";
 import { shareSolve } from "./shareCard";
 import { PenaltyRow, bestGain } from "./solveUi";
 import { type Size, watchSize } from "./stopDraw";
@@ -56,21 +55,8 @@ const GAP_MIN_MS = 150; // フェーズの間をブロックにする長さ
 
 const sec = (ms: number) => (Math.max(0, ms) / 1000).toFixed(2);
 
-// タイムラインの絵の色（設定の「見た目」ごと: src/split.css）
-const RESULT_INK: Record<string, ResultInk> = {
-  brutal: { line: "#000", fill: "#000", text: "#000", done: "rgba(0,0,0,0.3)", now: "#000" },
-  terminal: { line: "#ffb000", fill: "rgba(255,176,0,0.1)", text: "#d8e6dd", done: "#5f6f66", now: "#ffb000" },
-  magazine: { line: "#1a1a1a", fill: "#1a1a1a", text: "#1a1a1a", done: "rgba(26,26,26,0.3)", now: "#d11f2a" },
-};
-const useInk = (): ResultInk => {
-  const look = useStore(settingsStore, (s) => s.look);
-  const accent = useStore(settingsStore, (s) => s.accent);
-  const base = RESULT_INK[look] ?? DARK_INK;
-  if (look === "magazine") return { ...base, now: accentColor(look, accent) };
-  if (look !== "terminal") return base;
-  const c = accentColor(look, accent);
-  return { ...base, line: c, fill: `${c}1a`, now: c };
-};
+// タイムラインの絵の色（白い地に黒: src/split.css）
+const INK: ResultInk = { line: "#000", fill: "#000", text: "#000", done: "rgba(0,0,0,0.3)", now: "#000" };
 const SPEEDS = [
   { slow: 1, label: "1×" },
   { slow: 2, label: "½" },
@@ -250,22 +236,7 @@ const BLOCK_COLOR: Record<string, string> = {
   OLL: "#ff9f43",
   PLL: "#8fd3ff",
 };
-// 雑誌の見た目は印刷のような落ち着いた色
-const BLOCK_COLOR_MAGAZINE: Record<string, string> = {
-  クロス: "#3d5a80",
-  "F2L 1": "#4a7c59",
-  "F2L 2": "#5e8c61",
-  "F2L 3": "#7a9a5b",
-  "F2L 4": "#98a65a",
-  OLL: "#c08a2e",
-  PLL: "#b5473a",
-};
-const blockColor = (b: TimelineBlock, look?: string) =>
-  b.kind === "gap"
-    ? look === "magazine"
-      ? "#b8b0a0"
-      : "#5a5a62"
-    : ((look === "magazine" ? BLOCK_COLOR_MAGAZINE : BLOCK_COLOR)[b.name] ?? "#4f8cff");
+const blockColor = (b: TimelineBlock) => (b.kind === "gap" ? "#5a5a62" : (BLOCK_COLOR[b.name] ?? "#4f8cff"));
 const blockShort = (b: TimelineBlock) => (b.kind === "gap" ? "" : b.name);
 // 狭いブロックの短い名前（F2L は番号だけ）
 const blockTiny = (b: TimelineBlock) =>
@@ -287,10 +258,6 @@ function ResultBody({
   actions: preact.ComponentChildren;
 }) {
   const notation = useStore(settingsStore, (s) => s.notation);
-  const look = useStore(settingsStore, (s) => s.look);
-  const ink = useInk();
-  const inkRef = useRef(ink);
-  inkRef.current = ink;
   const viewpoint = useStore(settingsStore, (s) => s.viewpoint);
   const mirror = useStore(controller.store, (s) => s.mirror);
   const demo = useStore(controller.store, (s) => s.demo);
@@ -371,7 +338,7 @@ function ResultBody({
         tc,
         curMove(tc),
         TICKER_SPAN_MS,
-        inkRef.current,
+        INK,
       );
     const bi = blockAt(tc);
     setBlockIdx((q) => (q === bi ? q : bi));
@@ -400,13 +367,13 @@ function ResultBody({
     const c = track.current;
     if (!c) return;
     const draw = () => {
-      drawTrack(c, trackSize.current, { tps, from: d.from, to: d.to, ink: inkRef.current });
+      drawTrack(c, trackSize.current, { tps, from: d.from, to: d.to, ink: INK });
       setTrackW(trackSize.current.w);
       show(tRef.current);
     };
     draw();
     return watchSize(c, trackSize.current, draw);
-  }, [r.id, ink]);
+  }, [r.id]);
   useEffect(() => {
     const c = tickerCanvas.current;
     if (!c) return;
@@ -572,7 +539,7 @@ function ResultBody({
                 style={{
                   left: pct(x.t0),
                   width: pct(d.from + Math.max(1, x.t1 - x.t0)),
-                  "--c": blockColor(x, look),
+                  "--c": blockColor(x),
                 }}
                 aria-label={
                   x.kind === "gap"
@@ -647,7 +614,6 @@ function BlockInfo({
   selfView: boolean;
   hold: number;
 }) {
-  const look = useStore(settingsStore, (s) => s.look);
   const note = useMemo(
     () =>
       b.phase
@@ -658,7 +624,7 @@ function BlockInfo({
   return (
     <section
       class="rs-phase"
-      style={{ "--c": blockColor(b, look) }}
+      style={{ "--c": blockColor(b) }}
       aria-live="polite"
     >
       <div class="rs-phase-head">
@@ -728,6 +694,7 @@ function ResultActions({ r, solves, saved }: { r: Solve; solves: Solve[]; saved?
   const reads = r.liveReads;
   return (
     <div class="rs-actions">
+      <div class="rs-bar">
       {!saved && (
         <button class="btn primary rs-next" onClick={() => newScramble()}>
           次のソルブ
@@ -743,6 +710,7 @@ function ResultActions({ r, solves, saved }: { r: Solve; solves: Solve[]; saved?
           共有
         </button>
         <PenaltyRow solve={r} onDeleted={saved?.onBack} />
+      </div>
       </div>
       {(reads || r.settleMs !== undefined) && (
         <p class="rs-foot">
