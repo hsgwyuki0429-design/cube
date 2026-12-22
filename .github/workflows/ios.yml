@@ -17,11 +17,12 @@ permissions:
 
 concurrency:
   group: ios-${{ github.ref }}
-  cancel-in-progress: true
+  # main は作りかけを最後まで作る（続けてマージすると ipa がいつまでも出ないため）。待つのはいちばん新しい 1 つだけ（GitHub が古い待ちを消す）
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ipa:
-    runs-on: macos-15
+    runs-on: macos-15-intel # arm の Mac（macos-15）は混むと 15 分待っても取れないことがある
     timeout-minutes: 40
     env:
       CV_BUILD: ${{ github.run_number }}
