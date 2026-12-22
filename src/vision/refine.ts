@@ -59,7 +59,7 @@ export interface RefineInput {
   // 手と読み違えて完成までつながらないことがあった（録画の画質の実物のソルブ 2 本）
   inspectUntil?: number;
   // ステッカーの動きの方程式（src/track/pieces）で先に解き直す（既定 false。比べるため）。完成までつながらなければ、これまでの解き直し
-  // （decodeOffline）に戻す。CLAUDE.md の「ステッカーの動きの方程式による解き直し」。true・"and" = 区間を表の AND で解く版（solve.ts）、
+  // （decodeOffline）に戻す。docs/history.md の「ステッカーの動きの方程式による解き直し」。true・"and" = 区間を表の AND で解く版（solve.ts）、
   // "v1" = 最初の版（ビームで手を 1 つずつ足す: decode.ts。比べるため）
   pieces?: boolean | "and" | "v1";
   // 格子の追跡（src/track/shape/lattice.ts）の読みを、今の認識が面に置けなかった ID として足す（既定 false。比べるため: URL の ?lattice=1・

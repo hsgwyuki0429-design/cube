@@ -1,5 +1,5 @@
 // 面の格子の座標 → 画像。面の座標は x = 列方向・y = 行方向（0〜3。セル (row, col) の中心は (col + 0.5, row + 0.5)）で、
-// セルの並びはカメラフレームの規約（CLAUDE.md の展開図フレーム）。rot は格子の回転（ArUco で組み立てた面は 0）
+// セルの並びはカメラフレームの規約（src/cube/model.ts の ROWDIR・COLDIR と同じ展開図フレーム）。rot は格子の回転（ArUco で組み立てた面は 0）
 import { type Mat3, type Pt, applyH } from "./homography";
 
 export function slotPoint(face: { H: Mat3; rot: number }, x: number, y: number): Pt {

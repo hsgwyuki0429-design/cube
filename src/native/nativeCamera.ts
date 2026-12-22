@@ -1,4 +1,4 @@
-// ネイティブ版だけ: ネイティブがカメラを持つ「つなぎ」（docs/native.md の「240fps を前提にする設計」・2026-12-12 佑樹さんが選んだ）。
+// ネイティブ版だけ: ネイティブがカメラを持つ「つなぎ」（docs/native.md の「つなぎ」・2026-12-12 佑樹さんが選んだ）。
 // iOS では WebView の getUserMedia とネイティブの AVCaptureSession が同じカメラを同時に使えない。そこでネイティブが背面カメラを高い fps（既定 240）で
 // 動かし、タイマーの録画をネイティブで HEVC に書く（native/highfps の FrameServer.swift の NativeCamera）。アプリ（JS）には、いちばん新しいフレームを
 // cvframe://localhost（だめなら 127.0.0.1 の HTTP: pickFrameBase）から受け取って canvas に縦にして描き、canvas.captureStream() を今までのカメラ（Camera.attach）に渡す。ライブ・JS の録画・精密解析は今のまま
