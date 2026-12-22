@@ -777,6 +777,42 @@ public final class LatticeTracker {
         self.options = options
     }
 
+    /// holdBody: 回っていないとした候補（姿勢 p0・合ったマーカー）の体が速く回ったことになり、合ったマーカーが 1 つの層にあるなら、
+    /// 体は前の向きのまま、軸のまわりの回りをその層に移した候補（JS の addHold と同じ計算）
+    private func holdCandidate(_ cur: LatticePose, _ p0: LatticePose, _ matches: [LatticeMatch], _ dt: Double,
+                               _ markers: [LatticeMarker], _ quads: [LatticeQuad]) -> (pose: LatticePose, turn: LatticeTurn, cost: LatticeCost, same: Bool)? {
+        let o = options
+        if !(rotDeg(cur.R, p0.R) / dt > o.holdBody) { return nil }
+        let hit = matches.filter { $0.obs < markers.count }
+        if hit.count < o.holdMin { return nil }
+        var base = cur
+        if turn == nil, let cm = calm, lastT - cm.t < 150 { base = cm.pose }
+        let D = mulRR(transpose(base.R), p0.R)
+        for a in 0..<3 {
+            // 層を回している間は、その層のほかは比べない
+            if let tr = turn, tr.axis != a { continue }
+            var layer = 0
+            for l in [-1, 1] where hit.filter({ SLOTS[$0.slot].pos[a] == l }).count >= hit.count - 1 { layer = l }
+            if layer == 0 || hit.filter({ SLOTS[$0.slot].pos[a] == layer }).count < o.holdMin - 1 { continue }
+            if let tr = turn, tr.layer != layer { continue }
+            // 軸 a のまわりの回り φ（cos・sin の成分から。JS と同じ計算）を層へ: 体 = p0 · Rot_a(−φ)
+            let c = a == 0 ? D[4] : D[0], s = a == 0 ? D[7] : a == 1 ? D[2] : D[3]
+            let h = JSMath.hypot([c, s])
+            if !(h > 1e-9) { continue }
+            let phi = s < 0 ? -FdLibm.acos(c / h) : FdLibm.acos(c / h)
+            let cs = c / h, sn = -s / h
+            let Ra = a == 0 ? [1, 0, 0, 0, cs, -sn, 0, sn, cs] : a == 1 ? [cs, 0, sn, 0, 1, 0, -sn, 0, cs] : [cs, -sn, 0, sn, cs, 0, 0, 0, 1]
+            let hp = LatticePose(R: orthonormal(mulRR(p0.R, Ra)), t: p0.t)
+            var same = false
+            if let tr = turn, tr.axis == a, tr.layer == layer { same = true }
+            let ht = LatticeTurn(axis: a, layer: layer, angle: phi)
+            let cost = latticeCost(self.cam, hp, ht, markers, quads, o.fit, self.work)
+            if cost.freeHits == 0 { continue }
+            return (hp, ht, cost, same)
+        }
+        return nil
+    }
+
     public func step(_ t: Double, _ markers: [LatticeMarker], _ quads: [LatticeQuad]) -> LatticeOut {
         let o = options
         var out = LatticeOut(t: t)
@@ -817,43 +853,18 @@ public final class LatticeTracker {
             if let tr = turn, h.axis == tr.axis, h.layer == tr.layer { continue }
             add(LatticeTurn(axis: h.axis, layer: h.layer, angle: 0), QUARTER / 2, true)
         }
-        if o.holdBody > 0 && t > prevT, let c0 = cands.first, c0.turn == nil {
+        if o.holdBody > 0 && t > prevT && !cands.isEmpty && cands[0].turn == nil {
             let dt = t - prevT
-            if rotDeg(cur.R, c0.pose.R) / dt > o.holdBody {
-                let hit = c0.cost.matches.filter { $0.obs < markers.count }
-                if hit.count >= o.holdMin {
-                    let base = turn == nil && calm != nil && t - calm!.t < 150 ? calm!.pose : cur
-                    let D = mulRR(transpose(base.R), c0.pose.R)
-                    for a in 0..<3 {
-                        // 層を回している間は、その層のほかは比べない
-                        if let tr = turn, tr.axis != a { continue }
-                        var layer = 0
-                        for l in [-1, 1] where hit.filter({ SLOTS[$0.slot].pos[a] == l }).count >= hit.count - 1 { layer = l }
-                        if layer == 0 || hit.filter({ SLOTS[$0.slot].pos[a] == layer }).count < o.holdMin - 1 { continue }
-                        if let tr = turn, tr.layer != layer { continue }
-                        // 軸 a のまわりの回り φ（cos・sin の成分から。JS と同じ計算）を層へ: 体 = c0 · Rot_a(−φ)
-                        let c = a == 0 ? D[4] : D[0], s = a == 0 ? D[7] : a == 1 ? D[2] : D[3]
-                        let h = JSMath.hypot([c, s])
-                        if !(h > 1e-9) { continue }
-                        let phi = s < 0 ? -FdLibm.acos(c / h) : FdLibm.acos(c / h)
-                        let cs = c / h, sn = -s / h
-                        let Ra = a == 0 ? [1, 0, 0, 0, cs, -sn, 0, sn, cs] : a == 1 ? [cs, 0, sn, 0, 1, 0, -sn, 0, cs] : [cs, -sn, 0, sn, cs, 0, 0, 0, 1]
-                        let hp = LatticePose(R: orthonormal(mulRR(c0.pose.R, Ra)), t: c0.pose.t)
-                        let same = turn != nil && turn!.axis == a && turn!.layer == layer
-                        let ht = LatticeTurn(axis: a, layer: layer, angle: phi)
-                        let cost = latticeCost(self.cam, hp, ht, markers, quads, o.fit, self.work)
-                        if cost.freeHits == 0 { continue }
-                        for k in cands.indices where rotDeg(cur.R, cands[k].pose.R) / dt > o.holdBody { cands[k].score += o.holdPenalty }
-                        cands.append(C(pose: hp, turn: ht, cost: cost, score: cost.cost + o.freePenalty + (same ? 0 : o.startPenalty)))
-                        break
-                    }
-                }
+            if let h = holdCandidate(cur, cands[0].pose, cands[0].cost.matches, dt, markers, quads) {
+                for k in cands.indices where rotDeg(cur.R, cands[k].pose.R) / dt > o.holdBody { cands[k].score += o.holdPenalty }
+                cands.append(C(pose: h.pose, turn: h.turn, cost: h.cost, score: h.cost.cost + o.freePenalty + (h.same ? 0 : o.startPenalty)))
             }
         }
-        var best: C? = nil
-        for c in cands where best == nil || c.score < best!.score { best = c }
-        if best == nil || Double(best!.cost.inliers) < JSMath.max(o.minHits, Double(markers.count - best!.cost.inliers)) {
-            if let c = acquire(markers, quads), best == nil || c.cost.cost + o.startPenalty < best!.score {
+        var bi = -1
+        for k in cands.indices where bi < 0 || cands[k].score < cands[bi].score { bi = k }
+        var best: C? = bi >= 0 ? cands[bi] : nil
+        if bi < 0 || Double(cands[bi].cost.inliers) < JSMath.max(o.minHits, Double(markers.count - cands[bi].cost.inliers)) {
+            if let c = acquire(markers, quads), bi < 0 || c.cost.cost + o.startPenalty < cands[bi].score {
                 best = C(pose: c.pose, turn: nil, cost: c.cost, score: c.cost.cost)
             }
         }
