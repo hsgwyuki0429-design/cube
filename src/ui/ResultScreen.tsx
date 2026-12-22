@@ -7,12 +7,15 @@
 //     src/cube/solveShow.ts）と
 //   「見やすい向き」（手はスローで、いまそろえているピースをずっと追う: src/cube/easyView.ts）を切り替える（端末に覚える）
 //   下: 今いるブロックの名前・一言・時間・手数・TPS・止まり（間は時間だけ。クロスはおすすめの X クロスも）
+//   動画と比べる（残した動画があるとき: src/app/clips.ts）: ソルブ中のような 2 分割（実際の動画の切り抜き・同じ角度の 3D）と
+//     タイムラインだけの画面に、同じ部品のまま並べ替える（.rs-cmp）。時計は動画（src/ui/CompareVideo.tsx）
 //   次のソルブ（形のあるボタンはこれだけ）・共有・+2・DNF・削除（PenaltyRow）・開発用の書き出し
 // データの画面から記録を開いたとき（src/ui/SolveScreen.tsx）も同じ画面（saved: 次のソルブ・開発用の書き出しの代わりに戻る。ライブは休ませない）
 // 数字は src/cube/solveStats.ts から。再生している間はライブの認識を休ませる（controller.liveRest.replay。止めたら解く）。
 // 速報値（failed）はタイムと速報値の印だけ（タイムラインは出さない）。一部推定（partial）は端が不確かなことを出す
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { requestedFacing } from "../app/cameraPick";
+import { clipStore, compareStore } from "../app/clips";
 import { controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
 import { type Solve, averageOf, effectiveTime, formatTime } from "../app/storage";
@@ -44,6 +47,7 @@ import {
 } from "../cube/solveStats";
 import { optimalXCross } from "../cube/solver";
 import { countMoves } from "../cube/wideMoves";
+import { CompareVideo, type VideoApi } from "./CompareVideo";
 import { DevExport } from "./DevExport";
 import { FACE_COLORS } from "./cubeScene";
 import { type ShowPart, type SolveShow, shownTimes, solveShow } from "../cube/solveShow";
@@ -56,6 +60,7 @@ import { type Size, watchSize } from "./stopDraw";
 
 const FACE_COLOR = ["白", "赤", "緑", "黄", "橙", "青"];
 const STEP_MS = 100; // TPS の曲線の区間
+const CMP_MS = 420; // 動画と比べる画面への切り替えの動き
 const GAP_MIN_MS = 150; // フェーズの間をブロックにする長さ
 
 const sec = (ms: number) => (Math.max(0, ms) / 1000).toFixed(2);
@@ -180,8 +185,13 @@ export function ResultScreen({
 }) {
   const gain = bestGain(solves, r);
   const failed = r.analysis === "failed" || r.analysis === "pending" || !data;
+  const [cmp, setCmp] = useState(false); // 動画と比べる
+  useEffect(() => {
+    compareStore.set({ on: cmp });
+    return () => compareStore.set({ on: false });
+  }, [cmp]);
   return (
-    <div class={`rs${failed ? " rs-failed" : ""}`}>
+    <div class={`rs${failed ? " rs-failed" : ""}${cmp ? " rs-cmp" : ""}`}>
       <ResultTop r={r} gain={gain} saved={!!saved} solves={solves} />
       {failed || !data ? (
         <>
@@ -195,6 +205,8 @@ export function ResultScreen({
           r={r}
           d={data}
           saved={!!saved}
+          cmp={cmp}
+          setCmp={setCmp}
           actions={<ResultActions r={r} solves={solves} saved={saved} />}
         />
       )}
@@ -259,11 +271,15 @@ function ResultBody({
   r,
   d,
   saved,
+  cmp,
+  setCmp,
   actions,
 }: {
   r: Solve;
   d: ResultData;
   saved: boolean;
+  cmp: boolean;
+  setCmp: (on: boolean) => void;
   actions: preact.ComponentChildren;
 }) {
   const viewpoint = useStore(settingsStore, (s) => s.viewpoint);
@@ -274,11 +290,15 @@ function ResultBody({
   const selfView = r.view ? r.view === "user" : !demo && (cameraOn || !facing ? viewpoint : facing) === "user";
   const hold = holdWithDown(d.face);
   const [view, setView] = usePref<"show" | "easy">("view3", "show");
-  const easy = view === "easy";
+  const easy = view === "easy" && !cmp;
   // 再生の速さ（1 = 実際・2 = ½・4 = ¼）。見やすい向きははじめから ¼（向きごとに持つ）
-  const [speeds, setSpeeds] = useState({ show: 1, easy: 4 });
-  const speed = speeds[view];
-  const setSpeed = (slow: number) => setSpeeds((s) => ({ ...s, [view]: slow }));
+  const [speeds, setSpeeds] = useState({ show: 1, easy: 4, cmp: 1 });
+  const speedOf = cmp ? "cmp" : view;
+  const speed = speeds[speedOf];
+  const setSpeed = (slow: number) => setSpeeds((s) => ({ ...s, [speedOf]: slow }));
+  const hasClip = useStore(clipStore, (s) => s.ids.includes(r.id));
+  const vid = useRef<VideoApi | null>(null); // 動画と比べているときの動画
+  const clock = () => vid.current?.now() ?? null;
   // F2L の間、いま入れているペアを目立たせる（ほかを白っぽくする: src/ui/cubeScene.ts）
   const [glow, setGlow] = usePref<boolean>("f2lPair", true);
   const plan = useMemo(() => f2lPlan(d.stats.stages, d.ids.length), [r.id]);
@@ -291,6 +311,11 @@ function ResultBody({
         (d.stats.phases ?? []).map((p) => p.to),
       ),
     [r.id, r.moves, selfView],
+  );
+  // 動画と比べるときは、いつもカメラから見た向きで（自分の方を向いたカメラでも、映像と同じ側から）
+  const onCube = useMemo(
+    () => (cmp && selfView ? solveShow({ start: d.start, moves: rmoves, timeMs: d.to, crossFace: d.stats.crossFace, poses: r.motion?.poses ?? r.poses, flip: false, wide: r.motion?.wide }, (d.stats.phases ?? []).map((p) => p.to)) : shown),
+    [shown, cmp],
   );
   // 段階のブロックと TPS は、3D で見せる時刻から（計測した時刻の重なりをほどいた後: shownTimes）
   const { blocks, tps } = useMemo(() => {
@@ -315,7 +340,7 @@ function ResultBody({
   const [blockIdx, setBlockIdx] = useState(0);
   const [trackW, setTrackW] = useState(0); // タイムラインの幅（px。ブロックの名前が入るかを決める）
   const tRef = useRef(d.from);
-  const clock = useRef<HTMLSpanElement>(null);
+  const clockEl = useRef<HTMLSpanElement>(null);
   const head = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLCanvasElement>(null);
   const trackSize = useRef<Size>({ w: 0, h: 0 });
@@ -336,7 +361,7 @@ function ResultBody({
   const show = (t: number) => {
     const tc = Math.min(d.to, Math.max(d.from, t));
     tRef.current = tc;
-    if (clock.current) clock.current.textContent = sec(tc - d.from);
+    if (clockEl.current) clockEl.current.textContent = sec(tc - d.from);
     if (head.current)
       head.current.style.transform = `translateX(${((tc - d.from) / span) * (trackSize.current.w || 0)}px)`;
     const bi = blockAt(tc);
@@ -345,10 +370,16 @@ function ResultBody({
   const loop = () => {
     const s = steady.current;
     if (!s) return;
-    const t = s.pace.at(s.w0 + performance.now() - s.wall0);
+    const at = performance.now();
+    const c = clock();
+    if (c !== null) Object.assign(s, { wall0: at, w0: s.pace.wall(c) });
+    const t = c ?? s.pace.at(s.w0 + at - s.wall0);
     show(t);
     if (t < d.to) raf.current = requestAnimationFrame(loop);
-    else steady.current = null;
+    else {
+      steady.current = null;
+      vid.current?.seek(d.to);
+    }
   };
   const startSteady = (t: number) => {
     steady.current = { wall0: performance.now(), w0: paceRef.current.wall(t), pace: paceRef.current };
@@ -390,6 +421,7 @@ function ResultBody({
   );
 
   const playFrom = (t: number) => {
+    vid.current?.play(t, speed);
     api.current?.playFrom(t);
     startSteady(t);
     show(t);
@@ -412,6 +444,7 @@ function ResultBody({
   }, [pace]);
   const pause = () => {
     stopSteady();
+    vid.current?.seek(tRef.current);
     // 3D が遅れていたら、再生位置の状態にそろえる
     api.current?.seek(tRef.current);
   };
@@ -423,6 +456,7 @@ function ResultBody({
     if (play) playFrom(t);
     else {
       stopSteady();
+      vid.current?.seek(t);
       api.current?.seek(t);
       show(t);
     }
@@ -452,6 +486,59 @@ function ResultBody({
     if (g?.wasPlaying) seekTo(tAtX(e), true);
   };
 
+  // 動画と比べる画面との行き来: 同じ部品（3D・タイムライン）が、前の場所から次の場所へ動く。動画は上（横持ちは左）から開く
+  const hero = useRef<HTMLDivElement>(null);
+  const line = useRef<HTMLElement>(null);
+  const cmpBand = useRef<HTMLElement>(null);
+  const was = useRef<{ hero: DOMRect; line: DOMRect } | null>(null);
+  const move = (on: boolean) => {
+    if (hero.current && line.current) was.current = { hero: hero.current.getBoundingClientRect(), line: line.current.getBoundingClientRect() };
+    pause();
+    vid.current = null;
+    if (on && tRef.current >= d.to - 1) seekTo(d.from, false);
+    setCmp(on);
+  };
+  useLayoutEffect(() => {
+    show(tRef.current);
+    const w = was.current;
+    was.current = null;
+    if (!w || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const opt = { duration: CMP_MS, easing: "cubic-bezier(0.2, 0.9, 0.25, 1)" };
+    const from = (el: HTMLElement | null, a: DOMRect) => {
+      if (!el) return;
+      const b = el.getBoundingClientRect();
+      const k = Math.min(a.width / Math.max(1, b.width), a.height / Math.max(1, b.height));
+      const dx = a.left + a.width / 2 - b.left - b.width / 2;
+      const dy = a.top + a.height / 2 - b.top - b.height / 2;
+      el.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${k})` }, { transform: "none" }], opt);
+    };
+    from(hero.current, w.hero);
+    from(line.current, w.line);
+    cmpBand.current?.animate([{ transform: "translateY(-100%)" }, { transform: "none" }], opt);
+  }, [cmp]);
+  // 動画が開いたら、切り替えの動きが終わってから再生する
+  const openedAt = useRef(0);
+  useEffect(() => {
+    openedAt.current = performance.now();
+  }, [cmp]);
+  const later = useRef(0);
+  useEffect(() => () => clearTimeout(later.current), [cmp]);
+  const onVideo = (a: VideoApi | null) => {
+    vid.current = a;
+    a?.seek(tRef.current);
+    later.current = window.setTimeout(() => {
+      if (!steady.current && !dragging.current) playFrom(tRef.current);
+    }, Math.max(0, openedAt.current + CMP_MS + 80 - performance.now()));
+  };
+  // 1 手ずつ: 手が終わった所へ（戻るときは、いまの手の前へ）
+  const hop = (dir: 1 | -1) => {
+    // 回し終わりの時刻は「動いていた最後のフレーム」と「止まった最初のフレーム」の間なので、止まったフレームが出るように少し後へ
+    const ends = [d.from, ...onCube.steps.filter((s) => s.moves.length).map((s) => Math.min(d.to, s.t1 + 20))];
+    const t = tRef.current;
+    const to = dir > 0 ? ends.find((e) => e > t + 1) : ends.filter((e) => e < t - 1).pop();
+    if (to !== undefined) seekTo(to, false);
+  };
+
   const b = blocks[blockIdx];
   // 見やすい向きでは、クロスの間もクロスのエッジを目立たせる
   const cross = d.stats.stages?.cross ?? 0;
@@ -459,18 +546,44 @@ function ResultBody({
   const pct = (t: number) => `${(((t - d.from) / span) * 100).toFixed(3)}%`;
   return (
     <>
-      <div class="rs-hero">
+      {cmp && (
+        <>
+          <header class="pl-band rs-cmp-band" ref={cmpBand}>
+            <div class="pl-band-top">
+              <button type="button" class="rs-cmp-back" onClick={() => move(false)}>
+                ‹ リザルトに戻る
+              </button>
+              <span class="pl-label">{b ? (b.kind === "gap" ? "回していない間" : phaseTitle(b.name)) : ""}</span>
+            </div>
+            <div class="pl-band-row">
+              <div class="pl-time">
+                <span ref={clockEl}>0.00</span>
+              </div>
+              <div class="pl-moves live">
+                {onCube.steps.slice(Math.max(0, step - 3), step + 1).map((s, i, a) => (
+                  <span key={step - a.length + 1 + i} class={`mv ${i === a.length - 1 ? "next" : "after"}`}>
+                    {s.label}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </header>
+          <CompareVideo id={r.id} from={d.from} to={d.to} onReady={onVideo} onTap={toggle} />
+        </>
+      )}
+      <div class="rs-hero" ref={hero}>
         <div class="rs-cube">
           <SolveCube
-            show={shown}
+            show={onCube}
             start={d.start}
             moves={d.ids}
             from={d.from}
             to={d.to}
             pace={pace}
             path={path}
-            look={look}
-            camera={!selfView}
+            look={cmp ? undefined : look}
+            clock={clock}
+            camera={cmp || !selfView}
             api={onApi}
             onStep={setStep}
             onTurn={() => controller.turnSound()}
@@ -510,9 +623,14 @@ function ResultBody({
                 </button>
               ))}
             </div>
+            {hasClip && (
+              <button type="button" class="rs-tocmp" onClick={() => move(true)}>
+                動画と比べる ›
+              </button>
+            )}
           </div>
           <span class="rs-clock">
-            <span ref={clock}>0.00</span>
+            <span ref={cmp ? undefined : clockEl}>0.00</span>
           </span>
           {aimed && (
             <button type="button" class="rs-aim" onClick={() => api.current?.resetAim()} aria-label="見る角度を元に戻す">
@@ -523,8 +641,8 @@ function ResultBody({
 
       </div>
       <div class="rs-right">
-        <section class="rs-timeline" aria-label="タイムライン">
-          <SolveLine show={shown} step={step} />
+        <section class="rs-timeline" aria-label="タイムライン" ref={line}>
+          {!cmp && <SolveLine show={shown} step={step} />}
           <div class="rs-blocks">
             {blocks.map((x, i) => (
               <button
@@ -564,9 +682,29 @@ function ResultBody({
             <span>TPS</span>
             <span>{sec(span)}</span>
           </div>
+          {cmp && (
+            <div class="rs-cmp-ctl">
+              <button type="button" onClick={() => hop(-1)} aria-label="1 手戻る">
+                ‹ 1 手
+              </button>
+              <button type="button" class="on" onClick={toggle}>
+                {playing ? "■ 停止" : "▶ 再生"}
+              </button>
+              <button type="button" onClick={() => hop(1)} aria-label="1 手進む">
+                1 手 ›
+              </button>
+              <span role="radiogroup" aria-label="再生の速さ">
+                {SPEEDS.map((x) => (
+                  <button key={x.slow} type="button" role="radio" aria-checked={speed === x.slow} onClick={() => setSpeed(x.slow)}>
+                    {x.label}
+                  </button>
+                ))}
+              </span>
+            </div>
+          )}
         </section>
-        {r.analysis === "partial" && <p class="rs-note warn">{edgeNote(r)}</p>}
-        {b && (
+        {!cmp && r.analysis === "partial" && <p class="rs-note warn">{edgeNote(r)}</p>}
+        {b && !cmp && (
           <BlockInfo
             key={`${b.name}-${blockIdx}`}
             b={b}
@@ -577,7 +715,7 @@ function ResultBody({
             hold={hold.o}
           />
         )}
-        {actions}
+        {!cmp && actions}
       </div>
     </>
   );

@@ -301,6 +301,51 @@ try {
               console.log(`  止めた後の画面: ${dir}/seed${seed}-5-easy.png`);
               await page.locator(".rs-views button", { hasText: "手順の向き" }).click();
               await page.locator(".rs-speeds button", { hasText: "1×" }).click();
+              // 動画と比べる: 2 分割の画面が開き、動画のフレームの時刻と 3D・タイムラインの時刻が合っているか。戻れるか
+              const toCmp = page.locator(".rs-tocmp");
+              if (await toCmp.count()) {
+                await page.locator(".rs-block").first().click();
+                await toCmp.click();
+                await page.waitForTimeout(180);
+                await page.screenshot({ path: `${dir}/seed${seed}-7a-compare-in.png` });
+                await page.waitForSelector(".rs-video .rs-tag", { timeout: 15000 }).catch(() => undefined);
+                await page.waitForTimeout(2600);
+                await page.screenshot({ path: `${dir}/seed${seed}-7b-compare.png` });
+                // 再生中、出たフレームごとの 動画の時刻 − 画面の秒数: 初めと終わりの 10 枚の中央の差（たまっていくずれ）と、揺れの幅（機械の重さで変わるので見るだけ）
+                const drift = await page.evaluate(
+                  () =>
+                    new Promise((ok) => {
+                      const v = document.querySelector(".rs-video video");
+                      const c = document.querySelector(".rs-cmp-band .pl-time span");
+                      if (!v || !c) return ok(null);
+                      const d = [];
+                      const mid = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+                      const sum = (a) => ({ drift: Math.abs(mid(a.slice(-10)) - mid(a.slice(0, 10))), width: Math.max(...a) - Math.min(...a) });
+                      const f = (_, m) => {
+                        d.push(m.mediaTime - Number(c.textContent));
+                        if (d.length < 40) v.requestVideoFrameCallback(f);
+                        else ok(sum(d));
+                      };
+                      v.requestVideoFrameCallback(f);
+                      setTimeout(() => ok(d.length >= 20 ? sum(d) : null), 8000);
+                    }),
+                );
+                await page.locator(".rs-cmp-ctl .on").click();
+                for (let i = 0; i < 3; i++) {
+                  await page.locator(".rs-cmp-ctl button", { hasText: "1 手 ›" }).click();
+                  await page.waitForTimeout(500);
+                  await page.screenshot({ path: `${dir}/seed${seed}-7c-hop${i}.png` });
+                }
+                await page.locator(".rs-cmp-back").click();
+                await page.waitForTimeout(700);
+                const back = (await page.locator(".rs-cmp").count()) === 0 && (await page.locator(".rs-phase").count()) === 1;
+                const ok = drift !== null && drift.drift < 0.05 && back;
+                if (!ok) failures++;
+                console.log(`  動画と比べる: ${ok ? "OK" : "NG"}（動画と画面の秒数のずれ ${drift === null ? "動画なし" : `${(drift.drift * 1000).toFixed(0)}ms・揺れ ${(drift.width * 1000).toFixed(0)}ms`}・戻る ${back ? "OK" : "NG"}）`);
+              } else {
+                failures++;
+                console.log("  動画と比べる: NG（ボタンが出ない）");
+              }
               // データの画面から開いた記録も同じリザルト画面
               await page.locator('.appnav button[aria-label="データ"]').click();
               await page.waitForTimeout(500);

@@ -19,7 +19,8 @@ import { mergeQuickRepeats } from "../track/merge";
 import type { LiveStop } from "../track/stopCut";
 import type { RefineResult } from "../vision/refine";
 import type { MotionTrack } from "../track/shape/latticeMotion";
-import { controller } from "./controller";
+import { dropClip, keepClip, loadClips } from "./clips";
+import { type SolveRecording, controller } from "./controller";
 import { settingsStore } from "./settings";
 import { type Solve, type StartWhy, loadSolves, saveSolves } from "./storage";
 import { createStore } from "./store";
@@ -390,6 +391,8 @@ interface LiveSpan {
   how: StopReason;
   stop?: LiveStop; // ライブが揃ったと判断して止めた時刻（RefineInput.stop）
   stopT: number; // 止めた時刻（止めてから確定するまで: Solve.settleMs）
+  cap?: SolveRecording | null; // このソルブの録画（解析の間に次のソルブへ進んでも、動画を残せるように）
+  zero?: number; // 記録の手の時刻 0（精密解析で手順を決めたとき。なければ startT）
   settled?: boolean; // タイムの終わりを揃いが落ち着いたフレームに寄せた（?stopsettle。止めた後のフレームで追跡の手の時刻に戻さない）
 }
 
@@ -428,6 +431,8 @@ async function analyzeRecording(live: LiveSpan, endT: number): Promise<void> {
     await analyzeRecordingInner(live, endT);
   } finally {
     markPhase(null);
+    // 「動画と比べる」で見る動画を残す（src/app/clips.ts）
+    if (timerStore.get().solves.some((x) => x.id === live.id)) void keepClip(live.cap ?? null, live.id, live.zero ?? live.startT);
     // 止めてから確定（一部推定・速報値も）するまで（結果カード）
     if (timerStore.get().solves.some((x) => x.id === live.id)) updateSolve(live.id, { settleMs: Math.round(performance.now() - live.stopT) });
   }
@@ -456,6 +461,7 @@ async function analyzeRecordingInner(live: LiveSpan, endT: number): Promise<void
     late = m;
     if (motionBegin !== null && timerStore.get().solves.some((x) => x.id === id)) updateSolve(id, { motion: motionOf(m, motionBegin) });
   });
+  live.cap = controller.lastRecording;
   // 調査用（E2E テストが読む）
   const debug: { recording: unknown; result?: RefineResult } = { recording: { frames: rec.frames, dropped: rec.dropped, bitrate: rec.bitrate } };
   (window as unknown as { __cubevisionAnalysis?: unknown }).__cubevisionAnalysis = debug;
@@ -529,6 +535,7 @@ async function analyzeRecordingInner(live: LiveSpan, endT: number): Promise<void
   const approx = result.endApproxMs !== undefined && endSure ? { endApprox: true, approxMs: result.endApproxMs } : {};
   const edges = result.stopCut && cur?.edges?.stop ? { edges: { ...cur.edges, stop: { ...cur.edges.stop, cut: result.stopCut.dropped, cutBy: result.stopCut.how, ...approx } } } : {};
   motionBegin = begin;
+  live.zero = begin;
   const motion = late ?? result.motion;
   updateSolve(id, {
     analysis: startSure && endSure ? "done" : how === "pad" ? "done" : "partial",
@@ -588,6 +595,7 @@ export function setPenalty(id: string, penalty: Solve["penalty"]): void {
 }
 
 export function deleteSolve(id: string): void {
+  dropClip(id);
   const solves = timerStore.get().solves.filter((s) => s.id !== id);
   saveSolves(solves);
   timerStore.set({ solves, result: timerStore.get().result?.id === id ? null : timerStore.get().result });
@@ -617,6 +625,7 @@ export function inspectionTick(now: number): number {
 }
 
 controller.onTrack(onTrack);
+void loadClips();
 // スクランブル中は、ライブを前の動き（一番合う手順を回して見せる。見えている色への作り変えはしない）にする
 timerStore.subscribe((t) => {
   controller.setLiveSnap(t.phase !== "scrambling" && t.phase !== "preparing");

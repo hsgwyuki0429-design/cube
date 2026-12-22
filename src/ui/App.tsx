@@ -3,6 +3,7 @@
 // からは開ける（scripts/video-e2e.mjs）。プレイと解析は他の画面に移っても残す（計測・解析を続け、結果も消えない）
 import { accentColor } from "./accent";
 import { useEffect } from "preact/hooks";
+import { compareStore } from "../app/clips";
 import { controller, type Screen } from "../app/controller";
 import { useStore } from "../app/store";
 import { settingsStore } from "../app/settings";
@@ -30,8 +31,9 @@ export function App() {
     if (location.pathname + location.hash !== want) history.replaceState(null, "", want + location.search);
   }, [screen, tab]);
   const current = screen === "solve" ? "data" : screen;
-  // インスペクション・タイマーの計測中は下のバーを隠す
-  const focus = useNavHidden() && screen === "play";
+  // インスペクション・タイマーの計測中・動画と比べる画面では下のバーを隠す
+  const comparing = useStore(compareStore, (s) => s.on);
+  const focus = (useNavHidden() && screen === "play") || (comparing && (screen === "play" || screen === "solve"));
   const accent = useStore(settingsStore, (s) => s.accent);
   return (
     <div

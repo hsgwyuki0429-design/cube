@@ -158,6 +158,9 @@ GitHub のリリースにそのまま上げる（`src/native/upload.ts`・`nativ
   60 枚/秒前後に合わせてあるため。`?nativelivegap=`。当てはめが層の回転を見ているフレームは使わない）。精密解析も Swift で読むなら同じ読みを使う（Swift が読むのは 1 回）。画素を読まないので撮り方の案内の
   明るさは出ない
 
+- **ソルブの動画を残す**（リザルト画面の「動画と比べる」: `src/app/clips.ts`）: 240fps の録画を Application Support/clips にハードリンクで残し（`keepFile`・`keptFile`・`pruneKept`。バックアップには入れない）、
+  `convertFileSrc` で video に直接開く。直近 10 本
+
 ## まだのこと
 
 - 実機での確かめ（受け渡しの費用・プレビューの遅れ・タイムの端の時刻のずれ）。`REAL_NATIVE` も実物ではまだ通していない

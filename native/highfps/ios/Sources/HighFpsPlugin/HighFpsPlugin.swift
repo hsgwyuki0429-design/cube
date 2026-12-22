@@ -21,6 +21,9 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "recStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "removeFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "keepFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "keptFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pruneKept", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "frameServer", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "detectBench", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "readStart", returnType: CAPPluginReturnPromise),
@@ -166,6 +169,52 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func removeFile(_ call: CAPPluginCall) {
         if let s = call.getString("path"), let u = URL(string: s), u.isFileURL, u.path.hasPrefix(FileManager.default.temporaryDirectory.path) {
             try? FileManager.default.removeItem(at: u)
+        }
+        call.resolve([:])
+    }
+
+    /// 「動画と比べる」で見る録画の置き場所（src/app/clips.ts）。iCloud のバックアップには入れない
+    private func keptDir() throws -> URL {
+        let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        var dir = base.appendingPathComponent("clips", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var v = URLResourceValues()
+        v.isExcludedFromBackup = true
+        try dir.setResourceValues(v)
+        return dir
+    }
+
+    /// 名前だけ（フォルダをまたがない）
+    private func keptURL(_ name: String?) throws -> URL? {
+        guard let name = name, !name.isEmpty, name == (name as NSString).lastPathComponent, !name.hasPrefix(".") else { return nil }
+        return try keptDir().appendingPathComponent(name)
+    }
+
+    /// 一時ファイルの録画を残す。ハードリンクなので写さない（元の一時ファイルは今までどおり消してよい）
+    @objc func keepFile(_ call: CAPPluginCall) {
+        do {
+            guard let s = call.getString("path"), let from = URL(string: s), from.isFileURL,
+                  from.path.hasPrefix(FileManager.default.temporaryDirectory.path), let to = try keptURL(call.getString("name")) else {
+                return call.reject("残すファイルがありません")
+            }
+            try? FileManager.default.removeItem(at: to)
+            do { try FileManager.default.linkItem(at: from, to: to) } catch { try FileManager.default.copyItem(at: from, to: to) }
+            call.resolve([:])
+        } catch {
+            call.reject(error.localizedDescription)
+        }
+    }
+
+    /// 残した録画の今のパス（なければ空）
+    @objc func keptFile(_ call: CAPPluginCall) {
+        let u = (try? keptURL(call.getString("name"))) ?? nil
+        call.resolve(["path": u.map { FileManager.default.fileExists(atPath: $0.path) ? $0.absoluteString : "" } ?? ""])
+    }
+
+    @objc func pruneKept(_ call: CAPPluginCall) {
+        let keep = Set((call.getArray("keep") ?? []).compactMap { $0 as? String })
+        if let dir = try? keptDir(), let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+            for f in files where !keep.contains(f.lastPathComponent) { try? FileManager.default.removeItem(at: f) }
         }
         call.resolve([:])
     }
