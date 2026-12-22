@@ -11,7 +11,7 @@ import type { TurnSnapshot } from "../track/types";
 import { sightFrame } from "../track/sight";
 import type { Pose } from "./pose";
 import { ArucoBench, DEFAULT_CONFIGS, type Marker, type MarkerDetector, type Region, THOROUGH_PARAMS } from "../aruco/detect";
-import { QuadBench, type QuadOptions } from "../aruco/quadDetect";
+import { QuadBench, type QuadOptions, type UnreadQuad } from "../aruco/quadDetect";
 import { trackMarkers } from "../aruco/markerTrack";
 import { type StickerScheme, decode, markerSize } from "../aruco/codes";
 import { STANDARD_DESIGN, type StickerDesign, designOf } from "../aruco/design";
@@ -62,6 +62,11 @@ const SHRINK_SIDE = 40;
 const lastMarkers = new WeakMap<object, Marker[]>();
 export function markersOf(memory: object): Marker[] | undefined {
   return lastMarkers.get(memory);
+}
+// 検出だけのとき（detectOnly）の、直前のフレームの ID の読めない四角（検出の設定 arucoQuad に unread: true のときだけ。なければ空）
+const lastUnread = new WeakMap<object, UnreadQuad[]>();
+export function unreadOf(memory: object): UnreadQuad[] {
+  return lastUnread.get(memory) ?? [];
 }
 const tracks = new WeakMap<object, { t: number; detectT: number; detected: number; markers: Marker[]; shifts: Pt[] }>();
 const TRACK_KEEP = 0.8;
@@ -579,6 +584,7 @@ export function processAruco(
     // 検出だけ（精密解析のキューブ当てはめだけで読む: RefineInput.lattice = "only"）: 面は組まない。マーカーは markersOf で
     if (opts.detectOnly) {
       lastMarkers.set(memory, markers);
+      lastUnread.set(memory, b instanceof QuadBench ? b.unread : []);
       return { faces: [], quads: markers.map((m) => cornerPoints(m.corners)) };
     }
     r = build(markers);

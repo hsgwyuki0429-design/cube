@@ -23,9 +23,12 @@ final class NativeReader {
     private var reads: [(seq: Int, data: [Double])] = []
     private var lastOffered = 0.0
     // fitQueue の中
-    private var pending: [Int: (t: Double, markers: [LatticeMarker], w: Int, h: Int, ms: Double)] = [:]
+    private var pending: [Int: (t: Double, markers: [LatticeMarker], quads: [LatticeQuad], w: Int, h: Int, ms: Double)] = [:]
     private var fitSeq = 0
     private var tracker: LatticeTracker?
+    // ID の読めない四角も渡す 2 つ目の当てはめ（quads のとき）。答えは見えた通りの 3D だけに使う（JS の RefineInput.latticeQuads）
+    private var motionTracker: LatticeTracker?
+    private let quads: Bool
     private var detectMs: [Double] = []
     private var fitMs: [Double] = []
     private var markerSum = 0
@@ -34,12 +37,15 @@ final class NativeReader {
     private var first = -1.0
     private var last = 0.0
 
-    /// focal: 縦にした映像の焦点距離（画素）。threads: 検出を並べる数
-    init(focal: Double, threads: Int, maxInflight: Int) {
+    /// focal: 縦にした映像の焦点距離（画素）。threads: 検出を並べる数。quads: ID の読めない四角も当てはめに渡す（ID なしの追従の案1）
+    init(focal: Double, threads: Int, maxInflight: Int, quads: Bool = false) {
         self.focal = focal
         self.maxInflight = max(1, maxInflight)
+        self.quads = quads
+        var opt = QuadOptions()
+        opt.unread = quads
         workers = (0..<max(1, threads)).map { k in
-            (DispatchQueue(label: "cubevision.reader.detect\(k)", qos: .userInteractive), LiveDetector(shrinkSide: .infinity))
+            (DispatchQueue(label: "cubevision.reader.detect\(k)", qos: .userInteractive), LiveDetector(options: opt, shrinkSide: .infinity))
         }
     }
 
@@ -61,6 +67,7 @@ final class NativeReader {
         w.queue.async {
             let t0 = DispatchTime.now().uptimeNanoseconds
             var markers: [LatticeMarker] = []
+            var quads: [LatticeQuad] = []
             var size = (w: 0, h: 0)
             CVPixelBufferLockBaseAddress(buf, .readOnly)
             if CVPixelBufferGetPlaneCount(buf) >= 2, let y = CVPixelBufferGetBaseAddressOfPlane(buf, 0), let uv = CVPixelBufferGetBaseAddressOfPlane(buf, 1) {
@@ -78,6 +85,14 @@ final class NativeReader {
                     }
                     return LatticeMarker(id: m.id, corners: c, side: m.side)
                 }
+                quads = w.det.unread.map { q in
+                    var c = [Double](repeating: 0, count: 8)
+                    for k in 0..<4 {
+                        c[2 * k] = Double(bh - 1) - q.corners[2 * k + 1]
+                        c[2 * k + 1] = q.corners[2 * k]
+                    }
+                    return LatticeQuad(corners: c, side: q.side)
+                }
                 size = (bh, bw)
             }
             CVPixelBufferUnlockBaseAddress(buf, .readOnly)
@@ -86,7 +101,7 @@ final class NativeReader {
             self.inflight -= 1
             self.lock.unlock()
             self.fitQueue.async {
-                self.pending[seq] = (t * 1000, markers, size.w, size.h, ms)
+                self.pending[seq] = (t * 1000, markers, quads, size.w, size.h, ms)
                 self.drain()
             }
         }
@@ -100,15 +115,22 @@ final class NativeReader {
             let t0 = DispatchTime.now().uptimeNanoseconds
             if tracker == nil { tracker = LatticeTracker(cam: LatticeCamera(f: focal, cx: Double(p.w) / 2, cy: Double(p.h) / 2)) }
             let tr = tracker!
+            // 読みの当てはめには四角を渡さない（手順が少し悪くなる）。四角ありの当てはめは 2 つ目で回し、f = −1 のフレームとして続ける（latticeWire.ts）
             let out = tr.step(p.t, p.markers, [])
             var v: [Double] = [p.t, tr.cam.f, tr.cam.cx, tr.cam.cy, Double(p.markers.count), 0]
-            v.reserveCapacity(6 + p.markers.count * 10 + 81)
+            v.reserveCapacity(6 + p.markers.count * 10 + 81 + (quads ? 87 : 0))
             for m in p.markers {
                 v.append(Double(m.id))
                 v.append(m.side)
                 v.append(contentsOf: m.corners)
             }
             v.append(contentsOf: encodeOut(out))
+            if quads {
+                if motionTracker == nil { motionTracker = LatticeTracker(cam: tr.cam) }
+                let mo = motionTracker!.step(p.t, p.markers, p.quads)
+                v.append(contentsOf: [p.t, -1, tr.cam.cx, tr.cam.cy, 0, 0])
+                v.append(contentsOf: encodeOut(mo))
+            }
             fitMs.append(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6)
             detectMs.append(p.ms)
             markerSum += p.markers.count

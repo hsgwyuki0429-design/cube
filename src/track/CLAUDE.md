@@ -13,7 +13,7 @@
 - 確定表示は「最良からコスト差 `confirmMargin` 以内の仮説が全て一致する手」まで。ライブの「回した手」は確定した手だけ
 - 回転途中の形の手がかり（`Observation.turns`・`turnHint`）: 量が合わなければ `turnCost`、軸がなければ `turnAxisCost` を足すだけ
 - 結果を整える `simplifyMoves`（`merge.ts`）: 同じ面の手をまとめ、打ち消し合えば除く。層が止まったのをフレームで見た無駄な動きは残す（`separateMotions`）。精密解析は、同じ面の 2 手の間の
-  状態を 2 面以上見えた観測がはっきり見ていれば、まとめずに残す（`seenApart`）。`RefineResult.raw` もまとめた後なので、途中の状態は読みと合わないことがある
+  状態を 2 面以上見えた観測がはっきり見ていれば、まとめずに残す（`seenApart`）。高い fps では、間で層が 100ms より長く止まった同じ向きの 2 手（D' D' など）も残す（`sameApart`）。`RefineResult.raw` もまとめた後なので、途中の状態は読みと合わないことがある
 
 ## ライブだけの部品
 
@@ -39,6 +39,8 @@
   1 回だけ面を組んで決める。`RefineInput` を直接作る所・ふつうの動画の realVideo は指定したときだけ（`REAL_LATTICE`）→「当てはめだけで読む」
 - 見えた通りの 3D の材料（`RefineResult.motion` → `Solve.motion`）を出す。リザルト画面は向きと 2 層回しに使う。層の回転を見つけられなかった答えの手は、その手の層に絞って角度を測り直す（`fillCurve`）
 - 見えている層だけが 250ms 以内に 90° 回ったのを当てはめが「キューブ全体が回った」と見た区間は、「その層を回した」に決め直す（`layerRedo.ts` →「当てはめの層の取り違え」）
+- ID の読めない四角も渡した当てはめをもう 1 つ回し、見えた通りの 3D だけに使う（`?latquads=1`・`RefineInput.latticeQuads`・`LatticeReader.stepMotion`。既定はオフ。読みと手順は変えない）。
+  このときの決め直しは、当てはめが層を回しているフレームも区間に入れる（`turnFrames`）。Swift の読みでは Swift が 2 つ目を回して送る（`LatFrame.motion`）→「ID の読めない四角を当てはめに」
 - 2 層回し・中層回しは当てはめが見た動きと答えの向きで 1 手の組にする（`src/cube/wideMoves.ts`・`MotionTrack.wide` → `Solve.motion.wide`。表示・手数・TPS は組で、状態と手の列はそのまま）
 - 当てはめの改善は Swift（`native/detect` の `Lattice.swift`）に入れ、`lattice.ts` は今の形のままにする（`docs/native.md` の「Swift で読む」）
 

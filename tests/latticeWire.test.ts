@@ -47,6 +47,14 @@ describe("latticeWire", () => {
       expect(b.out).toEqual(outs[i]);
     });
   });
+  it("2 つ目の当てはめ（四角あり）の答えは、前のフレームの motion になる", () => {
+    const back = decodeLat(encodeLat(frames, outs, [null, outs[2], outs[0]]));
+    expect(back.length).toBe(3);
+    expect(back[0].motion).toBeUndefined();
+    expect(back[1].motion).toEqual({ ...outs[2], t: 14.2 });
+    expect(back[1].out).toEqual(outs[1]);
+    expect(back[2].motion).toEqual({ ...outs[0], t: 18.4 });
+  });
   it("時刻をずらす", () => {
     const back = decodeLat(encodeLat(frames, outs), 1000);
     expect(back[1].t).toBe(1014.2);
