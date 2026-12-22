@@ -7,6 +7,8 @@ import { type Pose, facingCos, projectPt } from "../src/track/shape/fit";
 import { LatticeTracker } from "../src/track/shape/lattice";
 import { decodeLat, encodeLat, turnLat } from "../src/track/shape/latticeWire";
 import { NativeLive } from "../src/track/shape/nativeLive";
+import { EXPECT_ROT } from "../src/track/pieces/model";
+import { sightFrame } from "../src/track/sight";
 import { solvedShape, stickerCorners, stickerNormal, turnSlice } from "../src/track/shape/model";
 
 const F = 1000;
@@ -72,6 +74,24 @@ describe("ネイティブのカメラの向き", () => {
       const faces = (fr: ReturnType<typeof decodeLat>) => new NativeLive(15).read(fr).map((f) => [f.width, f.height, f.result.faces.map((x) => [x.slot, x.ids])]);
       expect(faces(got)).toEqual(faces(decodeLat(encodeLat(b.frames, b.outs))));
     });
+  it("ライブの読みにマーカーの向きが付く（開始の判定・ソルブ中の状態の推定が使う）", () => {
+    const { frames, outs } = shoot(0);
+    let ids = 0;
+    for (const f of new NativeLive(0).read(decodeLat(encodeLat(frames.slice(0, 20), outs.slice(0, 20))))) {
+      for (const face of sightFrame(f.t, f.result).faces) {
+        // 揃った状態なので、1 つの面のステッカーはどれも決まった向きから同じだけ回って見える（センターは除く）
+        const rel = new Set<number>();
+        face.ids.forEach((id, c) => {
+          if (id < 0) return;
+          ids++;
+          expect(face.rot[c]).toBeGreaterThanOrEqual(0);
+          if (id % 9 !== 4) rel.add((face.rot[c] - EXPECT_ROT[id * 54 + id] + 4) & 3);
+        });
+        expect(rel.size).toBeLessThanOrEqual(1);
+      }
+    }
+    expect(ids).toBeGreaterThan(100);
+  });
   it("4 回回すと元に戻る（回し終わりのカメラから見た軸も）", () => {
     const a = shoot(0);
     a.outs[5] = { ...a.outs[5], ended: { axis: 0, layer: 1, quarters: 1, start: 1, end: 2, cameraAxis: 2 } };

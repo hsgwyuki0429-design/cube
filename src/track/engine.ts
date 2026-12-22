@@ -12,7 +12,7 @@ import { FaceObserver, type FrameReading, type ObserverOptions } from "./observe
 import { DEFAULT_TIMING, type LoggedFrame, type MoveTiming, type TimingOptions, moveTiming } from "./timing";
 import { OrientTracker, type OrientOptions } from "./orient";
 import type { SightFrame } from "./sight";
-import { LiveState, type LiveStateOptions, liveFrame, readAgreement, warmLiveTables } from "./liveState";
+import { type LayerHint, LiveState, type LiveStateOptions, liveFrame, readAgreement, warmLiveTables } from "./liveState";
 import type { DecodedMove, Observation, OrientHint, TrackStatus, TurnHint, TurnSnapshot } from "./types";
 
 export interface EngineOptions {
@@ -378,7 +378,8 @@ export class TrackerEngine {
   }
 
   // unslotted: 認識が面の割り当てで捨てたフレームの面（FrameResult.unslotted）。ソルブ中の状態の推定だけが、見え方に面がないときに使う
-  push(frame: FrameReading, sight?: SightFrame, unslotted?: SightFrame): TrackUpdate | null {
+  // hints: 当てはめが見た、回し終わった層（姿勢 orient のときの面で。ソルブ中の状態の推定の hintBits）
+  push(frame: FrameReading, sight?: SightFrame, unslotted?: SightFrame, hints?: (orient: number) => LayerHint[]): TrackUpdate | null {
     this.orient?.push(frame, sight);
     this.frames.push({ t: frame.t, faces: frame.faces.map((f) => ({ slot: f.slot, labs: f.labs, valid: f.valid, spread: f.spread, masked: f.masked, shift: f.shift, ids: f.ids, spin: f.spin })) });
     while (this.frames.length && frame.t - this.frames[0].t > this.logMs) this.frames.shift();
@@ -400,7 +401,7 @@ export class TrackerEngine {
       }
       if (!sight.unslotted) this.lastReading = frame;
       const a = performance.now();
-      const pushed = this.live.pushSight(sight);
+      const pushed = this.live.pushSight(sight, hints);
       const b = performance.now();
       let switched = false;
       if (this.mix && this.live.lastFrame) {

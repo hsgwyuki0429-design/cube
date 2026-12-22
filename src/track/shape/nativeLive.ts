@@ -47,7 +47,10 @@ export class NativeLive {
       }
       const m = this.reader.use(f.t, { faces: [], quads: [] }, f.markers, lo);
       this.reader.log.length = 0; // 3D 再生の材料はライブでは使わない（溜めない）
-      const result: FrameResult = { ...m, faces: m.faces.map((fc) => ({ ...fc, held: false, shift: shiftsOf(fc.H, fc.ids ?? [], f.markers) })) };
+      // マーカーの四隅も入れる: 見え方（sightFrame）がマーカーの向きをここから決める。ないと向きが全部「分からない」になり、
+      // 開始の判定（startDetect）とソルブ中の状態の推定（liveState）が働かない
+      const quads = f.markers.map((k) => [0, 2, 4, 6].map((i): [number, number] => [k.corners[i], k.corners[i + 1]]));
+      const result: FrameResult = { ...m, quads, faces: m.faces.map((fc) => ({ ...fc, held: false, shift: shiftsOf(fc.H, fc.ids ?? [], f.markers) })) };
       out.push({ t: f.t, width, height, result, markers: f.markers });
     }
     return out;
