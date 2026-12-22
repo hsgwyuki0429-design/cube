@@ -27,7 +27,16 @@ public struct QuadOptions {
     public var weakFit: Double = 2
     public var refineTol: Double = 0.06
     public var refine: Bool = true
+    /// ID の読めない四角も集める（unread。src/aruco/quadDetect.ts の QuadOptions.unread と同じ）
+    public var unread: Bool = false
     public init() {}
+}
+
+/// ID の読めない四角（黒い枠のある四角い模様に見えるが、符号が読めない・枠が欠けた・細くつぶれた）。src/aruco/quadDetect.ts の UnreadQuad
+public struct UnreadQuad {
+    public var corners: [Double] // 四隅（画像の座標で時計回り）
+    public var side: Double
+    public init(corners: [Double], side: Double) { self.corners = corners; self.side = side }
 }
 
 public struct QuadStats {
@@ -88,6 +97,11 @@ public final class QuadDetector {
     private var hy: [Double] = []
     private var seen: [Double] = []
     private var weakCount = 0
+    /// options.unread: 直前の detect で集めた ID の読めない四角（JS と同じく、小さすぎる切り出しで何もしなかったときは前のまま）
+    public private(set) var unread: [UnreadQuad] = []
+    private var unreadRaw: [UnreadQuad] = []
+    private var weakList: [Found] = [] // 枠が欠けて読めたマーカー（JS の weak の Set と同じ順）
+    private var val = [Int](repeating: 0, count: 25)
 
     public init(codes: [Int] = UNIQUE54_CODES, options: QuadOptions = QuadOptions()) {
         precondition(options.windows.allSatisfy { $0 <= MAX_WIN && $0 % 2 == 1 && $0 >= 3 }, "二値化の窓は 3〜15 の奇数")
@@ -116,10 +130,65 @@ public final class QuadDetector {
         var order: [Int] = [] // 見つけた ID の順（JS の Map と同じ）
         var found: [Int: [Found]] = [:]
         seen.removeAll(keepingCapacity: true)
+        unreadRaw.removeAll(keepingCapacity: true)
         for win in options.windows { pass(img, r, win, &found, &order) }
         var out: [Marker] = []
         for id in order { for f in found[id]! where !f.weak { out.append(f.m) } }
+        if options.unread { unread = collectUnread(out, weakList.map { $0.m }) }
+        weakList.removeAll(keepingCapacity: true)
         return out
+    }
+
+    // ID の読めない四角: 読めたマーカーと重ならないもの（JS の collectUnread と同じ）
+    private func collectUnread(_ read: [Marker], _ weak: [Marker]) -> [UnreadQuad] {
+        func cen(_ c: [Double]) -> (Double, Double) { ((c[0] + c[2] + c[4] + c[6]) / 4, (c[1] + c[3] + c[5] + c[7]) / 4) }
+        var taken: [(c: (Double, Double), side: Double)] = read.map { (cen($0.corners), $0.side) }
+        var out: [UnreadQuad] = []
+        let sides = read.map { $0.side }.sorted()
+        let med = sides.isEmpty ? 0 : sides[sides.count >> 1]
+        for q in weak.map({ UnreadQuad(corners: $0.corners, side: $0.side) }) + unreadRaw {
+            if med != 0 && (q.side < med * 0.6 || q.side > med * 1.5) { continue }
+            let c = cen(q.corners)
+            if taken.contains(where: { hypot($0.c.0 - c.0, $0.c.1 - c.1) < max($0.side, q.side) * 0.5 }) { continue }
+            taken.append((c, q.side))
+            out.append(q)
+        }
+        return out
+    }
+
+    // 符号は読めないが、マーカーらしい（5×5 の点で、縁が暗く中に明るい点が少しある）四角か（JS の looksLikeMarker と同じ）
+    private func looksLikeMarker(_ img: PixelImage, _ q: [Pt]) -> Bool {
+        guard let H = squareToQuad(q) else { return false }
+        let W = img.width
+        let Hh = img.height
+        var lo = 255
+        var hi = 0
+        for k in 0..<25 {
+            let u = (Double(k % 5) + 0.5) / 5
+            let vv = (Double(k / 5) + 0.5) / 5
+            let den = H[6] * u + H[7] * vv + 1
+            let xi = JSMath.round((H[0] * u + H[1] * vv + H[2]) / den)
+            let yi = JSMath.round((H[3] * u + H[4] * vv + H[5]) / den)
+            if xi < 0 || yi < 0 || xi >= Double(W) || yi >= Double(Hh) { return false }
+            let c = img.rgb(Int(xi), Int(yi))
+            let m = c.r > c.g ? (c.r > c.b ? c.r : c.b) : c.g > c.b ? c.g : c.b
+            val[k] = m
+            if m < lo { lo = m }
+            if m > hi { hi = m }
+        }
+        if hi - lo < 30 { return false }
+        let thr = Double(lo + hi) / 2
+        var border = 0
+        var inBright = 0
+        for k in 0..<25 {
+            let rr = k / 5
+            let cc = k % 5
+            let edge = rr == 0 || cc == 0 || rr == 4 || cc == 4
+            if Double(val[k]) > thr {
+                if edge { border += 1 } else { inBright += 1 }
+            }
+        }
+        return border <= 4 && inBright >= 1 && inBright <= 8
     }
 
     // ---- 二値化（src/aruco/quadDetect.ts の JsThresholder と同じ）----
@@ -339,7 +408,16 @@ public final class QuadDetector {
             if known { continue }
             stats.candidates += 1
             let q = quad.map { Pt($0.x + Double(r.x), $0.y + Double(r.y)) }
-            guard let hit = decode(img, q) else { continue }
+            guard let hit = decode(img, q) else {
+                if options.unread && !thin && looksLikeMarker(img, q) {
+                    var corners: [Double] = []
+                    for p in q { corners.append(JSMath.round(p.x * 10) / 10); corners.append(JSMath.round(p.y * 10) / 10) }
+                    var side = 0.0
+                    for k in 0..<4 { side += hypot(q[(k + 1) % 4].x - q[k].x, q[(k + 1) % 4].y - q[k].y) / 4 }
+                    unreadRaw.append(UnreadQuad(corners: corners, side: side))
+                }
+                continue
+            }
             var ordered: [Double] = []
             for k in 0..<4 { let p = q[(k + hit.rot) % 4]; ordered.append(p.x); ordered.append(p.y) }
             var m = describe(img, hit.id, ordered)
@@ -352,7 +430,7 @@ public final class QuadDetector {
             }
             if m.fit < options.minFit { continue }
             let f = Found(m)
-            if thin || (hit.bad > 0 && m.fit < options.weakFit) { f.weak = true } else if m.fit >= SURE_FIT && seen.count + 3 <= 3 * 512 {
+            if thin || (hit.bad > 0 && m.fit < options.weakFit) { f.weak = true; weakList.append(f) } else if m.fit >= SURE_FIT && seen.count + 3 <= 3 * 512 {
                 seen.append((ordered[0] + ordered[2] + ordered[4] + ordered[6]) / 4)
                 seen.append((ordered[1] + ordered[3] + ordered[5] + ordered[7]) / 4)
                 seen.append(area.squareRoot())
@@ -370,8 +448,9 @@ public final class QuadDetector {
                 if hypot(ox - cx, oy - cy) < max(m.side, o.side) * 0.5 { dup = k }
             }
             if dup < 0 { list.append(f) } else if list[dup].m.fit < m.fit {
+                weakList.removeAll { $0 === list[dup] }
                 list[dup] = f
-            }
+            } else { weakList.removeAll { $0 === f } }
             found[hit.id] = list
         }
     }

@@ -8,6 +8,17 @@ import { turnLat } from "../track/shape/latticeWire";
 import type { NativeStream } from "./nativeCamera";
 
 const READ_KEY = "cv-nativeread";
+const QUADS_KEY = "cv-latquads";
+/** ID の読めない四角もキューブ当てはめに渡す（案1。?latquads=1 か端末の cv-latquads。既定はオフ）。精密解析の RefineInput.latticeQuads と Swift の読み */
+export const latticeQuadsOn = (): boolean => {
+  const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("latquads");
+  if (q !== null) return q === "1";
+  try {
+    return localStorage.getItem(QUADS_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
 /** 設定の「Swift で全部読む」（端末に覚える。既定はオフ）か ?nativeread=1（?nativeread=0 で外す） */
 export const nativeReadOn = (): boolean => {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("nativeread");
@@ -72,7 +83,7 @@ const OFFSET_SPAN_MS = 5000;
 export async function startNativeReads(ns: NativeStream): Promise<NativeReads | null> {
   let info: NativeReads["info"];
   try {
-    info = await HighFps.readStart({});
+    info = await HighFps.readStart(latticeQuadsOn() ? { quads: true } : {});
   } catch (e) {
     console.warn("Swift の読みを始められませんでした", e);
     return null;

@@ -7,7 +7,7 @@ import { QuadDetector } from "../../aruco/quadDetect";
 import { ORIENTATIONS, apply, faceletAt } from "../../cube/model";
 import type { DetectedFace, FrameResult } from "../../vision/pipeline";
 import { FocalTracker, type PoseFace } from "../../vision/pose";
-import { type Camera, type MarkerObs, type Pose, projectPt } from "./fit";
+import { type Camera, type MarkerObs, type Pose, type QuadObs, projectPt } from "./fit";
 import { LatticeTracker, type LatticeOut, SLOTS, cameraSlots } from "./lattice";
 import type { LatticeFrame } from "./latticeMotion";
 
@@ -63,7 +63,8 @@ export class LatticeReader {
 
   // img: RGBA。r: 今の認識の結果（書き換えたものを返す）。markers: 今の認識が検出したマーカー（渡せば検出し直さない。ID なしの四角は使わない）
   // focalFaces: r に面がないとき、焦点距離を決める面を作る（精密解析の当てはめだけ: RefineInput.lattice = "only"。30 フレームに 1 回だけ呼ぶ）
-  read(img: { data: Uint8ClampedArray | Uint8Array; width: number; height: number }, t: number, r: FrameResult, given?: MarkerObs[], focalFaces?: () => PoseFace[]): FrameResult {
+  // givenQuads: given と一緒に渡す ID の読めない四角（RefineInput.latticeQuads）
+  read(img: { data: Uint8ClampedArray | Uint8Array; width: number; height: number }, t: number, r: FrameResult, given?: MarkerObs[], focalFaces?: () => PoseFace[], givenQuads?: QuadObs[]): FrameResult {
     // 焦点距離は今の認識の面から（30 フレームに 1 回）
     if (this.n++ % 30 === 0) {
       const faces: PoseFace[] = r.faces.length ? r.faces : (focalFaces?.() ?? []);
@@ -73,7 +74,7 @@ export class LatticeReader {
       }
     }
     const markers = given ?? this.det.detect(img);
-    const quads = given ? [] : this.det.unread.map((u) => ({ corners: u.corners, side: u.side }));
+    const quads = given ? (givenQuads ?? []) : this.det.unread.map((u) => ({ corners: u.corners, side: u.side }));
     return this.use(t, r, markers, this.tracker.step(t, markers, quads));
   }
 

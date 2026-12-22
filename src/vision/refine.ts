@@ -22,6 +22,7 @@ import { type PatchFrame, facePatch, refineEnd, refineStart } from "./fineTiming
 import type { CV, PixelSource } from "./image";
 import type { DecodeInfo } from "./videoDecoder";
 import { DEFAULT_MOTION, type MotionTrack, buildMotion } from "../track/shape/latticeMotion";
+import { DEFAULT_REDO } from "../track/shape/layerRedo";
 import type { MarkerObs } from "../track/shape/fit";
 import { type LatticeOut, LatticeTracker } from "../track/shape/lattice";
 import { LatticeReader } from "../track/shape/latticeRead";
@@ -31,7 +32,7 @@ import { type FaceLayer, cellH, reconstructFaces } from "../aruco/cube";
 import { stickerScheme } from "../aruco/codes";
 import { STANDARD_DESIGN, designOf } from "../aruco/design";
 import type { Marker } from "../aruco/detect";
-import { type DetectHint, detectHint, markersOf, shiftsOf } from "./arucoFrame";
+import { type DetectHint, detectHint, markersOf, shiftsOf, unreadOf } from "./arucoFrame";
 import { type Mat3, applyH } from "./homography";
 
 export interface RefineInput {
@@ -63,6 +64,10 @@ export interface RefineInput {
   // 見えた通りの 3D（motion）で、見えている層だけが短い時間で 90° 回ったのを「キューブ全体が回った」でなく「その層を回した」と決め直す
   // （案B: src/track/shape/layerRedo.ts。既定 true。false で前の通り: URL の ?layerredo=0）
   layerRedo?: boolean;
+  // ID の読めない四角もキューブ当てはめに渡す（案1。lattice "only"・Swift の読みの代わりの simNative。検出の設定に unread を足す）。
+  // 渡すと当てはめが見えている層だけの回転を「別の層が回った」と見ることが増えるので、案B は当てはめが層を回しているフレームも区間に入れる
+  // （RedoOptions.turnFrames）。既定はオフ（URL の ?latquads=1）
+  latticeQuads?: boolean;
   // 1 回目の解き直しで、読みが薄い観測（とその後しばらく）だけ候補の数・深く探す仮説の数を広げる（src/track/offline.ts の ThinOptions。
   // 省くか "light" は THIN_LIGHT（既定）、true は THIN_OFFLINE（URL の ?thin=1）、false は広げない（前の通り: ?thin=0）。オブジェクトは THIN_OFFLINE に上書き）
   thin?: boolean | "light" | Partial<ThinOptions>;
@@ -431,6 +436,7 @@ export class Refiner {
     // ソルブ後の解析は時間をかけてよいので、二値化の窓を細かく試し、読めなかったマスは全部読み直す。
     // 直前のフレームのマーカーの周りだけで検出する（縁の近くに見つかったら全体でやり直す）
     this.config = { ...DEFAULT_PIPELINE, ...REFINE_PIPELINE, ...input.pipeline, arucoThorough: true, arucoRegion: true, ...(input.lattice === "only" ? { arucoDetectOnly: true } : {}) };
+    if (input.latticeQuads) this.config = { ...this.config, arucoQuad: { ...(typeof this.config.arucoQuad === "object" ? this.config.arucoQuad : {}), unread: true } };
   }
 
   // インスペクションの終わり（リアルタイムが回し始めたと判定した少し前）。それより前のフレームは間引いて渡されている
@@ -551,7 +557,8 @@ export class Refiner {
         this.input.lattice === "only" && given?.length
           ? () => reconstructFaces(given, img, null, stickerScheme(this.config.stickers), undefined, true, designOf(this.config.arucoDesign ?? STANDARD_DESIGN.key)).faces.map((f) => ({ ...f, rot: 0 }))
           : undefined;
-      let m = this.latticeReader.read(img, t, r, given, focalFaces);
+      const quads = this.input.latticeQuads && this.input.lattice === "only" ? unreadOf(this.memory).map((u) => ({ side: u.side, corners: u.corners })) : undefined;
+      let m = this.latticeReader.read(img, t, r, given, focalFaces, quads);
       // 当てはめだけ: 当てはめが作った面は引き継ぎではなく直接の読み。手の時刻のためにマスごとのマーカーのずれを付ける
       if (this.input.lattice === "only") m = { ...m, faces: m.faces.map((f) => ({ ...f, held: false, shift: shiftsOf(f.H, f.ids ?? [], given ?? []) })) };
       // share（ライブの読みを使う）で、ライブの読みを使い始めた後は、録画を読んだフレームでも当てはめを読みに足さない（fromLive と同じ。
@@ -620,13 +627,15 @@ export class Refiner {
     const t0 = performance.now();
     processFrame(this.cv, img, t, this.config, this.memory);
     const markers = markersOf(this.memory) ?? [];
+    // ID の読めない四角（RefineInput.latticeQuads のときだけ。検出の設定に unread を足している）
+    const quads = unreadOf(this.memory).map((u) => ({ side: u.side, corners: u.corners }));
     const t1 = performance.now();
     this.simTracker ??= new LatticeTracker({ f: focal, cx: img.width / 2, cy: img.height / 2 });
-    const out = this.simTracker.step(t, markers, []);
+    const out = this.simTracker.step(t, markers, quads);
     this.stageMs.recognize += performance.now() - t0;
     this.simTimes.push([t, t1 - t0, performance.now() - t1, markers.length]);
     // Swift から届くのと同じ書き方を通す（latticeWire）
-    const [f] = decodeLat(encodeLat([{ t, cam: this.simTracker.cam, markers, quads: [] }], [out]));
+    const [f] = decodeLat(encodeLat([{ t, cam: this.simTracker.cam, markers, quads }], [out]));
     this.fromNative(f.t, f.markers, f.out, img.width, img.height, f.cam.f);
   }
   // fromLive・fromNative で通したフレームの数と時間の内訳（ms の合計。調査用）
@@ -1185,7 +1194,7 @@ export class Refiner {
       raw: timed.map((m) => ({ move: m.move, t0: m.t0, t: m.t, start: m.start, end: m.end, inferred: m.inferred })),
       ...(quick ? { quick: true } : {}),
       // 格子の追跡（RefineInput.lattice）があれば、見えた通りの 3D 再生の材料
-      ...(this.latticeReader ? { motion: buildMotion(this.latticeReader.log, merged, off.startState ?? this.input.state, this.input.layerRedo === false ? { ...DEFAULT_MOTION, redo: null } : DEFAULT_MOTION, this.latticeReader.cam) } : {}),
+      ...(this.latticeReader ? { motion: buildMotion(this.latticeReader.log, merged, off.startState ?? this.input.state, this.input.layerRedo === false ? { ...DEFAULT_MOTION, redo: null } : this.input.latticeQuads ? { ...DEFAULT_MOTION, redo: { ...DEFAULT_REDO, turnFrames: true } } : DEFAULT_MOTION, this.latticeReader.cam) } : {}),
     };
   }
 }

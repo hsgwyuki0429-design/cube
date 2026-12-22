@@ -11,6 +11,8 @@ public final class LiveDetector {
     public private(set) var lastShrink = false
     public private(set) var lastArea = 0
     public private(set) var lastStats = QuadStats()
+    /// 直前の detect の ID の読めない四角（検出の options.unread のときだけ。画像全体の座標）
+    public private(set) var unread: [UnreadQuad] = []
 
     static let margin = 2.5
     static let marginMin = 0.06
@@ -53,7 +55,13 @@ public final class LiveDetector {
                         found[k].corners = found[k].corners.enumerated().map { i, v in jsRound((v * 2 + 0.5 + Double(i % 2 == 1 ? r.y : r.x)) * 10) / 10 }
                         found[k].side *= 2
                     }
-                } else { found = det.detect(img, region: r) }
+                    unread = det.unread.map { q in
+                        UnreadQuad(corners: q.corners.enumerated().map { i, v in jsRound((v * 2 + 0.5 + Double(i % 2 == 1 ? r.y : r.x)) * 10) / 10 }, side: q.side * 2)
+                    }
+                } else {
+                    found = det.detect(img, region: r)
+                    unread = det.unread
+                }
                 add(det.stats)
                 let e = LiveDetector.edge * b.side
                 let near = found.contains { mk in
@@ -71,6 +79,7 @@ public final class LiveDetector {
             }
         }
         let found = det.detect(img)
+        unread = det.unread
         add(det.stats)
         lastFull = true
         lastArea = img.width * img.height

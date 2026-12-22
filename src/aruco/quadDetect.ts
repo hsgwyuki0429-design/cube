@@ -896,6 +896,11 @@ export class QuadBench implements MarkerDetector {
     this.det = new QuadDetector(scheme, options);
   }
 
+  // 直前の detect で集めた ID の読めない四角（QuadOptions.unread のときだけ。キューブ当てはめに「ここにマーカーがある」として渡す）
+  get unread(): UnreadQuad[] {
+    return this.det.unread;
+  }
+
   // shrink 2: 切り出しを縦横半分に縮めてから検出する（マーカーが大きく映っているとき）
   detect(img: ImageLike, region?: Region, shrink: 1 | 2 = 1): DetectResult[] {
     const t0 = performance.now();
