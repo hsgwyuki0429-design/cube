@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { VIEW, type Vec3, moveIndex, solvedState } from "../src/cube/model";
 import { type Camera, type MarkerObs, type Pose, expRot, facingCos, mulRR, projectPt, rotDiff } from "../src/track/shape/fit";
 import { LatticeTracker, cameraSlots } from "../src/track/shape/lattice";
-import { type LatticeFrame, buildMotion, cleanCurve, curveEase } from "../src/track/shape/latticeMotion";
+import { DEFAULT_MOTION, type LatticeFrame, buildMotion, cleanCurve, curveEase } from "../src/track/shape/latticeMotion";
 import { type ShapeState, type SliceAngles, rotateAxis, solvedShape, stickerCorners, stickerLayer, stickerNormal, turnSlice } from "../src/track/shape/model";
 
 const cam: Camera = { f: 1100, cx: 640, cy: 360 };
@@ -143,5 +143,30 @@ describe("見えた通りの 3D: 層の回転を見つけられなかった手�
     expect(Math.abs(c[c.length - 1][0] - 280)).toBeLessThan(25);
     // 真ん中で半分くらい
     expect(Math.abs(curveEase(c)(0.5) - 0.5)).toBeLessThan(0.1);
+  });
+});
+
+describe("見えた通りの 3D: 当てはめが見た層の回転を答えの手の進みにする", () => {
+  it("U の層が回っているフレームの角度から曲線を作り、面がカメラを向いた度合い（facing）も返す", () => {
+    const tr = new LatticeTracker(cam);
+    const still = tr.step(0, render(solvedShape(), pose0, null), []);
+    const snap = cameraSlots(still.pose!);
+    const sight = new Int16Array(54);
+    for (let k = 0; k < 54; k++) sight[k] = still.sight![snap[k]];
+    const frames: LatticeFrame[] = [];
+    for (let t = 0; t <= 400; t += 4) {
+      const u = Math.min(1, Math.max(0, (t - 100) / 80));
+      frames.push({ t, R: still.pose!.R, turn: u > 0 && u < 1 ? { axis: 2, layer: -1, angle: (u * Math.PI) / 2 } : null, sight }); // 格子では U が z の負の側
+    }
+    // 答えの時刻はずれている（回し終わりが 60ms 遅い）
+    const facing = new Map<number, number>();
+    const mo = buildMotion(frames, [{ move: moveIndex("U"), start: 110, end: 240 }], solvedState(), { ...DEFAULT_MOTION, fill: false, facing });
+    expect(mo.curves.length).toBe(1);
+    const c = mo.curves[0].pts;
+    expect(Math.abs(c[0][0] - 100)).toBeLessThan(10);
+    expect(Math.abs(c[c.length - 1][0] - 180)).toBeLessThan(10);
+    // この姿勢で写っているのは D・L・B（ID 27〜53）で、U はカメラの反対を向いている（カメラ向きの成分が負）
+    expect(facing.get(0)!).toBeLessThan(-0.2);
+    expect(facing.get(0)!).toBeGreaterThan(-1);
   });
 });
