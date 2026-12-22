@@ -931,6 +931,25 @@
   font: 40px/1 var(--pl-num);
   pointer-events: none;
 }
+/* 指で見る角度を変えたときだけ、3D の右下に */
+.sp-is-result .rs-aim {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  bottom: 0;
+  width: auto;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 0 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--pl-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+}
 .solve-line {
   display: flex;
   flex-wrap: wrap;
