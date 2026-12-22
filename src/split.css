@@ -865,6 +865,49 @@
   top: 52px;
   bottom: 0;
 }
+/* 手順の向き（正面を固定した見せる動き）: 3D は枠いっぱい・今の手は左下に大きく・手順はいまのまとまりを 2 行まで */
+.sp-is-result .rs-cube .solve-cube {
+  position: absolute;
+  inset: 40px 0 0;
+  height: auto;
+  touch-action: none;
+}
+.sp-is-result .rs-ticker[hidden] {
+  display: none;
+}
+.sp-is-result .rs-now {
+  position: absolute;
+  left: 0;
+  bottom: 2px;
+  font: 40px/1 var(--pl-num);
+  pointer-events: none;
+}
+.solve-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  justify-content: center;
+  gap: 1px 0;
+  height: 54px;
+  font: 17px/1.45 var(--pl-num);
+}
+.solve-line span {
+  padding: 0 4px;
+}
+.solve-line .done {
+  color: rgba(0, 0, 0, 0.3);
+}
+.solve-line .grip {
+  align-self: center;
+  margin: 0 2px;
+  border: 2px solid currentColor;
+  font-size: 13px;
+  line-height: 1.3;
+}
+.solve-line .now {
+  background: var(--stage-accent);
+  color: #000;
+}
 .sp-is-result .rs-ovl {
   position: absolute;
   z-index: 1;
@@ -1080,6 +1123,12 @@
   .sp-is-result .rs-right > * {
     margin-left: 0;
     margin-right: max(14px, env(safe-area-inset-right));
+  }
+}
+/* 手順の流れる帯がない分、縦持ちの 3D を大きく */
+@media (orientation: portrait) {
+  .sp-is-result .rs-hero:has(.solve-cube) {
+    min-height: 236px;
   }
 }
 @media (orientation: landscape) {

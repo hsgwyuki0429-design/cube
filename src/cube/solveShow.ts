@@ -50,7 +50,7 @@ export interface ShowPart {
 export interface SolveShow {
   steps: ShowStep[];
   parts: ShowPart[];
-  sway: number[][]; // 手の揺れ [ms, x, y, z]: 決めた持ち方からの小さな傾き（回転ベクトル、rad）。SWAY_STEP ごと
+  sway: number[][]; // 持ち方からの傾き [ms, x, y, z]: のぞき込みなど（回転ベクトル、rad）。SWAY_STEP ごと
 }
 
 const DEG = 180 / Math.PI;
@@ -424,32 +424,85 @@ export function solveShow(input: ShowInput, phaseAt: number[] = []): SolveShow {
   return { steps, parts, sway: swayOf(seen, steps, Math.max(input.timeMs, 1)) };
 }
 
-// 手の揺れ: 決めた持ち方からのずれのうち、ゆっくりした小さな分だけ（手で持っている感じ）。ずっと続くずれ（持ち方の癖・カメラの角度）は
-// 引き、大きなずれ（読み違い・一瞬のぞき込み）と持ち替えの間は使わず、なめらかにして上限で抑える
-export const SWAY_STEP = 50;
-const SWAY_SIGMA = 260;
-const SWAY_MAX = 0.1; // rad（約 6°）
+// 持ち方からの傾き: 他の面を見るためにキューブを傾けた・のぞき込んだ所は「読んでいる」動きなので残し、細かい揺れは消す。
+// - 当てはめの格子は 90° 回しても同じ形なので、向きの読みは 90° ずれることがある。形の傾きは正しいので、24 通りの読み替えのうち、時間の
+//   つながりと決めた持ち方への近さでいちばん無理のないものを選ぶ（動的計画法。上の面が正面を向くまで倒しても、手前の続きとして追える）
+// - 短い飛びは前後の中央の向きで除き、なめらかにする。いつもの傾き（全体の中央の値）は引く
+// - 小さな傾きは消し（SWAY_DEAD）、大きな傾きは大きさを少し抑えて出す（SWAY_GAIN・SWAY_MAX）。続けて回している間は、正面が読みやすいように控えめに
+export const SWAY_STEP = 40;
+const SWAY_SIGMA = 70; // ms
+const SWAY_DEAD = 10 / DEG;
+const SWAY_GAIN = 0.85;
+const SWAY_MAX = 42 / DEG;
+const SWAY_BUSY = 0.7; // 続けて回している間の大きさ
+const RELABEL = 0.6; // 記録の向きを 90° 単位で読み替えるときの手間
+const SAME = ORIENTATIONS.findIndex((m) => m.every((v, i) => v === I3[i]));
+const rotVec = (d: Mat3): number[] => {
+  const th = angle(d, I3);
+  if (th > Math.PI - 0.05) return [th, 0, 0]; // ほぼ裏返し（使わない: 選ばれない）
+  const k = th < 1e-4 ? 0.5 : th / (2 * Math.sin(th));
+  return [(d[7] - d[5]) * k, (d[2] - d[6]) * k, (d[3] - d[1]) * k];
+};
+const dist = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
 function swayOf(seen: Seen, steps: ShowStep[], end: number): number[][] {
-  const pts: number[][] = [];
+  // 1. 記録ごとの、24 通りの読み替えの傾き（持ち替えの間は使わない）
+  const at: { t: number; seg: number; v: number[][] }[] = [];
   let i = 0;
+  let seg = 0;
   seen.tilt.forEach((m, j) => {
     const t = seen.times[j];
-    while (i + 1 < steps.length && steps[i + 1].t0 <= t) i++;
+    while (i + 1 < steps.length && steps[i + 1].t0 <= t) if (steps[++i].hold0 !== steps[i].hold1) seg++;
     const s = steps[i];
-    if (!s.moves.length && t < s.t1 + 60) return;
-    const d = mul(m, transpose(ORIENTATIONS[t < s.t0 ? s.hold0 : s.hold1]));
-    const th = angle(d, I3);
-    if (th > 0.7) return;
-    const k = th < 1e-4 ? 0.5 : th / (2 * Math.sin(th));
-    pts.push([t, (d[7] - d[5]) * k, (d[2] - d[6]) * k, (d[3] - d[1]) * k]);
+    if ((s.hold0 !== s.hold1 && t < s.t1 + 40) || (at.length && t - at[at.length - 1].t < 24)) return;
+    const Q = ORIENTATIONS[t < s.t0 ? s.hold0 : s.hold1];
+    // 近い 6 通りで足りる（90° 以上の傾きは出さない）
+    // 先頭は記録の向きそのまま
+    const v = ORIENTATIONS.map((S) => rotVec(mul(m, transpose(mul(Q, S)))));
+    const [own, ...rest] = [v[SAME], ...v.filter((_, x) => x !== SAME).sort((a, b) => Math.hypot(...a) - Math.hypot(...b))];
+    at.push({ t, seg, v: [own, ...rest.slice(0, 5)] });
   });
-  if (pts.length < 10) return [];
-  // 幅 sigma のなめらかな平均（点がない所は 0 に寄る）
-  const smooth = (t: number, sigma: number, pull: number) => {
-    let w = pull;
+  if (at.length < 10) return [];
+  // 2. つながりのよい読み替えを選ぶ
+  const own = (v: number[], x: number) => 0.3 * Math.hypot(...v) ** 2 + (x ? RELABEL : 0);
+  let cost = at[0].v.map(own);
+  const back: number[][] = [];
+  for (let j = 1; j < at.length; j++) {
+    const gap = at[j].seg !== at[j - 1].seg ? Infinity : (at[j].t - at[j - 1].t) / 40;
+    const from: number[] = [];
+    cost = at[j].v.map((v, x) => {
+      let best = Infinity;
+      let k = 0;
+      at[j - 1].v.forEach((u, y) => {
+        const c = cost[y] + (gap === Infinity ? 0 : Math.min(1.2, (2 * dist(u, v)) / Math.max(1, gap)));
+        if (c < best) [best, k] = [c, y];
+      });
+      from.push(k);
+      return best + own(v, x);
+    });
+    back.push(from);
+  }
+  const pts: number[][] = new Array(at.length);
+  let k = cost.indexOf(Math.min(...cost));
+  for (let j = at.length - 1; j >= 0; j--) {
+    pts[j] = [at[j].t, ...at[j].v[k]];
+    if (j) k = back[j - 1][k];
+  }
+  // 3. 短い飛びを除く（前後 75ms の中央の値）・いつもの傾きを引く
+  const med = (xs: number[]) => xs.sort((a, b) => a - b)[xs.length >> 1];
+  const base = [1, 2, 3].map((c) => med(pts.map((p) => p[c])));
+  const clean = pts.map((p, j) => {
+    const near: number[][] = [];
+    for (let x = j; x >= 0 && p[0] - pts[x][0] <= 75; x--) near.push(pts[x]);
+    for (let x = j + 1; x < pts.length && pts[x][0] - p[0] <= 75; x++) near.push(pts[x]);
+    return [p[0], ...[1, 2, 3].map((c) => med(near.map((q) => q[c])) - base[c - 1])];
+  });
+  // 4. なめらかにして、小さな揺れを消す
+  const smooth = (t: number) => {
+    let w = 0.6;
     const v = [0, 0, 0];
-    for (const p of pts) {
-      const x = (p[0] - t) / sigma;
+    for (const p of clean) {
+      const x = (p[0] - t) / SWAY_SIGMA;
       if (Math.abs(x) > 3) continue;
       const g = Math.exp(-0.5 * x * x);
       w += g;
@@ -457,16 +510,29 @@ function swayOf(seen: Seen, steps: ShowStep[], end: number): number[][] {
     }
     return v.map((x) => x / w);
   };
-  const out: number[][] = [];
+  // 止まっている間か（200ms 以上手がない所。前後 100ms でなだらかに）
+  const rests: [number, number][] = [];
+  const turns = steps.filter((s) => s.moves.length);
+  turns.forEach((s, j) => {
+    const a = j ? turns[j - 1].t1 : 0;
+    if (s.t0 - a >= 200) rests.push([a, s.t0]);
+  });
+  const rest = (t: number) => {
+    let r = 0;
+    for (const [a, b] of rests) r = Math.max(r, 1 - Math.max(0, a - t, t - b) / 120);
+    return r * r * (3 - 2 * r);
+  };
+  const raw: number[][] = [];
   for (let t = 0; t <= end + SWAY_STEP; t += SWAY_STEP) {
-    const a = smooth(t, SWAY_SIGMA, 3);
-    const b = smooth(t, 1500, 3);
-    const d = a.map((x, c) => x - b[c]);
+    const d = smooth(t);
     const n = Math.hypot(...d);
-    const k = n > 1e-6 ? (SWAY_MAX * Math.tanh(n / SWAY_MAX)) / n : 0;
-    out.push([t, ...d.map((x) => x * k)]);
+    const g = SWAY_GAIN * (n * n) / (n * n + SWAY_DEAD * SWAY_DEAD) * (SWAY_BUSY + (1 - SWAY_BUSY) * rest(t));
+    const len = SWAY_MAX * Math.tanh((n * g) / SWAY_MAX);
+    raw.push([t, ...d.map((x) => (n > 1e-6 ? (x / n) * len : 0))]);
   }
-  return out;
+  // 5. 大きさを変えた後の角をもう一度ならす（前後 2 点）
+  const W = [0.12, 0.24, 0.28, 0.24, 0.12];
+  return raw.map((p, j) => [p[0], ...[1, 2, 3].map((c) => W.reduce((q, w, x) => q + w * raw[Math.min(raw.length - 1, Math.max(0, j + x - 2))][c], 0))]);
 }
 
 // 時刻 t の動き: 回し終えた手の数 k・今の動き（なければ −1）・その進み u（0〜1、そのままの割合）

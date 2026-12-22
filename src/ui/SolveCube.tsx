@@ -4,7 +4,7 @@ import { useEffect, useRef } from "preact/hooks";
 import { Quaternion, Vector3 } from "three";
 import { type CubeState, ORIENTATIONS, applyMove } from "../cube/model";
 import { SWAY_STEP, type SolveShow, showAt } from "../cube/solveShow";
-import { CubeScene, approach, matToQuat } from "./cubeScene";
+import { CubeScene, type PieceMask, approach, matToQuat } from "./cubeScene";
 import type { ReplayApi } from "./ReplayCube";
 
 const EYE_LAT = (30 * Math.PI) / 180; // 上の面・正面・右の面が見える（正面がいちばん大きい）
@@ -19,7 +19,9 @@ export interface SolveCubeProps {
   show: SolveShow;
   start: CubeState;
   moves: number[]; // キューブ固定の手
-  timeMs: number;
+  from: number; // 再生する範囲（ms、計測開始から）
+  to: number;
+  look?: (k: number) => PieceMask | null; // k 手回した後のピースの見せ方（F2L のペアを光らせる）
   slow?: number; // 速さ（1 = 実際・2 = ½）
   api?: (a: ReplayApi) => void;
   onStep?: (step: number) => void; // いまの動きの番号（始まる前は −1）
@@ -49,8 +51,9 @@ export function SolveCube(props: SolveCubeProps) {
     const drag = { on: false, x: 0, y: 0, q: new Quaternion() };
     const none = new Quaternion();
     let run: { wall0: number; t0: number } | null = null;
-    let t = 0;
+    let t = p.current.from;
     let stepSeen = -2;
+    let lookSeen: SolveCubeProps["look"];
     let drawn = NaN;
 
     const sway = (at: number): Quaternion => {
@@ -75,6 +78,10 @@ export function SolveCube(props: SolveCubeProps) {
         scene.showTurn(states[s.from], s.moves.length ? { move: moves[s.moves[0]], ...(s.moves.length > 1 ? { with: moves[s.moves[1]] } : {}), k } : null);
       }
       root.quaternion.copy(drag.q).multiply(sway(t)).multiply(q);
+      if (step !== stepSeen || p.current.look !== lookSeen) {
+        lookSeen = p.current.look;
+        scene.setMask(lookSeen?.(s && step >= 0 ? s.from + s.moves.length : 0) ?? null);
+      }
       if (step !== stepSeen) {
         if (run && step > stepSeen && s?.moves.length) p.current.onTurn?.();
         stepSeen = step;
@@ -84,8 +91,8 @@ export function SolveCube(props: SolveCubeProps) {
     scene.onFrame = (now, dt, root) => {
       if (run) {
         t = run.t0 + (now - run.wall0) / (p.current.slow ?? 1);
-        if (t >= p.current.timeMs) {
-          t = p.current.timeMs;
+        if (t >= p.current.to) {
+          t = p.current.to;
           run = null;
           p.current.onPlaying?.(false);
         }
@@ -93,13 +100,13 @@ export function SolveCube(props: SolveCubeProps) {
       }
       if (!drag.on) approach(drag.q, none, dt, 110);
       const moving = drag.on || drag.q.angleTo(none) > 1e-3;
-      if (!run && !moving && drawn === t) return false;
+      if (!run && !moving && drawn === t && p.current.look === lookSeen) return false;
       drawn = t;
       draw(root);
       return true;
     };
     const set = (x: number) => {
-      t = Math.min(p.current.timeMs, Math.max(0, x));
+      t = Math.min(p.current.to, Math.max(p.current.from, x));
       drawn = NaN;
       p.current.onClock?.(t);
     };
