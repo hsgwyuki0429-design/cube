@@ -21,7 +21,7 @@ import type { Lab } from "./color";
 import { type PatchFrame, facePatch, refineEnd, refineStart } from "./fineTiming";
 import type { CV, PixelSource } from "./image";
 import type { DecodeInfo } from "./videoDecoder";
-import { DEFAULT_MOTION, type MotionTrack, buildMotion } from "../track/shape/latticeMotion";
+import { DEFAULT_MOTION, type MotionOptions, type MotionTrack, buildMotion } from "../track/shape/latticeMotion";
 import type { MarkerObs } from "../track/shape/fit";
 import { type LatticeOut, LatticeTracker } from "../track/shape/lattice";
 import { LatticeReader } from "../track/shape/latticeRead";
@@ -60,6 +60,9 @@ export interface RefineInput {
   // ID なしの四角は使わない。?lattice=one・REAL_LATTICE=one）
   // "only": 面を組まず、検出 → キューブ当てはめの読みだけで面を作る（設計メモの 1「面を先に組むのをやめる」。?lattice=only・REAL_LATTICE=only）
   lattice?: boolean | "one" | "only";
+  // 見えた通りの 3D（motion）で、見えている層だけが短い時間で 90° 回ったのを「キューブ全体が回った」でなく「その層を回した」と決め直す
+  // （案B: src/track/shape/layerRedo.ts。既定 true。false で前の通り: URL の ?layerredo=0）
+  layerRedo?: boolean;
   // 1 回目の解き直しで、読みが薄い観測（とその後しばらく）だけ候補の数・深く探す仮説の数を広げる（src/track/offline.ts の ThinOptions。
   // 省くか "light" は THIN_LIGHT（既定）、true は THIN_OFFLINE（URL の ?thin=1）、false は広げない（前の通り: ?thin=0）。オブジェクトは THIN_OFFLINE に上書き）
   thin?: boolean | "light" | Partial<ThinOptions>;
@@ -1196,11 +1199,14 @@ export class Refiner {
     if (!this.latticeReader) return {};
     this.motionArgs = { moves, start };
     if (!this.deferMotion) return { motion: this.fullMotion()! };
-    return { motion: buildMotion(this.latticeReader.log, moves, start, { ...DEFAULT_MOTION, fill: false }, this.latticeReader.cam), motionPending: true };
+    return { motion: buildMotion(this.latticeReader.log, moves, start, { ...this.motionOptions(), fill: false }, this.latticeReader.cam), motionPending: true };
+  }
+  private motionOptions(): MotionOptions {
+    return this.input.layerRedo === false ? { ...DEFAULT_MOTION, redo: null } : DEFAULT_MOTION;
   }
   fullMotion(): MotionTrack | null {
     const a = this.motionArgs;
-    return a && this.latticeReader ? buildMotion(this.latticeReader.log, a.moves, a.start, DEFAULT_MOTION, this.latticeReader.cam) : null;
+    return a && this.latticeReader ? buildMotion(this.latticeReader.log, a.moves, a.start, this.motionOptions(), this.latticeReader.cam) : null;
   }
 }
 

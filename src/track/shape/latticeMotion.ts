@@ -10,6 +10,7 @@ import { stickerIds } from "../../cube/stickers";
 import { type WideGroup, axisTurn, moveQuarters, slicePair, wideTurnSeen } from "../../cube/wideMoves";
 import type { Camera, MarkerObs, Pose } from "./fit";
 import { latticeCost, refineLattice } from "./lattice";
+import { DEFAULT_REDO, type RedoOptions, redoLayerTurns } from "./layerRedo";
 
 export interface LatticeFrame {
   t: number;
@@ -82,8 +83,10 @@ export interface MotionOptions {
   // 回していない層のマーカーで姿勢を、回した層に見えているマーカーでその層の角度を決める（佑樹さん 12/18）
   fill: boolean;
   fillGain: number; // 回っているとした方が、回っていないとしたときよりこれだけ合う（latticeCost の単位: 合わないマーカー 1 枚 = 1）
+  // 案B: 見えている層だけが短い時間で 90° 回ったのを「体が回った」でなく「その層を回した」と決め直す（layerRedo.ts。null で決め直さない）
+  redo: RedoOptions | null;
 }
-export const DEFAULT_MOTION: MotionOptions = { every: 8, minAgree: 3, fill: true, fillGain: 0.3 };
+export const DEFAULT_MOTION: MotionOptions = { every: 8, minAgree: 3, fill: true, fillGain: 0.3, redo: DEFAULT_REDO };
 
 // t0〜t1 の間に格子の姿勢（回している層を除く）がカメラから見て回った回転（デコーダのカメラフレーム。前後 200ms にフレームがなければ null）
 export function bodyRotOf(frames: LatticeFrame[]): (t0: number, t1: number) => number[] | null {
@@ -137,7 +140,8 @@ function orientTurned(moves: { orient?: number }[], i: number, n: number, G: rea
   return false;
 }
 
-export function buildMotion(frames: LatticeFrame[], moves: { move: number; start: number; end: number; orient?: number }[], start: CubeState | number[], o: MotionOptions = DEFAULT_MOTION, cam?: Camera): MotionTrack {
+export function buildMotion(given: LatticeFrame[], moves: { move: number; start: number; end: number; orient?: number }[], start: CubeState | number[], o: MotionOptions = DEFAULT_MOTION, cam?: Camera): MotionTrack {
+  const frames = o.redo ? redoLayerTurns(given, o.redo).frames : given;
   // 中層回しの候補（同時に回した反対の面の 2 手）。その区間は向きの決め直しをせず、真ん中の層（格子の層 0）が回ったのが見えたら
   // 中層回しとし、終わったら外の 2 層を回してセンターが回った分の向きにする
   const slices: { g: WideGroup; axis: number; q: number; s: number; e: number; L0: number; pts: number[][]; from: number; to: number; curve: number[][] | null }[] = [];

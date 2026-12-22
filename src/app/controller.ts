@@ -131,7 +131,8 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 // RefineResult.motion も作る。スロー 2 本で推定の手が減り 1 フレーム 3 割軽い → docs/history.md の「当てはめだけで読む」）。
 // ?lattice=one: 今の認識に当てはめの読みを足す（前の既定）・?lattice=0: 使わない・?lattice=1: 画像全体を別に検出する（ID なしの四角も使う）。
 // 既定も入力に書く（書き出しを通し直すとき、古い書き出しは前の通り）
-function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways" | "lattice" | "seenApart" | "slotCheck" | "rich"> {
+// ?layerredo=0: 見えた通りの 3D で、見えている層だけが速く 90° 回ったのを「その層を回した」と決め直さない（RefineInput.layerRedo。前の通り）
+function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways" | "lattice" | "seenApart" | "slotCheck" | "rich" | "layerRedo"> {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   const v = q?.get("refinepool") ?? null;
   const p = q?.get("pieces");
@@ -147,6 +148,7 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
     seenApart: q?.get("seenapart") === "0" ? "off" : { minIds: 6, misses: 1, margin: 3, minObs: 2, minFaces: 2 }, // merge.ts の SEEN_APART と同じ（既定も入力に書く: meetLost と同じ理由）
     slotCheck: q?.get("slotcheck") !== "0", // 既定も入力に書く（書き出しを手元で通し直すとき、書いていない古い書き出しは前の通りにするため）
     rich: q?.get("rich") !== "0", // 同じ理由で既定も入力に書く
+    ...(q?.get("layerredo") === "0" ? { layerRedo: false } : {}),
   };
 }
 

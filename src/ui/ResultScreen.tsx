@@ -3,7 +3,7 @@
 //   キューブを大きく（記録のリプレイ ReplayCube。答えが出た時点で 1 回、最初から実際の速さで再生する）、その横にタイム
 //   タイムライン（ソルブ全体を 1 本）: ブロックの帯（クロス・間・F2L 1・間…。フェーズと、フェーズの間で手を回していなかった時間を色分けして。
 //     押すとその始めへ）・TPS の曲線・再生位置の線と丸・帯の上を流れる手順（再生位置のまわり 2.4 秒。一定の速さで流れる）。なぞると再生位置が動く
-//   再生・一時停止・速さ（1×・½・¼）・F2L のペアを光らせる・再生位置の秒数。3D の向きは「手順の向き」（既定。正面を固定した見せる動き:
+//   再生・一時停止・速さ（1×・½・¼）・F2L のペアを目立たせる・再生位置の秒数。3D の向きは「手順の向き」（既定。正面を固定した見せる動き:
 //     src/cube/solveShow.ts。手順はいまのまとまりを並べて出す）・「実際の向き」（カメラから見えていた向き）・
 //   「見やすい向き」（クロスの面を下に、上・右から見下ろし、次に入るスロットを手前の右に）を 3D の下で切り替える（端末に覚える）
 //   下: 今いるブロックの名前・一言・時間・手数・TPS・止まり（間は時間だけ。クロスはおすすめの X クロスも）
@@ -42,7 +42,8 @@ import {
 import { optimalXCross } from "../cube/solver";
 import { countMoves, groupLabels, joinedMoves } from "../cube/wideMoves";
 import { DevExport } from "./DevExport";
-import { solveShow } from "../cube/solveShow";
+import { FACE_COLORS } from "./cubeScene";
+import { type ShowPart, type SolveShow, shownTimes, solveShow } from "../cube/solveShow";
 import { type ReplayApi, ReplayCube } from "./ReplayCube";
 import { SolveCube, SolveLine } from "./SolveCube";
 import { replayMoves } from "./replayMoves";
@@ -66,7 +67,7 @@ const SPEEDS = [
   { slow: 4, label: "¼" },
 ];
 
-// 見え方・光らせるかは端末に覚える（読めなくても既定で動く）
+// 見え方・ペアを目立たせるかは端末に覚える（読めなくても既定で動く）
 function usePref<T extends string | boolean>(key: string, fallback: T): [T, (v: T) => void] {
   const [v, setV] = useState<T>(() => {
     try {
@@ -124,6 +125,7 @@ function phaseNote(
   p: PhaseStat,
   d: ResultData,
   r: Solve,
+  show: SolveShow,
   selfView: boolean,
 ): string {
   const st = d.stats;
@@ -142,10 +144,13 @@ function phaseNote(
         : `${FACE_COLOR[p.slot[0]]}・${FACE_COLOR[p.slot[1]]}のペア`,
     );
   } else if (p.name === "OLL" || p.name === "PLL") {
-    // OLL は F2L まで済んだ状態、PLL は OLL まで済んだ状態（どちらもこの区間の始め）で見分ける
+    // 覚えた手順を回していればその名前（2 回に分けたら「T-perm・Ub-perm」）、なければ区間の始めの形（OLL は F2L、PLL は OLL まで済んだ状態）で
     const s = applyMoves(d.start, d.ids.slice(0, p.from));
     const n = p.name === "OLL" ? ollName(s, d.face) : pllName(s, d.face);
+    const inside = (x: ShowPart) => show.steps[x.from].from >= p.from && show.steps[x.to - 1].from < p.to;
+    const algs = show.parts.filter((x) => x.name && inside(x)).map((x) => x.name);
     if (p.to === p.from || n === "skip") out.push("スキップ");
+    else if (algs.length) out.push(...algs);
     else if (n) out.push(p.name === "PLL" ? `${n}-perm` : n);
   }
   if (p.uncertain) out.push("推定の手を含む");
@@ -268,11 +273,9 @@ function ResultBody({
   const hold = holdWithDown(d.face);
   const [speed, setSpeed] = useState(1); // 再生の速さ（1 = 実際・2 = ½・4 = ¼）
   const [view, setView] = usePref<"show" | "camera" | "down">("view2", "show");
-  // F2L のペアを光らせる。手順の向きは色がそのまま見える方を既定に（ほかの向きとは別に覚える）
-  const [glowOther, setGlowOther] = usePref<boolean>("f2lGlow", true);
-  const [glowShow, setGlowShow] = usePref<boolean>("f2lGlowShow", false);
-  const [glow, setGlow] = view === "show" ? [glowShow, setGlowShow] : [glowOther, setGlowOther];
-  const plan = useMemo(() => f2lPlan(d.start, d.ids, d.face), [r.id]);
+  // F2L の間、いま入れているペアを目立たせる（ほかを白っぽくする: src/ui/cubeScene.ts）
+  const [glow, setGlow] = usePref<boolean>("f2lPair", true);
+  const plan = useMemo(() => f2lPlan(d.stats.stages, d.ids.length), [r.id]);
   const rmoves = useMemo(() => replayMoves(r.moves, d.ids), [r.id, r.moves]);
   // 2 層回し・中層回しは 1 手で（中層回しの 2 手目は空: src/cube/wideMoves.ts）
   const labels = groupLabels(
@@ -289,25 +292,22 @@ function ResultBody({
       })),
     [r.id, notation],
   );
-  const blocks = useMemo(
-    () => timelineBlocks(statsInputFromSolve(r), d.stats, GAP_MIN_MS, "next"),
-    [r.id],
-  );
-  const tps = useMemo(
-    () => tpsCurve(statsInputFromSolve(r).moves, d.from, d.to, STEP_MS),
-    [r.id],
-  );
   // 手順の向き（既定）: 手順のまとまりの間は正面を固定し、のぞき込んだ傾き・持ち替えを入れた「見せる動き」（src/cube/solveShow.ts）
   const shown = useMemo(
     () =>
-      view === "show"
-        ? solveShow(
-            { start: d.start, moves: rmoves, timeMs: d.to, crossFace: d.stats.crossFace, poses: r.motion?.poses ?? r.poses, flip: selfView, wide: r.motion?.wide },
-            (d.stats.phases ?? []).map((p) => p.to),
-          )
-        : null,
-    [r.id, r.moves, view === "show", selfView],
+      solveShow(
+        { start: d.start, moves: rmoves, timeMs: d.to, crossFace: d.stats.crossFace, poses: r.motion?.poses ?? r.poses, flip: selfView, wide: r.motion?.wide },
+        (d.stats.phases ?? []).map((p) => p.to),
+      ),
+    [r.id, r.moves, selfView],
   );
+  // 段階のブロックと TPS は、3D で見せる時刻から（計測した時刻の重なりをほどいた後: shownTimes）
+  const { blocks, tps } = useMemo(() => {
+    const input = statsInputFromSolve(r);
+    const at = shownTimes(shown, input.moves.length, d.stats.start ?? 0, d.to);
+    const timed = { ...input, moves: input.moves.map((m, i) => ({ ...m, ...at[i] })) };
+    return { blocks: timelineBlocks(timed, solveStats(timed), GAP_MIN_MS, "next"), tps: tpsCurve(timed.moves, d.from, d.to, STEP_MS) };
+  }, [shown]);
   const [step, setStep] = useState(-1);
   const api = useRef<ReplayApi | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -478,15 +478,13 @@ function ResultBody({
   };
 
   const b = blocks[blockIdx];
-  // ペアを光らせるのは F2L のブロック（とその前の間）だけ（タイムラインと同じ区切り。OLL・PLL・クロスでは光らせない）
-  const f2lNow = !!b && (b.kind === "phase" ? b.name.startsWith("F2L") : (b.name.split("→")[1] ?? "").startsWith("F2L"));
-  const look = useMemo(() => (glow && f2lNow ? (k: number) => f2lLook(d.face, plan[k] ?? null) : undefined), [glow, f2lNow, plan]);
+  const look = useMemo(() => (glow ? (k: number) => f2lLook(d.face, plan[k] ?? null) : undefined), [glow, plan]);
   const pct = (t: number) => `${(((t - d.from) / span) * 100).toFixed(3)}%`;
   return (
     <>
       <div class="rs-hero">
         <div class="rs-cube">
-          {shown ? (
+          {view === "show" ? (
             <>
               <SolveCube
                 show={shown}
@@ -514,7 +512,7 @@ function ResultBody({
               exact
               view={view === "down" ? "down" : "camera"}
               slotFront
-              glow={glow && f2lNow}
+              glow={glow}
               slow={speed}
               setupAlg={r.scramble}
               moves={rmoves}
@@ -548,7 +546,7 @@ function ResultBody({
                 </button>
               ))}
             </div>
-            <button type="button" class="rs-glow" aria-pressed={glow} onClick={() => setGlow(!glow)} title="F2L で次に入るペアを光らせる">
+            <button type="button" class="rs-glow" aria-pressed={glow} onClick={() => setGlow(!glow)} title="F2L で、いま入れているペアを目立たせる">
               F2L ペア
             </button>
             <div class="rs-views" role="radiogroup" aria-label="3D の向き">
@@ -573,11 +571,11 @@ function ResultBody({
       </div>
       <div class="rs-right">
         <section class="rs-timeline" aria-label="タイムライン">
-          {shown && <SolveLine show={shown} step={step} />}
+          {view === "show" && <SolveLine show={shown} step={step} />}
           <canvas
             ref={tickerCanvas}
             class="rs-ticker"
-            hidden={!!shown}
+            hidden={view === "show"}
             aria-label="再生位置のまわりの手順"
           />
           <div class="rs-blocks">
@@ -627,6 +625,7 @@ function ResultBody({
             b={b}
             d={d}
             r={r}
+            show={shown}
             selfView={selfView}
             hold={hold.o}
           />
@@ -655,21 +654,23 @@ function BlockInfo({
   b,
   d,
   r,
+  show,
   selfView,
   hold,
 }: {
   b: TimelineBlock;
   d: ResultData;
   r: Solve;
+  show: SolveShow;
   selfView: boolean;
   hold: number;
 }) {
   const note = useMemo(
     () =>
       b.phase
-        ? phaseNote(b.phase, d, r, selfView)
+        ? phaseNote(b.phase, d, r, show, selfView)
         : b.name.split("→").map(phaseTitle).join(" → "),
-    [b, r.id],
+    [b, show],
   );
   return (
     <section
@@ -679,6 +680,13 @@ function BlockInfo({
     >
       <div class="rs-phase-head">
         <h2>{b.kind === "gap" ? "回していない間" : phaseTitle(b.name)}</h2>
+        {b.phase?.slot && (
+          <span class="rs-pair" aria-hidden="true">
+            {b.phase.slot.map((f) => (
+              <i key={f} style={{ background: FACE_COLORS[f] }} />
+            ))}
+          </span>
+        )}
         {note && <span>{note}</span>}
       </div>
       <div class="rs-nums">

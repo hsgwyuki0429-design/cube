@@ -6,7 +6,7 @@ import type { Hypothesis } from "../track/decoder";
 import type { SearchStep } from "../track/offline";
 import { type FaceLayer, cellH } from "../aruco/cube";
 import { type Mat3, applyH } from "./homography";
-import { type DirShow, NEAR_COST, type ReadShow, SHOW_EVERY_MS, type SearchShow, type SearchStage, type ShowMessage, RIVALS, RIVAL_MOVES } from "./showProtocol";
+import { type DirShow, NEAR_COST, type ReadShow, SHOW_EVERY_MS, type SearchShow, type SearchStage, type ShowFrames, type ShowMessage, RIVALS, RIVAL_MOVES } from "./showProtocol";
 
 // 見失っている観測: 一番よい仮説の観測の矛盾がこれ以上（offline.ts の LOST_COST と同じ）。3 つ続いたら、その始まりで「進んだ所」を止める
 const LOST_COST = 3;
@@ -165,7 +165,7 @@ export class ShowFeed {
   constructor(
     private readonly post: (m: ShowMessage) => void,
     private readonly token: number,
-    private readonly frames: () => { done: number; total: number } = () => ({ done: 0, total: 0 }),
+    private readonly frames: () => ShowFrames = () => ({ done: 0, total: 0, fps: 0, source: "video" }),
     private readonly now: () => number = () => performance.now(),
   ) {}
 
@@ -180,8 +180,7 @@ export class ShowFeed {
     if (now - this.lastPost < SHOW_EVERY_MS) return;
     this.lastPost = now;
     const { ids, cells } = directIds(r.faces);
-    const fr = this.frames();
-    const msg: ReadShow = { kind: "read", token: this.token, t, ids, cells, sum: this.sum, n: this.n, t0: this.t0, t1: this.t1, done: fr.done, total: fr.total, marks: directMarks(r.faces) };
+        const msg: ReadShow = { kind: "read", token: this.token, t, ids, cells, sum: this.sum, n: this.n, t0: this.t0, t1: this.t1, ...this.frames(), marks: directMarks(r.faces) };
     this.sum = 0;
     this.n = 0;
     this.t0 = Infinity;
@@ -225,4 +224,27 @@ export class ShowFeed {
   private searchShow(): SearchShow {
     return { kind: "search", token: this.token, stage: this.stage as SearchStage, f: this.f.show(), b: this.b.show(), meetT: this.meetT, ...(this.step ? { step: this.step } : {}) };
   }
+}
+
+// 昇順の times のうち lo 以上 hi 以下の数
+function countIn(times: number[], lo: number, hi: number): number {
+  const at = (x: number, upper: boolean) => {
+    let a = 0;
+    let b = times.length;
+    while (a < b) {
+      const m = (a + b) >> 1;
+      if (upper ? times[m] <= x : times[m] < x) a = m + 1;
+      else b = m;
+    }
+    return a;
+  };
+  return Math.max(0, at(hi, true) - at(lo, false));
+}
+
+// 昇順の times の from〜to のうち、upTo まで読み終えた数と、全部の数・1 秒あたりの枚数
+export function showFrames(times: number[], from: number, to: number, upTo: number, source: ShowFrames["source"]): ShowFrames {
+  const total = countIn(times, from, to);
+  const last = countIn(times, -Infinity, to) - 1;
+  const span = total > 1 ? times[last] - times[last - total + 1] : 0;
+  return { done: countIn(times, from, Math.min(to, upTo)), total, fps: span > 0 ? Math.round(((total - 1) * 1000) / span) : 0, source };
 }
