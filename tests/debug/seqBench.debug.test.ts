@@ -227,7 +227,7 @@ it("手順の総合評価", async () => {
       renderMs += performance.now() - t0;
       frameList.push({ img, t, fingers: done, turning });
     }
-    // H264=2500 など: 本体の録画と同じ形の H.264（kbps）に圧縮して戻した映像で測る（CLAUDE.md の ffmpeg の条件）。H264=0,5000,2500 のように
+    // H264=2500 など: 本体の録画と同じ形の H.264（kbps）に圧縮して戻した映像で測る（tests/debug/CLAUDE.md の ffmpeg の条件）。H264=0,5000,2500 のように
     // 並べると、同じ描画をそれぞれの画質で測る（0 = 圧縮なし。行の h264 に入る）
     const rawFrames = frameList.map((f) => f.img);
     for (const kbps of (process.env.H264 ?? "0").split(",").map(Number)) {
@@ -305,7 +305,7 @@ it("手順の総合評価", async () => {
         // 最後に 3D に出している状態（作り変えていればその状態）が本当の状態と同じか
         const shown = l.engine.view?.state ?? Array.from(l.engine.decoder.best().state);
         const stateOk = statesEqual(Uint8Array.from(shown), applyMoves(solvedState(), sc.alg));
-        // 3D の一致: 処理したフレームで 3D に出した状態が、その時刻か 300ms 前までの本当の状態と同じだった割合（CLAUDE.md の「ライブの良し悪し」）
+        // 3D の一致: 処理したフレームで 3D に出した状態が、その時刻か 300ms 前までの本当の状態と同じだった割合（tests/debug/CLAUDE.md の「ライブの良し悪し」）
         const truthAt = (t: number) => {
           let s0 = solvedState();
           for (let i = 0; i < sc.moves.length && sc.timing[i].start + sc.timing[i].dur <= t; i++) s0 = applyMoves(s0, MOVE_NAMES[sc.moves[i]]);

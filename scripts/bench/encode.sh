@@ -1,5 +1,5 @@
 #!/bin/bash
-# 本体の録画の画質（CLAUDE.md の ffmpeg の条件）で 5・2.5・1.5Mbps に。-threads 1: x264 を毎回同じ結果にする
+# 本体の録画の画質（tests/debug/CLAUDE.md の ffmpeg の条件）で 5・2.5・1.5Mbps に。-threads 1: x264 を毎回同じ結果にする
 BENCH=${BENCH:-/home/user/bench}
 cd $BENCH && mkdir -p enc
 for v in videos/*; do
