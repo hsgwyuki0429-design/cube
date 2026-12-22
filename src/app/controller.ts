@@ -151,7 +151,7 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
     slotCheck: q?.get("slotcheck") !== "0", // 既定も入力に書く（書き出しを手元で通し直すとき、書いていない古い書き出しは前の通りにするため）
     rich: q?.get("rich") !== "0", // 同じ理由で既定も入力に書く
     ...(q?.get("layerredo") === "0" ? { layerRedo: false } : {}),
-    ...(latticeQuadsOn() ? { latticeQuads: true } : {}),
+    ...(latticeQuadsOn() ? { latticeQuads: true } : latticeQuadsOn(true) ? {} : { latticeQuads: false }),
     ...(q?.get("sameapart") === "0" ? { sameApart: "off" as const } : {}),
   };
 }

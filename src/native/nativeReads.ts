@@ -9,16 +9,18 @@ import type { NativeStream } from "./nativeCamera";
 
 const READ_KEY = "cv-nativeread";
 const QUADS_KEY = "cv-latquads";
-/** ID の読めない四角も渡したキューブ当てはめを見えた通りの 3D に使う（案1。?latquads=1 か端末の cv-latquads。既定はオフ）: RefineInput.latticeQuads。
- * Swift の読みでは、readStart の quads で Swift が 2 つ目の当てはめ（四角あり）を回して送る */
-export const latticeQuadsOn = (): boolean => {
+/** ID の読めない四角も渡したキューブ当てはめを見えた通りの 3D に使う（案1。?latquads=1・0 か端末の cv-latquads の "1"・"0"）: RefineInput.latticeQuads。
+ * Swift の読み（native）では既定でオン: readStart の quads で Swift が 2 つ目の当てはめ（四角あり）を回して送る。録画を JS で読むときは既定でオフ */
+export const latticeQuadsOn = (native = false): boolean => {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("latquads");
   if (q !== null) return q === "1";
   try {
-    return localStorage.getItem(QUADS_KEY) === "1";
+    const v = localStorage.getItem(QUADS_KEY);
+    if (v === "1" || v === "0") return v === "1";
   } catch {
-    return false;
+    // 端末に覚えられないときは既定
   }
+  return native;
 };
 /** 設定の「精密解析を Swift で全部読む」（端末に覚える。2026-12-22 から既定はオン）か ?nativeread=1・0 */
 export const nativeReadOn = (): boolean => {
@@ -106,7 +108,7 @@ const OFFSET_SPAN_MS = 5000;
 export async function startNativeReads(ns: NativeStream): Promise<NativeReads | null> {
   let info: NativeReads["info"];
   try {
-    info = await HighFps.readStart(latticeQuadsOn() ? { quads: true } : {});
+    info = await HighFps.readStart(latticeQuadsOn(true) ? { quads: true } : {});
   } catch (e) {
     console.warn("Swift の読みを始められませんでした", e);
     return null;
