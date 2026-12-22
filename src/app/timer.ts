@@ -105,7 +105,8 @@ function liveTimed(u: TrackUpdate, from: number, to = u.moves.length): TimedMove
   return mergeQuickRepeats(moves).map((m) => ({ move: m.move, orient: m.orient, start: m.start, end: Math.max(m.start, m.end), ...(m.inferred ? { inferred: true } : {}) }));
 }
 
-const viewOrient = (o: number) => (settingsStore.get().viewpoint === "user" && !controller.store.get().demo ? rotateOrientation(o, "y", 2) : o);
+const selfView = () => settingsStore.get().viewpoint === "user" && !controller.store.get().demo;
+const viewOrient = (o: number) => (selfView() ? rotateOrientation(o, "y", 2) : o);
 
 function setGuide(from: CubeState, moves: number[]): void {
   guide = new ScrambleGuide(from, moves);
@@ -356,6 +357,7 @@ function finish(u: TrackUpdate | null, how: StopReason, lookT?: number, pad?: Pa
     ...(reads.frames ? { liveReads: reads } : {}),
     ...(analyze ? { analysis: "pending" as const, provisionalMs: timeMs } : {}),
     stickers: STICKERS.arucoDesign,
+    view: selfView() ? "user" : "camera",
   };
   const solves = [solve, ...s.solves];
   saveSolves(solves);

@@ -72,8 +72,9 @@ export interface RefineInput {
   layerRedo?: boolean;
   // ID の読めない四角も渡したキューブ当てはめをもう 1 つ回し、見えた通りの 3D の材料だけに使う（案1。lattice "only"・Swift の読みの代わりの
   // simNative。読みと手順は四角なしの当てはめのまま。検出の設定に unread を足す）。四角を渡すと当てはめが見えている層だけの回転を「別の層が
-  // 回った」と見ることが増えるので、案B は当てはめが層を回しているフレームも区間に入れる（RedoOptions.turnFrames）。既定はオフ（?latquads=1）。
-  // Swift の読み（RefineInput.native）では、Swift が 2 つ目の当てはめを回して送る（readStart の quads・latticeWire の motion）
+  // 回った」と見ることが増えるので、案B は当てはめが層を回しているフレームも区間に入れる（RedoOptions.turnFrames）。録画を読むときは既定でオフ
+  // （?latquads=1）。Swift の読み（fromNative）では Swift が 2 つ目の当てはめを回して送り（readStart の quads・latticeWire の motion。既定でオン、
+  // ?latquads=0 で送らない）、false でなければ使う
   latticeQuads?: boolean;
   // 案2（ID なしの追従）: lattice "only" で、当てはめた格子の ID の読めなかったマスを画素で読み、読みに足す（四角ありの 3D の当てはめにも渡す）。
   // 試すときだけ（既定はオフ。realVideo の REAL_LATGRID=1）
@@ -661,14 +662,15 @@ export class Refiner {
   // Swift が読んだフレーム（全部 Swift の 240fps で読む: native/detect の検出とキューブ当てはめ）を通す。録画の画素は使わない（認識もしない）。
   // markers: Swift が検出したマーカー・out: Swift のキューブ当てはめの結果（JS の LatticeTracker と 1 ビットまで同じ）。focal: 当てはめに使った焦点距離
   // 当てはめだけで読む（lattice "only"）と同じく、当てはめた面だけを読みにする
-  // motion: 2 つ目の当てはめ（ID の読めない四角も渡したもの。Swift の readStart の quads）の答え。見えた通りの 3D だけに使う（RefineInput.latticeQuads）
+  // motion: 2 つ目の当てはめ（ID の読めない四角も渡したもの。Swift の readStart の quads。Swift の読みでは既定で送る）の答え。見えた通りの 3D だけに
+  // 使う（latticeQuads が false のときは使わない）
   fromNative(t: number, markers: MarkerObs[], out: LatticeOut, width: number, height: number, focal: number, motion?: LatticeOut): void {
     if (t < this.input.from || t > this.input.to) return;
     const t1 = performance.now();
     this.latticeReader ??= new LatticeReader(width, height);
     this.latticeReader.cam.f = focal;
     const m = this.latticeReader.use(t, EMPTY_FRAME, markers, out);
-    if (motion && this.input.latticeQuads) this.latticeReader.useMotion(t, markers, motion);
+    if (motion && this.input.latticeQuads !== false) this.latticeReader.useMotion(t, markers, motion);
     const r = { ...m, faces: m.faces.map((f) => ({ ...f, held: false, shift: shiftsOf(f.H, f.ids ?? [], markers) })) };
     const t2 = performance.now();
     this.take(t, r, null);
