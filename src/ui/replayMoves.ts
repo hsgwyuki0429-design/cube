@@ -1,11 +1,11 @@
-// 記録の手（Solve.moves）→ 3D のリプレイ（src/ui/ReplayCube.tsx）の手
+// 記録の手（Solve.moves）→ 3D のリプレイ（src/cube/solveShow.ts）の手
 import type { SolveMove } from "../app/storage";
 import { MOVE_NAMES, relativeMove, rotateOrientation } from "../cube/model";
-import type { ReplayMove } from "./ReplayCube";
+import type { ShowMove } from "../cube/solveShow";
 
 // 手ごとの、カメラから見えていたキューブの向き。以前の記録（o がない）は、持ち方基準の表記 r とキューブ固定の表記 m から、
 // 合う向きのうち前の手の向きにいちばん近いもの（同じなら同じ）を選ぶ（表記は自分から見た向きか、カメラから見た向き）
-export function replayMoves(moves: SolveMove[], ms: number[]): ReplayMove[] {
+export function replayMoves(moves: SolveMove[], ms: number[]): ShowMove[] {
   // 回し始めがない以前の記録は、回し終わりの 150ms 前から
   let prev: number | null = null;
   return moves.map((m, i) => {

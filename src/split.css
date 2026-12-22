@@ -917,19 +917,12 @@
 .sp-is-result .rs-cube {
   width: 100%;
 }
-.sp-is-result .rs-cube .replay-cube {
-  top: 52px;
-  bottom: 0;
-}
 /* 手順の向き（正面を固定した見せる動き）: 3D は枠いっぱい・今の手は左下に大きく・手順はいまのまとまりを 2 行まで */
 .sp-is-result .rs-cube .solve-cube {
   position: absolute;
   inset: 40px 0 0;
   height: auto;
   touch-action: none;
-}
-.sp-is-result .rs-ticker[hidden] {
-  display: none;
 }
 .sp-is-result .rs-now {
   position: absolute;
@@ -1690,6 +1683,18 @@
 .set-links b {
   grid-area: 1 / 2 / span 2;
   font-size: 20px;
+}
+.set-version {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 12px 0 0;
+  color: rgba(0, 0, 0, 0.62);
+  font-size: 12px;
+}
+.set-version a {
+  color: var(--pl-ink);
+  font-weight: 700;
 }
 .settings :is(button, select, input):focus-visible {
   outline: 3px solid var(--stage-accent);

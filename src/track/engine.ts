@@ -21,6 +21,9 @@ export interface EngineOptions {
   colors: Partial<ColorModelOptions>;
   logMs: number; // 手の正確な時刻を求めるために残すフレームの記録（ms。Infinity で全部）
   keepObservations?: boolean; // 観測をすべて残す（ソルブ後の再構成で、前後両方向から解き直すため）
+  // 観測はためるだけにして、デコーダ（前向きのビームサーチ）は catchUp を呼ぶまで進めない（keepObservations と一緒に使う）。push は TrackUpdate を
+  // 返さない。精密解析は同じ観測を OfflineForward が前向きに解いているので、こちらのデコーダは終わりに届かなかったときの控えにしか要らない
+  deferDecoder?: boolean;
   maxObservations?: number; // 残す観測の数の上限（リアルタイムの追跡で、精密解析への乗り換えに使う分だけ）
   personal?: number[][]; // 自分のソルブの手順（手順の知識に加える）
   // 最良の仮説でも観測と合わない（コスト REPEAT_COST 以上）まま同じ読みが続いたら、この間隔で観測を出し直す（0 で出し直さない）。
@@ -190,6 +193,8 @@ export class TrackerEngine {
   readonly lastSeen = new Float64Array(54).fill(-1);
   logMs: number;
   private keepObservations: boolean;
+  private readonly deferDecoder: boolean;
+  private caughtUp = 0; // デコーダに通した観測の数（deferDecoder）
 
   constructor(start: CubeState, refs: Lab[], options: Partial<EngineOptions> = {}, orients?: number[]) {
     this.colors = new ColorModel(refs, options.colors);
@@ -197,6 +202,7 @@ export class TrackerEngine {
     this.decoder = new MoveDecoder(start, options.decoder, orients);
     this.logMs = options.logMs ?? 12000;
     this.keepObservations = !!options.keepObservations;
+    this.deferDecoder = !!options.deferDecoder;
     this.maxObservations = options.maxObservations ?? Infinity;
     this.repeatMs = options.repeatMs ?? 250;
     this.timingOpts = options.timing ?? {};
@@ -436,8 +442,14 @@ export class TrackerEngine {
       return u;
     }
     const obs = this.decoderFrame(frame);
-    if (!obs) return null;
+    if (!obs || this.deferDecoder) return null;
     return this.snapshot(obs);
+  }
+
+  // ためた観測をデコーダに通す（deferDecoder）。decoder の答えを使う前に呼ぶ
+  catchUp(): void {
+    if (!this.deferDecoder) return;
+    for (; this.caughtUp < this.observationLog.length; this.caughtUp++) this.decoder.observe(this.observationLog[this.caughtUp]);
   }
 
   // 今までの追跡の 1 フレーム: 観測器が観測を出したらデコーダ・作り変え・復帰まで進めて、その観測を返す
@@ -463,7 +475,7 @@ export class TrackerEngine {
       this.observationLog.push(obs);
       if (this.observationLog.length > this.maxObservations) this.observationLog.splice(0, this.observationLog.length - this.maxObservations);
     }
-    this.observeOnly(obs, frame);
+    if (!this.deferDecoder) this.observeOnly(obs, frame);
     return obs;
   }
 

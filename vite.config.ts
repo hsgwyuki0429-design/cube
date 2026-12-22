@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import preact from "@preact/preset-vite";
@@ -6,8 +7,23 @@ import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
 const root = dirname(fileURLToPath(import.meta.url));
+
+// アプリの版（src/app/version.ts）: 番号は iOS のワークフローが CV_BUILD で渡す
+function buildInfo() {
+  let sha = process.env.CV_SHA || process.env.GITHUB_SHA || "";
+  if (!sha) {
+    try {
+      sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch {
+      // git がない所でも作れるように
+    }
+  }
+  return { number: Number(process.env.CV_BUILD) || null, sha: sha.slice(0, 7), date: new Date().toISOString() };
+}
+
 export default defineConfig(({ mode }) => ({
   base: "./",
+  define: { __BUILD__: JSON.stringify(buildInfo()) },
   plugins: [
     preact(),
     ...(mode === "lan" ? [basicSsl()] : []),

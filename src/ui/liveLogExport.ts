@@ -5,6 +5,7 @@ import { STICKERS } from "../aruco/design";
 import { controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
 import { timerStore } from "../app/timer";
+import { BUILD } from "../app/version";
 
 export async function gzip(text: string): Promise<Blob | null> {
   if (typeof CompressionStream === "undefined") return null;
@@ -39,6 +40,7 @@ export function liveLogData(log: unknown, timer?: { phase: string; startT: numbe
   return {
     kind: "cubevision-live-log",
     date: new Date().toISOString(),
+    app: BUILD, // どの版のアプリか
     device: { ua: navigator.userAgent, cores: navigator.hardwareConcurrency ?? 0, dpr: window.devicePixelRatio, screen: [screen.width, screen.height] },
     camera: st.cameraInfo,
     stats: st.stats,

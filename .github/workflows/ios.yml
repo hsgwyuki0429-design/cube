@@ -1,5 +1,6 @@
 # ネイティブ版（iOS）の .ipa を作る（docs/native.md）。Mac なしで、自分の iPhone に Windows の Sideloadly と無料の Apple ID で入れる。
-# 署名はしない（Sideloadly が入れるときに自分の Apple ID で署名する）。main に入ったら、リリース ios-latest の CubeVision.ipa を差し替える。
+# 署名はしない（Sideloadly が入れるときに自分の Apple ID で署名する）。main に入ったら、リリース ios-latest の CubeVision-番号.ipa を差し替える。
+# 番号 = この実行の番号（run_number）。ファイル名・リリースの名前と変更点（scripts/ios-release.mjs）・アプリの設定・書き出し・iOS の版（1.0.番号）で同じ。
 # ほかのブランチ・手動は、実行の Artifacts に置くだけ。
 name: iOS
 
@@ -22,8 +23,13 @@ jobs:
   ipa:
     runs-on: macos-15
     timeout-minutes: 40
+    env:
+      CV_BUILD: ${{ github.run_number }}
+      CV_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 変更点を作るのに履歴がいる
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -39,13 +45,14 @@ jobs:
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="1.0.$CV_BUILD" CURRENT_PROJECT_VERSION="$CV_BUILD" \
             build | tail -n 80
       - name: .ipa にする
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/App.app Payload/
-          zip -qry CubeVision.ipa Payload
-          ls -l CubeVision.ipa
+          zip -qry "CubeVision-$CV_BUILD.ipa" Payload
+          ls -l CubeVision-*.ipa
           # 中身: Web アプリ（public）と、高い fps・スマートキューブのプラグインが登録されていること
           test -f Payload/App.app/public/index.html
           grep -q HighFpsPlugin Payload/App.app/capacitor.config.json
@@ -53,18 +60,27 @@ jobs:
           grep -q UploadPlugin Payload/App.app/capacitor.config.json
           plutil -extract NSCameraUsageDescription raw Payload/App.app/Info.plist
           plutil -extract NSBluetoothAlwaysUsageDescription raw Payload/App.app/Info.plist
+          # 版の番号が iOS の版と Web アプリの両方に入っていること
+          test "$(plutil -extract CFBundleShortVersionString raw Payload/App.app/Info.plist)" = "1.0.$CV_BUILD"
+          grep -rqF "${CV_SHA:0:7}" Payload/App.app/public/assets
           du -sh Payload/App.app Payload/App.app/public
       - uses: actions/upload-artifact@v4
         with:
-          name: CubeVision-ipa
-          path: CubeVision.ipa
+          name: CubeVision-${{ github.run_number }}-ipa
+          path: CubeVision-*.ipa
       - name: リリース ios-latest に置く（main だけ）
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view ios-latest >/dev/null 2>&1 || gh release create ios-latest --prerelease --title "iOS（ネイティブ版・最新）" --notes "Windows の Sideloadly と無料の Apple ID で入れる。手順は docs/native.md"
-          gh release upload ios-latest CubeVision.ipa --clobber
+          gh release view ios-latest >/dev/null 2>&1 || gh release create ios-latest --prerelease --title "iOS" --notes ""
+          gh release view ios-latest --json body -q .body > prev.md
+          TITLE=$(node scripts/ios-release.mjs "$CV_BUILD" prev.md notes.md)
+          IPA="CubeVision-$CV_BUILD.ipa"
+          gh release upload ios-latest "$IPA" --clobber
+          gh release edit ios-latest --title "$TITLE" --notes-file notes.md
+          # 前の版のファイルは消す（置くのはいつも 1 つ）
+          gh release view ios-latest --json assets -q '.assets[].name' | grep '\.ipa$' | grep -vxF "$IPA" | while read -r OLD; do gh release delete-asset ios-latest "$OLD" --yes; done || true
 
   # シミュレーターで、ページ（capacitor://localhost）の JS からフレームの受け口（cvframe://localhost・127.0.0.1 の HTTP）を実際に fetch できるか確かめる。
   # カメラはないので、ネイティブが小さな試しのフレームを 1 枚出す（MainViewController の -cvFrameSelfTest）。結果は Documents/frame-selftest.json

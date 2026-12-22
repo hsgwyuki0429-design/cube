@@ -7,6 +7,7 @@ import { STICKERS } from "../aruco/design";
 import { type SolveRecording, controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
 import { timerStore } from "../app/timer";
+import { BUILD } from "../app/version";
 import { muxRecording } from "../vision/mp4Mux";
 
 export const RECORDING_EXPORT_VERSION = 1;
@@ -24,6 +25,7 @@ export function recordingMeta(cap: SolveRecording): Record<string, unknown> {
     kind: "cubevision-recording",
     version: RECORDING_EXPORT_VERSION,
     date: new Date().toISOString(),
+    app: BUILD, // どの版のアプリか
     url: location.search,
     // ステッカーのマーカーの配置（STICKERS。精密解析の入力の pipeline.arucoDesign と同じ。手元の解析し直しはこれに従う）
     stickers: STICKERS.arucoDesign,

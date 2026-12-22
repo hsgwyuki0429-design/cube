@@ -4,7 +4,7 @@ import type { Marker } from "../aruco/detect";
 import type { DetectHint } from "./arucoFrame";
 import type { EngineOptions, TrackUpdate } from "../track/engine";
 import type { LiveStop } from "../track/stopCut";
-import type { DecodedMove } from "../track/types";
+import type { MotionTrack } from "../track/shape/latticeMotion";
 import type { Lab } from "./color";
 import type { Pt } from "./homography";
 import type { DetectedFace, PipelineConfig } from "./pipeline";
@@ -126,6 +126,8 @@ export type FromWorker =
   | { type: "refine-result"; id: number; result: RefineResult }
   // 2 回目（深い解き直し）に入る前に先に出す結果（RefineResult.quick。タイムを先に出す: src/app/timer.ts）。この後に refine-result が来る
   | { type: "refine-quick"; id: number; result: RefineResult }
+  // 見えた通りの 3D 再生の材料の残り（refine-result の motionPending の後に来る。作れなければ null）
+  | { type: "refine-motion"; id: number; motion: MotionTrack | null }
   | { type: "refine-error"; id: number; message: string }
   | { type: "stream-partial"; id: number; partial: StreamPartial }
   | { type: "video-info"; id: number; info: VideoFileInfo; analyzedFrames: number }
@@ -138,10 +140,6 @@ export type FromWorker =
 // ソルブ中の精密解析の途中結果（前向きに t まで解いたもの）
 export interface StreamPartial {
   t: number; // 解析が進んだ時刻（ms）
-  state: number[];
-  orient: number;
-  moves: DecodedMove[];
-  status: string;
   frames: number;
   behindMs: number; // 受け取った録画の最後からの遅れ
 }
