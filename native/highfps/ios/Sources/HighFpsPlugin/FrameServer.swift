@@ -160,7 +160,8 @@ public final class FrameServer: NSObject, WKURLSchemeHandler {
 final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private let session = AVCaptureSession()
     private let output = AVCaptureVideoDataOutput()
-    private let queue = DispatchQueue(label: "cubevision.nativecamera")
+    // 優先度は読む処理（NativeReader の検出・当てはめ）より低くしない: 受け取りが待たされると、遅れたフレームをカメラが捨てる
+    private let queue = DispatchQueue(label: "cubevision.nativecamera", qos: .userInteractive)
     private var writer: AVAssetWriter?
     private var input: AVAssetWriterInput?
     private var recUrl: URL?
@@ -170,6 +171,9 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var recCaptured = 0
     private var written = 0
     private var notReady = 0
+    // 録画の間にカメラが捨てたフレーム（理由ごと）と、録画を始めたときの熱
+    private var recDrops: [String: Int] = [:]
+    private var recThermal = ""
     private var seq = 0
     private var dropped = 0
     private var firstPts = -1.0
@@ -299,10 +303,24 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             self.recCaptured = 0
             self.written = 0
             self.notReady = 0
+            self.recDrops = [:]
+            self.recThermal = NativeCamera.thermalName()
         }
     }
 
-    /// 録画を止めて { path, first, last（撮影時刻の秒）, captured, written, notReady, bytes } を返す
+    /// 本体の熱の具合（ProcessInfo.thermalState）
+    static func thermalName() -> String {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: return "nominal"
+        case .fair: return "fair"
+        case .serious: return "serious"
+        case .critical: return "critical"
+        @unknown default: return "?"
+        }
+    }
+
+    /// 録画を止めて { path, first, last（撮影時刻の秒）, captured, written, notReady, bytes, … } を返す。drops: カメラが捨てた枚数（late = 受け取りが
+    /// 遅れた・buffers = 前のフレームを持ちすぎて置き場がない）、thermal: 始めと終わりの熱、lowPower: 低電力モード、shutter（秒）・iso: 止めたとき
     func recStop(completion: @escaping ([String: Any]) -> Void) {
         queue.async {
             guard let w = self.writer, let i = self.input else { return completion([:]) }
@@ -312,6 +330,13 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 "first": self.recFirst, "last": self.recLast, "captured": self.recCaptured, "written": self.written, "notReady": self.notReady,
                 "width": self.chosen.width, "height": self.chosen.height, "fps": self.chosen.fps,
             ]
+            r["drops"] = self.recDrops
+            r["thermal"] = [self.recThermal, NativeCamera.thermalName()]
+            r["lowPower"] = ProcessInfo.processInfo.isLowPowerModeEnabled
+            if let d = self.device {
+                r["shutter"] = CMTimeGetSeconds(d.exposureDuration)
+                r["iso"] = Double(d.iso)
+            }
             if !self.lockInfo.isEmpty { r["lock"] = self.lockInfo }
             guard self.recStarted, let u = self.recUrl else { return completion(r) }
             i.markAsFinished()
@@ -365,5 +390,10 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     func captureOutput(_ output: AVCaptureOutput, didDrop sample: CMSampleBuffer, from connection: AVCaptureConnection) {
         dropped += 1
+        guard writer != nil else { return }
+        let why = CMGetAttachment(sample, key: kCMSampleBufferAttachmentKey_DroppedFrameReason, attachmentModeOut: nil) as? String
+        let name = why == (kCMSampleBufferDroppedFrameReason_FrameWasLate as String) ? "late"
+            : why == (kCMSampleBufferDroppedFrameReason_OutOfBuffers as String) ? "buffers" : "other"
+        recDrops[name, default: 0] += 1
     }
 }
