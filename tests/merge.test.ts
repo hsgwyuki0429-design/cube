@@ -47,6 +47,14 @@ describe("separateMotions", () => {
     // 前の手の回し終わりがフレームから決まっていない（観測の時刻のまま）なら、間が空いて見えてもまとめる
     expect(names(simplifyMoves([{ ...tm("L", 5041, 5041), endExact: false }, tm("L", 5416, 5575)], separateMotions))).toEqual([moveIndex("L2")]);
   });
+  it("sameMs: 同じ向きに続けた 2 手（U U）も、間で層が sameMs より長く止まっていれば残す", () => {
+    const keep = (a: Parameters<typeof separateMotions>[0], b: Parameters<typeof separateMotions>[1]) => separateMotions(a, b, 100);
+    expect(names(simplifyMoves([tm("U", 0, 150), tm("U", 400, 550)], keep))).toEqual([moveIndex("U"), moveIndex("U")]);
+    expect(names(simplifyMoves([tm("U", 0, 150), tm("U2", 300, 450)], keep))).toEqual([moveIndex("U"), moveIndex("U2")]);
+    // 間が短い（半回転の途中で止まって見えた）・前の手の終わりがフレームから決まっていないならまとめる
+    expect(names(simplifyMoves([tm("U", 0, 150), tm("U", 200, 350)], keep))).toEqual([moveIndex("U2")]);
+    expect(names(simplifyMoves([{ ...tm("U", 0, 150), endExact: false }, tm("U", 400, 550)], keep))).toEqual([moveIndex("U2")]);
+  });
 });
 
 describe("seenApart", () => {

@@ -15,6 +15,7 @@ import type { MarkerObs, QuadObs } from "../../src/track/shape/fit";
 import { LatticeTracker, type LatticeOut, SLOTS, SlotProj, cameraSlots, latticeCost, projectSlots, refineLattice } from "../../src/track/shape/lattice";
 import { DEFAULT_MOTION, type LatticeFrame, buildMotion } from "../../src/track/shape/latticeMotion";
 import { DEFAULT_REDO, redoLayerTurns } from "../../src/track/shape/layerRedo";
+import { DEFAULT_INHERIT, IdInheritor } from "../../src/track/shape/inherit";
 
 const TO_LATTICE: Uint8Array[] = ORIENTATIONS.map((Q) =>
   Uint8Array.from({ length: 54 }, (_, f) => {
@@ -46,12 +47,15 @@ it("当てはめの層の取り違え", () => {
   const outs: LatticeOut[] = [];
   const mks: MarkerObs[][] = [];
   const qds: QuadObs[][] = [];
+  // 案4（inherit.ts）: ID の読めない四角に前のフレームの ID を引き継ぐ（LM_INHERIT='{}' か '{"maxAge":12}'）
+  const inheritor = process.env.LM_INHERIT ? new IdInheritor({ ...DEFAULT_INHERIT, ...JSON.parse(process.env.LM_INHERIT) }) : null;
   const t0 = performance.now();
   for (const l of lines.slice(1)) {
     const f = JSON.parse(l) as { t: number; mk: number[][]; q?: number[][] };
     const markers: MarkerObs[] = f.mk.map((m) => ({ id: m[0], side: m[1], corners: m.slice(2, 10) }));
     const quads: QuadObs[] = (f.q ?? []).map((m) => ({ side: m[0], corners: m.slice(1, 9) }));
-    const o = tr.step(f.t, markers, quads);
+    const inh = inheritor?.step(markers, quads);
+    const o = inh ? tr.step(f.t, inh.markers, inh.quads) : tr.step(f.t, markers, quads);
     // sight はカメラのマスの番号 → 格子のマスの番号に
     if (o.sight && o.pose) {
       const snap = cameraSlots(o.pose);
@@ -60,8 +64,8 @@ it("当てはめの層の取り違え", () => {
       o.sight = sg;
     }
     outs.push(o);
-    mks.push(markers);
-    qds.push(quads);
+    mks.push(inh ? inh.markers : markers);
+    qds.push(inh ? inh.quads : quads);
   }
   const ms = (performance.now() - t0) / outs.length;
   // 見えた通りの 3D と同じ物差し（層の進みが取れた手）
@@ -282,7 +286,7 @@ it("当てはめの層の取り違え", () => {
     });
   }
   const tot = cnt.ok + cnt.none + cnt.wrong + cnt.coast;
-  res.push(`1 フレーム ${ms.toFixed(2)}ms`);
+  res.push(`1 フレーム ${ms.toFixed(2)}ms${inheritor ? `・引き継いだ ID ${inheritor.inherited}（1 フレーム ${(inheritor.inherited / outs.length).toFixed(2)}）` : ""}`);
   if (!process.env.LM_NOREDO) {
     // 決め直した区間が答えの手（その層）と重なるか
     let hit = 0;

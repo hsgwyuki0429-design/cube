@@ -345,7 +345,7 @@ facelet の直接置換テーブルを手書きすると必ず間違える。**3
   当てはめた面だけを読みにする。焦点距離は 30 フレームに 1 回だけ面を組んで決める。`?lattice=one` は今の認識の読みに足す（前の既定）・`?lattice=0` で使わない・
   `?lattice=1` は画像全体を別に検出。`RefineInput` を直接作る所・ふつうの動画の realVideo は指定したときだけ: `REAL_LATTICE`）: 状態を持たない格子の当てはめの読みを解き直しに使い、
   見えた通りの 3D の材料（`RefineResult.motion` → `Solve.motion`。リザルト画面の 3D がその向き・層の進みでなぞる）を出す。検出は今の認識と同じもの
-  （`markersOf`）。層の回転を見つけられなかった答えの手は、その手の層に絞って角度を測り直す（`fillCurve`）。見えている層だけが 250ms 以内に 90° 回ったのを当てはめが「キューブ全体が回った」と見た区間は、前後のフレームで「その層を回した」に決め直す（`layerRedo.ts`・`RefineInput.layerRedo`。`?layerredo=0` で前の通り → 「当てはめの層の取り違え」）ID の読めない四角も当てはめに渡すのは `?latquads=1`（`RefineInput.latticeQuads`・Swift の読みも。案B は当てはめが層を回しているフレームも区間に入れる `turnFrames`。既定はオフ →「ID の読めない四角を当てはめに」）。。マスを写すのは回っていない層を使い回す
+  （`markersOf`）。層の回転を見つけられなかった答えの手は、その手の層に絞って角度を測り直す（`fillCurve`）。見えている層だけが 250ms 以内に 90° 回ったのを当てはめが「キューブ全体が回った」と見た区間は、前後のフレームで「その層を回した」に決め直す（`layerRedo.ts`・`RefineInput.layerRedo`。`?layerredo=0` で前の通り → 「当てはめの層の取り違え」）ID の読めない四角も渡した当てはめをもう 1 つ回して見えた通りの 3D だけに使うのは `?latquads=1`（`RefineInput.latticeQuads`・`LatticeReader.stepMotion`。読みと手順は変えない。案B は当てはめが層を回しているフレームも区間に入れる `turnFrames`。既定はオフ・Swift の読みではまだ使えない →「ID の読めない四角を当てはめに」）。。マスを写すのは回っていない層を使い回す
   （`SlotProj`。軽くしても結果は全く同じにすること: `latticeBench` の `LB_REF`）。2 層回し・中層回しは当てはめが見た動きと答えの向きで 1 手の組にし
   （`src/cube/wideMoves.ts`・`MotionTrack.wide` → `Solve.motion.wide`。表示・手数・TPS は組で、状態と手の列はそのまま）、3D は中層回しの 2 手を一緒に回して
   その間の向きをセンターと一緒に回す →「追跡の作り直し」「追跡の作り直し 2」「追跡の作り直し 3」

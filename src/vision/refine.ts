@@ -64,9 +64,10 @@ export interface RefineInput {
   // 見えた通りの 3D（motion）で、見えている層だけが短い時間で 90° 回ったのを「キューブ全体が回った」でなく「その層を回した」と決め直す
   // （案B: src/track/shape/layerRedo.ts。既定 true。false で前の通り: URL の ?layerredo=0）
   layerRedo?: boolean;
-  // ID の読めない四角もキューブ当てはめに渡す（案1。lattice "only"・Swift の読みの代わりの simNative。検出の設定に unread を足す）。
-  // 渡すと当てはめが見えている層だけの回転を「別の層が回った」と見ることが増えるので、案B は当てはめが層を回しているフレームも区間に入れる
-  // （RedoOptions.turnFrames）。既定はオフ（URL の ?latquads=1）
+  // ID の読めない四角も渡したキューブ当てはめをもう 1 つ回し、見えた通りの 3D の材料だけに使う（案1。lattice "only"・Swift の読みの代わりの
+  // simNative。読みと手順は四角なしの当てはめのまま。検出の設定に unread を足す）。四角を渡すと当てはめが見えている層だけの回転を「別の層が
+  // 回った」と見ることが増えるので、案B は当てはめが層を回しているフレームも区間に入れる（RedoOptions.turnFrames）。既定はオフ（?latquads=1）。
+  // Swift の読み（RefineInput.native）では使わない（Swift が 2 つ目の当てはめを送る形がまだない）
   latticeQuads?: boolean;
   // 1 回目の解き直しで、読みが薄い観測（とその後しばらく）だけ候補の数・深く探す仮説の数を広げる（src/track/offline.ts の ThinOptions。
   // 省くか "light" は THIN_LIGHT（既定）、true は THIN_OFFLINE（URL の ?thin=1）、false は広げない（前の通り: ?thin=0）。オブジェクトは THIN_OFFLINE に上書き）
@@ -99,6 +100,9 @@ export interface RefineInput {
   // 同じ面の 2 手の間の状態を観測がはっきり見ていたら、まとめずに別の手として残す（src/track/merge.ts の seenApart。L を 0.5 秒あけて
   // 2 回回したのを L2 1 手にしない）。省けば SEEN_APART・off: 前の通りまとめる（URL の ?seenapart=0）
   seenApart?: SeenApartOptions | "off";
+  // 同じ面に同じ向きで続けた 2 手（D' D'）も、どちらも層が動いたのをフレームから見つけていて、間で層がこれ（ms）より長く止まっていれば
+  // まとめない（src/track/merge.ts の separateMotions の sameMs）。省けば前の通り（打ち消し合う組だけ）
+  sameApart?: number;
   // 2 回目の後ろ向きで評価してよい候補の数（src/track/offline.ts の backwardEvals。省けば DEEP_BACK_EVALS。Infinity で前の通り時間だけ）
   deepBackEvals?: number;
   // 2 回目の探す所（前向き・後ろ向き）の時間の上限（ms。省けば DEEP_MS。Infinity で上限なし）。過ぎたら橋渡し・前向きを補う所へ進む
@@ -557,8 +561,8 @@ export class Refiner {
         this.input.lattice === "only" && given?.length
           ? () => reconstructFaces(given, img, null, stickerScheme(this.config.stickers), undefined, true, designOf(this.config.arucoDesign ?? STANDARD_DESIGN.key)).faces.map((f) => ({ ...f, rot: 0 }))
           : undefined;
-      const quads = this.input.latticeQuads && this.input.lattice === "only" ? unreadOf(this.memory).map((u) => ({ side: u.side, corners: u.corners })) : undefined;
-      let m = this.latticeReader.read(img, t, r, given, focalFaces, quads);
+      let m = this.latticeReader.read(img, t, r, given, focalFaces);
+      if (this.input.latticeQuads && this.input.lattice === "only") this.latticeReader.stepMotion(t, given ?? [], unreadOf(this.memory).map((u) => ({ side: u.side, corners: u.corners })));
       // 当てはめだけ: 当てはめが作った面は引き継ぎではなく直接の読み。手の時刻のためにマスごとのマーカーのずれを付ける
       if (this.input.lattice === "only") m = { ...m, faces: m.faces.map((f) => ({ ...f, held: false, shift: shiftsOf(f.H, f.ids ?? [], given ?? []) })) };
       // share（ライブの読みを使う）で、ライブの読みを使い始めた後は、録画を読んだフレームでも当てはめを読みに足さない（fromLive と同じ。
@@ -631,12 +635,13 @@ export class Refiner {
     const quads = unreadOf(this.memory).map((u) => ({ side: u.side, corners: u.corners }));
     const t1 = performance.now();
     this.simTracker ??= new LatticeTracker({ f: focal, cx: img.width / 2, cy: img.height / 2 });
-    const out = this.simTracker.step(t, markers, quads);
+    const out = this.simTracker.step(t, markers, []);
     this.stageMs.recognize += performance.now() - t0;
     this.simTimes.push([t, t1 - t0, performance.now() - t1, markers.length]);
     // Swift から届くのと同じ書き方を通す（latticeWire）
-    const [f] = decodeLat(encodeLat([{ t, cam: this.simTracker.cam, markers, quads }], [out]));
+    const [f] = decodeLat(encodeLat([{ t, cam: this.simTracker.cam, markers, quads: [] }], [out]));
     this.fromNative(f.t, f.markers, f.out, img.width, img.height, f.cam.f);
+    if (this.input.latticeQuads && t >= this.input.from && t <= this.input.to) this.latticeReader?.stepMotion(t, markers, quads);
   }
   // fromLive・fromNative で通したフレームの数と時間の内訳（ms の合計。調査用）
   readonly liveStageMs = { frames: 0, lattice: 0, track: 0 };
@@ -1005,7 +1010,7 @@ export class Refiner {
     const startOf = Uint8Array.from(off.startState ?? this.input.state) as CubeState;
     const obsLog = apartOpts ? this.engine.observationLog.filter((o) => o.faces.length) : [];
     const seen1 = apartOpts ? seenApart(moves, startOf, obsLog, apartOpts) : null;
-    moves = simplifyMoves(moves, (a, b) => separateMotions(timed0(a), timed0(b)) || !!seen1?.(a, b));
+    moves = simplifyMoves(moves, (a, b) => separateMotions(timed0(a), timed0(b), this.input.sameApart) || !!seen1?.(a, b));
     const timed = moves.map(timeOf);
     const seen2 = apartOpts ? seenApart(timed, startOf, obsLog, apartOpts) : null;
     // インスペクション中に離れて残った最初の手はタイムの端にしない: 手順には残す（状態がつながるように）が inferred にし、時刻は
@@ -1132,7 +1137,7 @@ export class Refiner {
     if (first) first.start = clampEarlyStart(first.start, first.end, first.exact, this.inspectUntil);
     this.edgeInfo = { startByLayer, endByLayer, endByLooks };
     for (let i = 0; i < lead0; i++) Object.assign(timed[i], { inferred: true, start: first.start, end: first.start, exact: false });
-    const merged = mergeQuickRepeats(timed, undefined, undefined, (a, b) => separateMotions(a, b) || !!seen2?.(a, b)).map((m) => ({ move: m.move, orient: m.orient, start: m.start, end: Math.max(m.start, m.end), exact: m.exact, ...(m.inferred ? { inferred: true } : {}) }));
+    const merged = mergeQuickRepeats(timed, undefined, undefined, (a, b) => separateMotions(a, b, this.input.sameApart) || !!seen2?.(a, b)).map((m) => ({ move: m.move, orient: m.orient, start: m.start, end: Math.max(m.start, m.end), exact: m.exact, ...(m.inferred ? { inferred: true } : {}) }));
     // confirmCheck: 時刻・手順は変えず、確定の手に推定の印を付ける（all: 全部・fine: 1 回目の前向きの最良と違う区間にかかる手）。端の手に
     // 付けても、端の時刻の確かさは今の流れのまま（画素の差 refineEnd で確かになった端も確かのまま）。edgeTiming（側面のマスで層の動きを
     // 見た）だけで決めると、7 本中 5 本で終わりが不確かになった（docs/history.md の「偽の確定の確かめ」）。調べるために、edgeTiming で
@@ -1194,7 +1199,7 @@ export class Refiner {
       raw: timed.map((m) => ({ move: m.move, t0: m.t0, t: m.t, start: m.start, end: m.end, inferred: m.inferred })),
       ...(quick ? { quick: true } : {}),
       // 格子の追跡（RefineInput.lattice）があれば、見えた通りの 3D 再生の材料
-      ...(this.latticeReader ? { motion: buildMotion(this.latticeReader.log, merged, off.startState ?? this.input.state, this.input.layerRedo === false ? { ...DEFAULT_MOTION, redo: null } : this.input.latticeQuads ? { ...DEFAULT_MOTION, redo: { ...DEFAULT_REDO, turnFrames: true } } : DEFAULT_MOTION, this.latticeReader.cam) } : {}),
+      ...(this.latticeReader ? { motion: buildMotion(this.latticeReader.motionLog.length ? this.latticeReader.motionLog : this.latticeReader.log, merged, off.startState ?? this.input.state, this.input.layerRedo === false ? { ...DEFAULT_MOTION, redo: null } : this.latticeReader.motionLog.length ? { ...DEFAULT_MOTION, redo: { ...DEFAULT_REDO, turnFrames: true } } : DEFAULT_MOTION, this.latticeReader.cam) } : {}),
     };
   }
 }

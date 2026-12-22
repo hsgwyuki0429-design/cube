@@ -54,6 +54,9 @@ export class LatticeReader {
   readonly stats: LatticeReadStats = { frames: 0, added: 0, newFaces: 0, rotated: 0, conflicts: 0, skipped: 0 };
   last: LatticeOut | null = null;
   readonly log: LatticeFrame[] = []; // 見えた通りの 3D 再生の材料（latticeMotion.ts）
+  // ID の読めない四角も渡した当てはめ（RefineInput.latticeQuads）: 見えた通りの 3D の材料だけに使う（読みは四角なしの tracker のまま）
+  private motion: LatticeTracker | null = null;
+  readonly motionLog: LatticeFrame[] = [];
   private n = 0;
   private lastO: { o: number; R: number[] } | null = null;
   constructor(width: number, height: number) {
@@ -76,6 +79,17 @@ export class LatticeReader {
     const markers = given ?? this.det.detect(img);
     const quads = given ? (givenQuads ?? []) : this.det.unread.map((u) => ({ corners: u.corners, side: u.side }));
     return this.use(t, r, markers, this.tracker.step(t, markers, quads));
+  }
+
+  // 見えた通りの 3D の材料だけの当てはめ（四角も渡す）を 1 フレーム進める。焦点距離は読みの当てはめと同じ（cam を共有）
+  stepMotion(t: number, markers: MarkerObs[], quads: QuadObs[]): void {
+    this.motion ??= new LatticeTracker(this.cam);
+    const out = this.motion.step(t, markers, quads);
+    if (!out.sight || !out.pose) return;
+    const snap = cameraSlots(out.pose);
+    const sight = new Int16Array(54);
+    for (let s = 0; s < 54; s++) sight[s] = out.sight[snap[s]];
+    this.motionLog.push({ t, R: out.pose.R, turn: out.turn, sight, pose: out.pose, markers: markers.map((mk) => ({ id: mk.id, corners: mk.corners, side: mk.side })) });
   }
 
   // 当てはめ済みの結果（out: Swift のキューブ当てはめ native/detect の Lattice.swift が JS と同じ答えで出したもの）を使う。markers: 当てはめに渡したマーカー
