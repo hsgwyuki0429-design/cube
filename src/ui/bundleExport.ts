@@ -5,6 +5,7 @@
 // 材料（ライブの記録・要約）は精密解析が終わったとき（controller.onCaptureSettled）に作っておく: 押したらすぐ共有シートに渡す（iPhone は
 // 押してから時間がかかると共有シートを出せない）。ライブの記録は直近 120 秒しか残らないので、後で押しても同じソルブの分が入る。
 // 手元では realVideo・liveLog・fpsPhases・recordingStats・scripts/real-table.mjs がこの 1 つのファイルをそのまま読む
+import { readsSummary } from "../native/nativeReads";
 import { Capacitor } from "@capacitor/core";
 import { STICKERS } from "../aruco/design";
 import { type SolveRecording, controller } from "../app/controller";
@@ -101,7 +102,7 @@ async function nativeReadsOf(cap: SolveRecording): Promise<{ bytes: Uint8Array; 
       bytes = raw;
     }
   }
-  return { bytes, gzip: gz, meta: { info: nr.info, stats: nr.stats, client: nr.client, offsetMs: nr.offsetMs, values: len } };
+  return { bytes, gzip: gz, meta: { info: nr.info, stats: nr.stats, client: nr.client, offsetMs: nr.offsetMs, values: len, ...(cap.live ? { solve: readsSummary(nr.data, nr.arrived, nr.offsetMs, cap.live.startT, cap.live.endT) } : {}) } };
 }
 
 // スマートキューブ（src/app/smartCube.ts）をつないでいたら、録画の始まりの少し前から今まで（解析が終わった時点）の記録

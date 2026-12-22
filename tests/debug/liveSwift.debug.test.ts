@@ -109,6 +109,8 @@ interface Variant {
   noquads?: boolean; // マーカーの四隅を読みに入れない（下調べを始めたときの本体の ?nativelive=1 と同じ: 向きが付かず、開始の判定とソルブ中の推定が働かない）
   old?: boolean; // ソルブ中の推定（liveState）に切り替えず、今までの追跡（デコーダ）のまま
   team?: ("s" | "t" | "h")[];
+  posted?: boolean; // 3D が変わるのは、間引いて残ったフレームのときだけ（本体が画面に送るのと同じ）
+  app?: boolean; // 本体の ?nativelive=team と同じ通し方（始まるまでは 1 本。src/track/liveTeam.ts）
   reseedMs?: number; // 多数と違うのがこれだけ続いたら合わせ直す（既定 150）
   vote?: number;
   oracle?: number;
@@ -159,6 +161,8 @@ export const VARIANTS: Record<string, Variant> = {
   team4t: { kind: "live", gap: 0, team: ["t", "t", "t", "t"] },
   team8h: { kind: "live", gap: 0, team: ["s", "s", "s", "s", "h", "h", "h", "h"] }, // h = 層の手がかり（6 ビット）も
   team12: { kind: "live", gap: 0, team: ["s", "s", "s", "s", "t", "t", "t", "t", "h", "h", "h", "h"] },
+  app8p: { kind: "live", gap: 15, app: true, posted: true },
+  app8: { kind: "live", gap: 15, app: true }, // 本体の ?nativelive=team
   fwd: { kind: "forward" },
   fwdprior: { kind: "forward", prior: true },
 };
@@ -327,7 +331,7 @@ function sameSeen(a: Uint8Array, b: Uint8Array, o: number): boolean {
 // 今のライブの追跡（vision.worker.ts の track と同じ通し方。開始の判定でソルブ中の推定に切り替える: liveReplay と同じ）
 function liveRunner(js: Reading[] | null, lat: LatFrame[], start: Uint8Array, v: Variant, ref: RefineResult | null = null): Runner {
   const engine = new TrackerEngine(start, ARUCO_REFS, liveEngineOptions());
-  engine.setOptions({ pieces: false });
+  engine.setOptions({ pieces: false, liveTeam: !!v.app });
   const starter = new StartDetector();
   const order = {};
   const native = v.vote ? new NativeLive(0, false, false) : new NativeLive(v.gap ?? 15, false, !v.turn);
@@ -394,6 +398,7 @@ function liveRunner(js: Reading[] | null, lat: LatFrame[], start: Uint8Array, v:
       switched = Math.round(r.t);
     }
   };
+  let post: { state: Uint8Array; orient: number } | null = null;
   return {
     engine,
     see,
@@ -413,7 +418,13 @@ function liveRunner(js: Reading[] | null, lat: LatFrame[], start: Uint8Array, v:
       }
       see(i);
       const now = lat[i].t;
-      let got = native.read([lat[i]]);
+      let got = native.read([lat[i]], !!engine.team);
+      if (got[0]?.extra) {
+        const f = got[0];
+        const sight = !f.result.faces.length ? undefined : sightFrame(f.t, f.result);
+        engine.pushExtra(f.t, sight && slotsPlausible(sight) ? sight : undefined, f.turning);
+        return true;
+      }
       if (v.vote) {
         for (const f of got) buf.push({ f, turn: !!lat[i].out.turn, at: cellsOf(f) });
         got = [];
@@ -444,10 +455,12 @@ function liveRunner(js: Reading[] | null, lat: LatFrame[], start: Uint8Array, v:
         const res = orderedSlotJump(order, r0.faces, f.t) ? { ...r0, faces: [] } : r0;
         const r = frameReading(f.t, res);
         track(r, r.faces.length ? sightFrame(f.t, res) : undefined);
+        if (v.posted && engine.live) post = { state: Uint8Array.from(engine.live.display()), orient: engine.live.orient };
       }
       return got.length > 0;
     },
     shown(delay, now) {
+      if (post && !delay) return post;
       const live = engine.live;
       const best = engine.decoder.best();
       const state = Uint8Array.from(live ? live.display() : (engine.view?.state ?? best.state));

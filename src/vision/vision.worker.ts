@@ -19,7 +19,7 @@ import { DetectPool, ParallelFeeder, poolSize } from "./detectPool";
 import { stickerScheme } from "../aruco/codes";
 import { detectWithHint, detectorFor, markersOf, orderedSlotJump } from "./arucoFrame";
 import { readGap } from "./readGaps";
-import { NativeLive } from "../track/shape/nativeLive";
+import { NativeLive, type NativeLiveFrame } from "../track/shape/nativeLive";
 import { DEFAULT_PIPELINE, type FrameResult, type PipelineConfig, frameReading, processFrame } from "./pipeline";
 import type { FrameMessage, FromWorker, LiveMarker, LiveRead, StreamPartial, ToWorker } from "./protocol";
 import type { CV, PixelSource } from "./image";
@@ -35,7 +35,7 @@ let engine: TrackerEngine | null = null;
 // ライブの記録（src/track/liveLog.ts。設定画面の「ライブの記録を書き出す」）: 追跡に渡した読みと結果の要点を直近 120 秒だけ残す
 const liveLog = new LiveLog();
 // 1 秒ごとの処理の様子（src/app/perfLog.ts）: この Worker が処理していた時間・枚数の累計
-const perf = { busyMs: 0, frames: 0, grabMs: 0, recMs: 0 };
+const perf = { busyMs: 0, frames: 0, grabMs: 0, recMs: 0, natGot: 0, natMs: 0, natMax: 0 };
 let doneReadMs = 0; // 終わった解析の、画素にした時間
 let lastLight = -Infinity;
 const LIGHT_EVERY_MS = 250;
@@ -546,17 +546,39 @@ function processLiveFrame(msg: QueuedFrame): void {
 // 画素は読まないので、撮り方の案内の明るさは出ない
 let nativeLive: NativeLive | null = null;
 let nativeLiveId = -1;
-function processNativeLive(data: Float64Array, offsetMs: number, gapMs: number): void {
+function processNativeLive(data: Float64Array, offsetMs: number, gapMs: number, all: boolean): void {
   if (nativeLive?.gapMs !== gapMs) nativeLive = new NativeLive(gapMs);
   const t0 = performance.now();
-  const got = nativeLive.read(decodeLat(data, offsetMs));
-  const procMs = got.length ? (performance.now() - t0) / got.length : 0;
-  perf.busyMs += performance.now() - t0;
-  perf.frames += got.length;
+  const frames = decodeLat(data, offsetMs);
+  const got = nativeLive.read(frames, all && !!engine?.team);
+  const readMs = performance.now() - t0;
+  const procMs = got.length ? readMs / got.length : 0;
+  perf.busyMs += readMs;
+  perf.natGot += frames.length;
+  perf.natMs += readMs;
   for (const f of got) {
-    const markers = f.markers.map((mk) => ({ id: mk.id, corners: mk.corners, side: mk.side }));
-    track({ id: nativeLiveId--, t: f.t, width: f.width, height: f.height, result: f.result, procMs, foreign: false, native: true, markers });
+    const a = performance.now();
+    if (f.extra) extraLive(f);
+    else trackNative(f, procMs);
+    const ms = performance.now() - a;
+    if (f.extra) perf.busyMs += ms;
+    else perf.frames++;
+    perf.natMs += ms;
+    perf.natMax = Math.max(perf.natMax, ms);
   }
+}
+
+// 間引いた残りのフレーム: 8 本の多数決（src/track/liveTeam.ts）にだけ入れる。面の置き方は推定がマーカーの ID から決めるので、
+// 面の割り当ての入れ替わり（orderedSlotJump）は見ない（見ると 5 本の平均で 96.5 → 92.7% に下がった）
+function extraLive(f: NativeLiveFrame): void {
+  const sight = f.result.faces.length ? sightFrame(f.t, f.result) : undefined;
+  const show = engine?.pushExtra(f.t, sight && slotsPlausible(sight) ? sight : undefined, f.turning);
+  if (show) post({ type: "live-show", track: show });
+}
+
+function trackNative(f: NativeLiveFrame, procMs: number): void {
+  const markers = f.markers.map((mk) => ({ id: mk.id, corners: mk.corners, side: mk.side }));
+  track({ id: nativeLiveId--, t: f.t, width: f.width, height: f.height, result: f.result, procMs, foreign: false, native: true, markers });
 }
 
 // このフレームでライブの認識が検出したマーカー（精密解析がライブの読みを使うとき、キューブ当てはめに渡す: RefineInput.liveFeed の share）
@@ -672,7 +694,8 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           behindMs = Math.max(0, s.fedUntil - s.refiner.lastT);
         }
         // 1 フレームの内訳: ライブは取り出し・認識、精密解析は画素にする時間（streams がある = 精密解析の Worker）
-        const parts = streams.size ? { grabMs: readMs + doneReadMs } : { grabMs: perf.grabMs, recMs: perf.recMs };
+        const parts = streams.size ? { grabMs: readMs + doneReadMs } : { grabMs: perf.grabMs, recMs: perf.recMs, ...(perf.natGot ? { natGot: perf.natGot, natMs: perf.natMs, natMax: perf.natMax } : {}) };
+        perf.natMax = 0;
         post({ type: "perf", id: msg.id, perf: { busyMs: perf.busyMs + readMs + doneReadMs, frames: streams.size ? refined : perf.frames, decoded, ...(behindMs !== undefined ? { behindMs } : {}), ...parts } });
         return;
       }
@@ -960,7 +983,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         deliver(msg.seq, { id: msg.id, t: msg.t, width: msg.width, height: msg.height, result: msg.result, procMs: msg.procMs, foreign: true, markers: msg.result.markers });
         return;
       case "native-live":
-        processNativeLive(msg.data, msg.offsetMs, msg.gapMs);
+        processNativeLive(msg.data, msg.offsetMs, msg.gapMs, msg.all);
         return;
       case "foreign-skip":
         skipSeq(msg.seq);

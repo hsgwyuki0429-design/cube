@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readsSummary } from "../src/native/nativeReads";
 import { LatticeTracker } from "../src/track/shape/lattice";
 import { decodeLat, encodeLat } from "../src/track/shape/latticeWire";
 import { NativeLive } from "../src/track/shape/nativeLive";
@@ -31,5 +32,28 @@ describe("NativeLive", () => {
     const ts = new NativeLive(15).read(frames.map((f, i) => ({ ...f, out: outs[i] }))).map((f) => f.t);
     expect(ts).toEqual([1010, 1025]);
     expect(new NativeLive(15, false, false).read(frames.map((f, i) => ({ ...f, out: outs[i] }))).map((f) => f.t)).toEqual([1000, 1015, 1030]);
+  });
+  it("all（8 本の多数決）では全部のフレームを出し、間引きで残らない分に extra・回転を見ている分に turning を付ける", () => {
+    const cam = { f: 1000, cx: 360, cy: 640 };
+    const tr = new LatticeTracker(cam);
+    const frames = Array.from({ length: 8 }, (_, i) => ({ t: 1000 + i * 5, cam, markers: [], quads: [] }));
+    const outs = frames.map((f) => tr.step(f.t, [], []));
+    outs[4].turn = { axis: 0, layer: 1, angle: 0.3 };
+    const got = new NativeLive(15).read(frames.map((f, i) => ({ ...f, out: outs[i] })), true);
+    expect(got.length).toBe(8);
+    expect(got.filter((f) => !f.extra).map((f) => f.t)).toEqual([1000, 1015, 1030]);
+    expect(got.filter((f) => f.turning).map((f) => f.t)).toEqual([1020]);
+  });
+});
+
+describe("readsSummary", () => {
+  it("計測中の枚数・抜け・届くまでの時間", () => {
+    const cam = { f: 1000, cx: 360, cy: 640 };
+    const tr = new LatticeTracker(cam);
+    const chunk = (ts: number[]) => encodeLat(ts.map((t) => ({ t, cam, markers: [], quads: [] })), ts.map((t) => tr.step(t, [], [])));
+    // 撮影時刻に 500 を足すとアプリの時間軸。範囲の外（1400）は数えない
+    const s = readsSummary([chunk([900, 1000, 1004]), chunk([1050, 1054])], [1560, 1600], 500, 1500, 1600)!;
+    expect(s).toEqual({ frames: 4, perSec: 40, maxGapMs: 46, gaps: 1, lagMs: { p50: 56, p90: 60, max: 60 } });
+    expect(readsSummary([], [], 0, 0, 1)).toBeNull();
   });
 });

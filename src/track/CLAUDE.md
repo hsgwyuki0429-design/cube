@@ -29,6 +29,7 @@
     ピースを決める（`deduce`）
   - 1 面だけ見えている間、センターのマーカーの回り方と合わない持ち替えにコストを足す（`rotBits` 8）
   - 止めたら状態と手順をデコーダに戻す（`MoveDecoder.adopt`）。外れの内訳は `tests/debug/liveMiss.debug.test.ts`
+- 上の推定を 8 本並べる多数決（`liveTeam.ts`・`EngineOptions.liveTeam`。`?nativelive=team` の試しだけ）: 間引いたフレームは `push`、残りは `pushExtra`。`engine.live` はいつも、いま出している 1 本
 - 作り変え（`snap.ts`・`snapToView`）: 一番合う仮説でも観測と合わなければ、見えている色に合う物理的にありえる状態を作り（`mostLikelyState`）、仮説に足して一番にする（元の仮説も残す）。
   タイマーのスクランブル中は作り変えない（`setLiveSnap`）
 - 見失いからの復帰（`recover.ts`）: 最後によく合っていた仮説（錨。作り変えた仮説は全ステッカーを見直してから）から、読めたステッカーが全部合う 8 手までの手順を前後から探してつなぐ

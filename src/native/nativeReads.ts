@@ -4,7 +4,7 @@
 // 時刻は撮影時刻（ホストの時計の ms）。アプリの時間軸には offsetMs を足す: 描いた時刻 − 撮影時刻 のいちばん小さい値（描くまでの遅れが
 // いちばん短いフレーム。書き出しのネイティブの録画と同じ合わせ方: src/ui/bundleExport.ts の nativeOf）
 import { HighFps, type NativeReadStats } from "./highFps";
-import { turnLat } from "../track/shape/latticeWire";
+import { decodeLat, turnLat } from "../track/shape/latticeWire";
 import type { NativeStream } from "./nativeCamera";
 
 const READ_KEY = "cv-nativeread";
@@ -63,19 +63,25 @@ export const setJsRecOn = (on: boolean): void => {
 };
 
 const LIVE_KEY = "cv-nativelive";
-/** 設定の「ライブも Swift で読む」（端末に覚える。既定はオフ）か ?nativelive=1 */
-export const nativeLiveOn = (): boolean => {
+/**
+ * ライブの読み方（設定の「ライブの読み方」。端末に覚える）: off = 今までの JS（既定）・thin = Swift の読みを間引いて（?nativelive=1）・
+ * team = Swift の読みを全部使い、8 本の追跡の多数決で決める（?nativelive=team。src/track/liveTeam.ts）
+ */
+export type NativeLiveMode = "off" | "thin" | "team";
+const liveModeOf = (v: string | null): NativeLiveMode => (v === "team" ? "team" : v === "1" ? "thin" : "off");
+export const nativeLiveMode = (): NativeLiveMode => {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("nativelive");
-  if (q !== null) return q === "1";
+  if (q !== null) return liveModeOf(q);
   try {
-    return localStorage.getItem(LIVE_KEY) === "1";
+    return liveModeOf(localStorage.getItem(LIVE_KEY));
   } catch {
-    return false;
+    return "off";
   }
 };
-export const setNativeLiveOn = (on: boolean): void => {
+export const nativeLiveOn = (): boolean => nativeLiveMode() !== "off";
+export const setNativeLiveMode = (mode: NativeLiveMode): void => {
   try {
-    localStorage.setItem(LIVE_KEY, on ? "1" : "0");
+    localStorage.setItem(LIVE_KEY, mode === "team" ? "team" : mode === "thin" ? "1" : "0");
   } catch {
     /* 覚えられなくても次に URL で */
   }
@@ -205,15 +211,50 @@ export async function startNativeReads(ns: NativeStream): Promise<NativeReads | 
   };
 }
 
+/** 計測中（from〜to。アプリの時間軸の ms）の読みの様子: 枚数/秒・フレームの間の最大（抜け）・撮ってから届くまで。ライブの読み方を変えて比べる用
+ * （カメラの間ずっと読むライブの試しでは、Swift の stats はソルブ 1 回分にならないので出ない） */
+export interface ReadsSummary {
+  frames: number;
+  perSec: number;
+  maxGapMs: number;
+  gaps: number; // 12ms（240fps の 3 枚分）より長い間の数
+  lagMs: { p50: number; p90: number; max: number };
+}
+export function readsSummary(data: readonly Float64Array[], arrived: readonly number[], offsetMs: number, from: number, to: number): ReadsSummary | null {
+  const ts: number[] = [];
+  const lags: number[] = [];
+  data.forEach((d, i) => {
+    for (const { t } of decodeLat(d, offsetMs)) {
+      if (t < from || t > to) continue;
+      ts.push(t);
+      lags.push(arrived[i] - t);
+    }
+  });
+  if (ts.length < 2) return null;
+  const gaps = ts.slice(1).map((t, i) => t - ts[i]);
+  lags.sort((a, b) => a - b);
+  const q = (p: number) => Math.round(lags[Math.min(lags.length - 1, Math.floor(lags.length * p))]);
+  return {
+    frames: ts.length,
+    perSec: Math.round((ts.length * 1000) / Math.max(1, to - from)),
+    maxGapMs: Math.round(gaps.reduce((a, b) => Math.max(a, b), 0)),
+    gaps: gaps.filter((g) => g > 12).length,
+    lagMs: { p50: q(0.5), p90: q(0.9), max: q(1) },
+  };
+}
+
 /** 受け取った読みを貯めるもの（精密解析の 1 回分: 渡すまで取っておく・書き出し用に全部持つ） */
 export class ReadsCollector {
   private pending: Float64Array[] = [];
   readonly all: Float64Array[] = [];
+  readonly arrived: number[] = []; // all が届いた時刻（performance.now の ms）
   readonly off: () => void;
   constructor(reads: NativeReads, keep: boolean) {
     this.off = reads.subscribe((d) => {
       this.pending.push(d);
-      if (keep) this.all.push(d.slice());
+      if (!keep) return;
+      this.all.push(d.slice());
+      this.arrived.push(performance.now());
     });
   }
   /** 貯まった分をつないで返す（なければ null） */

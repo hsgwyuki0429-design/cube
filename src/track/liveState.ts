@@ -684,14 +684,16 @@ export class LiveState {
   private resyncRun = 0;
   private lastRecover = -Infinity;
   readonly stats: LiveStats = { frames: 0, steps: 0, deep: 0, deepSkipped: 0, recovered: 0, recoverTries: 0, lost: 0, resync: 0, relocated: 0, merged: 0, maxHyps: 0, evals: 0, timedOut: 0, ms: { pick: 0, deep: 0, child: 0, recover: 0, maxDeep: 0, maxRecover: 0 }, over: { pick: 0, deep: 0, child: 0, recover: 0 } };
-  private nBase = 0;
+  // 手順のつながらない所（LiveBase.n）の番号。並べて動かすとき（liveTeam.ts）は同じ数えを使い、どの 1 本の base も番号で区別できる
+  private readonly bases: { n: number };
   // 1 面の手がかり（rotBits）: センターの見えた面ごとの、最後に見たフレームの時刻とマーカーの画像の上の向きと、このフレームの
   // まとまりごとの、そこからマーカーが回った角度
   private faceSeen: ({ t: number; deg: number } | null)[] = new Array(6).fill(null);
   private cue: (number | null)[] = [];
 
   // phi: センターの向きの初め（分からない面は -1。TrackerEngine が切り替える前のフレームで見たセンターの向きから）
-  constructor(state: CubeState, orient: number, t: number, moves: DecodedMove[], base: LiveBase | null, options: Partial<LiveStateOptions> = {}, phi?: ArrayLike<number>) {
+  constructor(state: CubeState, orient: number, t: number, moves: DecodedMove[], base: LiveBase | null, options: Partial<LiveStateOptions> = {}, phi?: ArrayLike<number>, bases = { n: 0 }) {
+    this.bases = bases;
     this.options = { ...DEFAULT_LIVE_STATE, ...options };
     this.lastT = t;
     this.orient = orient;
@@ -700,7 +702,7 @@ export class LiveState {
       const len: number = (tail?.len ?? 0) + 1;
       tail = { move: m.move, t0: m.t0 ?? m.t, t: m.t, orient: m.orient, inferred: !!m.inferred, prev: tail, len };
     }
-    this.nBase = base?.n ?? 0;
+    bases.n = Math.max(bases.n, base?.n ?? 0);
     const mask0 = hypOf(state);
     const h: LiveHyp = { mask: mask0, guess: Uint8Array.from(mask0, (m) => (single(m) ? bitIndex(m) : 0)), phi: phi ? Int8Array.from(phi) : new Int8Array(6).fill(-1), miss: new Uint8Array(26), odd: new Int8Array(NUM_PIECES).fill(-1), oddN: new Uint8Array(NUM_PIECES), cost: 0, last: 0, rs: null, tail, base };
     this.hyps = [h];
@@ -709,6 +711,16 @@ export class LiveState {
 
   best(): LiveHyp {
     return this.hyps[0];
+  }
+
+  nextBase(): number {
+    return ++this.bases.n;
+  }
+
+  /** ほかの 1 本の仮説に合わせ直す（liveTeam.ts） */
+  follow(other: LiveState): void {
+    this.hyps = other.hyps.map((h) => ({ ...h }));
+    this.anchor = other.anchor;
   }
 
   // 1 フレームの見え方（読みの式は liveFrame で。面の置き方の記憶はこの中で更新する）
@@ -1236,7 +1248,7 @@ export class LiveState {
     if (read.size < this.options.solvedMin) return;
     for (const [p, y] of read) if (y !== IDX[PIECE_REF[p]]) return;
     const mask = Uint32Array.from({ length: NUM_PIECES }, (_, p) => 1 << IDX[PIECE_REF[p]]);
-    const h: LiveHyp = { mask, guess: Uint8Array.from(mask, (m) => bitIndex(m)), phi: b.phi.slice(), miss: new Uint8Array(26), odd: new Int8Array(NUM_PIECES).fill(-1), oddN: new Uint8Array(NUM_PIECES), cost: 0, last: 0, rs: b.rs, tail: b.tail, base: { n: ++this.nBase, at: b.tail?.len ?? 0, state: Array.from(solvedState()), t: fr.t } };
+    const h: LiveHyp = { mask, guess: Uint8Array.from(mask, (m) => bitIndex(m)), phi: b.phi.slice(), miss: new Uint8Array(26), odd: new Int8Array(NUM_PIECES).fill(-1), oddN: new Uint8Array(NUM_PIECES), cost: 0, last: 0, rs: b.rs, tail: b.tail, base: { n: this.nextBase(), at: b.tail?.len ?? 0, state: Array.from(solvedState()), t: fr.t } };
     this.stats.lost++;
     this.hyps = [h, ...this.hyps.map((x) => ({ ...x, cost: x.cost + 4 }))].slice(0, this.options.maxHyps);
   }
@@ -1319,7 +1331,7 @@ export class LiveState {
 
   // 一番よい仮説から、状態を手なしで変えた仮説を作って一番にする（手順はここでつながらない: base。元の仮説も残す）
   private jump(b: LiveHyp, mask: Uint32Array, phi: Int8Array, guess: Uint8Array, fr: LiveFrame): void {
-    const h: LiveHyp = { mask, guess, phi, miss: new Uint8Array(26), odd: new Int8Array(NUM_PIECES).fill(-1), oddN: new Uint8Array(NUM_PIECES), cost: 0, last: 0, rs: b.rs, tail: b.tail, base: { n: ++this.nBase, at: b.tail?.len ?? 0, state: [], t: fr.t } };
+    const h: LiveHyp = { mask, guess, phi, miss: new Uint8Array(26), odd: new Int8Array(NUM_PIECES).fill(-1), oddN: new Uint8Array(NUM_PIECES), cost: 0, last: 0, rs: b.rs, tail: b.tail, base: { n: this.nextBase(), at: b.tail?.len ?? 0, state: [], t: fr.t } };
     h.base!.state = Array.from(this.display(h));
     this.hyps = [h, ...this.hyps.map((x) => ({ ...x, cost: x.cost + 4 }))].slice(0, this.options.maxHyps);
     this.anchor = null;

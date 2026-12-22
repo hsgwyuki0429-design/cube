@@ -92,6 +92,7 @@ export class VisionClient {
   skipped = 0; // 待っている間に、より動きの小さいフレームを選んで処理しなかった数
   lastProcMs = 0;
   lastError: string | null = null;
+  onShow: ((t: TrackUpdate) => void) | null = null; // フレームの結果の間の、3D に出すだけの追跡の答え（8 本の多数決）
   // 調査用（src/app/perfLog.ts）: 送った・補助に送った・送れなかった・選ばず捨てた
   onStat: ((k: "sent" | "sentHelper" | "full" | "skipped") => void) | null = null;
 
@@ -133,6 +134,8 @@ export class VisionClient {
           while (this.procTimes.length && now - this.procTimes[0] > 1000) this.procTimes.shift();
           this.procFps = this.procTimes.length;
           for (const l of this.listeners) l(m);
+        } else if (m.type === "live-show") {
+          this.onShow?.(m.track);
         } else if (m.type === "track-snapshot") {
           this.queries.get(m.id)?.(m.track);
           this.queries.delete(m.id);
@@ -235,9 +238,9 @@ export class VisionClient {
   }
 
   /** Swift の読み（src/native/nativeReads.ts。?nativelive=1）をライブの Worker へ。Worker が間引いて追跡に入れる（結果は native の印つき） */
-  submitNative(data: Float64Array, offsetMs: number, gapMs: number): void {
+  submitNative(data: Float64Array, offsetMs: number, gapMs: number, all: boolean): void {
     if (!this.isReady) return;
-    this.worker.postMessage({ type: "native-live", data, offsetMs, gapMs } satisfies ToWorker, [data.buffer]);
+    this.worker.postMessage({ type: "native-live", data, offsetMs, gapMs, all } satisfies ToWorker, [data.buffer]);
   }
 
   async submit(video: HTMLVideoElement, t: number): Promise<boolean> {
