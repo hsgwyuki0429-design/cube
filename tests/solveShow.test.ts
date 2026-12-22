@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { SHOW_ALGS } from "../src/cube/algNames";
 import { toCenterMoves } from "../src/cube/algorithms";
 import { f2lDone } from "../src/cube/analysis";
-import { ORIENTATIONS, absoluteMove, applyMoves, cubeFaceAt, invertMoves, mul, parseMoves, rotateOrientation, solvedState } from "../src/cube/model";
+import { type Mat3, ORIENTATIONS, absoluteMove, applyMoves, cubeFaceAt, invertMoves, mul, parseMoves, rotateOrientation, solvedState } from "../src/cube/model";
 import { pllName } from "../src/cube/pll";
-import { showAt, solveShow, spreadTimes } from "../src/cube/solveShow";
+import { BODY_STEP, showAt, solveShow, spreadTimes } from "../src/cube/solveShow";
 import { quatOf } from "../src/track/shape/latticeMotion";
 describe("覚えた手順の表", () => {
   for (const [name, text] of SHOW_ALGS) it(`${name} ${text}`, () => {
@@ -50,30 +50,50 @@ describe("見せる動き", () => {
     expect(spreadTimes([500, 500, 500], [1, 1, 1], [100, 100, 100], 0, 2000)).toEqual([400, 500, 600]);
     expect(spreadTimes([500, 500, 900], [1, 1, 1], [100, 100, 100], 0, 2000)).toEqual([450, 550, 900]);
   });
-  // 上から 25° 見下ろしたカメラで、t の間だけ上の面を手前に倒す（deg）
-  const tiltPoses = (deg: (t: number) => number, end: number, relabel = (_: number) => false) => {
+  // 上から 25° 見下ろしたカメラで見た向き（tilt: 上の面を手前に倒す・yaw: 上から見て時計回りに回す（度））。16ms ごと
+  const seen = (tilt: (t: number) => number, yaw: (t: number) => number = () => 0) => {
     const out: number[][] = [];
-    for (let t = -300; t <= end + 300; t += 16) {
-      const th = ((25 + deg(t)) * Math.PI) / 180;
-      const m = mul([1, 0, 0, 0, Math.cos(th), -Math.sin(th), 0, Math.sin(th), Math.cos(th)], ORIENTATIONS[relabel(t) ? rotateOrientation(HOLD, "y") : HOLD]);
-      out.push([t, ...quatOf(m)]);
+    for (let t = -300; t <= 2900; t += 16) {
+      const [a, b] = [((25 + tilt(t)) * Math.PI) / 180, (-yaw(t) * Math.PI) / 180];
+      const X = [1, 0, 0, 0, Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a)] as unknown as Mat3;
+      const Y = [Math.cos(b), 0, Math.sin(b), 0, 1, 0, -Math.sin(b), 0, Math.cos(b)] as unknown as Mat3;
+      out.push([t, ...quatOf(mul(X, mul(Y, ORIENTATIONS[HOLD])))]);
     }
     return out;
   };
-  const swayWith = (poses: number[][]) => {
-    const moves = parseMoves("R U R' U'").map((m, i) => ({ move: absoluteMove(m, HOLD), s: i < 2 ? i * 150 : 2000 + i * 150, t: (i < 2 ? i * 150 : 2000 + i * 150) + 120, orient: HOLD }));
+  // R U を回して止まり、2 秒から R' U'。戻り値は時刻 t の、持ち方 HOLD から回った角度（度）
+  const bodyWith = (poses: number[][]) => {
+    const moves = parseMoves("R U R' U'").map((m, i) => ({ move: absoluteMove(m, HOLD), s: i < 2 ? i * 150 : 1700 + i * 150, t: (i < 2 ? i * 150 : 1700 + i * 150) + 120, orient: HOLD }));
     const show = solveShow({ start: applyMoves(solvedState(), invertMoves(moves.map((m) => m.move))), moves, timeMs: 2600, crossFace: 0, poses });
-    expect(show.steps.every((s) => s.hold1 === HOLD)).toBe(true);
-    return show.sway.map((p) => ({ t: p[0], deg: (Math.hypot(p[1], p[2], p[3]) * 180) / Math.PI, x: p[1] }));
+    const h = quatOf(ORIENTATIONS[HOLD]);
+    const at = (t: number) => (2 * Math.acos(Math.min(1, Math.abs(show.body[Math.round(t / BODY_STEP)].slice(1).reduce((s, v, i) => s + v * h[i], 0)))) * 180) / Math.PI;
+    return { at, max: (a: number, b: number) => Math.max(...show.body.filter((p) => p[0] >= a && p[0] <= b).map((p) => at(p[0]))) };
   };
-  it("のぞき込んだ所は残し、細かい揺れは消す", () => {
-    const peek = swayWith(tiltPoses((t) => (t > 1000 && t < 1500 ? 50 : 3 * Math.sin(t / 15)), 2600));
-    expect(peek.find((p) => p.t === 1240)!.deg).toBeGreaterThan(20);
-    expect(peek.find((p) => p.t === 1240)!.x).toBeGreaterThan(0); // 上の面が手前へ
-    expect(Math.max(...peek.filter((p) => p.t < 700 || p.t > 1800).map((p) => p.deg))).toBeLessThan(2);
+  it("見せる向きは読みのとおりに傾き、いつもの見下ろす角度は引く", () => {
+    const b = bodyWith(seen((t) => (t > 1000 && t < 1500 ? 50 : 0)));
+    expect(b.at(1240)).toBeGreaterThan(48);
+    expect(b.at(1240)).toBeLessThan(52);
+    expect(b.max(0, 800)).toBeLessThan(1);
+    expect(b.max(1700, 2600)).toBeLessThan(1);
   });
-  it("90° ずれた向きの読みは、のぞき込みにしない", () => {
-    const s = swayWith(tiltPoses(() => 0, 2600, (t) => t > 1000 && t < 1300));
-    expect(Math.max(...s.map((p) => p.deg))).toBeLessThan(3);
+  it("途中まで回して戻した持ち替えも、読みの角度のまま", () => {
+    const b = bodyWith(seen(() => 0, (t) => 40 * Math.max(0, 1 - Math.abs(t - 1100) / 400)));
+    expect(b.at(1100)).toBeGreaterThan(33);
+    expect(b.at(900)).toBeGreaterThan(17);
+    expect(b.at(900)).toBeLessThan(23);
+  });
+  it("90° ずれた向きの読みは、キューブ全体の回転にしない", () => {
+    expect(bodyWith(seen(() => 0, (t) => (t > 1000 && t < 1300 ? 90 : 0))).max(0, 2600)).toBeLessThan(3);
+  });
+  it("指で弾いた層の回転を全体の回転と読んだ所は、回さない", () => {
+    // U（150〜270ms）の間だけ 60ms で 90° 回り、止まると元の向きの読みに戻る
+    expect(bodyWith(seen(() => 0, (t) => (t > 180 && t < 240 ? (t - 180) * 1.5 : 0))).max(0, 2600)).toBeLessThan(8);
+  });
+  it("クロスの面が横を向く持ち方では、覚えた手順に当てはめない", () => {
+    // 白を下にしたまま、横倒しで見れば T-perm になる手を回した
+    const side = rotateOrientation(HOLD, "z");
+    const moves = parseMoves(TPERM).map((m, i) => ({ move: absoluteMove(m, side), s: i * 120, t: i * 120 + 100, orient: HOLD }));
+    const show = solveShow({ start: solvedState(), moves, timeMs: 1700, crossFace: 0 });
+    expect(show.steps.every((s) => s.hold1 !== side)).toBe(true);
   });
 });
