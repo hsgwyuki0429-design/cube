@@ -201,13 +201,13 @@ try {
           if (k) window.__adviceLog.push([window.__cubevisionTimer.get().phase, k]);
         }, 100);
       });
-      // 上の帯の高さと正方形の大きさ（どの画面でも同じはず: src/split.css）。画面の名前 → [帯, 正方形…]
+      // 上の帯と、映像・3D の枠の高さ（どの画面でも同じはず: src/split.css）。画面の名前 → [帯, 枠…]
       const frames = {};
       const measure = async (name) => {
         frames[name] = await page.evaluate(() => {
           const h = (e) => Math.round(e.getBoundingClientRect().height);
           const shown = (e) => e.checkVisibility({ visibilityProperty: true }) && e.getBoundingClientRect().height > 0;
-          return [".pl-band", ".pl-cam, .pl-3d, .rs-cube, .rs-video-view"].map((q) => [...document.querySelectorAll(q)].filter(shown).map(h));
+          return [".pl-band", ".pl-cam, .pl-3d, .st-count, .rs-cube, .rs-video-view"].map((q) => [...document.querySelectorAll(q)].filter(shown).map(h));
         });
       };
       try {
@@ -411,7 +411,7 @@ try {
         const sizes = Object.values(frames);
         const same = new Set(sizes.flatMap((f) => f[0])).size === 1 && new Set(sizes.flatMap((f) => f[1])).size === 1;
         if (!same) failures++;
-        console.log(`  帯の高さと正方形: ${same ? "OK" : "NG"}（${Object.entries(frames).map(([k, f]) => `${k} ${f[0]}/${f[1].join("・") || "-"}`).join("、")}）`);
+        console.log(`  帯と枠の高さ: ${same ? "OK" : "NG"}（${Object.entries(frames).map(([k, f]) => `${k} ${f[0]}/${f[1].join("・") || "-"}`).join("、")}）`);
         if (mainLine) console.log(`  リザルト画面: ${mainLine}`);
       }
       // E2E_PENALTY=1: リザルト画面で +2・DNF を付けて外す・インスペクションで自動で付いた +2 が出て外せる・削除（確かめてから）。今の動きと同じか

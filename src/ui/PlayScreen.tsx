@@ -108,14 +108,7 @@ function CamLine() {
   const solves = t.solves;
   if (t.phase === "scrambling" && t.guideFix === null) return <div class="pl-line warn">案内からずれました。キューブを案内の状態に戻してください</div>;
   if (t.phase === "scrambling" && t.guideFix?.length) return <div class="pl-line warn">ずれています。右上の手を回して戻してください</div>;
-  if (t.phase === "scrambling" && (t.guideDone > 0 || t.guideHalf))
-    return (
-      <div class="pl-line rest">
-        {t.guide.slice(t.guideDone + 1 + SCRAMBLE_NEAR).map((m, i) => (
-          <span key={i}>{MOVE_NAMES[m]}</span>
-        ))}
-      </div>
-    );
+  if (t.phase === "scrambling" && (t.guideDone > 0 || t.guideHalf)) return null;
   if (t.phase === "inspection" || t.phase === "solving" || t.phase === "done") return null;
   const valid = solves.filter((s) => Number.isFinite(effectiveTime(s)));
   const best = valid.length ? Math.min(...valid.map(effectiveTime)) : null;

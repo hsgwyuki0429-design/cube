@@ -4,8 +4,8 @@
 import { inverseMove } from "../cube/model";
 import type { Hypothesis } from "../track/decoder";
 import type { SearchStep } from "../track/offline";
-import { type FaceLayer, cellH } from "../aruco/cube";
-import { type Mat3, applyH } from "./homography";
+import type { FaceLayer } from "../aruco/cube";
+import type { Mat3 } from "./homography";
 import { FocalTracker } from "./pose";
 import { type DirShow, NEAR_COST, type ReadShow, SHOW_EVERY_MS, type SearchShow, type SearchStage, type ShowFrames, type ShowMessage, RIVALS, RIVAL_MOVES } from "./showProtocol";
 
@@ -104,28 +104,6 @@ export interface ShowFace {
   layer?: FaceLayer;
 }
 
-// 直接読めたマーカーの四隅（録画の早送りに枠を描く）。マスの真ん中から ±MARK_HALF（マスの間隔 = 1）
-const MARK_HALF = 0.36;
-function directMarks(faces: readonly ShowFace[]): number[] {
-  const out: number[] = [];
-  for (const f of faces) {
-    if (f.slot < 0 || f.slot > 4 || !f.ids || !f.H) continue;
-    for (let c = 0; c < 9; c++) {
-      const id = f.ids[c] ?? -1;
-      if (id < 0 || !f.shift?.[c]) continue;
-      const Hc = cellH({ H: f.H, layer: f.layer }, c);
-      const x = (c % 3) + 0.5;
-      const y = Math.floor(c / 3) + 0.5;
-      out.push(id);
-      for (const [u, v] of [[x - MARK_HALF, y - MARK_HALF], [x + MARK_HALF, y - MARK_HALF], [x + MARK_HALF, y + MARK_HALF], [x - MARK_HALF, y + MARK_HALF]]) {
-        const [px, py] = applyH(Hc, u, v);
-        out.push(Math.round(px), Math.round(py));
-      }
-    }
-  }
-  return out;
-}
-
 // 直接読めたマス（そのマスにマーカーが写っていた: src/ui/readings.ts の direct と同じ）
 function directIds(faces: readonly ShowFace[]): { ids: number[]; cells: number } {
   const ids = new Array<number>(45).fill(-1);
@@ -190,7 +168,7 @@ export class ShowFeed {
     this.lastPost = now;
     const { ids, cells } = directIds(r.faces);
     const tilt = size && this.tilt(r.faces, size);
-    const msg: ReadShow = { kind: "read", token: this.token, t, ids, cells, sum: this.sum, n: this.n, t0: this.t0, t1: this.t1, ...this.frames(), marks: directMarks(r.faces), ...(tilt ? { tilt } : {}) };
+    const msg: ReadShow = { kind: "read", token: this.token, t, ids, cells, sum: this.sum, n: this.n, t0: this.t0, t1: this.t1, ...this.frames(), ...(tilt ? { tilt } : {}) };
     this.sum = 0;
     this.n = 0;
     this.t0 = Infinity;

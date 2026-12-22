@@ -1,6 +1,6 @@
 /* ===================== 画面の骨組み（どの画面も同じ寸法） =====================
-   上の帯（--band-h）・同じ大きさの正方形 2 つ（--sq。縦持ちは上下・横持ちは左右）・下のバー（縦持ちは下の --nav-h・横持ちは左の列 --nav-col）を
-   太い線（--pl-rule）で区切る。正方形は、帯とバーを引いた残りにぴったり 2 つ入る大きさ。白い地・黒い太い線・太い文字だけで、
+   上の帯（--band-h）・同じ大きさの枠 2 つ（--half-w × --half-h。縦持ちは上下で横幅いっぱい・横持ちは左右で正方形）・下のバー（縦持ちは下の --nav-h・
+   横持ちは左の列 --nav-col）を太い線（--pl-rule）で区切る。枠は、帯とバーを引いた残りにぴったり 2 つ入る大きさ。白い地・黒い太い線・太い文字だけで、
    アクセントの黄色（--stage-accent）は今回す手・今の画面・自己ベストだけ */
 .shell {
   --pl-ink: #000;
@@ -14,14 +14,16 @@
   --safe-t: max(4px, calc(env(safe-area-inset-top) - 4px));
   --band-in: 80px;
   --band-h: calc(var(--safe-t) + var(--band-in));
-  --sq: min(calc(var(--app-w, 100vw) - 2 * var(--pl-rule)), calc((var(--app-h, 100dvh) - var(--band-h) - var(--nav-h) - 3 * var(--pl-rule)) / 2));
+  --half-w: var(--app-w, 100vw);
+  --half-h: calc((var(--app-h, 100dvh) - var(--band-h) - var(--nav-h) - 3 * var(--pl-rule)) / 2);
   --side: 14px;
 }
 @media (orientation: landscape) {
   .shell {
     --band-in: 46px;
     --safe-t: env(safe-area-inset-top);
-    --sq: min(calc(var(--app-h, 100dvh) - var(--band-h) - var(--pl-rule)), calc((var(--app-w, 100vw) - var(--nav-col) - 3 * var(--pl-rule)) / 2));
+    --half-w: min(calc(var(--app-h, 100dvh) - var(--band-h) - var(--pl-rule)), calc((var(--app-w, 100vw) - var(--nav-col) - 3 * var(--pl-rule)) / 2));
+    --half-h: var(--half-w);
   }
 }
 .stage.split {
@@ -209,22 +211,18 @@
   line-height: 1.3;
 }
 
-/* ---- 同じ大きさの正方形 2 つ ---- */
+/* ---- 同じ大きさの枠 2 つ ---- */
 .pl-halves {
   flex: none;
   display: flex;
   flex-direction: column;
-  width: calc(var(--sq) + 2 * var(--pl-rule));
-  margin: 0 auto;
-  border: solid var(--pl-ink);
-  border-width: 0 var(--pl-rule);
 }
 .pl-cam,
 .pl-3d {
   position: relative;
   flex: none;
-  width: var(--sq);
-  height: var(--sq);
+  width: var(--half-w);
+  height: var(--half-h);
   overflow: hidden;
 }
 .pl-cam {
@@ -287,7 +285,7 @@
   font-weight: 900;
   padding: 4px 10px;
 }
-/* 映像の下の端に重ねる黒い行: 成績・残りの手・戻し方 */
+/* 映像の下の端に重ねる黒い行: 成績・戻し方 */
 .pl-line {
   position: absolute;
   z-index: 2;
@@ -305,16 +303,6 @@
   font-weight: 900;
   line-height: 18px;
   white-space: nowrap;
-}
-.pl-line.rest {
-  flex-wrap: wrap;
-  gap: 0 8px;
-  font-family: var(--pl-num);
-  font-weight: 400;
-  font-size: 13px;
-}
-.pl-line.rest:empty {
-  display: none;
 }
 .pl-line.warn {
   white-space: normal;
@@ -489,9 +477,11 @@
   }
   .pl-halves {
     flex-direction: row;
-    width: auto;
     box-shadow: 0 var(--pl-rule) 0 var(--pl-ink);
-    margin: 0 auto 0 var(--nav-col);
+    width: calc(2 * var(--half-w) + 3 * var(--pl-rule));
+    margin-left: var(--nav-col);
+    border: solid var(--pl-ink);
+    border-width: 0 var(--pl-rule);
   }
   .pl-rule {
     width: var(--pl-rule);
@@ -545,126 +535,63 @@
   font-weight: 900;
   font-size: 12px;
 }
-/* 録画の早送り（上の正方形） */
-.st-ff {
-  position: absolute;
-  inset: 0;
-  background: #1b1b1b;
-}
-/* 録画の絵が出るまで */
-.st-ff.wait > * {
-  visibility: hidden;
-}
-.st-ff-view {
-  position: absolute;
-  inset: 0;
-  transform-origin: 50% 50%;
-  will-change: transform;
-}
-.st-ff video,
-.st-ff > canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  display: block;
-}
-.st-ff-tag {
-  position: absolute;
-  left: 0;
-  top: 0;
-  padding: 3px 8px;
-  background: var(--pl-ink);
-  color: var(--pl-paper);
-  font-size: 11px;
-  font-weight: 900;
-  font-variant-numeric: tabular-nums;
-}
-/* 読めたマスの合計・時間ごとの読めた量: 早送りの下の端に重ねる。早送りがなければ（alone）正方形いっぱいに大きく */
+/* 読めたマスの合計・時間ごとの読めた量（下・横持ちは右の枠いっぱいのグラフ） */
 .st-count {
-  position: absolute;
-  z-index: 1;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: end;
-  gap: 2px 12px;
-  padding: 6px 10px;
-  background: var(--pl-ink);
-  color: var(--pl-paper);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: var(--half-w);
+  height: var(--half-h);
+  padding: 14px var(--side) 12px;
 }
 .st-big {
   display: flex;
   align-items: baseline;
-  gap: 5px;
+  gap: 8px;
 }
 .st-big b {
   font-family: var(--pl-num);
   font-weight: 400;
-  font-size: 26px;
-  letter-spacing: -0.03em;
+  font-size: 54px;
+  letter-spacing: -0.04em;
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 .st-big span {
-  font-size: 11px;
+  font-size: 15px;
   font-weight: 900;
 }
 .st-sub {
-  grid-column: 1 / -1;
   margin: 0;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 900;
   line-height: 1.4;
 }
 .st-strip {
   position: relative;
-  height: 26px;
+  flex: 1;
+  min-height: 0;
   display: flex;
   align-items: flex-end;
-  gap: 1px;
+  gap: 2px;
+  border-bottom: var(--pl-rule) solid var(--pl-ink);
 }
 .st-strip i {
   flex: 1;
-  background: var(--pl-paper);
+  background: var(--pl-ink);
   transition: height 0.3s var(--ease-out);
 }
-.st-strip i.later {
-  opacity: 0.35;
-}
-.st-strip i.none {
-  opacity: 0.35;
+.st-strip :is(.later, .none) {
+  opacity: 0.25;
 }
 .st-strip em {
   position: absolute;
-  top: -3px;
-  bottom: 0;
-  width: 2px;
-  margin-left: -1px;
-  background: var(--stage-accent);
-}
-.st-count.alone {
   top: 0;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: center;
-  gap: 16px;
-  padding: 20px;
-}
-.st-count.alone .st-big b {
-  font-size: 60px;
-}
-.st-count.alone .st-big span {
-  font-size: 15px;
-}
-.st-count.alone .st-strip {
-  height: 72px;
-  gap: 2px;
-}
-.st-count.alone .st-sub {
-  font-size: 12px;
+  bottom: 0;
+  width: 4px;
+  margin-left: -2px;
+  background: var(--stage-accent);
 }
 /* 太い道（探す段。道と枝は canvas） */
 .st-road {
@@ -814,11 +741,7 @@
   position: relative;
   z-index: 1;
   flex: none;
-  width: calc(var(--sq) + 2 * var(--pl-rule));
-  height: var(--sq);
-  margin: 0 auto;
-  border: solid var(--pl-ink);
-  border-width: 0 var(--pl-rule);
+  height: var(--half-h);
   background: var(--pl-paper);
 }
 .rs-cube {
@@ -896,7 +819,7 @@
   cursor: pointer;
 }
 .rs-right {
-  flex: 1 0 var(--sq);
+  flex: 1 0 var(--half-h);
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -1239,15 +1162,17 @@
   }
   .rs {
     display: grid;
-    grid-template-columns: calc(var(--nav-col) + var(--sq) + 2 * var(--pl-rule)) minmax(0, 1fr);
-    grid-template-rows: auto minmax(var(--sq), 1fr);
+    grid-template-columns: calc(var(--nav-col) + var(--half-w) + 2 * var(--pl-rule)) minmax(0, 1fr);
+    grid-template-rows: auto minmax(var(--half-w), 1fr);
   }
   .rs > .pl-band {
     grid-column: 1 / -1;
   }
   .rs-hero {
     grid-area: 2 / 1;
-    margin: 0 0 0 var(--nav-col);
+    margin-left: var(--nav-col);
+    border: solid var(--pl-ink);
+    border-width: 0 var(--pl-rule);
     box-shadow: 0 var(--pl-rule) 0 var(--pl-ink);
   }
   .rs-right {
@@ -1257,7 +1182,7 @@
     border-top: 0;
   }
   .rs-more {
-    padding-left: calc(var(--nav-col) + var(--sq) + 20px);
+    padding-left: calc(var(--nav-col) + var(--half-w) + 20px);
     padding-right: max(14px, env(safe-area-inset-right));
   }
 }
@@ -1277,11 +1202,8 @@
 .rs-video {
   position: relative;
   flex: none;
-  width: calc(var(--sq) + 2 * var(--pl-rule));
-  height: calc(var(--sq) + var(--pl-rule));
-  margin: 0 auto;
-  border: solid var(--pl-ink);
-  border-width: 0 var(--pl-rule) var(--pl-rule);
+  height: calc(var(--half-h) + var(--pl-rule));
+  border-bottom: var(--pl-rule) solid var(--pl-ink);
   cursor: pointer;
   animation: rs-open 0.42s cubic-bezier(0.2, 0.9, 0.25, 1);
 }
@@ -1384,20 +1306,21 @@
 @media (orientation: landscape) {
   .rs.rs-cmp {
     grid-template-columns: var(--nav-col) auto auto minmax(0, 1fr);
-    grid-template-rows: auto var(--sq);
+    grid-template-rows: auto var(--half-w);
   }
   .rs-cmp .rs-video {
     grid-area: 2 / 2;
-    height: var(--sq);
-    margin: 0;
-    border-bottom: 0;
+    width: calc(var(--half-w) + 2 * var(--pl-rule));
+    height: var(--half-h);
+    border: solid var(--pl-ink);
+    border-width: 0 var(--pl-rule);
     animation-name: rs-open-side;
   }
   .rs-cmp .rs-hero {
     grid-area: 2 / 3;
     margin: 0;
     border-left: 0;
-    width: calc(var(--sq) + var(--pl-rule));
+    width: calc(var(--half-w) + var(--pl-rule));
   }
   .rs-cmp .rs-cmp-band .pl-band-top {
     display: none;
@@ -1414,18 +1337,35 @@
     right: max(14px, env(safe-area-inset-right));
     margin: 0;
   }
+  /* 左の列は太い線で四角く区切る */
   .rs-cmp-ctl {
+    --in: calc(env(safe-area-inset-left) * 0.75);
     grid-area: 2 / 1;
-    flex-direction: column;
-    justify-content: space-evenly;
-    padding-left: calc(env(safe-area-inset-left) * 0.75);
+    display: grid;
+    grid-auto-rows: 1fr;
+    align-items: stretch;
+    justify-content: stretch;
+    box-shadow: 0 var(--pl-rule) 0 var(--pl-ink);
+  }
+  .rs-cmp-ctl > button {
+    border-bottom: var(--pl-rule) solid var(--pl-ink);
+    width: 100%;
+    height: auto;
+    padding: 0 0 0 var(--in);
+  }
+  .rs-cmp-ctl > .on {
+    background: var(--pl-ink);
+    color: var(--pl-paper);
   }
   .rs-cmp-ctl [role="radiogroup"] {
     display: flex;
+    padding-left: var(--in);
   }
   .rs-cmp-ctl [role="radio"] {
-    min-width: 22px;
-    padding: 0 2px;
+    flex: 1;
+    min-width: 0;
+    height: auto;
+    padding: 0;
   }
   .rs-cmp-ctl .side {
     display: block;
@@ -1861,13 +1801,24 @@
   .page > .pl-band {
     margin-left: calc(-1 * (var(--nav-col) + var(--pl-rule)));
   }
-  /* 成績とグラフ 2 つが 1 画面に入り、下に履歴の頭がのぞく */
+  /* 成績とグラフ 2 つで、ちょうど 1 画面（履歴は下へ流した先） */
+  .shell[data-screen="data"] .stat-tiles {
+    height: 66px;
+  }
   .shell[data-screen="data"] .chart-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    height: calc(var(--app-h, 100dvh) - var(--band-h) - var(--pl-rule) - 66px);
     border-bottom: var(--pl-rule) solid var(--pl-ink);
   }
   .shell[data-screen="data"] .chart-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
     border-bottom: 0;
+  }
+  .shell[data-screen="data"] .chart-card .viz {
+    flex: 1;
+    min-height: 0;
   }
   .shell[data-screen="data"] .chart-card + .chart-card {
     border-left: var(--pl-rule) solid var(--pl-ink);

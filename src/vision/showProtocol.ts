@@ -25,8 +25,6 @@ export interface ReadShow {
   total: number;
   fps: number; // 受け取ったフレームの 1 秒あたりの枚数（まだ分からなければ 0）
   source: "swift" | "video"; // 読んでいるもの: Swift が読んだカメラの全フレーム（RefineInput.native）か、録画
-  // そのフレームで直接読めたマーカーの四隅（録画の画素の座標）: [ID, x0, y0, x1, y1, x2, y2, x3, y3] を並べたもの（録画の早送りの上に枠を描く）
-  marks?: number[];
   // キューブの傾き（カメラの面の並び → カメラ。行優先 3×3。求まらなければなし）。読めたマスを映像と同じ角度の 3D で見せる
   tilt?: number[];
 }
