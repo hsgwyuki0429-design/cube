@@ -15,14 +15,15 @@ import { it } from "vitest";
 import { STICKERS, stickerPipelineOf } from "../../src/aruco/design";
 import { ARUCO_REFS } from "../../src/aruco/palette";
 import { StartDetector } from "../../src/app/startDetect";
-import { VIEW, applyMove, inverseMove, statesEqual } from "../../src/cube/model";
+import { MOVE_NAMES, NORMAL, ORIENTATIONS, VIEW, apply, applyMove, faceOfNormal, inverseMove, statesEqual } from "../../src/cube/model";
+import { stickerIds } from "../../src/cube/stickers";
 import { TrackerEngine } from "../../src/track/engine";
 import type { FrameReading } from "../../src/track/observer";
 import type { OfflineForward } from "../../src/track/offline";
 import { LatticeTracker } from "../../src/track/shape/lattice";
 import { type LatFrame, decodeLat, encodeLat } from "../../src/track/shape/latticeWire";
-import { NativeLive } from "../../src/track/shape/nativeLive";
-import type { LiveStateOptions } from "../../src/track/liveState";
+import { NativeLive, type NativeLiveFrame } from "../../src/track/shape/nativeLive";
+import type { LayerHint, LiveStateOptions } from "../../src/track/liveState";
 import { type SightFrame, sightFrame } from "../../src/track/sight";
 import { slotsPlausible } from "../../src/track/slotCheck";
 import type { DecodedMove } from "../../src/track/types";
@@ -33,7 +34,7 @@ import { liveEngineOptions } from "./liveReplay.debug.test";
 import { loadBundleLive, loadExport, loadNativeReads } from "./lib/recording";
 
 type Reading = FrameReading & { sight?: SightFrame };
-const LEAD_MS = 6000; // 最初の手の前から読み始める長さ
+const LEAD_MS = Number(process.env.LS_LEAD ?? 6000); // 最初の手の前から読み始める長さ
 
 it("材料を作る", async () => {
   const file = process.env.LS_VIDEO;
@@ -107,6 +108,11 @@ interface Variant {
   turn?: boolean; // 当てはめが層の回転を見ているフレームも使う
   noquads?: boolean; // マーカーの四隅を読みに入れない（下調べを始めたときの本体の ?nativelive=1 と同じ: 向きが付かず、開始の判定とソルブ中の推定が働かない）
   old?: boolean; // ソルブ中の推定（liveState）に切り替えず、今までの追跡（デコーダ）のまま
+  team?: ("s" | "t" | "h")[];
+  reseedMs?: number; // 多数と違うのがこれだけ続いたら合わせ直す（既定 150）
+  vote?: number;
+  oracle?: number;
+  hint?: boolean; // 当てはめが見た層の回転（全フレーム）を渡す
   pieces?: Partial<LiveStateOptions>; // ソルブ中の推定の設定
   prior?: boolean; // 手順の知識（精密解析の既定）を使う
 }
@@ -128,6 +134,31 @@ export const VARIANTS: Record<string, Variant> = {
   gap0fix0: { kind: "live", gap: 0, pieces: { fixRun: 0 } },
   gap8fix6: { kind: "live", gap: 8, pieces: { fixRun: 6 } },
   gap0turnfix12: { kind: "live", gap: 0, turn: true, pieces: { fixRun: 12 } },
+  gap15w: { kind: "live", gap: 15, pieces: { keepBits: 24, maxHyps: 150 } },
+  gap15h: { kind: "live", gap: 15, hint: true, pieces: { hintBits: 12 } }, // 当てはめが見た層の回転を手がかりに
+  gap15h20: { kind: "live", gap: 15, hint: true, pieces: { hintBits: 20 } },
+  gap15h6: { kind: "live", gap: 15, hint: true, pieces: { hintBits: 6 } },
+  gap15turnh: { kind: "live", gap: 15, turn: true, hint: true, pieces: { hintBits: 12 } },
+  gap0h: { kind: "live", gap: 0, hint: true, pieces: { hintBits: 12 } },
+  gap0turnh: { kind: "live", gap: 0, turn: true, hint: true, pieces: { hintBits: 12 } },
+  // 前後 W ms の全フレームの多数決で、同じマスに同じ ID が続かない読みを捨てる（W ms 遅れる）
+  gap15m12: { kind: "live", gap: 15, vote: 12 },
+  gap15m25: { kind: "live", gap: 15, vote: 25 },
+  gap15turnm12: { kind: "live", gap: 15, turn: true, vote: 12 },
+  gap15turnm25: { kind: "live", gap: 15, turn: true, vote: 25 },
+  gap8turnm25: { kind: "live", gap: 8, turn: true, vote: 25 },
+  gap0turnm25: { kind: "live", gap: 0, turn: true, vote: 25 },
+  // 層の手がかりが正解と同じだったときの上限（回し終わりの 20ms 後に届く。oracle = 届く割合）
+  gap15o100: { kind: "live", gap: 15, oracle: 1, pieces: { hintBits: 12 } },
+  gap15o75: { kind: "live", gap: 15, oracle: 0.75, pieces: { hintBits: 12 } },
+  gap15turno75: { kind: "live", gap: 15, turn: true, oracle: 0.75, pieces: { hintBits: 12 } },
+  // 全フレームを N 本の追跡に 1 枚ずつ順番に配り（1 本は 60 枚/秒ほど）、いちばん多い状態を出す。多数と違うままの追跡は多数の仮説に合わせ直す
+  team4: { kind: "live", gap: 0, team: ["s", "s", "s", "s"] },
+  team4nofix: { kind: "live", gap: 0, team: ["s", "s", "s", "s"], reseedMs: Infinity },
+  team8: { kind: "live", gap: 0, team: ["s", "s", "s", "s", "t", "t", "t", "t"] }, // s = 回っていないフレームだけ・t = 回っているフレームも
+  team4t: { kind: "live", gap: 0, team: ["t", "t", "t", "t"] },
+  team8h: { kind: "live", gap: 0, team: ["s", "s", "s", "s", "h", "h", "h", "h"] }, // h = 層の手がかり（6 ビット）も
+  team12: { kind: "live", gap: 0, team: ["s", "s", "s", "s", "t", "t", "t", "t", "h", "h", "h", "h"] },
   fwd: { kind: "forward" },
   fwdprior: { kind: "forward", prior: true },
 };
@@ -143,6 +174,10 @@ function rewind(state: Uint8Array, moves: DecodedMove[], at: number, until: numb
 
 interface Runner {
   push(i: number): boolean; // 読み i を入れる（使わなければ false）
+  engine?: TrackerEngine;
+  see?(i: number): void; // 使わないフレームの、層の回し終わりだけ見る
+  moves?(): DecodedMove[];
+  note?(): string;
   switched?(): number | null; // 開始と決めてソルブ中の推定に切り替えた時刻（ms）
   shown(delay: number, now: number): { state: Uint8Array; orient: number };
 }
@@ -197,6 +232,7 @@ it("比べる", () => {
     };
     const seeds = Number(process.env.LS_SEEDS ?? 0);
     const [lat0, js0] = [lat, js];
+    const latAll = lat;
     for (const name of names) for (let seed = 0; seed < Math.max(1, seeds); seed++) {
       // seed 0 は落とさない
       let x = seed * 7919 + 1;
@@ -207,7 +243,7 @@ it("比べる", () => {
       const useJs = v.js !== undefined;
       const times = useJs ? js.map((r) => r.t) : lat.map((f) => f.t);
       if (!times.length) continue;
-      const run = v.kind === "forward" ? forwardRunner(lat, start, v, s0) : liveRunner(useJs ? js : null, lat, start, v);
+      const run = v.kind === "forward" ? forwardRunner(lat, start, v, s0) : v.team ? teamRunner(lat, start, v) : liveRunner(useJs ? js : null, lat, start, v, ref);
       const D = v.kind === "live" && useJs ? [0, 200] : DELAYS;
       // late: 遅らせた分も許したとき（N ms 前の 300ms 前〜N ms 前の状態と比べる）。先を見て中身が正しくなったかを、遅れと分けて見る
       const acc = D.map(() => ({ same: 0, seen: 0, late: 0, n: 0, run: 0, worst: 0, lost: [] as [number, number][] }));
@@ -240,6 +276,11 @@ it("比べる", () => {
           if (same) x.same++;
           if (same || cand.some((j) => sameSeen(S[j], state, orient))) x.seen++;
           if (d ? truthAt(T - d).some((j) => statesEqual(S[j], state)) : same) x.late++;
+          if (!d && !same && x.run === 300 && process.env.LS_TRACE) {
+            const near = (t: number) => t > T - 700 && t < T + 50;
+            const tm = ref!.moves.filter((m) => near(m.end) || near(m.start)).map((m) => `${MOVE_NAMES[m.move]}@${m.start.toFixed(0)}-${m.end.toFixed(0)}`);
+            console.log(`DBG ${name} ${src} ${T.toFixed(0)} 本当 ${tm.join(" ")} | 追跡 ${run.moves?.().filter((m) => near(m.t)).map((m) => `${MOVE_NAMES[m.move]}${m.inferred ? "?" : ""}@${m.t.toFixed(0)}`).join(" ")} | ${run.note?.() ?? ""} | 当てはめ ${latAll.filter((f) => near(f.t) && f.out.ended).map((f) => `${f.out.ended!.axis}/${f.out.ended!.layer}/${f.out.ended!.quarters}@${f.out.ended!.start.toFixed(0)}-${f.t.toFixed(0)}`).join(" ")}`);
+          }
           if (same && x.run >= 500) x.lost.push([T - x.run, T]);
           x.run = same ? 0 : x.run + 5;
           x.worst = Math.max(x.worst, x.run);
@@ -262,12 +303,21 @@ it("比べる", () => {
       };
       if (acc[0].run >= 500) acc[0].lost.push([s1 - acc[0].run, s1]);
       console.log(JSON.stringify(row));
+      if (process.env.LS_TRACE && v.hint) console.log(`DBG 層の手がかり ${src} ${name} 当たり ${hintStat.ok}/${hintStat.n}（本当の手 ${ref!.moves.length}）外れ ${hintStat.bad.join(" ")}`);
+      Object.assign(hintStat, { n: 0, ok: 0, bad: [] });
       if (process.env.LS_LOST) console.log(`  外れ 0.5 秒以上: ${acc[0].lost.map(([a, b]) => `${(a / 1000).toFixed(2)}〜${(b / 1000).toFixed(2)}`).join("・")}`);
       if (process.env.LS_OUT_JSON) appendFileSync(process.env.LS_OUT_JSON, `${JSON.stringify(row)}\n`);
     }
   }
 }, 3600000);
 
+const AXIS_FACE = [0, 1, 2].map((a) => [1, -1].map((d) => NORMAL.findIndex((n) => n[a] === d)));
+const hintStat = { n: 0, ok: 0, bad: [] as string[] };
+function cellsOf(f: NativeLiveFrame): Map<number, number> {
+  const m = new Map<number, number>();
+  for (const fc of f.result.faces) fc.ids?.forEach((id, c) => id >= 0 && fc.valid[c] && m.set(id, fc.slot * 9 + c));
+  return m;
+}
 const SEEN_SLOTS = [2, 0, 1]; // 手前の 3 面
 function sameSeen(a: Uint8Array, b: Uint8Array, o: number): boolean {
   for (const slot of SEEN_SLOTS) for (let c = 0; c < 9; c++) if (a[VIEW[(o * 6 + slot) * 9 + c]] !== b[VIEW[(o * 6 + slot) * 9 + c]]) return false;
@@ -275,25 +325,84 @@ function sameSeen(a: Uint8Array, b: Uint8Array, o: number): boolean {
 }
 
 // 今のライブの追跡（vision.worker.ts の track と同じ通し方。開始の判定でソルブ中の推定に切り替える: liveReplay と同じ）
-function liveRunner(js: Reading[] | null, lat: LatFrame[], start: Uint8Array, v: Variant): Runner {
+function liveRunner(js: Reading[] | null, lat: LatFrame[], start: Uint8Array, v: Variant, ref: RefineResult | null = null): Runner {
   const engine = new TrackerEngine(start, ARUCO_REFS, liveEngineOptions());
   engine.setOptions({ pieces: false });
   const starter = new StartDetector();
   const order = {};
-  const native = new NativeLive(v.gap ?? 15, false, !v.turn);
+  const native = v.vote ? new NativeLive(0, false, false) : new NativeLive(v.gap ?? 15, false, !v.turn);
+  const buf: { f: NativeLiveFrame; turn: boolean; at: Map<number, number> }[] = []; // vote: ID → カメラのマス
+  let done = 0; // buf のうち使い終わった数
+  let oracleK = 0;
   let switched = 0;
   let last = -Infinity;
+  // 当てはめの軸で見た、まだ渡していない回し終わり。渡すときの当てはめの向きでカメラの面に、姿勢でキューブの面に直す
+  let pending: { face: number; amount: number; start: number; end: number }[] = [];
+  const hintsFor = (r: FrameReading): ((orient: number) => LayerHint[]) | undefined => {
+    if (!pending.length) return undefined;
+    const Q = ORIENTATIONS[(native as unknown as { reader: { lastO: { o: number } } }).reader.lastO.o];
+    // 姿勢: 一番合う仮説の状態で、読めた ID がいちばん多く合う向き（決まらなければ手がかりを使わない）
+    const ids = stickerIds(engine.live ? engine.live.display() : engine.decoder.best().state);
+    const score = Array.from({ length: 24 }, (_, o) => {
+      let n = 0;
+      for (const f of r.faces) (f.ids ?? []).forEach((id, c) => id >= 0 && f.valid[c] && (n += ids[VIEW[(o * 6 + f.slot) * 9 + c]] === id ? 1 : -1));
+      return n;
+    });
+    const top = Math.max(...score);
+    const orient = score.indexOf(top);
+    if (top < 3 || score.filter((x) => x > top - 2).length > 1) {
+      if (++waits > 6) pending = [];
+      return undefined;
+    }
+    waits = 0;
+    return () => {
+      const out = pending.map((p) => {
+        const cam = faceOfNormal(apply(Q, NORMAL[p.face]));
+        return { ...p, face: Math.floor(VIEW[(orient * 6 + cam) * 9 + 4] / 9) };
+      });
+      pending = [];
+      if (ref && !dbg) for (const h of out) {
+        const near = ref.moves.filter((m) => m.end > h.start - 100 && m.start < h.end + 100);
+        hintStat.n++;
+        if (near.some((m) => m.move === h.face * 3 + h.amount - 1)) hintStat.ok++;
+        else hintStat.bad.push(`${MOVE_NAMES[h.face * 3 + h.amount - 1]}@${h.start.toFixed(0)}`);
+      }
+      return out;
+    };
+  };
+  const oracleHints = (t: number): ((orient: number) => LayerHint[]) | undefined => {
+    const out: LayerHint[] = [];
+    for (; oracleK < ref!.moves.length && ref!.moves[oracleK].end + 20 <= t; oracleK++) {
+      const m = ref!.moves[oracleK];
+      if ((oracleK * 0.6180339) % 1 < v.oracle!) out.push({ face: Math.floor(m.move / 3), amount: (m.move % 3) + 1, start: m.start, end: m.end });
+    }
+    return out.length ? () => out : undefined;
+  };
+  let waits = 0;
+  const see = (i: number) => {
+    const e = lat[i].out.ended;
+    // 上から見て時計回り = 外向きの軸のまわりに −90°。中層は使わない
+    if (v.hint && e && e.layer !== 0 && e.quarters % 4 !== 0) pending.push({ face: AXIS_FACE[e.axis][e.layer > 0 ? 0 : 1], amount: ((-e.quarters * e.layer) % 4 + 4) % 4, start: e.start, end: e.end });
+  };
+  const dbg = !process.env.LS_TRACE;
   const track = (r0: FrameReading, sight: SightFrame | undefined) => {
     const r = sight && r0.faces.length && !slotsPlausible(sight) ? { ...r0, faces: [] } : r0;
     if (!switched) starter.frame(r.t, sight, start);
-    const u = engine.push(r, sight);
+    const u = engine.push(r, sight, undefined, (v.hint || v.oracle) && sight?.faces.length && r.faces.length ? (v.oracle ? oracleHints(r.t) : hintsFor(r)) : undefined);
     if (!v.old && !switched && u && starter.push(u, 0, r.t) !== null) {
       engine.setOptions({ pieces: v.pieces ?? {} });
       switched = Math.round(r.t);
     }
   };
   return {
+    engine,
+    see,
     switched: () => switched || null,
+    moves: () => (engine.live ? engine.live.moves() : engine.decoder.bestMoves()),
+    note: () => {
+      const st = engine.live?.stats;
+      return st ? `見失い ${st.lost} 置き直し ${st.relocated} 復帰 ${st.recovered} 深 ${st.deep}` : "";
+    },
     push(i) {
       if (js) {
         const r = js[i];
@@ -302,7 +411,34 @@ function liveRunner(js: Reading[] | null, lat: LatFrame[], start: Uint8Array, v:
         track(r, r.sight?.faces.length ? r.sight : undefined);
         return true;
       }
-      const got = native.read([lat[i]]);
+      see(i);
+      const now = lat[i].t;
+      let got = native.read([lat[i]]);
+      if (v.vote) {
+        for (const f of got) buf.push({ f, turn: !!lat[i].out.turn, at: cellsOf(f) });
+        got = [];
+        for (; done < buf.length && buf[done].f.t + v.vote <= now; done++) {
+          const c = buf[done];
+          if (c.f.t - last < (v.gap ?? 15) || (!v.turn && c.turn)) continue;
+          const near = buf.slice(Math.max(0, done - 30), done + 30).filter((x) => Math.abs(x.f.t - c.f.t) <= v.vote! && x !== c && x.f.result.faces.length);
+          const ok = (id: number, at: number) => {
+            let y = 0;
+            let n = 0;
+            for (const x of near) {
+              const a = x.at.get(id);
+              if (a === at) y++;
+              else if (a !== undefined) n++;
+            }
+            return y >= 2 && y > 2 * n;
+          };
+          last = c.f.t;
+          const faces = c.f.result.faces.map((fc) => {
+            const keep = fc.valid.map((on, k) => on && ok(fc.ids![k], fc.slot * 9 + k));
+            return { ...fc, valid: keep, ids: fc.ids!.map((id, k) => (keep[k] ? id : -1)) };
+          });
+          got.push({ ...c.f, result: { ...c.f.result, faces: faces.filter((fc) => fc.valid.some(Boolean)) } });
+        }
+      }
       for (const f of got) {
         const r0 = v.noquads ? { ...f.result, quads: [] } : f.result;
         const res = orderedSlotJump(order, r0.faces, f.t) ? { ...r0, faces: [] } : r0;
@@ -320,6 +456,49 @@ function liveRunner(js: Reading[] | null, lat: LatFrame[], start: Uint8Array, v:
       const base = live ? live.best().base : engine.base;
       return { state: rewind(state, live ? live.moves() : engine.decoder.bestMoves(), base?.at ?? 0, now - delay), orient };
     },
+  };
+}
+
+function teamRunner(lat: LatFrame[], start: Uint8Array, v: Variant): Runner {
+  const kinds: Record<string, Variant> = { s: { kind: "live", gap: 0 }, t: { kind: "live", gap: 0, turn: true }, h: { kind: "live", gap: 0, hint: true, pieces: { hintBits: 6 } } };
+  const all = v.team!.map((k) => liveRunner(null, lat, start, kinds[k]));
+  const odd = all.map(() => -1); // 多数と違い始めた時刻
+  let lead = 0;
+  const after = v.reseedMs ?? 150;
+  const elect = (t: number) => {
+    const keys = all.map((r) => (r.engine!.live ? r.engine!.live.display().join("") : ""));
+    const n = new Map<string, number>();
+    for (const k of keys) if (k) n.set(k, (n.get(k) ?? 0) + 1);
+    if (!n.size) return;
+    const most = Math.max(...n.values());
+    if (!keys[lead] || n.get(keys[lead])! < most) lead = keys.findIndex((k) => k && n.get(k) === most);
+    all.forEach((r, i) => {
+      if (keys[i] === keys[lead] || !r.engine!.live || most * 2 < all.length) {
+        odd[i] = -1;
+        return;
+      }
+      if (odd[i] < 0) odd[i] = t;
+      if (t - odd[i] < after) return;
+      const [to, from] = [r.engine!.live as unknown as { hyps: object[]; anchor: unknown }, all[lead].engine!.live as unknown as { hyps: object[]; anchor: unknown }];
+      to.hyps = from.hyps.map((h) => ({ ...h }));
+      to.anchor = from.anchor;
+      odd[i] = -1;
+    });
+  };
+  return {
+    switched: () => all[lead].switched!(),
+    moves: () => all[lead].moves!(),
+    note: () => all[lead].note!(),
+    push(i) {
+      let used = false;
+      all.forEach((r, k) => {
+        if (i % 4 === k % 4) used = r.push(i) || used;
+        else r.see?.(i);
+      });
+      if (used) elect(lat[i].t);
+      return used;
+    },
+    shown: (delay, now) => all[lead].shown(delay, now),
   };
 }
 

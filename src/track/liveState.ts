@@ -61,6 +61,9 @@ export interface LiveStateOptions {
   // （そこにいたはずのピースは「分からない」。0 = しない）。食い違いの点数は続いた分だけ差分で足すので 1 つのピースでは lostBits に届かず、
   // ほかの仮説もないと、読みと食い違ったまま最後まで戻らなかった（docs/history.md の「ソルブ中に 3D が一度外れると戻らない」）
   fixRun: number;
+  // 当てはめが見た層の回転（LayerHint。push の hints）と合わない仮説に足すビット（0 = 使わない。既定）。合う手を 1 つ足した子も必ず照らす。
+  // 今の当てはめの当たりは 6〜8 割で、強くすると下がった →「ライブを Swift の 240fps で動かす下調べ」
+  hintBits: number;
   fixChain: boolean; // センター 1 つのまとまりの読みも置き直しに数える（ほかの読みが fixAgree 以上合い、食い違うのが 1 つだけのとき）
   fixAgree: number;
   // 案 1（推定の中の作り変え。0 = しない）: 一番よい仮説が、仮説に頼らない置き方の読み（fixedReads）の resyncN 個以上・
@@ -109,6 +112,7 @@ export const DEFAULT_LIVE_STATE: LiveStateOptions = {
   lostAll: false,
   solvedMin: 8,
   fixRun: 3,
+  hintBits: 0,
   fixChain: true,
   fixAgree: 3,
   resyncN: 0,
@@ -118,6 +122,15 @@ export const DEFAULT_LIVE_STATE: LiveStateOptions = {
   rotDeg: 75,
   rotMs: 600,
 };
+
+// 当てはめが見た、回し終わった層（キューブの面 face を時計回りに amount × 90°。start 〜 end）
+export interface LayerHint {
+  face: number;
+  amount: number;
+  start: number;
+  end: number;
+}
+const HINT_SLACK_MS = 60;
 
 const KIND_DIRECT = 0;
 const KIND_FRAGMENT = 1;
@@ -700,13 +713,13 @@ export class LiveState {
 
   // 1 フレームの見え方（読みの式は liveFrame で。面の置き方の記憶はこの中で更新する）
   lastFrame: LiveFrame | null = null; // 最後の読み（案 2 の比べる物差しに使う）
-  pushSight(sight: SightFrame): boolean {
+  pushSight(sight: SightFrame, hints?: (orient: number) => LayerHint[]): boolean {
     this.lastFrame = liveFrame(sight, this.memory, this.options);
-    return this.push(this.lastFrame);
+    return this.push(this.lastFrame, hints);
   }
 
   // 1 フレームの読み（式がなければ何もしない）
-  push(fr: LiveFrame): boolean {
+  push(fr: LiveFrame, hintsOf?: (orient: number) => LayerHint[]): boolean {
     this.stats.frames++;
     if (fr.orient >= 0) this.orient = fr.orient;
     if (!fr.n && !fr.centers.length) return false;
@@ -729,6 +742,16 @@ export class LiveState {
     const bestOf: number[] = [];
     const tA = performance.now();
     for (const h of parents) bestOf.push(this.pick(h, fr, 0, o.maxK, moveBits, glob, children));
+    // 当てはめが見た層の回転: その手を 1 つ足した子も照らす（読みだけでは、手の分より合わないと足さないので）
+    const hints = o.hintBits && hintsOf ? hintsOf(this.orient) : [];
+    for (const hint of hints)
+      for (const h of parents) {
+        if (follows(h.tail, hint)) continue;
+        const hp = this.learnPhi(h, fr);
+        const seq = [hint.face * 3 + hint.amount - 1];
+        const last = this.scoreSeq(h, hp, fr, seq);
+        children.push({ h, hp, k: 1, i: -1, seq, cost: h.cost + moveBits[1] + last, last });
+      }
     // 深く照らす: 一番よい子でもこのフレームの読みと食い違う（3 手以上を 1 つの間に回した）
     let bestLast = Infinity;
     for (const c of children) if (c.cost <= glob.best + 1e-9) bestLast = Math.min(bestLast, c.last);
@@ -762,8 +785,9 @@ export class LiveState {
     const made = new Map<string, LiveHyp>();
     const t0 = this.lastT;
     for (const ch of children) {
-      if (ch.cost > glob.best + o.keepBits) continue;
+      if (ch.cost > glob.best + o.keepBits + (hints.length ? o.hintBits : 0)) continue;
       const h = this.child(ch, fr, t0);
+      for (const hint of hints) if (!follows(h.tail, hint)) h.cost += o.hintBits;
       const key = keyOf(h);
       const have = made.get(key);
       if (!have || h.cost < have.cost) made.set(key, h);
@@ -1401,6 +1425,17 @@ export class LiveState {
   stateOf(h: LiveHyp): CubeState {
     return toCubeState(Array.from(h.mask, (m, p) => positionOf(clsOf(p), single(m) ? bitIndex(m) : 0)));
   }
+}
+
+// 手順の終わりの方（層が回っていた間）に、その層をその量だけ回した手があるか
+function follows(tail: MoveNode | null, hint: LayerHint): boolean {
+  let q = 0;
+  for (let n = tail; n && n.t >= hint.start - HINT_SLACK_MS; n = n.prev) {
+    if (((n.move / 3) | 0) !== hint.face) continue;
+    q = (q + (n.move % 3) + 1) & 3;
+    if (q === hint.amount) return true;
+  }
+  return false;
 }
 
 // 仮説に頼らない置き方の読み（ピース → 位置）: 置き方の決まった面（mode 0）と、センター 1 つの面のうち画像の上の向きの続きで置き方が 1 つに
