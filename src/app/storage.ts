@@ -19,7 +19,7 @@ export interface Solve {
   moves: SolveMove[];
   tps: number;
   splits?: { name: string; t: number; moves: number }[];
-  // カメラから見えたキューブの連続的な向き（計測開始からの ms と四元数 x y z w。1 秒 10 回ほど）。リザルト画面の 3D（実際の向き）で使う
+  // カメラから見えたキューブの連続的な向き（計測開始からの ms と四元数 x y z w。1 秒 10 回ほど）。リザルト画面の 3D が持ち方と傾きを決めるのに使う（motion がないとき）
   poses?: number[][];
   // 見えた通りの 3D 再生（?lattice=1 のときだけ。src/track/shape/latticeMotion.ts）: 格子の追跡が見たキューブの向き（計測開始からの ms と
   // 四元数 x y z w。約 60 回/秒）と、手ごとに層が実際に回った進み（i = moves の番号、pts = [計測開始からの ms, 0〜1]）
