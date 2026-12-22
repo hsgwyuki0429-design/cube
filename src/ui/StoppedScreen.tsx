@@ -2,8 +2,8 @@
 // 画面録画がそのまま縦動画になる。3 つの段:
 //   1. 録画を読む: 録画を早送りで流し（精密解析が読んだ時刻に合わせて送る。キューブの所を切り抜く）、直接読めたマーカーに枠。読めたマスの
 //      合計のカウンター・時間ごとの読めた量の帯。録画が大きすぎる・まだないときは 2D の等角のキューブ（左と下の面は鏡に映して）
-//   2. 解き直し: 「探索の木」（src/ui/searchTree.ts）。左下（崩した状態）から前向き、右上（揃った）から後ろ向きに伸び、落とした枝は薄く消え、
-//      一番よい道は手の名前つき。つないだら光る。調べた仮説の数のカウンター
+//   2. 解き直し: 「太い道」（src/ui/searchRoad.ts）。崩した状態と揃った状態から手の箱の道が伸び、外れた枝は × で切れ、つながったら
+//      1 本の道と「つながった」。下に調べた仮説の数
 //   3. 答えが出たら、リザルト画面（src/ui/ResultScreen.tsx。タイムラインを中心に、最初から実際の速さで 1 回再生する）
 // 知らせは精密解析の Worker から（src/app/stopShow.ts・src/vision/showFeed.ts）。途中の前向きだけの答えは出さない（巻き戻しが起きる）。
 // 速報値（failed）はタイムと速報値の印だけ、一部推定（partial）は端が不確かなことを出す
@@ -19,11 +19,12 @@ import { DevExport } from "./DevExport";
 import { ResultScreen, resultData } from "./ResultScreen";
 import { type LabelAt, type Size, drawIsoCube, drawTimed, fitCanvas, watchSize } from "./stopDraw";
 import { CropFollower, cropFor } from "./cubeCrop";
-import { TreeSide, TreeView, drawTree } from "./searchTree";
+import { Road, roadGoal } from "./searchRoad";
 import { muxRecording } from "../vision/mp4Mux";
 
 const STICKER = displayColors(ARUCO_NAMES); // 面ごとの表示色（揃った状態の facelet の面 → 色）
 const BINS = 40;
+const MET_MS = 700; // 「つながった」を見せる時間
 
 type Stage = "read" | "search" | "result";
 
@@ -320,64 +321,48 @@ function ReadStage({ startT, endT }: { startT: number; endT: number }) {
   );
 }
 
-// ---- 2. 解き直し: 探索の木・調べた数 ----
+// ---- 2. 解き直し: 太い道・調べた数 ----
 
-const STAGE_NAME: Record<SearchShow["stage"], string> = { first: "", deep: "深く探し直しています", stop: "止めた所で解き直しています" };
+const STAGE_NAME: Record<SearchShow["stage"], string> = { first: "手順を探す", deep: "深く探し直す", stop: "止めた所で解き直す" };
 
-function SearchStage({ startT, total }: { startT: number; total: number }) {
+function SearchStage({ startT, endT }: { startT: number; endT: number }) {
   const s = useStore(showStore, (x) => x.search);
   const ref = useRef<HTMLCanvasElement>(null);
   const size = useRef<Size>({ w: 0, h: 0 });
-  const view = useRef(new TreeView());
-  // 前向きは左下から右上へ、後ろ向きは右上から左下へ
-  const sides = useRef<{ stage: string; f: TreeSide; b: TreeSide } | null>(null);
-  const meet = !!s && s.meetT !== null;
-  const sRef = useRef(s);
+  const met = !!s && s.meetT !== null;
+  const sRef = useRef(s); // 毎フレームの描画から読む今の知らせ
   sRef.current = s;
-  if (s && (!sides.current || sides.current.stage !== s.stage)) sides.current = { stage: s.stage, f: new TreeSide([0, 10], [0.8, -0.6]), b: new TreeSide([16, 0], [-0.8, 0.6]) };
-  useEffect(() => {
-    if (!s || !sides.current) return;
-    const now = performance.now();
-    sides.current.f.update(s.f, now);
-    sides.current.b.update(s.b, now);
-  }, [s]);
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
-    const colors = { ink: "#000", faint: "rgba(0,0,0,0.3)", accent: "#ff3b1f", label: "#000" };
+    const css = getComputedStyle(c);
+    const colors = { ink: "#000", paper: "#fff", accent: css.getPropertyValue("--stage-accent").trim() || "#ffd60a" };
+    const font = css.getPropertyValue("--pl-num").trim() || "sans-serif";
+    const road = new Road();
     let raf = 0;
     const off = watchSize(c, size.current, () => undefined);
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
-      const sd = sides.current;
-      if (!sd) return;
-      drawTree(c, size.current, view.current, [sd.f, sd.b], colors, sRef.current?.meetT !== null && !!sRef.current, now);
+      const s = sRef.current;
+      if (s) road.draw(c, size.current, s, roadGoal(s, startT, endT), font, colors, now);
     };
     raf = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(raf);
       off();
     };
-  }, []);
-  const seen = useCountUp(s ? s.f.seen + s.b.seen : 0);
-  const sec = (d: SearchShow["f"]) => (d.t === null ? "—" : `${sec1(Math.max(0, d.t - startT))} 秒`);
+  }, [startT, endT]);
+  const seen = useCountUp(s ? s.f.seen + s.b.seen : 0).toLocaleString();
   return (
     <>
-      <div class="st-media st-tree">
+      <div class="st-media st-road">
         <canvas ref={ref} aria-hidden="true" />
-        <span class="st-tree-label start">崩した状態</span>
-        <span class="st-tree-label end">揃った</span>
+        <span class="st-road-end start">崩した状態</span>
+        <span class="st-road-end goal">揃った</span>
       </div>
-      <section class="st-count" aria-label="手順を探しています">
-        <div class="st-big">
-          <b>{seen.toLocaleString()}</b>
-          <span>通り調べた</span>
-        </div>
-        <p class="st-sub">
-          {meet ? `${sec1(Math.max(0, s!.meetT! - startT))} 秒の所でつながった` : s ? `前から ${sec(s.f)}・後ろから ${sec(s.b)} まで` : "—"}
-          {s && STAGE_NAME[s.stage] ? `・${STAGE_NAME[s.stage]}` : ""}
-        </p>
-        <p class="st-done">録画 {total.toLocaleString()} マス読めた ✓</p>
+      <section class={`st-count st-road-count ${met ? "is-met" : ""}`} aria-label="手順を探しています">
+        <b>{met ? "つながった" : seen}</b>
+        <span>{met ? `${seen} 通りから 1 つ` : "通り調べた"}</span>
       </section>
     </>
   );
@@ -386,7 +371,8 @@ function SearchStage({ startT, total }: { startT: number; total: number }) {
 // ---- 上: 速報のタイムと段の札 ----
 
 function StoppedTop({ r, stage }: { r: Solve; stage: Stage }) {
-  const tag = stage === "read" ? "① 録画を読む" : "② 手順を探す";
+  const search = useStore(showStore, (s) => s.search?.stage ?? "first");
+  const tag = stage === "read" ? "① 録画を読む" : `② ${STAGE_NAME[search]}`;
   return (
     <header class="st-band">
       <div class="st-band-top">
@@ -419,10 +405,19 @@ function Stopped({ advice }: { advice?: preact.ComponentChildren }) {
   const startT = useStore(timerStore, (t) => t.startT);
   const solves = useStore(timerStore, (t) => t.solves);
   const searching = useStore(showStore, (s) => s.search !== null);
-  const total = useStore(showStore, (s) => s.chunks.reduce((a, c) => a + c.sum, 0));
   const endT = startT + (r.provisionalMs ?? r.timeMs);
   const data = useMemo(() => (r.analysis === "pending" ? null : resultData(r)), [r.id, r.analysis, r.moves, r.scramble]);
-  const stage: Stage = r.analysis === "pending" ? (searching ? "search" : "read") : "result";
+  // つながったら、1 本の道になった所を見せてからリザルト画面へ（答えが先に来ても MET_MS は見せる）
+  const met = useStore(showStore, (s) => !!s.search && s.search.meetT !== null);
+  const [showMet, setShowMet] = useState(false);
+  const wasPending = useRef(r.analysis === "pending");
+  useEffect(() => {
+    if (!met || !wasPending.current) return;
+    setShowMet(true);
+    const id = setTimeout(() => setShowMet(false), MET_MS);
+    return () => clearTimeout(id);
+  }, [met]);
+  const stage: Stage = r.analysis === "pending" ? (searching ? "search" : "read") : showMet ? "search" : "result";
   // 画面の段（E2E・画面録画の確かめ用）
   useEffect(() => {
     (window as unknown as { __cubevisionStopStage?: Stage }).__cubevisionStopStage = stage;
@@ -439,7 +434,7 @@ function Stopped({ advice }: { advice?: preact.ComponentChildren }) {
       <StoppedTop r={r} stage={stage} />
       {advice}
       {stage === "read" && <ReadStage startT={startT} endT={endT} />}
-      {stage === "search" && <SearchStage startT={startT} total={total} />}
+      {stage === "search" && <SearchStage startT={startT} endT={endT} />}
       {/* 開発用の書き出し（解析が終わるまで押せない。リザルト画面ではボタンの下に） */}
       <div class="sp-dev">
         <DevExport />
