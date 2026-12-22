@@ -1,11 +1,12 @@
 // 止めた後の画面に見せる知らせを、精密解析の Worker の中でまとめて 1 秒 10 回まで送る（形は src/vision/showProtocol.ts）。
 // 使うのは精密解析がどのみち出しているもの: 処理したフレームの認識の結果（Refiner.onFrame）と、解き直しの仮説（Refiner.onSearch。
 // offline.ts の観測ごとの 1 歩）。解き方・認識は変えない。DOM もカメラも知らない（tests/showFeed.test.ts）
+import { inverseMove } from "../cube/model";
 import type { Hypothesis } from "../track/decoder";
 import type { SearchStep } from "../track/offline";
 import { type FaceLayer, cellH } from "../aruco/cube";
 import { type Mat3, applyH } from "./homography";
-import { type DirShow, NEAR_COST, type ReadShow, SHOW_EVERY_MS, type SearchShow, type SearchStage, type ShowMessage, TREE_DEPTH, TREE_TOP } from "./showProtocol";
+import { type DirShow, NEAR_COST, type ReadShow, SHOW_EVERY_MS, type SearchShow, type SearchStage, type ShowMessage, RIVALS, RIVAL_MOVES } from "./showProtocol";
 
 // 見失っている観測: 一番よい仮説の観測の矛盾がこれ以上（offline.ts の LOST_COST と同じ）。3 つ続いたら、その始まりで「進んだ所」を止める
 const LOST_COST = 3;
@@ -22,13 +23,14 @@ export class DirTracker {
   private lostRun = 0;
   private prev: Tail[] | null = null;
   private lastHyps: readonly Hypothesis[] = [];
-  private ids = new WeakMap<object, number>();
-  private nextId = 0;
   hyps = 0;
   near = 0;
   dropped = 0;
   steps = 0;
   seen = 0;
+
+  // back: 後ろ向き（手は逆向きに進めている）
+  constructor(private readonly back = false) {}
 
   step(t: number, hyps: readonly Hypothesis[]): void {
     this.steps++;
@@ -69,32 +71,26 @@ export class DirTracker {
 
   show(): DirShow {
     const t = this.lostRun >= LOST_RUN ? this.reach : this.last;
-    return { t, hyps: this.hyps, near: this.near, dropped: this.dropped, steps: this.steps, seen: this.seen, tree: this.tree() };
+    return { t, hyps: this.hyps, near: this.near, dropped: this.dropped, steps: this.steps, seen: this.seen, ...this.best() };
   }
 
-  // 探索の木（送るときだけ作る: 1 秒 10 回まで）。コストのよい TREE_TOP 本の仮説の、最近の TREE_DEPTH 手の節
-  private tree(): number[] {
-    const top = [...this.lastHyps].sort((a, b) => a.cost - b.cost).slice(0, TREE_TOP);
-    if (!top.length) return [];
-    const min = top[0].cost;
-    const idOf = (n: object) => {
-      let id = this.ids.get(n);
-      if (id === undefined) this.ids.set(n, (id = this.nextId++));
-      return id;
+  // 一番よい仮説の手と、ほかの上位の仮説が分かれた所（送るときだけ作る: 1 秒 10 回まで）
+  private best(): { path: number[]; rivals: number[][] } {
+    const top = [...this.lastHyps].sort((a, b) => a.cost - b.cost).slice(0, RIVALS);
+    if (!top.length) return { path: [], rivals: [] };
+    const movesOf = (h: Hypothesis) => {
+      const out: number[] = [];
+      for (let n = h.tail; n; n = n.prev) out.push(this.back ? inverseMove(n.move) : n.move);
+      return out.reverse();
     };
-    const out: number[] = [];
-    const done = new Set<number>();
-    for (const h of top) {
-      const near = h.cost - min <= NEAR_COST ? 1 : 0;
-      let n = h.tail;
-      for (let d = 0; n && d < TREE_DEPTH; d++, n = n.prev) {
-        const id = idOf(n);
-        if (done.has(id)) break;
-        done.add(id);
-        out.push(id, n.prev && d + 1 < TREE_DEPTH ? idOf(n.prev) : -1, n.move, near);
-      }
-    }
-    return out;
+    const path = movesOf(top[0]);
+    const rivals = top.slice(1).map((h) => {
+      const m = movesOf(h);
+      let k = 0;
+      while (k < m.length && m[k] === path[k]) k++;
+      return [k, ...m.slice(k, k + RIVAL_MOVES)];
+    });
+    return { path, rivals };
   }
 }
 
@@ -158,7 +154,7 @@ export class ShowFeed {
   private lastPost = -Infinity;
   private stage: SearchStage | "read" = "read";
   private f = new DirTracker();
-  private b = new DirTracker();
+  private b = new DirTracker(true);
   private meetT: number | null = null;
   private step: SearchShow["step"];
   private sum = 0;
@@ -199,7 +195,7 @@ export class ShowFeed {
     if (stage !== this.stage && stage !== "read") {
       // 深い 2 回目・止めた時刻での解き直しは前向きからやり直す。1 回目は録画を読みながら進めた前向きをそのまま使う
       if (stage !== "first") this.f = new DirTracker();
-      this.b = new DirTracker();
+      this.b = new DirTracker(true);
       this.meetT = null;
       this.step = undefined;
       this.stage = stage;

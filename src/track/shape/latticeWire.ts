@@ -6,7 +6,7 @@
 //         inliers, outliers, quadHits, freeHits, 読み 54（なければ全部 NaN）, 回し終わり (axis, layer, quarters, start, end, cameraAxis)（なければ NaN）
 import type { Vec3 } from "../../cube/model";
 import type { Camera, MarkerObs, QuadObs } from "./fit";
-import type { LatticeOut } from "./lattice";
+import { type LatticeOut, cameraSlots } from "./lattice";
 
 export interface LatFrame {
   t: number;
@@ -38,6 +38,58 @@ export function encodeLat(frames: { t: number; cam: Camera; markers: MarkerObs[]
     else for (let k = 0; k < 6; k++) v.push(Number.NaN);
   });
   return Float64Array.from(v);
+}
+
+/**
+ * 並んだ読みを画像の上で時計回りに q × 90° 回す（d を書き換える）。Swift の読みはいつも縦持ちの向きなので、横持ちのときに映像と同じ向きへ
+ * （src/native/nativeReads.ts）。回すのはマーカーの四隅・画像の真ん中・姿勢・カメラから見たマスの並び・回し終わりのカメラから見た軸。
+ * 層の軸と角度はキューブの側なので変わらない。中心は cam の cx・cy（四隅も同じ中心で回し、当てはめとのずれを変えない）
+ */
+export function turnLat(d: Float64Array, q: number): Float64Array {
+  q = ((q % 4) + 4) % 4;
+  if (!q) return d;
+  // 真ん中からの (x, y)（y は下）を時計回りに
+  const rot = (x: number, y: number): [number, number] => (q === 1 ? [-y, x] : q === 2 ? [-x, -y] : [y, -x]);
+  let i = 0;
+  while (i + 6 <= d.length) {
+    const cx = d[i + 2];
+    const cy = d[i + 3];
+    const [nx, ny] = q === 2 ? [cx, cy] : [cy, cx];
+    const nm = d[i + 4];
+    const nq = d[i + 5];
+    if (i + 6 + nm * 10 + nq * 9 + OUT_LEN > d.length) break; // 途中で切れた読みは decodeLat が知らせる
+    d[i + 2] = nx;
+    d[i + 3] = ny;
+    i += 6;
+    const corners = (at: number) => {
+      for (let k = at; k < at + 8; k += 2) {
+        const [x, y] = rot(d[k] - cx, d[k + 1] - cy);
+        d[k] = nx + x;
+        d[k + 1] = ny + y;
+      }
+    };
+    for (let k = 0; k < nm; k++, i += 10) corners(i + 2);
+    for (let k = 0; k < nq; k++, i += 9) corners(i + 1);
+    const o = d.subarray(i, i + OUT_LEN);
+    i += OUT_LEN;
+    if (Number.isNaN(o[1])) continue;
+    const pose = () => ({ R: Array.from(o.subarray(1, 10)), t: Array.from(o.subarray(10, 13)) as Vec3 });
+    const before = cameraSlots(pose());
+    for (let c = 0; c < 3; c++) [o[1 + c], o[4 + c]] = rot(o[1 + c], o[4 + c]);
+    [o[10], o[11]] = rot(o[10], o[11]);
+    if (!Number.isNaN(o[21])) {
+      const after = cameraSlots(pose());
+      const sight = o.slice(21, 75);
+      for (let s = 0; s < 54; s++) o[21 + after[s]] = sight[before[s]];
+    }
+    // カメラから見た軸は 1 = 右・2 = 上・3 = 手前（符号つき）
+    const a = Math.abs(o[80]);
+    if (a === 1 || a === 2) {
+      const [x, y] = rot(a === 1 ? Math.sign(o[80]) : 0, a === 2 ? -Math.sign(o[80]) : 0);
+      o[80] = Math.abs(x) > 0.5 ? Math.sign(x) : -2 * Math.sign(y);
+    }
+  }
+  return d;
 }
 
 /** 読む。shiftMs: 時刻（t・turnStart・回し終わりの start・end）に足す（Swift の撮影時刻 → アプリの時間軸） */

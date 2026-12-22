@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { inverseMove } from "../src/cube/model";
 import type { Hypothesis } from "../src/track/decoder";
 import { DirTracker, ShowFeed } from "../src/vision/showFeed";
 import type { ShowMessage } from "../src/vision/showProtocol";
@@ -27,6 +28,16 @@ describe("止めた後の画面の知らせ（Worker 側）", () => {
     expect(d.show().t).toBe(200);
     d.step(600, [hyp(b, 0, 0)]);
     expect(d.show().t).toBe(600);
+  });
+
+  it("一番よい仮説の手（端から。後ろ向きは実際に回した向き）と、ほかの仮説が分かれた所", () => {
+    const tail = node(node(null, 0), 3);
+    const f = new DirTracker();
+    f.step(100, [hyp(node(null, 6), 4), hyp(tail, 1)]);
+    expect(f.show()).toMatchObject({ path: [0, 3], rivals: [[0, 6]] });
+    const b = new DirTracker(true);
+    b.step(100, [hyp(tail, 1)]);
+    expect(b.show().path).toEqual([inverseMove(0), inverseMove(3)]);
   });
 
   it("1 秒 10 回まで・読んだマスの合計と枚数・段が変わったらすぐ送る", () => {
