@@ -37,7 +37,7 @@ function colorCounts(state: Uint8Array): number[] {
   return c;
 }
 
-describe("cube model (CLAUDE.md の必須テスト)", () => {
+describe("cube model（必須テスト）", () => {
   it("U を4回で元に戻る", () => {
     expect(statesEqual(applyMoves(solved, "U U U U"), solved)).toBe(true);
   });

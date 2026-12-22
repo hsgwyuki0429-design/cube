@@ -9,6 +9,8 @@
 `export REAL_DESIGN=quad-half` をしてから走らせる（しないと Node では既定の 1 個で読み、`IMG_5046` の原画質の動画全体が完成に届かない
 343 手になる: 2026-12-11）。読み・観測の書き出しには解き直しの設定（`options`）も入るようになったので、`.obs.json` の sha256 は前の表と違う。
 
+### 作り方
+
 1. 動画: GitHub のリリース `test-videos-1`（`IMG_4970`〜`4972.MOV`）・`Testvideo2`（`IMG_5046`〜`5049.mov`）を `$BENCH/videos` へ
 2. `encode.sh`: 5・2.5・1.5Mbps に圧縮（**`-threads 1`**: x264 は既定の複数スレッドだと同じコマンドでも毎回違う動画になり、低い画質の 1 本は
    それだけで「完成」と「届かない」が入れ替わる。`-threads 1` なら毎回同じ）
@@ -20,6 +22,19 @@
 
 使う: `PB_DIR=$BENCH/mat PB_TRUTH=$BENCH/truth PB_BM=$BENCH/bm npx vitest run -c vitest.debug.config.ts tests/debug/piecesBench.debug.test.ts --silent=false`。
 時間を測るときは `timed.sh`（`METHODS="old:版の worktree new:… and:…"`、1 本ずつ別のプロセスで、ほかの重い処理と並べない）→ `python3 summarize.py $BENCH/timed/rows.jsonl`
+
+## 4 個の配置で撮った動画（消す前の版 `c0d7c79` の worktree でだけ通る）
+
+| 動画 | リリース | 中身 | 本体のタイマーと同じ条件 |
+|---|---|---|---|
+| `IMG_4970.MOV` | `test-videos-1` | 速い T-perm 2 回（28 手・3.2 秒） | `REAL_END=solved` |
+| `IMG_4971.MOV` | `test-videos-1` | ゆっくりの T-perm 2 回 | `REAL_END=solved` |
+| `IMG_4972.MOV` | `test-videos-1` | インスペクションの後のソルブ（約 80 手・14.5 秒） | `REAL_START=scan REAL_SOLVE_FROM=11.4 REAL_END=solved` |
+| `IMG_5046`〜`5049.mov` | `Testvideo2` | 崩すところからのソルブ（30 秒前後・80〜90 手） | 崩す手のあと（手の番号 32・35・79・30 から）。下 |
+| `cubevision-…-quad.mp4`（8 本）・`cam2-.IMG_1014.MOV` | `real-2026-12` | 実機の書き出しと、同じソルブを 2 台目（iPad・1080p 60fps）で横から撮った 7.5 分（6 ソルブ） | 書き出しは `REAL_VIDEO=` だけ。cam2 は `scripts/real/cam2-truth.mjs` |
+
+`Testvideo2` をソルブだけで通すとき: 元の画質で全体を解析した結果の、インスペクション（いちばん長い間）の後の状態を `REAL_START_FILE`（`{"startState":[…]}`）にし、
+`REAL_FROM`（崩し終わり + 0.3 秒）・`REAL_SOLVE_FROM`（回し始め − 0.5 秒）・`REAL_END=solved`。値: 5046 は 10.10・12.88、5047 は 10.33・14.62、5048 は 14.35・21.04、5049 は 4.21・12.79 秒
 
 ## 録画の切り出しの比べ（精密解析 1b）
 

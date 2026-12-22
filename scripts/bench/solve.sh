@@ -1,5 +1,5 @@
 #!/bin/bash
-# ソルブだけ（本体の条件）: REAL_NOLIVE=1 REAL_STILL=1、CLAUDE.md の REAL_FROM・REAL_SOLVE_FROM。読み・観測を書き出す
+# ソルブだけ（本体の条件）: REAL_NOLIVE=1 REAL_STILL=1、README.md の REAL_FROM・REAL_SOLVE_FROM。読み・観測を書き出す
 BENCH=${BENCH:-/home/user/bench}; WT=${WT:-.}
 cd $WT && mkdir -p $BENCH/mat
 n=$1; q=$2

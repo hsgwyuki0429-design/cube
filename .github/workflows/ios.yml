@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["src/**", "native/**", "ios/**", "public/**", "index.html", "package.json", "package-lock.json", "capacitor.config.json", "vite.config.ts", ".github/workflows/ios.yml"]
+    paths: ["src/**", "!src/**/CLAUDE.md", "native/**", "ios/**", "public/**", "index.html", "package.json", "package-lock.json", "capacitor.config.json", "vite.config.ts", ".github/workflows/ios.yml"]
   pull_request:
     paths: ["native/**", "ios/**", "capacitor.config.json", ".github/workflows/ios.yml"]
 

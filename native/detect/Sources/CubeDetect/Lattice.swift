@@ -118,7 +118,7 @@ enum JSMath {
 private let NORMAL: [[Int]] = [[0, 1, 0], [1, 0, 0], [0, 0, 1], [0, -1, 0], [-1, 0, 0], [0, 0, -1]]
 private let ROWDIR: [[Int]] = [[0, 0, 1], [0, -1, 0], [0, -1, 0], [0, 0, -1], [0, -1, 0], [0, -1, 0]]
 private let COLDIR: [[Int]] = [[1, 0, 0], [0, 0, -1], [1, 0, 0], [1, 0, 0], [0, 0, 1], [-1, 0, 0]]
-private let ROTATION_X = [1, 0, 0, 0, 0, 1, 0, -1, 0] // R の回転（CLAUDE.md の表）
+private let ROTATION_X = [1, 0, 0, 0, 0, 1, 0, -1, 0] // R の回転（src/cube/model.ts の FACE_TURN）
 private let ROTATION_Y = [0, 0, -1, 0, 1, 0, 1, 0, 0] // U
 private let ROTATION_Z = [0, 1, 0, -1, 0, 0, 0, 0, 1] // F
 
