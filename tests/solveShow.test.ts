@@ -67,7 +67,7 @@ describe("見せる動き", () => {
     const show = solveShow({ start: applyMoves(solvedState(), invertMoves(moves.map((m) => m.move))), moves, timeMs: 2600, crossFace: 0, poses });
     const h = quatOf(ORIENTATIONS[HOLD]);
     const at = (t: number) => (2 * Math.acos(Math.min(1, Math.abs(show.body[Math.round(t / BODY_STEP)].slice(1).reduce((s, v, i) => s + v * h[i], 0)))) * 180) / Math.PI;
-    return { at, max: (a: number, b: number) => Math.max(...show.body.filter((p) => p[0] >= a && p[0] <= b).map((p) => at(p[0]))) };
+    return { show, at, max: (a: number, b: number) => Math.max(...show.body.filter((p) => p[0] >= a && p[0] <= b).map((p) => at(p[0]))) };
   };
   it("見せる向きは読みのとおりに傾き、いつもの見下ろす角度は引く", () => {
     const b = bodyWith(seen((t) => (t > 1000 && t < 1500 ? 50 : 0)));
@@ -75,6 +75,14 @@ describe("見せる動き", () => {
     expect(b.at(1240)).toBeLessThan(52);
     expect(b.max(0, 800)).toBeLessThan(1);
     expect(b.max(1700, 2600)).toBeLessThan(1);
+  });
+  it("引いた傾きを戻すと、読んだ向き（カメラと同じ角度）になる", () => {
+    const poses = seen(() => 0);
+    const { show } = bodyWith(poses);
+    const [ax, ay, az, aw] = show.tilt!;
+    const [bx, by, bz, bw] = show.body[50].slice(1);
+    const q = [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz];
+    expect(Math.abs(q.reduce((s, v, i) => s + v * poses[50][i + 1], 0))).toBeGreaterThan(0.9999);
   });
   it("途中まで回して戻した持ち替えも、読みの角度のまま", () => {
     const b = bodyWith(seen(() => 0, (t) => 40 * Math.max(0, 1 - Math.abs(t - 1100) / 400)));
@@ -84,6 +92,8 @@ describe("見せる動き", () => {
   });
   it("90° ずれた向きの読みは、キューブ全体の回転にしない", () => {
     expect(bodyWith(seen(() => 0, (t) => (t > 1000 && t < 1300 ? 90 : 0))).max(0, 2600)).toBeLessThan(3);
+    // 答えが手を見落とした所は、次の手まで長く続く
+    expect(bodyWith(seen(() => 0, (t) => (t > 800 && t < 1700 ? 90 : 0))).max(0, 2600)).toBeLessThan(3);
   });
   it("指で弾いた層の回転を全体の回転と読んだ所は、回さない", () => {
     // U（150〜270ms）の間だけ 60ms で 90° 回り、止まると元の向きの読みに戻る

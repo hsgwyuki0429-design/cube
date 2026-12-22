@@ -3,7 +3,7 @@ import { useState } from "preact/hooks";
 import { controller } from "../app/controller";
 import { isNative } from "../native/highFps";
 import { camLockDenom, nativeCamOn, setCamLockDenom, setNativeCamOn } from "../native/nativeCamera";
-import { nativeLiveOn, nativeReadOn, setNativeLiveOn, setNativeReadOn } from "../native/nativeReads";
+import { jsRecOn, nativeLiveOn, nativeReadOn, setJsRecOn, setNativeLiveOn, setNativeReadOn } from "../native/nativeReads";
 import { DetectBenchPanel } from "./DetectBenchPanel";
 import { exportLiveLog } from "./liveLogExport";
 import { exportRecording } from "./recordingExport";
@@ -49,6 +49,7 @@ function NativeCards() {
   const [cam, setCam] = useState(nativeCamOn());
   const [lock, setLock] = useState(camLockDenom());
   const [read, setRead] = useState(nativeReadOn());
+  const [rec, setRec] = useState(jsRecOn());
   const [live, setLive] = useState(nativeLiveOn());
   return (
     <>
@@ -63,12 +64,21 @@ function NativeCards() {
             }}
           />
         </Field>
-        <Field label="精密解析を Swift で全部読む（試し）" desc="カメラの全フレームを Swift で読んだ結果だけで解きます。次のソルブから">
+        <Field label="精密解析を Swift で全部読む" desc="カメラの全フレームを Swift で読んだ結果で解きます。読めなかったときは 60fps の録画で解き直します。次のソルブから">
           <Switch
             on={read}
             onChange={(on) => {
               setNativeReadOn(on);
               setRead(on);
+            }}
+          />
+        </Field>
+        <Field label="JS の録画を止める（試し）" desc="上がオンのとき、60fps の録画を撮らずに解きます。ライブが速くなるかを比べる用。止めた後の早送りはキューブの絵になり、書き出しの映像は 240fps の方だけ。読みが途切れても解き直せません。次のソルブから">
+          <Switch
+            on={!rec}
+            onChange={(on) => {
+              setJsRecOn(!on);
+              setRec(!on);
             }}
           />
         </Field>

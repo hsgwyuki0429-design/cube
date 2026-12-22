@@ -113,15 +113,17 @@ src/vision Vision             ← 映像 → マーカー → 見えている面
 - **ネイティブ版（iOS）の背面カメラはネイティブが持つ**（`src/native/nativeCamera.ts`。`?nativecam=0` で WebView のカメラ。背面かの判断と、動いていないときの知らせは `src/app/cameraPick.ts`）: 240fps で撮り、JS へは 60fps まで
   `cvframe://` で渡して canvas の映像を今のカメラにつなぐ。タイマーの録画はネイティブでも撮ったままの fps で書き、「書き出す」は 2 つ目のファイル
   `…-native240.mov`（手元は `REAL_NATIVE=`）。しくみは `docs/native.md`
-- **全部 Swift の 240fps で読む**（設定の「精密解析を Swift で全部読む」か `?nativeread=1`。既定はオフ・ネイティブのカメラのタイマーだけ。止めた後の要約に読めた枚数）: 精密解析は録画を読まず、Swift が全フレームを検出して
+- **全部 Swift の 240fps で読む**（ネイティブのカメラのタイマーの既定。設定の「精密解析を Swift で全部読む」か `?nativeread=0` で録画を読む形に。止めた後の要約に読めた枚数）: 精密解析は録画を読まず、Swift が全フレームを検出して
   キューブ当てはめに通した読み（`NativeReader.swift` → `cvframe://localhost/reads` → `src/native/nativeReads.ts` → Worker の `stream-native` →
-  `Refiner.fromNative`。書き方は `src/track/shape/latticeWire.ts`）だけで解く。録画はやり直しと書き出しのため。書き出しに読みが入り、手元は `REAL_NATIVE_READS=1`。
+  `Refiner.fromNative`。書き方は `src/track/shape/latticeWire.ts`）だけで解く。JS の録画はやり直し・早送りの画面・書き出しのため。読みを始められない・録画はあるのに読みが 0.5 秒より長く途切れた（`src/vision/readGaps.ts`）なら
+  録画で解き直す。書き出しに読みが入り、手元は `REAL_NATIVE_READS=1`。JS の録画を撮らずに比べるのは設定の「JS の録画を止める」か `?jsrec=0`
+  （既定は撮る。早送りは 2D のキューブ・書き出しは映像のない入れ物・途切れても解き直せない）
   Swift の読みの代わりを Node で作るのは `realVideo` の `REAL_NATIVE_SIM=焦点距離`
 - **ライブも Swift の読みで回す**（設定の「ライブも Swift で読む」か `?nativelive=1`。既定はオフ・ネイティブのカメラの間ずっと）: カメラのフレームはライブの Worker に渡さず、
   Swift の読みを 15ms 以上あけて間引いて（`?nativelivegap=`。当てはめが層の回転を見ているフレームは使わない: `NativeLive.skipTurn`）当てはめた面をライブの読みにする（`controller.startLiveReads` → `VisionClient.submitNative` →
   Worker の `native-live` → `src/track/shape/nativeLive.ts`）。精密解析も Swift で読むなら同じ読みを分けて使う（`ReadsCollector`。Swift が読むのは 1 回）。
   手元は `realVideo` の `REAL_LIVE_NATIVE=焦点距離 REAL_LIVE_NATIVE_GAP=15`
-- **Swift のマーカーの検出とキューブ当てはめ**（`native/detect`。240fps を全部 Swift で読む準備。本体はまだ使わない）は `src/aruco/quadDetect.ts`・
+- **Swift のマーカーの検出とキューブ当てはめ**（`native/detect`）は `src/aruco/quadDetect.ts`・
   `src/track/shape/lattice.ts` と**同じ結果**にすること（変えたら両方。当てはめは 1 ビットまで同じ: 式の順番は JS のまま、`sin`・`cos`・`acos` は
   V8 と同じ `FdLibm.swift`、`hypot`・`round`・`max` は `JSMath`）。`tests/debug/nativeDetect.debug.test.ts`・`nativeLattice.debug.test.ts` → `swift test`、
   CI は `.github/workflows/detect.yml`。実機の時間は設定の「Swift の検出を測る」
@@ -420,7 +422,7 @@ history の「ステッカーの動きの方程式による解き直し」「表
     (1) 録画を読む = 直近の録画（`controller.lastRecording`）を MP4 にして video で開き、精密解析が読んだ時刻に送る早送り（キューブの所を切り抜く:
     `cubeCrop`）。直接読めたマーカーに枠（`ReadShow.marks`: 録画の画素の四隅）。読めたマスの合計のカウンター・読み終えた枚数（Swift で読んだか録画を読んだか・実際の fps も: `ReadShow.source`。早送りの映像はどちらも 60fps の録画で、時刻で合わせる）・時間ごとの読めた量の帯。録画の絵が
     出るまで・2.5 秒待っても出なければ 2D のキューブ（真っ黒な枠を見せない）。
-    録画が 48MB を超える・まだないときは 2D の等角のキューブ（上・正面・右はそのまま、左と下は鏡に映して）、
+    録画が 48MB を超える・ないときは 2D の等角のキューブ（上・正面・右はそのまま、左と下は鏡に映して）、
     (2) 解き直し = 「太い道」（`src/ui/searchRoad.ts`: 崩した状態と揃った状態から、一番よい仮説の手の箱（`DirShow.path`）の道が伸びる。先の場所は追えた時刻。
     ほかの上位の仮説は分かれた所から折れた枝（`DirShow.rivals`）で、消えたら灰色に × で切る。枝は重ねない。つないだらアクセントの色の 1 本の道と
     「つながった」を 0.7 秒見せる: `MET_MS`）と「○○通り調べた」（`DirShow.seen` = 観測ごとの仮説の数の合計）、
@@ -434,7 +436,7 @@ history の「ステッカーの動きの方程式による解き直し」「表
     その時刻の絵に）。3D と再生位置は同じ時計（`Pace`: 再生の時間 ⇔ ソルブの時刻）で進む。絵は時刻だけから決まる（手の列を溜めない: `CubeScene.showTurn`）。向きは 2 つ（端末に覚える。「実際の向き」は 2026-12-22 に消した）:
     **手順の向き**（既定。組み立ては `src/cube/solveShow.ts`・佑樹さん 2026-12-22）= 手順のまとまり（覚えた手順の表 `algNames.ts`・見えた向き・持ち替えの少なさから決める）の間は
     正面（手の名前の基準）を固定し、持ち替えは 1 つの動き、時刻は順番を変えず重ならないように並べ直す（計測の時刻にいちばん近く・遅れを溜めない）。**見せる向きは映像から読んだ向きのとおり**（`bodyOf`・`SolveShow.body`。正面は手の名前と、
-    読みの直しの手がかりにだけ使う）: 傾き・持ち替えの途中もそのまま出し、いつもの見下ろす角度だけ引く。層の回転を全体の回転と読んだ所（速すぎる）と、90° ずれた読みは直す。手順はいまのまとまりを並べ、今の手だけ強く（`SolveLine`）。確かめは `tests/debug/solveShow.debug.test.ts`。
+    読みの直しの手がかりにだけ使う）: 傾き・持ち替えの途中もそのまま、**撮ったカメラと同じ角度から**見せる（`SolveShow.tilt`。自分の方を向いたカメラと、向きの読みがない記録は、いつもの見下ろす角度から）。層の回転を全体の回転と読んだ所（速すぎる）と、90° ずれた読みは直す（正解との比べは `tests/debug/bodyTruth.debug.test.ts`）。手順はいまのまとまりを並べ、今の手だけ強く（`SolveLine`）。確かめは `tests/debug/solveShow.debug.test.ts`。
     **見やすい向き**（`src/cube/easyView.ts`・佑樹さん 2026-12-22）= スローで、いまそろえているピース（クロスのエッジ・F2L のペア）をずっと追う。持ち方と手の名前は手順の向きのままで、見る場所（左右 ±60°・上下 20〜44°）だけを、ピースの色がよく見えて動きが少ないように
     動的計画法で選び、なめらかにする。持ち替えは見る場所の側で打ち消す。手は選んだ速さ（はじめから ¼）で・1 つ 0.65 秒まで、止まっている間は実際の速さ（`easyPace`）。クロスの間はクロスのエッジを目立たせる。確かめは `tests/debug/easyView.debug.test.ts`。
     速さは 1×・½・¼（向きごとに持つ）。**F2L のペアを目立たせる**（既定オン・端末に覚える。F2L の間だけ。`f2lLook` → `CubeScene.setMask`:

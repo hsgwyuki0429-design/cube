@@ -469,6 +469,7 @@ function ResultBody({
             pace={pace}
             path={path}
             look={look}
+            camera={!selfView}
             api={onApi}
             onStep={setStep}
             onTurn={() => controller.turnSound()}

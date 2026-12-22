@@ -1,4 +1,4 @@
-// 全部 Swift の 240fps で読む（?nativeread=1。佑樹さんの方針 2026-12-19）: ネイティブのカメラ（src/native/nativeCamera.ts）の全フレームを Swift が
+// 全部 Swift の 240fps で読む（ネイティブのカメラの既定。?nativeread=0 で録画を読む形に。佑樹さんの方針 2026-12-19）: ネイティブのカメラ（src/native/nativeCamera.ts）の全フレームを Swift が
 // マーカー検出とキューブ当てはめに通し（native/highfps の NativeReader.swift）、ここで cvframe://localhost/reads?after=通し番号 から受け取る。
 // 受け取った読みは本体（controller）が精密解析の Worker に渡す（stream-native → Refiner.fromNative）。書き方は src/track/shape/latticeWire.ts。
 // 時刻は撮影時刻（ホストの時計の ms）。アプリの時間軸には offsetMs を足す: 描いた時刻 − 撮影時刻 のいちばん小さい値（描くまでの遅れが
@@ -22,19 +22,41 @@ export const latticeQuadsOn = (native = false): boolean => {
   }
   return native;
 };
-/** 設定の「Swift で全部読む」（端末に覚える。既定はオフ）か ?nativeread=1（?nativeread=0 で外す） */
+/** 設定の「精密解析を Swift で全部読む」（端末に覚える。2026-12-22 から既定はオン）か ?nativeread=1・0 */
 export const nativeReadOn = (): boolean => {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("nativeread");
   if (q !== null) return q === "1";
   try {
-    return localStorage.getItem(READ_KEY) === "1";
+    return localStorage.getItem(READ_KEY) !== "0";
   } catch {
-    return false;
+    return true;
   }
 };
 export const setNativeReadOn = (on: boolean): void => {
   try {
     localStorage.setItem(READ_KEY, on ? "1" : "0");
+  } catch {
+    /* 覚えられなくても次に URL で */
+  }
+};
+
+const JSREC_KEY = "cv-jsrec";
+/**
+ * Swift で全部読むソルブでも JS の 60fps の録画を撮るか（既定は撮る: 読みが途切れたときの解き直し・早送りの画面・書き出しの映像に使う）。
+ * 設定の「JS の録画を止める」か ?jsrec=0 で撮らない（ライブがどれだけ速くなるかを実機で比べる用）
+ */
+export const jsRecOn = (): boolean => {
+  const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("jsrec");
+  if (q !== null) return q !== "0";
+  try {
+    return localStorage.getItem(JSREC_KEY) !== "0";
+  } catch {
+    return true;
+  }
+};
+export const setJsRecOn = (on: boolean): void => {
+  try {
+    localStorage.setItem(JSREC_KEY, on ? "1" : "0");
   } catch {
     /* 覚えられなくても次に URL で */
   }
