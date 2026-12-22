@@ -79,12 +79,12 @@ export class CubeScene {
   readonly canvas: HTMLCanvasElement;
   private renderer: WebGLRenderer;
   private scene = new Scene();
-  private camera = new PerspectiveCamera(FOV, 1, 0.1, 100);
+  private camera = new PerspectiveCamera(FOV, 1, 5, 40);
   private root = new Group(); // キューブ全体（傾き）
   private pivot = new Group(); // 回している層
   private cubies: { group: Group; pos: [number, number, number] }[] = [];
   private stickers: Mesh[] = []; // facelet 番号の順
-  private mats: MeshStandardMaterial[];
+  private mats: (MeshStandardMaterial | MeshBasicMaterial)[];
   private state: CubeState = solvedState();
   private turn: Turn | null = null;
   private queue: { move: number; dur: number; instant?: boolean; at?: number; smooth?: boolean; ease?: (u: number) => number; with?: number }[] = [];
@@ -98,7 +98,9 @@ export class CubeScene {
   // 毎フレーム呼ぶ（向きの更新など）。true を返すと描き続ける
   onFrame: ((now: number, dt: number, root: Group) => boolean) | null = null;
 
-  constructor() {
+  // flat: ステッカーを光の当たり方によらずいつも同じ色で描く（見せる動き: src/ui/SolveCube.tsx。反射で面が白く飛ぶと色が分からなかった）・
+  // fit: 横・縦に収める半径（向きが決まっている見せ方では外接球より小さくでき、キューブが大きく見える）
+  constructor(private opts: { flat?: boolean; fit?: number } = {}) {
     this.renderer = new WebGLRenderer({ antialias: true, alpha: true, powerPreference: "low-power" });
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.setClearColor(0x000000, 0);
@@ -117,7 +119,7 @@ export class CubeScene {
 
     this.setEye(false);
 
-    this.mats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c), roughness: 0.28, metalness: 0, envMapIntensity: 0.55 }));
+    this.mats = FACE_COLORS.map((c) => (opts.flat ? new MeshBasicMaterial({ color: new Color(c) }) : new MeshStandardMaterial({ color: new Color(c), roughness: 0.28, metalness: 0, envMapIntensity: 0.55 })));
     // 光らせるピース（マスクの on）はふつうの色のまま、ほか（dim・gray）は大きく暗く（色はかすかに分かる。黒に 93% 寄せ: 光の強さの空間で混ぜるので、8 割では暗さが足りなかった）。前は灰色で塗りつぶし、
     // ほかの色が見えなかった（自分で光らせた色は白っぽくなり、薄くしたほかと見分けにくかった）
     this.dimMats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c).lerp(new Color(0x101013), 0.93), roughness: 0.8, metalness: 0, envMapIntensity: 0.08 }));
@@ -157,6 +159,13 @@ export class CubeScene {
     this.raf = requestAnimationFrame(this.loop);
   }
 
+  // 目線の角度を決める（緯度・経度、rad）
+  setEyeAt(lat: number, lon: number): void {
+    this.camera.position.set(EYE_DIST * Math.cos(lat) * Math.sin(lon), EYE_DIST * Math.sin(lat), EYE_DIST * Math.cos(lat) * Math.cos(lon));
+    this.camera.lookAt(0, -0.12, 0);
+    this.dirty = true;
+  }
+
   // 目線: front = 真正面から（カメラに映ったのと同じ見え方）。false = 少し上・右から
   setEye(front: boolean): void {
     const lat = front ? 0 : EYE_LAT;
@@ -173,8 +182,9 @@ export class CubeScene {
     this.camera.aspect = w / h;
     // 縦長の枠では横の画角が狭くなり、キューブの左右が切れた（リザルト画面の横持ち）。どう傾いてもキューブ（外接球 FIT_R）が横に
     // 収まるだけ縦の画角を広げる（広げすぎると小さくなるので、縦の画角 FOV の余白は使い切る）
-    const need = (2 * Math.atan(FIT_R / EYE_DIST / (w / h)) * 180) / Math.PI;
-    this.camera.fov = Math.max(FOV, need);
+    const fit = this.opts.fit ?? FIT_R;
+    const need = (2 * Math.atan(fit / EYE_DIST / (w / h)) * 180) / Math.PI;
+    this.camera.fov = Math.max(this.opts.fit ? (2 * Math.atan(fit / EYE_DIST) * 180) / Math.PI : FOV, need);
     this.camera.updateProjectionMatrix();
     this.dirty = true;
   }
@@ -197,6 +207,35 @@ export class CubeScene {
   // together: 一緒に回す反対の面の手（中層回し。同じ軸を同じ向きに回す手だけ）
   enqueue(move: number, dur = 0, at?: number, smooth?: boolean, ease?: (u: number) => number, together?: number): void {
     this.queue.push({ move, dur, at, smooth, ...(ease ? { ease } : {}), ...(together !== undefined ? { with: together } : {}) });
+  }
+
+  // 時刻から決まる絵をそのまま描く（手の列を溜めない: src/ui/SolveCube.tsx）。state = この手の前の状態、turn = 回している手とその進み
+  // （0〜1）。turn がなければ state のまま
+  private shown: { state: ArrayLike<number> | null; move: number; with: number } = { state: null, move: -1, with: -1 };
+  showTurn(state: ArrayLike<number>, turn: { move: number; with?: number; k: number } | null): void {
+    const mv = turn?.move ?? -1;
+    const w = turn?.with ?? -1;
+    if (this.shown.state !== state || this.shown.move !== mv || this.shown.with !== w) {
+      this.shown = { state, move: mv, with: w };
+      this.cancelTurns();
+      for (const c of this.cubies) if (c.group.parent === this.pivot) this.root.add(c.group);
+      this.pivot.quaternion.identity();
+      this.state = Uint8Array.from(state);
+      this.paint();
+      if (turn) {
+        const n = NORMAL[moveFace(mv)];
+        for (const c of this.cubies) {
+          const d = c.pos[0] * n[0] + c.pos[1] * n[1] + c.pos[2] * n[2];
+          if (d === 1 || (w >= 0 && d === -1)) this.pivot.add(c.group);
+        }
+      }
+    }
+    if (turn) {
+      const amount = moveAmount(mv);
+      const angle = amount === 1 ? -Math.PI / 2 : amount === 2 ? -Math.PI : Math.PI / 2;
+      this.pivot.quaternion.setFromAxisAngle(new Vector3(...NORMAL[moveFace(mv)]), angle * turn.k);
+    }
+    this.dirty = true;
   }
 
   // ピースごとの見せ方（null = 全部ふつう）。ピースはステッカーの色の組で見分ける（センターは 1 色）
