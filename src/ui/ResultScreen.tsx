@@ -12,6 +12,7 @@
 // 数字は src/cube/solveStats.ts から。再生している間はライブの認識を休ませる（controller.liveRest.replay。止めたら解く）。
 // 速報値（failed）はタイムと速報値の印だけ（タイムラインは出さない）。一部推定（partial）は端が不確かなことを出す
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { requestedFacing } from "../app/cameraPick";
 import { controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
 import { type Solve, averageOf, effectiveTime, formatTime } from "../app/storage";
@@ -267,7 +268,10 @@ function ResultBody({
 }) {
   const viewpoint = useStore(settingsStore, (s) => s.viewpoint);
   const demo = useStore(controller.store, (s) => s.demo);
-  const selfView = viewpoint === "user" && !demo;
+  // 撮ったカメラの向き。印のない前の記録は、今のカメラ（まだ開いていなければ、これから開くカメラ）と同じとみなす
+  const cameraOn = useStore(controller.store, (s) => s.camera === "on");
+  const facing = useStore(settingsStore, (s) => requestedFacing(s, []));
+  const selfView = r.view ? r.view === "user" : !demo && (cameraOn || !facing ? viewpoint : facing) === "user";
   const hold = holdWithDown(d.face);
   const [view, setView] = usePref<"show" | "easy">("view3", "show");
   const easy = view === "easy";
@@ -279,7 +283,7 @@ function ResultBody({
   const [glow, setGlow] = usePref<boolean>("f2lPair", true);
   const plan = useMemo(() => f2lPlan(d.stats.stages, d.ids.length), [r.id]);
   const rmoves = useMemo(() => replayMoves(r.moves, d.ids), [r.id, r.moves]);
-  // 手順の向き（既定）: 手順のまとまりの間は正面を固定し、のぞき込んだ傾き・持ち替えを入れた「見せる動き」（src/cube/solveShow.ts）
+  // 手順の向き（既定）: 手順のまとまりの間は正面を固定し、読んだ向きのとおりに傾き・持ち替える「見せる動き」（src/cube/solveShow.ts）
   const shown = useMemo(
     () =>
       solveShow(

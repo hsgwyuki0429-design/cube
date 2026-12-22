@@ -1,19 +1,17 @@
-// 「見せる動き」の 3D（src/cube/solveShow.ts の組み立てを描く）: 正面を手前に固定し、手は 1 つずつ始まりと終わりをはっきり、持ち替えは
-// キューブ全体が 1 つの動きで回る。絵は時刻だけから決まるので、遅れが溜まらず、どの時刻へ飛んでも・どの速さでも同じ。
+// 「見せる動き」の 3D（src/cube/solveShow.ts の組み立てを描く）: 向きは映像から読んだキューブの向きをなぞり（読みがなければ決めた持ち方の
+// まま）、手は 1 つずつ始まりと終わりをはっきり見せる。絵は時刻だけから決まるので、遅れが溜まらず、どの時刻へ飛んでも・どの速さでも同じ。
 // path を渡すと、向きはその並びをなぞる（いまそろえているピースを追う「見やすい向き」: src/cube/easyView.ts）
 import { useEffect, useRef } from "preact/hooks";
 import { Quaternion, Vector3 } from "three";
 import { type CubeState, ORIENTATIONS, applyMove } from "../cube/model";
 import { EASY_STEP, type Pace } from "../cube/easyView";
-import { SWAY_STEP, type SolveShow, showAt } from "../cube/solveShow";
+import { BODY_STEP, type SolveShow, beat, showAt } from "../cube/solveShow";
 import { CubeScene, type PieceMask, approach, matToQuat } from "./cubeScene";
 
 const EYE_LAT = (30 * Math.PI) / 180; // 上の面・正面・右の面が見える（正面がいちばん大きい）
 const EYE_LON = (24 * Math.PI) / 180;
 const FIT = 2.5;
 
-// 動き出しと止まりがはっきり分かる進み方（行き過ぎない）
-const beat = (u: number) => (u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u));
 const settle = (u: number) => u * u * (3 - 2 * u);
 
 export interface ReplayApi {
@@ -67,14 +65,12 @@ export function SolveCube(props: SolveCubeProps) {
     let lookAt = -1;
     let drawn = NaN;
 
-    const sway = (at: number): Quaternion => {
-      const s = p.current.show.sway;
-      const x = Math.min(s.length - 1.001, Math.max(0, at / SWAY_STEP));
-      if (s.length < 2) return none.clone();
-      const i = Math.floor(x);
-      const v = new Vector3(...([1, 2, 3].map((c) => s[i][c] + (s[i + 1][c] - s[i][c]) * (x - i)) as [number, number, number]));
-      const th = v.length();
-      return th < 1e-6 ? none.clone() : new Quaternion().setFromAxisAngle(v.divideScalar(th), th);
+    // 向きの並び（間隔 step ごとの四元数）の、x 番目（小数）の向き
+    const along = (q: Quaternion, path: number[][], x: number, at: number): Quaternion => {
+      const k = Math.min(path.length - 1.001, Math.max(0, x));
+      const i = Math.floor(k);
+      const of = (p: number[]) => p.slice(at) as [number, number, number, number];
+      return q.set(...of(path[i])).slerp(new Quaternion(...of(path[Math.min(path.length - 1, i + 1)])), k - i);
     };
     const draw = (root: { quaternion: Quaternion }) => {
       const { show, moves } = p.current;
@@ -89,12 +85,8 @@ export function SolveCube(props: SolveCubeProps) {
         scene.showTurn(states[s.from], s.moves.length ? { move: moves[s.moves[0]], ...(s.moves.length > 1 ? { with: moves[s.moves[1]] } : {}), k } : null);
       }
       const path = p.current.path;
-      if (path?.length) {
-        const x = Math.min(path.length - 1.001, Math.max(0, p.current.pace.wall(t) / EASY_STEP));
-        const i = Math.floor(x);
-        const next = path[Math.min(path.length - 1, i + 1)];
-        q.set(...(path[i] as [number, number, number, number])).slerp(new Quaternion(...(next as [number, number, number, number])), x - i).premultiply(eye);
-      } else q.premultiply(sway(t));
+      if (path?.length) along(q, path, p.current.pace.wall(t) / EASY_STEP, 0).premultiply(eye);
+      else if (show.body.length) along(q, show.body, t / BODY_STEP, 1);
       // 見え方を切り替えたら、いまの向きからなめらかに移る
       if (path !== pathSeen) {
         pathSeen = path;

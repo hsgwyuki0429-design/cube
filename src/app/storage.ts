@@ -43,6 +43,8 @@ export interface Solve {
   // 撮ったときのステッカーのマーカーの配置（src/aruco/design.ts の STICKERS。今は standard だけ。2026-12-11 より前の記録には 4 個の
   // quad-half と、配置を残す前の記録（なし = quad-half）がある）
   stickers?: string;
+  // 撮ったカメラ: user = 自分の方を向いたカメラ（自分から見た向きは反対側）・camera = 自分と同じ側から見ていた。前の記録にはない
+  view?: "user" | "camera";
   // リアルタイムのタイマーが始めた・止めた理由（src/app/startDetect.ts・stopDetect.ts）。調べるとき用で、画面には出さない
   edges?: { start?: StartWhy; stop?: StopWhy };
   // ライブが読んだマス: タイマーの開始〜停止の間に、ライブのフレームの見え方でマーカーを直接読めたマスの合計と、処理したフレームの数
