@@ -153,10 +153,11 @@ GitHub のリリースにそのまま上げる（`src/native/upload.ts`・`nativ
   受け取り（`src/native/nativeReads.ts`）、精密解析の Worker が録画を読まずに `Refiner.fromNative` に入れる（`stream-native`。インスペクションの間は録画と同じく
   3 秒遅らせて 60ms に 1 枚）。時刻は撮影時刻 + 描いた時刻との差のいちばん小さい値。JS の録画はやり直しの解析（読みを始められない・0.5 秒より長く途切れた）と書き出しのために撮り、設定の「JS の録画を止める（試し）」で撮らずに比べられる。開発用の書き出しに
   読みが入り（uuid `cubevision-nrd01`）、手元では `REAL_VIDEO=書き出し REAL_NATIVE_READS=1` で同じ読みから解析し直せる。焦点距離は形式の画角から（決めたまま）
-- **ライブも Swift の読みで**（設定の「ライブも Swift で読む」か `?nativelive=1`。既定はオフ）: ネイティブのカメラを始めたら Swift の読みを始め（カメラの間ずっと）、
+- **ライブも Swift の読みで**（設定の「ライブの読み方」か `?nativelive=1`・`team`。既定はオフ）: ネイティブのカメラを始めたら Swift の読みを始め（カメラの間ずっと）、
   ライブの Worker にはカメラのフレームを渡さず、Swift の読みを 15ms 以上あけて間引いて当てはめた面を読みにする（`src/track/shape/nativeLive.ts`。今の追跡が
   60 枚/秒前後に合わせてあるため。`?nativelivegap=`。当てはめが層の回転を見ているフレームは使わない）。精密解析も Swift で読むなら同じ読みを使う（Swift が読むのは 1 回）。画素を読まないので撮り方の案内の
-  明るさは出ない
+  明るさは出ない。`team` は、始まるまでは同じで、計測中は間引いた残りのフレームも使い、8 本の追跡の多数決で 3D を決める（`src/track/liveTeam.ts`）。
+  書き出しの `perf` の `nat`・`natMs`・`natMax`（ライブに届いた枚数・1 枚の時間）と `nativeReads.solve`（計測中の読みの枚数・抜け・届くまで）で、読み方ごとに比べる
 
 - **ソルブの動画を残す**（リザルト画面の「動画と比べる」: `src/app/clips.ts`）: 240fps の録画を Application Support/clips にハードリンクで残し（`keepFile`・`keptFile`・`pruneKept`。バックアップには入れない）、
   `convertFileSrc` で video に直接開く。直近 10 本

@@ -35,6 +35,10 @@ export interface PerfRow {
   liveGrab?: number;
   liveRec?: number;
   refineRead?: number;
+  // ライブも Swift の読みで回すとき（?nativelive=）: 届いた読みの数・1 枚の時間（読みにする + 追跡）の平均と最大（ms）
+  nat?: number;
+  natMs?: number;
+  natMax?: number;
 }
 
 export interface WorkerPerf {
@@ -44,6 +48,9 @@ export interface WorkerPerf {
   behindMs?: number; // 今の遅れ
   grabMs?: number; // 累計: 画素を取り出した時間（ライブ: 描く + getImageData・精密解析: 復号したフレーム → RGBA）
   recMs?: number; // 累計: 認識（ライブ）
+  natGot?: number; // 累計: 届いた Swift の読み（ライブ）
+  natMs?: number; // 累計: その処理の時間
+  natMax?: number; // 前に聞かれてからの、1 枚の時間の最大
 }
 
 const KEEP_ROWS = 360;
@@ -160,6 +167,12 @@ export class PerfLog {
     if (ws.live?.grabMs !== undefined && grab !== undefined) row.liveGrab = grab;
     if (ws.live?.recMs !== undefined && rec !== undefined) row.liveRec = rec;
     if (ws.refine?.grabMs !== undefined && read !== undefined) row.refineRead = read;
+    const nat = d("live", (w) => w.natGot ?? 0);
+    if (nat) {
+      row.nat = nat;
+      row.natMs = round2(d("live", (w) => w.natMs ?? 0) / nat);
+      row.natMax = Math.round((ws.live?.natMax ?? 0) * 10) / 10;
+    }
     for (const [k, w] of Object.entries(ws)) if (w) this.prev.set(k, { w, at });
     this.rows.push(row);
     if (this.rows.length > KEEP_ROWS) this.rows.splice(0, this.rows.length - KEEP_ROWS);
@@ -191,6 +204,7 @@ export function summarizePerf(rows: PerfRow[]): string {
     ` | 図の遅れ 中央 ${f(avg("drawLag50"), 0)}ms・90% ${f(avg("drawLag90"), 0)}ms` +
     ` | 録画 ${f(avg("rec"))}・間引き ${f(avg("recDropped"))}・待ち 最大 ${f(max("recQueue"), 0)}` +
     ` | 精密解析 処理 ${f(avg("refine"))}・復号 ${f(avg("decoded"))}・忙しさ ${f(avg("refineBusy") * 100, 0)}%・遅れ 最大 ${f(max("behind") / 1000, 1)} 秒` +
-    (rows.some((r) => r.liveGrab !== undefined) ? ` | 1 フレーム ライブ 取り出し ${f(mean("liveGrab"))}ms・認識 ${f(mean("liveRec"))}ms／精密解析 画素にする ${f(mean("refineRead"))}ms` : "")
+    (rows.some((r) => r.liveGrab !== undefined) ? ` | 1 フレーム ライブ 取り出し ${f(mean("liveGrab"))}ms・認識 ${f(mean("liveRec"))}ms／精密解析 画素にする ${f(mean("refineRead"))}ms` : "") +
+    (rows.some((r) => r.nat) ? ` | ライブの Swift の読み ${f(avg("nat"))} 枚/秒・1 枚 平均 ${f(mean("natMs"), 2)}ms・最大 ${f(max("natMax"))}ms` : "")
   );
 }

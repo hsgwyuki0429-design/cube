@@ -9,7 +9,7 @@ URL の `?名前=値`。ネイティブ版は URL を付けられないので、
 |---|---|---|
 | `?nativeread=0`（`cv-nativeread`・設定「精密解析を Swift で全部読む」） | オン（ネイティブのカメラのタイマーだけ） | 録画を読む形に戻す。オンなら、Swift が 240fps の全フレームを検出・当てはめした読みだけで解く |
 | `?jsrec=0`（`cv-jsrec`・設定「JS の録画を止める」） | 撮る | JS の録画を撮らず、ライブが速くなるかを比べる（早送りは 2D のキューブ・書き出しは映像なし・読みが途切れても解き直せない） |
-| `?nativelive=1`（`cv-nativelive`・設定「ライブも Swift で読む」） | オフ | ライブも Swift の読みで回す |
+| `?nativelive=1`・`team`（`cv-nativelive`・設定「ライブの読み方」） | オフ | ライブも Swift の読みで回す。1 = 間引く・team = 全部のフレームを 8 本の追跡に配って多数決（`src/track/liveTeam.ts`） |
 | `?nativelivegap=` | 15 | 上の読みを何 ms 以上あけて使うか |
 | `?nativecam=0`（設定「ネイティブのカメラを使う」） | オン | WebView のカメラに戻す |
 | `?nativefps=`・`?nativepull=` | 240・60 | ネイティブのカメラの fps・JS へ渡す fps の上限 |

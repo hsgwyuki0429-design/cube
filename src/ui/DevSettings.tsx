@@ -3,7 +3,7 @@ import { useState } from "preact/hooks";
 import { controller } from "../app/controller";
 import { isNative } from "../native/highFps";
 import { camLockDenom, nativeCamOn, setCamLockDenom, setNativeCamOn } from "../native/nativeCamera";
-import { jsRecOn, nativeLiveOn, nativeReadOn, setJsRecOn, setNativeLiveOn, setNativeReadOn } from "../native/nativeReads";
+import { type NativeLiveMode, jsRecOn, nativeLiveMode, nativeReadOn, setJsRecOn, setNativeLiveMode, setNativeReadOn } from "../native/nativeReads";
 import { DetectBenchPanel } from "./DetectBenchPanel";
 import { exportLiveLog } from "./liveLogExport";
 import { exportRecording } from "./recordingExport";
@@ -52,7 +52,7 @@ function NativeCards() {
   const [lock, setLock] = useState(camLockDenom());
   const [read, setRead] = useState(nativeReadOn());
   const [rec, setRec] = useState(jsRecOn());
-  const [live, setLive] = useState(nativeLiveOn());
+  const [live, setLive] = useState(nativeLiveMode());
   return (
     <>
       <Card title="240fps のカメラ">
@@ -84,16 +84,21 @@ function NativeCards() {
             }}
           />
         </Field>
-        <Field label="ライブも Swift で読む（試し）" desc="ライブの追跡と 3D も Swift の読みで動かします。上と一緒なら、読むのは 1 回だけ">
-          <Switch
-            on={live}
-            onChange={(on) => {
-              setNativeLiveOn(on);
-              setLive(on);
+        <Field label="ライブの読み方（試し）" desc="計測中の 3D をどの読みで動かすか。8 本の多数決は、240fps の全部のコマを 8 本の追跡に分けて、いちばん多い答えを出します">
+          <select
+            value={live}
+            onChange={(e) => {
+              const mode = (e.target as HTMLSelectElement).value as NativeLiveMode;
+              setNativeLiveMode(mode);
+              setLive(mode);
               // 動いているネイティブのカメラは始め直して効かせる
               if (controller.native) void controller.startCamera();
             }}
-          />
+          >
+            <option value="off">今まで通り</option>
+            <option value="thin">Swift・間引く</option>
+            <option value="team">Swift・8 本の多数決</option>
+          </select>
         </Field>
         <Field label="カメラの固定" desc="シャッターをこの速さに、ピントと色合いをその時の値で止めます。ぶれは減り、暗い所ではざらつきます">
           <select

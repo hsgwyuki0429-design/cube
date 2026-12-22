@@ -7,6 +7,7 @@ import { summaryLines } from "../app/solveSummary";
 import { useStore } from "../app/store";
 import { timerStore } from "../app/timer";
 import type { NativeRecording } from "../native/highFps";
+import { type ReadsSummary, nativeLiveMode } from "../native/nativeReads";
 import { hasToken, uploadAvailable } from "../native/upload";
 import { bundleStore, devExportOn, exportBundle, prepareBundle, sendBundle, sendStore, summaryOf } from "./bundleExport";
 
@@ -39,6 +40,11 @@ export function DevExport() {
   // 精密解析を Swift で全部読んだとき（設定の「Swift で全部読む」）: 何枚読めたか
   const nr = ready ? cap!.nativeReads?.stats : null;
   if (nr) lines.unshift(`Swift で読んだ ${nr.read} 枚（${nr.readFps} 枚/秒・読めず ${nr.dropped}/${nr.offered}）・検出 ${nr.detectMs.mean ?? "?"}ms・当てはめ ${nr.fitMs.mean ?? "?"}ms・最大の遅れ ${nr.maxLagMs}ms`);
+  // ライブの読み方ごとに比べる: ライブの 1 枚の時間と、計測中の Swift の読みの抜け・遅れ
+  const rs = ready ? (cap!.bundle!.nativeReads?.meta.solve as ReadsSummary | null | undefined) : null;
+  if (rs) lines.unshift(`計測中の Swift の読み ${rs.perSec} 枚/秒・最長の抜け ${rs.maxGapMs}ms・届くまで 中央 ${rs.lagMs.p50}ms 最大 ${rs.lagMs.max}ms`);
+  const lp = mine && cap?.live ? controller.perf.between(cap.live.startT, cap.live.endT).filter((r) => r.nat) : [];
+  if (lp.length) lines.unshift(`${nativeLiveMode() === "team" ? "ライブ 8 本の多数決" : "ライブ Swift・間引き"} ${Math.round(lp.reduce((s, r) => s + (r.nat ?? 0), 0) / lp.length)} 枚/秒・1 枚 平均 ${(lp.reduce((s, r) => s + (r.natMs ?? 0), 0) / lp.length).toFixed(2)}ms・最大 ${Math.max(...lp.map((r) => r.natMax ?? 0))}ms`);
   // カメラが捨てた枚数と本体の熱（ネイティブの録画）
   const nm = ready ? (cap!.bundle!.native?.meta as Partial<NativeRecording> | undefined) : undefined;
   if (nm?.drops) lines.unshift(`カメラ 撮れた ${nm.captured} 枚・抜け ${dropsText(nm.drops)}・熱 ${nm.thermal?.join("→") ?? "?"}${nm.lowPower ? "・低電力モード" : ""}`);

@@ -61,6 +61,9 @@ export interface LiveStateOptions {
   // （そこにいたはずのピースは「分からない」。0 = しない）。食い違いの点数は続いた分だけ差分で足すので 1 つのピースでは lostBits に届かず、
   // ほかの仮説もないと、読みと食い違ったまま最後まで戻らなかった（docs/history.md の「ソルブ中に 3D が一度外れると戻らない」）
   fixRun: number;
+  // 当てはめが見た層の回転（LayerHint。push の hints）と合わない仮説に足すビット（0 = 使わない。既定）。合う手を 1 つ足した子も必ず照らす。
+  // 今の当てはめの当たりは 6〜8 割で、強くすると下がった →「ライブを Swift の 240fps で動かす下調べ」
+  hintBits: number;
   fixChain: boolean; // センター 1 つのまとまりの読みも置き直しに数える（ほかの読みが fixAgree 以上合い、食い違うのが 1 つだけのとき）
   fixAgree: number;
   // 案 1（推定の中の作り変え。0 = しない）: 一番よい仮説が、仮説に頼らない置き方の読み（fixedReads）の resyncN 個以上・
@@ -109,6 +112,7 @@ export const DEFAULT_LIVE_STATE: LiveStateOptions = {
   lostAll: false,
   solvedMin: 8,
   fixRun: 3,
+  hintBits: 0,
   fixChain: true,
   fixAgree: 3,
   resyncN: 0,
@@ -118,6 +122,15 @@ export const DEFAULT_LIVE_STATE: LiveStateOptions = {
   rotDeg: 75,
   rotMs: 600,
 };
+
+// 当てはめが見た、回し終わった層（キューブの面 face を時計回りに amount × 90°。start 〜 end）
+export interface LayerHint {
+  face: number;
+  amount: number;
+  start: number;
+  end: number;
+}
+const HINT_SLACK_MS = 60;
 
 const KIND_DIRECT = 0;
 const KIND_FRAGMENT = 1;
@@ -671,14 +684,16 @@ export class LiveState {
   private resyncRun = 0;
   private lastRecover = -Infinity;
   readonly stats: LiveStats = { frames: 0, steps: 0, deep: 0, deepSkipped: 0, recovered: 0, recoverTries: 0, lost: 0, resync: 0, relocated: 0, merged: 0, maxHyps: 0, evals: 0, timedOut: 0, ms: { pick: 0, deep: 0, child: 0, recover: 0, maxDeep: 0, maxRecover: 0 }, over: { pick: 0, deep: 0, child: 0, recover: 0 } };
-  private nBase = 0;
+  // 手順のつながらない所（LiveBase.n）の番号。並べて動かすとき（liveTeam.ts）は同じ数えを使い、どの 1 本の base も番号で区別できる
+  private readonly bases: { n: number };
   // 1 面の手がかり（rotBits）: センターの見えた面ごとの、最後に見たフレームの時刻とマーカーの画像の上の向きと、このフレームの
   // まとまりごとの、そこからマーカーが回った角度
   private faceSeen: ({ t: number; deg: number } | null)[] = new Array(6).fill(null);
   private cue: (number | null)[] = [];
 
   // phi: センターの向きの初め（分からない面は -1。TrackerEngine が切り替える前のフレームで見たセンターの向きから）
-  constructor(state: CubeState, orient: number, t: number, moves: DecodedMove[], base: LiveBase | null, options: Partial<LiveStateOptions> = {}, phi?: ArrayLike<number>) {
+  constructor(state: CubeState, orient: number, t: number, moves: DecodedMove[], base: LiveBase | null, options: Partial<LiveStateOptions> = {}, phi?: ArrayLike<number>, bases = { n: 0 }) {
+    this.bases = bases;
     this.options = { ...DEFAULT_LIVE_STATE, ...options };
     this.lastT = t;
     this.orient = orient;
@@ -687,7 +702,7 @@ export class LiveState {
       const len: number = (tail?.len ?? 0) + 1;
       tail = { move: m.move, t0: m.t0 ?? m.t, t: m.t, orient: m.orient, inferred: !!m.inferred, prev: tail, len };
     }
-    this.nBase = base?.n ?? 0;
+    bases.n = Math.max(bases.n, base?.n ?? 0);
     const mask0 = hypOf(state);
     const h: LiveHyp = { mask: mask0, guess: Uint8Array.from(mask0, (m) => (single(m) ? bitIndex(m) : 0)), phi: phi ? Int8Array.from(phi) : new Int8Array(6).fill(-1), miss: new Uint8Array(26), odd: new Int8Array(NUM_PIECES).fill(-1), oddN: new Uint8Array(NUM_PIECES), cost: 0, last: 0, rs: null, tail, base };
     this.hyps = [h];
@@ -698,15 +713,25 @@ export class LiveState {
     return this.hyps[0];
   }
 
+  nextBase(): number {
+    return ++this.bases.n;
+  }
+
+  /** ほかの 1 本の仮説に合わせ直す（liveTeam.ts） */
+  follow(other: LiveState): void {
+    this.hyps = other.hyps.map((h) => ({ ...h }));
+    this.anchor = other.anchor;
+  }
+
   // 1 フレームの見え方（読みの式は liveFrame で。面の置き方の記憶はこの中で更新する）
   lastFrame: LiveFrame | null = null; // 最後の読み（案 2 の比べる物差しに使う）
-  pushSight(sight: SightFrame): boolean {
+  pushSight(sight: SightFrame, hints?: (orient: number) => LayerHint[]): boolean {
     this.lastFrame = liveFrame(sight, this.memory, this.options);
-    return this.push(this.lastFrame);
+    return this.push(this.lastFrame, hints);
   }
 
   // 1 フレームの読み（式がなければ何もしない）
-  push(fr: LiveFrame): boolean {
+  push(fr: LiveFrame, hintsOf?: (orient: number) => LayerHint[]): boolean {
     this.stats.frames++;
     if (fr.orient >= 0) this.orient = fr.orient;
     if (!fr.n && !fr.centers.length) return false;
@@ -729,6 +754,16 @@ export class LiveState {
     const bestOf: number[] = [];
     const tA = performance.now();
     for (const h of parents) bestOf.push(this.pick(h, fr, 0, o.maxK, moveBits, glob, children));
+    // 当てはめが見た層の回転: その手を 1 つ足した子も照らす（読みだけでは、手の分より合わないと足さないので）
+    const hints = o.hintBits && hintsOf ? hintsOf(this.orient) : [];
+    for (const hint of hints)
+      for (const h of parents) {
+        if (follows(h.tail, hint)) continue;
+        const hp = this.learnPhi(h, fr);
+        const seq = [hint.face * 3 + hint.amount - 1];
+        const last = this.scoreSeq(h, hp, fr, seq);
+        children.push({ h, hp, k: 1, i: -1, seq, cost: h.cost + moveBits[1] + last, last });
+      }
     // 深く照らす: 一番よい子でもこのフレームの読みと食い違う（3 手以上を 1 つの間に回した）
     let bestLast = Infinity;
     for (const c of children) if (c.cost <= glob.best + 1e-9) bestLast = Math.min(bestLast, c.last);
@@ -762,8 +797,9 @@ export class LiveState {
     const made = new Map<string, LiveHyp>();
     const t0 = this.lastT;
     for (const ch of children) {
-      if (ch.cost > glob.best + o.keepBits) continue;
+      if (ch.cost > glob.best + o.keepBits + (hints.length ? o.hintBits : 0)) continue;
       const h = this.child(ch, fr, t0);
+      for (const hint of hints) if (!follows(h.tail, hint)) h.cost += o.hintBits;
       const key = keyOf(h);
       const have = made.get(key);
       if (!have || h.cost < have.cost) made.set(key, h);
@@ -1212,7 +1248,7 @@ export class LiveState {
     if (read.size < this.options.solvedMin) return;
     for (const [p, y] of read) if (y !== IDX[PIECE_REF[p]]) return;
     const mask = Uint32Array.from({ length: NUM_PIECES }, (_, p) => 1 << IDX[PIECE_REF[p]]);
-    const h: LiveHyp = { mask, guess: Uint8Array.from(mask, (m) => bitIndex(m)), phi: b.phi.slice(), miss: new Uint8Array(26), odd: new Int8Array(NUM_PIECES).fill(-1), oddN: new Uint8Array(NUM_PIECES), cost: 0, last: 0, rs: b.rs, tail: b.tail, base: { n: ++this.nBase, at: b.tail?.len ?? 0, state: Array.from(solvedState()), t: fr.t } };
+    const h: LiveHyp = { mask, guess: Uint8Array.from(mask, (m) => bitIndex(m)), phi: b.phi.slice(), miss: new Uint8Array(26), odd: new Int8Array(NUM_PIECES).fill(-1), oddN: new Uint8Array(NUM_PIECES), cost: 0, last: 0, rs: b.rs, tail: b.tail, base: { n: this.nextBase(), at: b.tail?.len ?? 0, state: Array.from(solvedState()), t: fr.t } };
     this.stats.lost++;
     this.hyps = [h, ...this.hyps.map((x) => ({ ...x, cost: x.cost + 4 }))].slice(0, this.options.maxHyps);
   }
@@ -1295,7 +1331,7 @@ export class LiveState {
 
   // 一番よい仮説から、状態を手なしで変えた仮説を作って一番にする（手順はここでつながらない: base。元の仮説も残す）
   private jump(b: LiveHyp, mask: Uint32Array, phi: Int8Array, guess: Uint8Array, fr: LiveFrame): void {
-    const h: LiveHyp = { mask, guess, phi, miss: new Uint8Array(26), odd: new Int8Array(NUM_PIECES).fill(-1), oddN: new Uint8Array(NUM_PIECES), cost: 0, last: 0, rs: b.rs, tail: b.tail, base: { n: ++this.nBase, at: b.tail?.len ?? 0, state: [], t: fr.t } };
+    const h: LiveHyp = { mask, guess, phi, miss: new Uint8Array(26), odd: new Int8Array(NUM_PIECES).fill(-1), oddN: new Uint8Array(NUM_PIECES), cost: 0, last: 0, rs: b.rs, tail: b.tail, base: { n: this.nextBase(), at: b.tail?.len ?? 0, state: [], t: fr.t } };
     h.base!.state = Array.from(this.display(h));
     this.hyps = [h, ...this.hyps.map((x) => ({ ...x, cost: x.cost + 4 }))].slice(0, this.options.maxHyps);
     this.anchor = null;
@@ -1401,6 +1437,17 @@ export class LiveState {
   stateOf(h: LiveHyp): CubeState {
     return toCubeState(Array.from(h.mask, (m, p) => positionOf(clsOf(p), single(m) ? bitIndex(m) : 0)));
   }
+}
+
+// 手順の終わりの方（層が回っていた間）に、その層をその量だけ回した手があるか
+function follows(tail: MoveNode | null, hint: LayerHint): boolean {
+  let q = 0;
+  for (let n = tail; n && n.t >= hint.start - HINT_SLACK_MS; n = n.prev) {
+    if (((n.move / 3) | 0) !== hint.face) continue;
+    q = (q + (n.move % 3) + 1) & 3;
+    if (q === hint.amount) return true;
+  }
+  return false;
 }
 
 // 仮説に頼らない置き方の読み（ピース → 位置）: 置き方の決まった面（mode 0）と、センター 1 つの面のうち画像の上の向きの続きで置き方が 1 つに

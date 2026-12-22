@@ -10,7 +10,7 @@ import { analyzeState, type StateProblem } from "../cube/pattern";
 import type { EngineOptions, TrackUpdate } from "../track/engine";
 import { type CameraInfo, CameraSource, cameraErrorMessage, listCameras } from "../vision/camera";
 import { type NativeStream, discardNative, nativeRecStart, nativeRecStop, startNativeStream, useNativeCamera } from "../native/nativeCamera";
-import { type NativeReads, ReadsCollector, jsRecOn, latticeQuadsOn, nativeLiveGap, nativeLiveOn, nativeReadOn, startNativeReads } from "../native/nativeReads";
+import { type NativeReads, ReadsCollector, jsRecOn, latticeQuadsOn, nativeLiveGap, nativeLiveMode, nativeLiveOn, nativeReadOn, startNativeReads } from "../native/nativeReads";
 import { type NativeReadStats, isNative } from "../native/highFps";
 import { nativeCameraNote, requestedFacing } from "./cameraPick";
 import { type Lab, NAMED_COLORS } from "../vision/color";
@@ -223,8 +223,11 @@ class Controller {
   private stopNative(): void {
     this.liveReadsOff?.();
     this.liveReadsOff = null;
-    void this.liveReads?.stop();
-    this.liveReads = null;
+    if (this.liveReads) {
+      void this.liveReads.stop();
+      this.liveReads = null;
+      this.vision?.setTrackingOptions(this.liveEngineOptions()); // 8 本の多数決をやめる
+    }
     this.native?.stop();
     this.native = null;
   }
@@ -238,9 +241,11 @@ class Controller {
       return;
     }
     this.liveReads = reads;
+    this.vision?.setTrackingOptions(this.liveEngineOptions());
     const gap = nativeLiveGap();
+    const all = nativeLiveMode() === "team";
     this.liveReadsOff = reads.subscribe((d) => {
-      if (!this.liveRest.resting) this.vision?.submitNative(d, reads.offsetMs(), gap);
+      if (!this.liveRest.resting) this.vision?.submitNative(d, reads.offsetMs(), gap, all);
     });
   }
   vision: VisionClient | null = null;
@@ -316,6 +321,7 @@ class Controller {
       this.onFrame(m);
       this.perf.addMs("msgMs", performance.now() - a);
     });
+    this.vision.onShow = (track) => this.store.set({ track });
     const perf = this.perf;
     this.vision.onStat = (k) => perf.count(k);
     this.vision.videoFrames = SOLVE_LOAD.vframe;
@@ -424,6 +430,8 @@ class Controller {
       // ソルブ中は状態を表の AND で推定する（setLivePieces。false の間もセンターの向きを見ておく）
       ...(LIVE_PIECES ? { pieces: this.piecesLive && (LIVE_RESYNC || LIVE_ROT_OFF) ? { ...(LIVE_RESYNC ? { resyncN: 3 } : {}), ...(LIVE_ROT_OFF ? { rotBits: 0 } : {}) } : this.piecesLive } : {}),
       ...(LIVE_PIECES && LIVE_MIX ? { piecesMix: true } : {}),
+      // 8 本の多数決（?nativelive=team）: Swift の読みでライブを回しているときだけ
+      liveTeam: !!this.liveReads && nativeLiveMode() === "team",
     };
   }
 
@@ -879,7 +887,7 @@ class Controller {
         ...(live ? { live } : {}),
         solveLoad: typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("solveload") ?? ""),
         ...(nativeRec ? { native: nativeRec.then((rec) => (rec ? { rec, clock: nativeClock } : null)) } : {}),
-        ...(session.reads ? { nativeReads: { info: session.reads.info, stats: readStats, client: session.reads.stats(), offsetMs: session.reads.offsetMs(), data: session.collector?.all ?? [], ...(session.ownReads ? {} : { shared: true }) } } : {}),
+        ...(session.reads ? { nativeReads: { info: session.reads.info, stats: readStats, client: session.reads.stats(), offsetMs: session.reads.offsetMs(), data: session.collector?.all ?? [], arrived: session.collector?.arrived ?? [], ...(session.ownReads ? {} : { shared: true }) } } : {}),
       };
       this.lastRecording = cap;
       const endAt = performance.now();
@@ -1099,7 +1107,7 @@ export interface SolveRecording {
   // ネイティブのカメラで撮った同じソルブの録画（撮ったままの fps。src/native/nativeCamera.ts）と、アプリの時間軸に合わせる時刻の組
   native?: Promise<{ rec: import("../native/highFps").NativeRecording; clock: import("../native/nativeCamera").ClockSample[] } | null>;
   // 全部 Swift で読んだとき: Swift の様子・受け取りの様子・時刻の合わせ（足した ms）・受け取った読み（開発用の書き出しがオンのときだけ）
-  nativeReads?: { info: NativeReads["info"]; stats: NativeReadStats | null; client: ReturnType<NativeReads["stats"]>; offsetMs: number; data: Float64Array[]; shared?: boolean };
+  nativeReads?: { info: NativeReads["info"]; stats: NativeReadStats | null; client: ReturnType<NativeReads["stats"]>; offsetMs: number; data: Float64Array[]; arrived: number[]; shared?: boolean };
   // 開発用の「書き出す」の材料（解析が終わったときに src/app/devCapture.ts が足す）: ライブの記録（このソルブを通し直せる分）・要約
   bundle?: { live: Record<string, unknown>; liveBytes: Uint8Array; liveGzip: boolean; summary: import("./solveSummary").SolveSummary; native?: { file: Blob; meta: Record<string, unknown>; path?: string }; smartcube?: { bytes: Uint8Array; gzip: boolean; meta: Record<string, unknown> }; nativeReads?: { bytes: Uint8Array; gzip: boolean; meta: Record<string, unknown> } };
 }

@@ -12,7 +12,8 @@ import { FaceObserver, type FrameReading, type ObserverOptions } from "./observe
 import { DEFAULT_TIMING, type LoggedFrame, type MoveTiming, type TimingOptions, moveTiming } from "./timing";
 import { OrientTracker, type OrientOptions } from "./orient";
 import type { SightFrame } from "./sight";
-import { LiveState, type LiveStateOptions, liveFrame, readAgreement, warmLiveTables } from "./liveState";
+import { type LayerHint, LiveState, type LiveStateOptions, liveFrame, readAgreement, warmLiveTables } from "./liveState";
+import { LiveTeam } from "./liveTeam";
 import type { DecodedMove, Observation, OrientHint, TrackStatus, TurnHint, TurnSnapshot } from "./types";
 
 export interface EngineOptions {
@@ -43,6 +44,8 @@ export interface EngineOptions {
   // センターの向きを表の AND で推定する（観測器・デコーダ・作り変え・復帰は止める）。無効にすると、その時点の状態と手順をデコーダに戻す。
   // controller はタイマーの計測中だけ有効にする（スクランブル中・インスペクション・開始と停止の判定は今までの追跡のまま）
   pieces?: boolean | Partial<LiveStateOptions>;
+  // 上の推定を 8 本並べて多数決にする（src/track/liveTeam.ts。既定 オフ。?nativelive=team）: 間引いたフレームは push、残りは pushExtra で全部渡す
+  liveTeam?: boolean;
   // 手の時刻の設定（DEFAULT_TIMING に重ねる。精密解析は REFINE_TIMING）
   timing?: Partial<TimingOptions>;
   // 案 2（既定 オフ）: 推定の間も今までの追跡（観測器・デコーダ・作り変え・復帰）を裏で動かし、直近 windowMs の置き方の決まった読みと
@@ -214,6 +217,7 @@ export class TrackerEngine {
       this.watchCenters = true;
       warmLiveTables();
     }
+    this.teamOn = !!options.liveTeam;
     if (options.piecesMix) this.mix = { windowMs: 300, margin: 4, ...(options.piecesMix === true ? {} : options.piecesMix) };
     this.startState = Uint8Array.from(start);
     if (options.pieces) this.setPieces(options.pieces);
@@ -227,7 +231,11 @@ export class TrackerEngine {
   private startState: CubeState;
   // ソルブ中のライブの状態の推定（EngineOptions.pieces。null = 今までの追跡）
   live: LiveState | null = null;
+  // 8 本の多数決（EngineOptions.liveTeam）: live はいつもこの中の、いま出している 1 本
+  team: LiveTeam | null = null;
+  private teamOn = false;
   private liveKey = "";
+  private extraKey = "";
   private liveEmitT = -Infinity;
   readonly liveMs = { push: 0, snap: 0, pushOver: 0, snapOver: 0 }; // 調査用: 推定と TrackUpdate づくりの時間
   private liveOpts: Partial<LiveStateOptions> | null = null;
@@ -255,7 +263,10 @@ export class TrackerEngine {
       let start: CubeState = new Uint8Array(best.state);
       for (let i = moves.length - 1; i >= 0; i--) start = applyMove(start, inverseMove(moves[i].move));
       this.liveStart = best.origin ? null : start;
-      this.live = new LiveState(best.state, best.orient, this.lastFrameT, moves, best.origin ?? null, this.liveOpts, phi);
+      const bases = { n: 0 };
+      const make = () => new LiveState(best.state, best.orient, this.lastFrameT, moves, best.origin ?? null, this.liveOpts!, phi, bases);
+      this.team = this.teamOn ? new LiveTeam(make) : null;
+      this.live = this.team ? this.team.leader : make();
       this.liveView = this.view;
       return;
     }
@@ -263,6 +274,7 @@ export class TrackerEngine {
     if (this.mixDec) {
       // 案 2 で今までの追跡を出していた: デコーダはそのまま
       this.live = null;
+      this.team = null;
       this.liveOpts = null;
       this.mixDec = false;
       this.mixHist = [];
@@ -276,6 +288,7 @@ export class TrackerEngine {
     this.decoder.adopt(state, live.orient, live.moves(b), known ? (b.base ?? null) : { n: (b.base?.n ?? 0) + 1000, at: live.moves(b).length, state: Array.from(state), t: this.lastFrameT });
     this.observer.reset();
     this.live = null;
+    this.team = null;
     this.liveOpts = null;
     this.view = null;
     this.snapStreak = 0;
@@ -320,6 +333,7 @@ export class TrackerEngine {
     }
     if (options.personal && this.decoder.options.priorWeight > 0) this.decoder.prior = movePrior(options.personal);
     if (options.piecesMix !== undefined) this.mix = options.piecesMix ? { windowMs: 300, margin: 4, ...(options.piecesMix === true ? {} : options.piecesMix) } : null;
+    if (options.liveTeam !== undefined) this.teamOn = options.liveTeam;
     if (options.pieces !== undefined) {
       if (!this.watchCenters) warmLiveTables();
       this.watchCenters = true;
@@ -364,6 +378,7 @@ export class TrackerEngine {
   reset(state: CubeState, orients?: number[]): void {
     const pieces = this.liveOpts;
     this.live = null;
+    this.team = null;
     this.decoder.reset(state, orients);
     this.view = null;
     this.snapStreak = 0;
@@ -378,7 +393,8 @@ export class TrackerEngine {
   }
 
   // unslotted: 認識が面の割り当てで捨てたフレームの面（FrameResult.unslotted）。ソルブ中の状態の推定だけが、見え方に面がないときに使う
-  push(frame: FrameReading, sight?: SightFrame, unslotted?: SightFrame): TrackUpdate | null {
+  // hints: 当てはめが見た、回し終わった層（姿勢 orient のときの面で。ソルブ中の状態の推定の hintBits）
+  push(frame: FrameReading, sight?: SightFrame, unslotted?: SightFrame, hints?: (orient: number) => LayerHint[]): TrackUpdate | null {
     this.orient?.push(frame, sight);
     this.frames.push({ t: frame.t, faces: frame.faces.map((f) => ({ slot: f.slot, labs: f.labs, valid: f.valid, spread: f.spread, masked: f.masked, shift: f.shift, ids: f.ids, spin: f.spin })) });
     while (this.frames.length && frame.t - this.frames[0].t > this.logMs) this.frames.shift();
@@ -400,7 +416,12 @@ export class TrackerEngine {
       }
       if (!sight.unslotted) this.lastReading = frame;
       const a = performance.now();
-      const pushed = this.live.pushSight(sight);
+      let pushed: boolean;
+      if (this.team) {
+        this.team.push(frame.t, sight, false);
+        this.live = this.team.leader;
+        pushed = true;
+      } else pushed = this.live.pushSight(sight, hints);
       const b = performance.now();
       let switched = false;
       if (this.mix && this.live.lastFrame) {
@@ -428,10 +449,10 @@ export class TrackerEngine {
       if (this.mixDec) return mixObs || switched ? this.snapshot(mixObs ?? undefined) : null;
       if (!pushed && !switched) return null;
       // 手順・状態が変わらなければ、100ms ごとにだけ出す（TrackUpdate づくり（手の時刻）がフレームの時間の大半だった）
-      const lb = this.live.best();
-      const key = `${lb.tail?.len ?? 0}:${lb.tail?.move ?? -1}:${lb.tail?.t ?? 0}:${lb.base?.n ?? 0}:${this.live.known(lb) ? 1 : 0}:${this.live.options.agreeWait ? this.live.agreed() : 0}`;
+      const key = this.liveKeyOf(this.live);
       if (!switched && key === this.liveKey && frame.t - this.liveEmitT < LIVE_EMIT_MS) return null;
       this.liveKey = key;
+      this.extraKey = "";
       this.liveEmitT = frame.t;
       const u = this.liveSnapshot(frame);
       const c = performance.now();
@@ -444,6 +465,26 @@ export class TrackerEngine {
     const obs = this.decoderFrame(frame);
     if (!obs || this.deferDecoder) return null;
     return this.snapshot(obs);
+  }
+
+  /**
+   * 8 本の多数決（EngineOptions.liveTeam）に、push しない残りのフレームの見え方を渡す（撮った順。何も見えなければ sight なし）。
+   * 出す手順か状態が変わったときだけ TrackUpdate を返す（3D に出すだけ。同じ変化は次の push の TrackUpdate にも出る）。使っていない間は何もしない
+   */
+  pushExtra(t: number, sight: SightFrame | undefined, turning: boolean): TrackUpdate | null {
+    if (!this.team) return null;
+    this.lastFrameT = t;
+    this.team.push(t, sight, turning);
+    this.live = this.team.leader;
+    const key = this.liveKeyOf(this.live);
+    if (key === this.liveKey || key === this.extraKey) return null;
+    this.extraKey = key;
+    return this.liveSnapshot();
+  }
+
+  private liveKeyOf(live: LiveState): string {
+    const b = live.best();
+    return `${b.tail?.len ?? 0}:${b.tail?.move ?? -1}:${b.tail?.t ?? 0}:${b.base?.n ?? 0}:${live.known(b) ? 1 : 0}:${live.options.agreeWait ? live.agreed() : 0}`;
   }
 
   // ためた観測をデコーダに通す（deferDecoder）。decoder の答えを使う前に呼ぶ
@@ -740,7 +781,7 @@ export class TrackerEngine {
         let st: CubeState = from;
         for (let i = b.base?.at ?? 0; i < moves.length; i++) st = applyMove(st, moves[i].move);
         if (!st.every((c, i) => c === shown[i])) {
-          b.base = { n: (b.base?.n ?? 0) + 1, at: moves.length, state: Array.from(shown), t: frame?.t ?? this.lastFrameT };
+          b.base = { n: live.nextBase(), at: moves.length, state: Array.from(shown), t: frame?.t ?? this.lastFrameT };
         }
       }
       this.liveView = null;
