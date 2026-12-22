@@ -3,7 +3,7 @@
 // 時間は「最初の手の回し始め」から「最後の手の回し終わり」まで（フレームの記録から、誤差はフレーム間隔の半分程度）。
 // 止めた瞬間はリアルタイムの追跡からの速報値を出し、計測中に録画しておいた全フレームを別の Worker で
 // 1枚ずつ解析し直して、数秒〜数十秒後に時間と手順を確定する（リアルタイムでは処理が追いつかないフレームも使う）。
-import { cfopSplits } from "../cube/stages";
+import { cfopSplits } from "../cube/analysis";
 import { type WideGroup, countMoves } from "../cube/wideMoves";
 import { type CubeState, MOVE_NAMES, applyMoves, invertMoves, isSolved, moveFace, movesToString, parseMoves, relativeMove, rotateOrientation, solvedState, statesEqual } from "../cube/model";
 import { randomScramble, solveBetween, solveState } from "../cube/solver";
@@ -447,7 +447,13 @@ async function analyzeRecordingInner(live: LiveSpan, endT: number): Promise<void
   };
   // 既定はオフ（URL の ?quicktime=1 で使う）: 精密解析の調整は 240fps の新しい土台で測り直すまで保留（docs/history.md の「止めた後の解き直し全体を時間で打ち切る・タイムを先に出す」）
   const quickOn = typeof location !== "undefined" && new URLSearchParams(location.search).get("quicktime") === "1";
-  const pending = await controller.endAnalysis(to, solvedState(), (p) => timerStore.set({ analysisProgress: p }), live.stop, { solveId: id, startT: live.startT, endT, how }, quickOn ? onQuick : undefined);
+  let late: MotionTrack | null = null;
+  let motionBegin: number | null = null;
+  const pending = await controller.endAnalysis(to, solvedState(), (p) => timerStore.set({ analysisProgress: p }), live.stop, { solveId: id, startT: live.startT, endT, how }, quickOn ? onQuick : undefined, (m) => {
+    // 3D の材料の残り（手順とタイムを出した後に届く）。手順を記録に入れた後なら、その時刻の始まりに合わせて差し替える
+    late = m;
+    if (motionBegin !== null && timerStore.get().solves.some((x) => x.id === id)) updateSolve(id, { motion: motionOf(m, motionBegin) });
+  });
   // 調査用（E2E テストが読む）
   const debug: { recording: unknown; result?: RefineResult } = { recording: { frames: rec.frames, dropped: rec.dropped, bitrate: rec.bitrate } };
   (window as unknown as { __cubevisionAnalysis?: unknown }).__cubevisionAnalysis = debug;
@@ -520,6 +526,8 @@ async function analyzeRecordingInner(live: LiveSpan, endT: number): Promise<void
   // 最後の手の回し終わりを回し始めと止めた時刻の真ん中にした（近似）ときは、その印と幅も残す（endApprox・approxMs。確定のまま）
   const approx = result.endApproxMs !== undefined && endSure ? { endApprox: true, approxMs: result.endApproxMs } : {};
   const edges = result.stopCut && cur?.edges?.stop ? { edges: { ...cur.edges, stop: { ...cur.edges.stop, cut: result.stopCut.dropped, cutBy: result.stopCut.how, ...approx } } } : {};
+  motionBegin = begin;
+  const motion = late ?? result.motion;
   updateSolve(id, {
     analysis: startSure && endSure ? "done" : how === "pad" ? "done" : "partial",
     quickTime: undefined,
@@ -527,7 +535,7 @@ async function analyzeRecordingInner(live: LiveSpan, endT: number): Promise<void
     timeMs,
     ...padPatch,
     ...solveFields(from, result.moves, begin, timeMs, result.motion?.wide),
-    ...(result.motion ? { motion: motionOf(result.motion, begin) } : {}),
+    ...(motion ? { motion: motionOf(motion, begin) } : {}),
     ...(scramble !== undefined ? { scramble } : {}),
     ...(result.method ? { refineMethod: result.method } : {}),
     ...edges,

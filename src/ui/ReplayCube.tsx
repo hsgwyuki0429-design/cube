@@ -9,7 +9,7 @@
 // - down: クロスの面を下にした定点。「F2L に合わせる」がオンなら、F2L の間は次に入るスロットが、入れたときにカメラから見て
 //   あった側（手前の右・手前の左・奥の右・奥の左）に来るように縦の軸で 90° ごとに回す（手前で入れたペアは手前に、奥で入れた
 //   ペア（裏 F2L）は奥に）。クロス・OLL・PLL の間はカメラの方を向いていた面を前に
-// 「次の F2L を目立たせる」は、F2L の間、いま入れているペアのほかを白っぽくする（どの見え方でも）。
+// 「次の F2L を光らせる」は、F2L の途中で次に入るペアとクロス・入ったスロットのほかを暗くする（どの見え方でも）。
 // 指でドラッグしている間だけ指のとおりに向きを変え、離すと戻る。simple（X クロスの最短など）は等間隔に回す定点だけ。
 // exact（リザルト画面）: 実際と同じ時刻で再生する。1 手は計測した回し始めの時刻から、計測した長さで回す（行き過ぎて戻る動きはしない）。
 // ただし回っているのが見えるように 1 手は EXACT_MIN_MS より短くしない（遅れは手の間で取り戻す）。見え方は外から（view）: camera は
@@ -149,7 +149,7 @@ export interface ReplayCubeProps {
   onPlaying?: (playing: boolean) => void; // 再生している・止まった
   exact?: boolean; // 実際と同じ時刻で（リザルト画面。上の説明）
   view?: ReplayView; // 見え方を外から決める（リザルト画面の「実際の向き」「解き方が見える向き」）
-  glow?: boolean; // F2L のいま入れているペアを目立たせる（外から決める）
+  glow?: boolean; // 次に入る F2L のペアを光らせる（外から決める）
   slotFront?: boolean; // down の「F2L に合わせる」で、次に入るスロットをいつも手前の右に
 }
 
@@ -561,7 +561,7 @@ export function ReplayCube(props: ReplayCubeProps) {
             )}
             <label class="switch">
               <input type="checkbox" checked={glow} onChange={(e) => setGlow((e.target as HTMLInputElement).checked)} />
-              <span>次の F2L を目立たせる</span>
+              <span>次の F2L を光らせる</span>
             </label>
           </div>
         </>

@@ -6,7 +6,7 @@
 // の 2 本を走らせ、途中のどこかの観測で「同じ状態・同じ姿勢」になる仮説どうしを、合計のコストが
 // 最も小さくなる所でつなぐ。指で隠れて途中がしばらく分からなくても、前後の両側から辻褄の合う道を選べる。
 // つながらなければ、前向きの結果を終わりの状態に合わせる（finish）。
-import { hash53 } from "../cube/hash";
+import { hash53, hashState } from "../cube/hash";
 import { type CubeState, MOVE_SRC, NUM_MOVES, inverseMove, redundantAfter, statesEqual } from "../cube/model";
 import { DEFAULT_DECODER, type DecoderOptions, type Hypothesis, MoveDecoder } from "./decoder";
 import { movePrior } from "./prior";
@@ -219,8 +219,10 @@ function listOf(h: Hypothesis): DecodedMove[] {
   return out.reverse();
 }
 
-function key(h: Hypothesis): string {
-  return `${h.orient}:${String.fromCharCode(...h.state)}`;
+// 状態と姿勢を 1 つの数にする（状態のハッシュ 48bit + 姿勢 5bit。文字列にすると後ろ向きの時間の 1 割ほどかかった）。つなぐ所では状態も確かめる
+function key(h: Hypothesis): number {
+  const [a, b] = hashState(h.state);
+  return (a * 0x10000 + (b & 0xffff)) * 32 + h.orient;
 }
 
 // 時間を逆にした観測の並び（k 番目の観測を、逆向きでは N-1-k 番目に）
@@ -343,7 +345,7 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     if (bw) bwd.setOptions(bw);
     bwd.observe(rev[j]);
     B[k] = { hyps: [...bwd.hypotheses()], offset: bwd.costOffset };
-    const fm = new Map<string, Hypothesis>();
+    const fm = new Map<number, Hypothesis>();
     for (const h of F[k].hyps) {
       const kk = key(h);
       const prev = fm.get(kk);
@@ -351,7 +353,7 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     }
     for (const b of B[k].hyps) {
       const f = fm.get(key(b));
-      if (!f) continue;
+      if (!f || !statesEqual(f.state, b.state)) continue;
       const cost = f.cost + F[k].offset + b.cost + B[k].offset - f.obsCost;
       if (!best || cost < best.cost || (cost === best.cost && k < best.k)) best = { cost, k, f, b };
     }

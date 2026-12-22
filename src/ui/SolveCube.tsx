@@ -21,7 +21,7 @@ export interface SolveCubeProps {
   moves: number[]; // キューブ固定の手
   from: number; // 再生する範囲（ms、計測開始から）
   to: number;
-  look?: (k: number) => PieceMask | null; // k 手回した後のピースの見せ方（F2L のペアを目立たせる）
+  look?: (k: number) => PieceMask | null; // k 手回した後のピースの見せ方（F2L のペアを光らせる）
   slow?: number; // 速さ（1 = 実際・2 = ½）
   api?: (a: ReplayApi) => void;
   onStep?: (step: number) => void; // いまの動きの番号（始まる前は −1）
@@ -54,7 +54,6 @@ export function SolveCube(props: SolveCubeProps) {
     let t = p.current.from;
     let stepSeen = -2;
     let lookSeen: SolveCubeProps["look"];
-    let lookAt = -1;
     let drawn = NaN;
 
     const sway = (at: number): Quaternion => {
@@ -79,12 +78,9 @@ export function SolveCube(props: SolveCubeProps) {
         scene.showTurn(states[s.from], s.moves.length ? { move: moves[s.moves[0]], ...(s.moves.length > 1 ? { with: moves[s.moves[1]] } : {}), k } : null);
       }
       root.quaternion.copy(drag.q).multiply(sway(t)).multiply(q);
-      // ペアは入れ終える手が止まるまで目立たせ、止まったら次のペアに移る
-      const k = !s || step < 0 ? 0 : active ? s.from : s.from + s.moves.length;
-      if (k !== lookAt || p.current.look !== lookSeen) {
+      if (step !== stepSeen || p.current.look !== lookSeen) {
         lookSeen = p.current.look;
-        lookAt = k;
-        scene.setMask(lookSeen?.(k) ?? null);
+        scene.setMask(lookSeen?.(s && step >= 0 ? s.from + s.moves.length : 0) ?? null);
       }
       if (step !== stepSeen) {
         if (run && step > stepSeen && s?.moves.length) p.current.onTurn?.();

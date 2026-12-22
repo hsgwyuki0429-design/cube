@@ -18,6 +18,7 @@ import type { PipelineConfig } from "../vision/pipeline";
 import type { FrameMessage, LiveRead, StreamPartial } from "../vision/protocol";
 import type { LiveStop } from "../track/stopCut";
 import type { RefineInput, RefineResult } from "../vision/refine";
+import type { MotionTrack } from "../track/shape/latticeMotion";
 import { FrameRecorder, type RecorderInfo, type Recording } from "../vision/recorder";
 import type { VideoFileInfo } from "../vision/videoFile";
 import { RefineClient, VisionClient } from "../vision/visionClient";
@@ -130,8 +131,7 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 // RefineResult.motion も作る。スロー 2 本で推定の手が減り 1 フレーム 3 割軽い → docs/history.md の「当てはめだけで読む」）。
 // ?lattice=one: 今の認識に当てはめの読みを足す（前の既定）・?lattice=0: 使わない・?lattice=1: 画像全体を別に検出する（ID なしの四角も使う）。
 // 既定も入力に書く（書き出しを通し直すとき、古い書き出しは前の通り）
-// ?layerredo=0: 見えた通りの 3D で、見えている層だけが速く 90° 回ったのを「その層を回した」と決め直さない（RefineInput.layerRedo。前の通り）
-function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways" | "lattice" | "seenApart" | "slotCheck" | "rich" | "layerRedo"> {
+function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways" | "lattice" | "seenApart" | "slotCheck" | "rich"> {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   const v = q?.get("refinepool") ?? null;
   const p = q?.get("pieces");
@@ -146,8 +146,7 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
     lattice: q?.get("lattice") === "0" ? false : q?.get("lattice") === "1" ? true : q?.get("lattice") === "one" ? ("one" as const) : ("only" as const),
     seenApart: q?.get("seenapart") === "0" ? "off" : { minIds: 6, misses: 1, margin: 3, minObs: 2, minFaces: 2 }, // merge.ts の SEEN_APART と同じ（既定も入力に書く: meetLost と同じ理由）
     slotCheck: q?.get("slotcheck") !== "0", // 既定も入力に書く（書き出しを手元で通し直すとき、書いていない古い書き出しは前の通りにするため）
-    ...(q?.get("rich") === "1" ? { rich: true } : {}),
-    ...(q?.get("layerredo") === "0" ? { layerRedo: false } : {}),
+    rich: q?.get("rich") !== "0", // 同じ理由で既定も入力に書く
   };
 }
 
@@ -782,7 +781,8 @@ class Controller {
   // stop: ライブが揃ったと判断して止めた時刻（精密解析はその前の最後の揃いで打ち切る: RefineInput.stop）。手動・GAN タイマーは渡さない
   // live: 記録の番号とリアルタイムの開始・停止（開発用の録画の書き出しに残す）
   // quick: 2 回目（深い解き直し）に入る前に先に出す結果（RefineResult.quick。タイムを先に出す）
-  async endAnalysis(to: number, target: ArrayLike<number> | null, progress?: (p: number) => void, stop?: LiveStop, live?: SolveRecording["live"], quick?: (r: RefineResult) => void): Promise<Promise<RefineResult> | null> {
+  // motion: 結果の後から届く、見えた通りの 3D 再生の材料の残り（RefineResult.motionPending のとき）
+  async endAnalysis(to: number, target: ArrayLike<number> | null, progress?: (p: number) => void, stop?: LiveStop, live?: SolveRecording["live"], quick?: (r: RefineResult) => void, motion?: (m: MotionTrack) => void): Promise<Promise<RefineResult> | null> {
     const session = this.session;
     if (!session || !session.timed || !session.input) return null;
     clearInterval(session.timer);
@@ -821,8 +821,26 @@ class Controller {
       quickAt = performance.now();
       quick?.(r);
     };
-    const first = session.id >= 0 ? this.watched((p) => this.refiner.endStream(session.id, to, target, p, stop, onQuick), progress) : Promise.reject(new Error("解析が始まっていませんでした"));
+    let lateMotion: Promise<MotionTrack | null> = Promise.resolve(null);
+    const endStream = (p: (p: number) => void) => {
+      let got!: (m: MotionTrack | null) => void;
+      lateMotion = new Promise((resolve) => (got = resolve));
+      return this.refiner.endStream(session.id, to, target, p, stop, onQuick, got);
+    };
+    const first = session.id >= 0 ? this.watched(endStream, progress) : Promise.reject(new Error("解析が始まっていませんでした"));
     const result = first.catch(again);
+    // 3D の材料の残りが届いたら結果に入れて知らせる
+    const motionDone = result.then(
+      async (r) => {
+        if (!r.motionPending) return;
+        const m = await lateMotion;
+        delete r.motionPending;
+        if (!m) return;
+        r.motion = m;
+        motion?.(m);
+      },
+      () => {},
+    );
     // 開発用の「録画を書き出す」（設定画面）: 直近のソルブの録画（解析に渡した圧縮のまま）と、解析の入力・結果を次の録画を始めるまで持つ。
     // 録画のかたまりは解析が終わるまで持っている backup と同じもの（写さない）。書き出すのは利用者がボタンを押したときだけ
     if (backup) {
@@ -845,7 +863,8 @@ class Controller {
           cap.result = r;
           cap.waitMs = Math.round(performance.now() - endAt);
           if (quickAt !== undefined) cap.quickMs = Math.round(quickAt - firstAt);
-          this.onCaptureSettled?.(cap);
+          // 書き出しは 3D の材料がそろってから作る
+          void motionDone.then(() => this.onCaptureSettled?.(cap));
         },
         (e) => {
           cap.error = errorText(e);

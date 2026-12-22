@@ -11,6 +11,7 @@ import type { DecodeInfo } from "./videoDecoder";
 import type { Recording } from "./recorder";
 import { StillSkipper } from "./motion";
 import { type LatFrame, decodeLat } from "../track/shape/latticeWire";
+import type { MotionTrack } from "../track/shape/latticeMotion";
 import { FrameTurn, drawTurned, sampleGray } from "./frameTurn";
 import { FocalTracker, rotationAngle } from "./pose";
 import { type RefineInput, Refiner } from "./refine";
@@ -23,8 +24,7 @@ import type { FrameMessage, FromWorker, LiveMarker, LiveRead, StreamPartial, ToW
 import type { CV, PixelSource } from "./image";
 import { loadOpenCv } from "./opencv";
 import { errorMessage } from "../lib/util";
-import { ShowFeed, showFrames } from "./showFeed";
-import type { ShowFrames } from "./showProtocol";
+import { ShowFeed } from "./showFeed";
 
 let cv: CV | null = null;
 let config: PipelineConfig = { ...DEFAULT_PIPELINE };
@@ -70,7 +70,7 @@ interface Stream {
   duty: number; // 処理していた時間の割合の上限（stream-duty）
   lazy: boolean; // 間引くフレームを画素にしない（stream-lazy）
   show: Show | null; // 止めた後の画面に見せる知らせ（RefineInput.show）
-  fed: number[]; // 受け取ったフレーム（録画か、Swift の読み）の時刻（ms。知らせの「読み終えたフレーム」を数える。show のときだけ）
+  fed: number[]; // 受け取った録画のフレームの時刻（ms。知らせの「読み終えたフレーム」を数える。show のときだけ）
   // ソルブ中はライブの読みを使う（RefineInput.liveFeed）: この時刻からは録画を読まず、届いたライブの読み（live）を時刻の順に追跡に入れる
   // （Infinity = まだ回し始めていない・使わない）。録画の読みがこの時刻に届くまでは入れない（録画の読みと時刻が前後しないように）
   liveFrom: number;
@@ -115,7 +115,7 @@ function pumpNative(id: number, s: Stream, all = false): void {
   }
   if (s.refiner.lastT - s.lastPartial >= 400) {
     s.lastPartial = s.refiner.lastT;
-    const partial: StreamPartial = { ...s.refiner.partial(), frames: s.refiner.frames, behindMs: Math.max(0, s.nativeLatest - s.refiner.lastT - (s.fullFrom === Infinity ? HOLD_MS : 0)) };
+    const partial: StreamPartial = { t: s.refiner.lastT, frames: s.refiner.frames, behindMs: Math.max(0, s.nativeLatest - s.refiner.lastT - (s.fullFrom === Infinity ? HOLD_MS : 0)) };
     post({ type: "stream-partial", id, partial });
   }
 }
@@ -192,7 +192,7 @@ interface Show {
   feed: ShowFeed;
   close: () => void;
 }
-function showFor(refiner: Refiner, input: RefineInput, frames: () => ShowFrames): Show | null {
+function showFor(refiner: Refiner, input: RefineInput, frames: () => { done: number; total: number }): Show | null {
   if (!input.show || typeof BroadcastChannel === "undefined") return null;
   try {
     const bc = new BroadcastChannel(input.show.channel);
@@ -205,10 +205,26 @@ function showFor(refiner: Refiner, input: RefineInput, frames: () => ShowFrames)
   }
 }
 
-// 読み終えたフレーム: 解析の範囲（回し始めの少し前〜止めた時刻）のうち、処理か飛ばすかを決め終えたもの。Swift の読みで解析するときは
-// Swift が読んだフレーム、そうでなければ録画のフレーム
-function streamFrames(s: Stream): ShowFrames {
-  return showFrames(s.fed, s.fullFrom === Infinity ? -Infinity : s.fullFrom, s.end?.to ?? Infinity, s.lastSeen, s.native ? "swift" : "video");
+// 昇順の times のうち lo 以上 hi 以下の数
+function countIn(times: number[], lo: number, hi: number): number {
+  const at = (x: number, upper: boolean) => {
+    let a = 0;
+    let b = times.length;
+    while (a < b) {
+      const m = (a + b) >> 1;
+      if (upper ? times[m] <= x : times[m] < x) a = m + 1;
+      else b = m;
+    }
+    return a;
+  };
+  return Math.max(0, at(hi, true) - at(lo, false));
+}
+
+// 読み終えたフレーム: 解析の範囲（回し始めの少し前〜止めた時刻）の録画のうち、処理か飛ばすかを決め終えたもの
+function streamFrames(s: Stream): { done: number; total: number } {
+  const from = s.fullFrom === Infinity ? -Infinity : s.fullFrom;
+  const to = s.end?.to ?? Infinity;
+  return { done: countIn(s.fed, from, Math.min(to, s.lastSeen)), total: countIn(s.fed, from, to) };
 }
 const streams = new Map<number, Stream>();
 const pendingLazy = new Set<number>(); // 解析が始まる前に届いた stream-lazy
@@ -285,7 +301,7 @@ async function streamFrame(id: number, s: Stream, img: PixelSource, t: number): 
   if (s.refiner.lastT - s.lastPartial >= 400) {
     s.lastPartial = s.refiner.lastT;
     // 遅れ（インスペクションの間は、わざと遅らせている分を除く）
-    const partial: StreamPartial = { ...s.refiner.partial(), frames: s.refiner.frames, behindMs: Math.max(0, s.fedUntil - s.refiner.lastT - (s.fullFrom === Infinity ? HOLD_MS : 0)) };
+    const partial: StreamPartial = { t: s.refiner.lastT, frames: s.refiner.frames, behindMs: Math.max(0, s.fedUntil - s.refiner.lastT - (s.fullFrom === Infinity ? HOLD_MS : 0)) };
     post({ type: "stream-partial", id, partial });
   }
 }
@@ -680,11 +696,9 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         const { recording, input, id } = msg;
         try {
           const refiner = newRefiner(input);
-          const times = recording.chunks.map((c) => c.timestamp / 1000);
-          let seenT = -Infinity;
-          const frames = () => showFrames(times, input.from, input.to, seenT, "video");
-          const { total } = frames();
-          const show = showFor(refiner, input, frames);
+          const total = recording.chunks.filter((c) => c.timestamp / 1000 >= input.from && c.timestamp / 1000 <= input.to).length;
+          let seen = 0;
+          const show = showFor(refiner, input, () => ({ done: seen, total }));
           const progress = progressPoster(id, () => total);
           // 止まっているフレームは飛ばす（ソルブ中から進める解析と同じ。やり直しの解析を待つ時間を短く）
           const still = new StillSkipper();
@@ -697,7 +711,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
             recording,
             (img, t) => {
               if (t < input.from || t > input.to) return;
-              seenT = t;
+              seen++;
               progress();
               if (t < inspectUntil) {
                 if (t - lastInspect < INSPECT_EVERY_MS) return;
@@ -736,6 +750,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         // Swift の読みで解析するときは録画を読まない（受け取った時刻だけ数える）
         if (st.native) {
           st.fedUntil = Math.max(st.fedUntil, rec.chunks[rec.chunks.length - 1].timestamp / 1000);
+          if (st.show) for (const c of rec.chunks) st.fed.push(c.timestamp / 1000);
           return;
         }
         if (!st.decoder) {
@@ -771,11 +786,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         const s = streams.get(msg.id);
         if (!s?.native) return;
         const frames = decodeLat(msg.data, msg.offsetMs);
-        for (const f of frames)
-          if (f.t > Math.max(s.nativeLatest, s.lastSeen)) {
-            s.native.push(f);
-            if (s.show) s.fed.push(f.t);
-          }
+        for (const f of frames) if (f.t > Math.max(s.nativeLatest, s.lastSeen)) s.native.push(f);
         s.nativeGot += frames.length;
         if (frames.length) s.nativeLatest = Math.max(s.nativeLatest, frames[frames.length - 1].t);
         pumpNative(msg.id, s);
@@ -846,6 +857,8 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           const t1 = performance.now();
           post({ type: "refine-phase", id: msg.id, phase: "decode" });
           const tr = performance.now();
+          // 手順とタイムを先に返し、3D の材料のうち時間のかかる分は後から送る（refine-motion）
+          s.refiner.deferMotion = true;
           const result = s.refiner.result(msg.target ? Uint8Array.from(msg.target) : null, phasePoster(msg.id), (quick) => post({ type: "refine-quick", id: msg.id, result: quick }));
           perf.busyMs += performance.now() - tr;
           s.show?.feed.end();
@@ -854,6 +867,17 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           // 調査用: 止めた時点の遅れ・残りの処理・解き直しの時間
           console.info(`[analysis] behind ${behind.toFixed(0)}ms${liveOn ? ` live ${s.liveUsed} matched ${s.refiner.liveMatched} merged ${s.refiner.liveMerged} waited ${s.liveWaited}` : ""} rest ${(t1 - t0).toFixed(0)}ms result ${(performance.now() - t1).toFixed(0)}ms frames ${s.refiner.frames} gated ${s.refiner.gated} copied ${s.decoder?.copied ?? 0} pool ${pool}`);
           post({ type: "refine-result", id: msg.id, result });
+          if (result.motionPending) {
+            const tm = performance.now();
+            let motion: MotionTrack | null = null;
+            try {
+              motion = s.refiner.fullMotion();
+            } catch (e) {
+              console.warn("3D の材料を作れませんでした", e);
+            }
+            perf.busyMs += performance.now() - tm;
+            post({ type: "refine-motion", id: msg.id, motion });
+          }
         } catch (e) {
           post({ type: "refine-error", id: msg.id, message: errorMessage(e) });
         } finally {

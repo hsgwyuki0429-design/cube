@@ -20,11 +20,9 @@ export interface ReadShow {
   n: number;
   t0: number;
   t1: number;
-  // 読み終えたフレーム（解析の範囲のうち、処理か飛ばすかを決め終えたもの）と、受け取ったフレームの数。どちらも source のフレームで数える
+  // 読み終えたフレーム（解析の範囲の録画のうち、処理か飛ばすかを決め終えたもの）と、受け取った録画のフレームの数
   done: number;
   total: number;
-  fps: number; // 受け取ったフレームの 1 秒あたりの枚数（まだ分からなければ 0）
-  source: "swift" | "video"; // 読んでいるもの: Swift が読んだカメラの全フレーム（RefineInput.native）か、録画
   // そのフレームで直接読めたマーカーの四隅（録画の画素の座標）: [ID, x0, y0, x1, y1, x2, y2, x3, y3] を並べたもの（録画の早送りの上に枠を描く）
   marks?: number[];
 }
@@ -55,8 +53,6 @@ export interface SearchShow {
   meetT: number | null; // つないだ所（その観測の時刻。見つかっていなければ null）
   step?: "bridge" | "finish"; // 前後がつながらず、隠れた区間の橋渡し・前向きを補う所に進んだ
 }
-
-export type ShowFrames = Pick<ReadShow, "done" | "total" | "fps" | "source">;
 
 export type ShowMessage = ReadShow | SearchShow;
 

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyMoves, invertMoves, parseMoves, solvedState, D } from "../src/cube/model";
-import { crossDone, f2lDone } from "../src/cube/analysis";
-import { cfopSplits } from "../src/cube/stages";
+import { cfopSplits, crossDone, f2lDone } from "../src/cube/analysis";
 
 describe("CFOP splits", () => {
   it("完成状態はすべて満たす", () => {

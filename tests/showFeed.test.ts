@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { inverseMove } from "../src/cube/model";
 import type { Hypothesis } from "../src/track/decoder";
-import { DirTracker, ShowFeed, showFrames } from "../src/vision/showFeed";
+import { DirTracker, ShowFeed } from "../src/vision/showFeed";
 import type { ShowMessage } from "../src/vision/showProtocol";
 import { LiveReads, directCells } from "../src/app/liveReads";
 import { readBins } from "../src/app/stopShow";
@@ -40,18 +40,10 @@ describe("止めた後の画面の知らせ（Worker 側）", () => {
     expect(b.show().path).toEqual([inverseMove(0), inverseMove(3)]);
   });
 
-  it("読んだ枚数: 解析の範囲だけを数え、fps は実際の間隔から", () => {
-    const at240 = Array.from({ length: 480 }, (_, i) => (i * 1000) / 240);
-    expect(showFrames(at240, 1000, 2000 - 1, 1500, "swift")).toEqual({ done: 121, total: 240, fps: 240, source: "swift" });
-    // まだ 1 枚も届いていない・1 枚だけ
-    expect(showFrames([], 0, 1000, -Infinity, "video")).toEqual({ done: 0, total: 0, fps: 0, source: "video" });
-    expect(showFrames([5], -Infinity, Infinity, 5, "video")).toMatchObject({ done: 1, total: 1, fps: 0 });
-  });
-
   it("1 秒 10 回まで・読んだマスの合計と枚数・段が変わったらすぐ送る", () => {
     const out: ShowMessage[] = [];
     let now = 0;
-    const feed = new ShowFeed((m) => out.push(m), 7, () => ({ done: 3, total: 9, fps: 240, source: "swift" }), () => now);
+    const feed = new ShowFeed((m) => out.push(m), 7, () => ({ done: 3, total: 9 }), () => now);
     const face = { slot: 2, ids: [18, 19, -1, 21, 22, 23, 24, 25, 26], shift: [[0, 0], null, null, [0, 0], [0, 0], null, null, null, null] as ([number, number] | null)[] };
     feed.frame(10, { faces: [face] });
     now = 50;
@@ -62,7 +54,7 @@ describe("止めた後の画面の知らせ（Worker 側）", () => {
     const r = out[1];
     expect(r.kind).toBe("read");
     if (r.kind !== "read") return;
-    expect(r).toMatchObject({ token: 7, t: 30, cells: 3, sum: 6, n: 2, t0: 20, t1: 30, done: 3, total: 9, fps: 240, source: "swift" });
+    expect(r).toMatchObject({ token: 7, t: 30, cells: 3, sum: 6, n: 2, t0: 20, t1: 30, done: 3, total: 9 });
     expect(r.ids[2 * 9]).toBe(18);
     expect(r.ids[2 * 9 + 1]).toBe(-1); // ID はあるが直接は読んでいない
     // 読んでいる間の前向きは送らない。解き直しが始まったらすぐ送る

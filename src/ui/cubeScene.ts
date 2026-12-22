@@ -10,7 +10,6 @@ import {
   Color,
   DirectionalLight,
   Group,
-  type Material,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -89,9 +88,7 @@ export class CubeScene {
   private state: CubeState = solvedState();
   private turn: Turn | null = null;
   private queue: { move: number; dur: number; instant?: boolean; at?: number; smooth?: boolean; ease?: (u: number) => number; with?: number }[] = [];
-  private paleMats: Record<"solved" | "rest", MeshBasicMaterial[]>; // ペアを目立たせている間の、ほかのピースの色
-  private bodyMat: Record<"plain" | "pale", Material>;
-  private boxes: Mesh[] = []; // PIECES と同じ順
+  private dimMats: MeshStandardMaterial[];
   private mask: PieceMask | null = null;
   // 手を回し始めたとき（instant: 回さずに塗り替えた）
   onTurn: ((move: number, instant: boolean) => void) | null = null;
@@ -123,13 +120,10 @@ export class CubeScene {
     this.setEye(false);
 
     this.mats = FACE_COLORS.map((c) => (opts.flat ? new MeshBasicMaterial({ color: new Color(c) }) : new MeshStandardMaterial({ color: new Color(c), roughness: 0.28, metalness: 0, envMapIntensity: 0.55 })));
-    // F2L のペアを目立たせる: ペアはふつうの色と黒い本体のまま、ほかは色を白っぽく・本体も明るい灰色にする（入れ終えた所は少し濃く残す）。
-    // 前はほかを暗くしていて、ペアの黒い本体と暗くした色が混ざり、キューブ全体も見えにくかった
-    this.paleMats = { solved: FACE_COLORS.map((c) => pale(c, 0.45)), rest: FACE_COLORS.map((c) => pale(c, 0.85)) };
-    this.bodyMat = {
-      plain: new MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.42, metalness: 0, envMapIntensity: 0.6 }),
-      pale: new MeshBasicMaterial({ color: 0xb9b9be }),
-    };
+    // 光らせるピース（マスクの on）はふつうの色のまま、ほか（dim・gray）は大きく暗く（色はかすかに分かる。黒に 93% 寄せ: 光の強さの空間で混ぜるので、8 割では暗さが足りなかった）。前は灰色で塗りつぶし、
+    // ほかの色が見えなかった（自分で光らせた色は白っぽくなり、薄くしたほかと見分けにくかった）
+    this.dimMats = FACE_COLORS.map((c) => new MeshStandardMaterial({ color: new Color(c).lerp(new Color(0x101013), 0.93), roughness: 0.8, metalness: 0, envMapIntensity: 0.08 }));
+    const body = new MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.42, metalness: 0, envMapIntensity: 0.6 });
     const boxGeo = new RoundedBoxGeometry(0.985, 0.985, 0.985, 4, 0.11);
     const stickerGeo = roundedSquare(0.86, 0.14);
     this.scene.add(this.root);
@@ -148,9 +142,7 @@ export class CubeScene {
           if (!x && !y && !z) continue;
           const g = new Group();
           g.position.set(x, y, z);
-          const box = new Mesh(boxGeo, this.bodyMat.plain);
-          this.boxes.push(box);
-          g.add(box);
+          g.add(new Mesh(boxGeo, body));
           this.root.add(g);
           this.cubies.push({ group: g, pos: [x, y, z] });
           byPos.set(`${x},${y},${z}`, g);
@@ -291,12 +283,14 @@ export class CubeScene {
   }
 
   private paint(): void {
-    PIECES.forEach((ids, p) => {
-      const look = this.mask?.(ids.map((i) => this.state[i])) ?? "pair";
-      this.boxes[p].material = look === "pair" ? this.bodyMat.plain : this.bodyMat.pale;
-      const mats = look === "pair" ? this.mats : this.paleMats[look];
-      for (const i of ids) this.stickers[i].material = mats[this.state[i]];
-    });
+    const mask = this.mask;
+    if (!mask) for (let i = 0; i < 54; i++) this.stickers[i].material = this.mats[this.state[i]];
+    else
+      for (const ids of PIECES) {
+        const colors = ids.map((i) => this.state[i]);
+        const look = mask(colors);
+        for (const i of ids) this.stickers[i].material = look === "on" ? this.mats[this.state[i]] : this.dimMats[this.state[i]];
+      }
     this.dirty = true;
   }
 
@@ -373,23 +367,18 @@ export class CubeScene {
   };
 }
 
-// ピースの見せ方: pair = 目立たせる・solved = 入れ終えた所・rest = ほか（src/cube/f2l.ts の f2lLook）
-export type PieceLook = "pair" | "solved" | "rest";
+export type PieceLook = "on" | "dim" | "gray";
 export type PieceMask = (colors: number[]) => PieceLook;
 
-// キュービーごとの facelet 番号（センター・エッジ・コーナー。x・y・z の小さい順 = CubeScene が作る順）
+// キュービーごとの facelet 番号（センター・エッジ・コーナー）
 const PIECES: number[][] = (() => {
   const by = new Map<string, number[]>();
-  for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) if (x || y || z) by.set(`${x},${y},${z}`, []);
-  for (let i = 0; i < 54; i++) by.get(faceletGeometry(i).pos.join(","))!.push(i);
+  for (let i = 0; i < 54; i++) {
+    const k = faceletGeometry(i).pos.join(",");
+    by.set(k, [...(by.get(k) ?? []), i]);
+  }
   return [...by.values()];
 })();
-
-// 白っぽくした色（k = 1 で明るい灰色。見た目の濃さどおりに sRGB で混ぜる）
-function pale(color: string, k: number): MeshBasicMaterial {
-  const c = new Color(color).convertLinearToSRGB().lerp(new Color("#ececee").convertLinearToSRGB(), k);
-  return new MeshBasicMaterial({ color: c.convertSRGBToLinear() });
-}
 
 // 行優先 3×3 の回転行列 → 四元数
 export function matToQuat(m: readonly number[]): Quaternion {

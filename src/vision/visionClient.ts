@@ -9,6 +9,7 @@ import type { FrameMessage, FromWorker, LiveRead, StreamPartial, ToWorker, Video
 import type { Recording } from "./recorder";
 import type { LiveStop } from "../track/stopCut";
 import type { RefineInput, RefineResult } from "./refine";
+import type { MotionTrack } from "../track/shape/latticeMotion";
 import type { VideoFileInfo } from "./videoFile";
 import type { WorkerPerf } from "../app/perfLog";
 import { FrameGate } from "./frameGate";
@@ -370,6 +371,9 @@ export class RefineClient {
   private ready: Promise<boolean> | null = null;
   private idleTimer = 0;
   private nextId = 1;
+  // 結果の後から届く 3D の材料（refine-motion）を待っている解析。届くか Worker を閉じるまで（閉じたら null）
+  private motions = new Map<number, (m: MotionTrack | null) => void>();
+  private closeAfterMotion = false;
   private jobs = new Map<number, { resolve: (r: RefineResult) => void; reject: (e: Error) => void; progress?: (p: number) => void; quick?: (r: RefineResult) => void }>();
 
   // 処理の様子（src/app/perfLog.ts）。Worker がなければ null
@@ -391,9 +395,16 @@ export class RefineClient {
         else if (m.type === "stream-partial") this.partialListeners.get(m.id)?.(m.partial);
         else if (m.type === "video-info") this.infoListeners.get(m.id)?.(m.info, m.analyzedFrames);
         else if (m.type === "refine-quick") this.jobs.get(m.id)?.quick?.(m.result);
-        else if (m.type === "refine-result") this.settle(m.id, (j) => j.resolve(m.result));
-        else if (m.type === "refine-error") this.settle(m.id, (j) => j.reject(new Error(m.message)));
-        else if (m.type === "error") for (const id of [...this.jobs.keys()]) this.settle(id, (j) => j.reject(new Error(m.message)));
+        else if (m.type === "refine-result") {
+          if (!m.result.motionPending) this.settleMotion(m.id, null);
+          this.settle(m.id, (j) => j.resolve(m.result));
+        } else if (m.type === "refine-motion") {
+          this.settleMotion(m.id, m.motion);
+          if (this.closeAfterMotion) this.closeIfIdle();
+        } else if (m.type === "refine-error") {
+          this.settleMotion(m.id, null);
+          this.settle(m.id, (j) => j.reject(new Error(m.message)));
+        } else if (m.type === "error") for (const id of [...this.jobs.keys()]) this.settle(id, (j) => j.reject(new Error(m.message)));
       };
       worker.onerror = (e) => {
         resolve(false);
@@ -403,6 +414,12 @@ export class RefineClient {
     });
     worker.postMessage({ type: "init", opencv: NEEDS_OPENCV } satisfies ToWorker);
     return this.ready;
+  }
+
+  private settleMotion(id: number, m: MotionTrack | null): void {
+    const f = this.motions.get(id);
+    this.motions.delete(id);
+    f?.(m);
   }
 
   private settle(id: number, f: (j: { resolve: (r: RefineResult) => void; reject: (e: Error) => void }) => void): void {
@@ -510,11 +527,13 @@ export class RefineClient {
   // 終わりの時刻と状態（完成なら solved）を渡し、全体の結果をもらう
   // stop: ライブが揃ったと判断して止めた時刻（RefineInput.stop）
   // quick: 2 回目（深い解き直し）に入る前に先に出す結果（RefineResult.quick）を受け取る
-  endStream(id: number, to: number, target: ArrayLike<number> | null, progress?: (p: number) => void, stop?: LiveStop, quick?: (r: RefineResult) => void): Promise<RefineResult> {
+  // motion: 結果の後に届く 3D の材料の残りを 1 回だけ受け取る（結果が motionPending でない・失敗した・Worker を閉じたときは null）
+  endStream(id: number, to: number, target: ArrayLike<number> | null, progress?: (p: number) => void, stop?: LiveStop, quick?: (r: RefineResult) => void, motion?: (m: MotionTrack | null) => void): Promise<RefineResult> {
     this.partialListeners.delete(id);
     return new Promise((resolve, reject) => {
       if (!this.worker) return reject(new Error("解析の Worker がありません"));
       this.jobs.set(id, { resolve, reject, progress, quick });
+      if (motion) this.motions.set(id, motion);
       this.worker.postMessage({ type: "stream-end", id, to, target: target ? Array.from(target) : null, ...(stop ? { stop } : {}) } satisfies ToWorker);
     });
   }
@@ -525,11 +544,15 @@ export class RefineClient {
   }
 
   // 解析が何も残っていなければ Worker を閉じる（OpenCV のヒープ 130MB ほどと解析で使ったメモリを返す。次の解析で作り直す）
+  // 3D の材料の残りを待っていれば、届いてから閉じる
   closeIfIdle(): void {
-    if (!this.jobs.size && !this.partialListeners.size) this.close();
+    this.closeAfterMotion = this.motions.size > 0;
+    if (!this.closeAfterMotion && !this.jobs.size && !this.partialListeners.size) this.close();
   }
 
   close(): void {
+    this.closeAfterMotion = false;
+    for (const id of [...this.motions.keys()]) this.settleMotion(id, null);
     this.worker?.terminate();
     this.worker = null;
     this.ready = null;

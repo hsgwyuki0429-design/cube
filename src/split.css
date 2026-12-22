@@ -1062,18 +1062,6 @@
   color: var(--pl-ink);
   font-weight: 900;
 }
-/* いま入れているペアの 2 色 */
-.sp-is-result .rs-phase-head .rs-pair {
-  display: inline-flex;
-  gap: 3px;
-  align-self: center;
-  opacity: 1;
-}
-.sp-is-result .rs-pair i {
-  width: 14px;
-  height: 14px;
-  border: 2px solid #000;
-}
 .sp-is-result .rs-phase-head span {
   color: var(--pl-ink);
   opacity: 0.6;

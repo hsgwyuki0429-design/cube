@@ -13,8 +13,8 @@
 //   （記録 Solve には残っていない）ときは「分からない」とし、推定でない手の時刻はそのまま使う（結果の notes に書く）
 // - 精密解析は同じ面の手をまとめた後の手を返す（D' D' → D2。時刻は 1 回目の回し始め〜2 回目の回し終わり）。まとめられた手の間で
 //   止まっていても、その止まりは手の中に入って見えない。無駄な回転も残っている分しか拾えない（notes に書く）
+import { crossDone, cfopSplits, crossFaceOf } from "./analysis";
 import { slotDone, slotsFor } from "./f2l";
-import { type Stages, stagesOf } from "./stages";
 import {
   type CubeState,
   type Mat3,
@@ -130,7 +130,6 @@ export interface SolveStats {
   tps: number; // htm / ms
   phases: PhaseStat[] | null; // 揃わない・クロスの面が決まらないなら null
   crossFace: number; // クロスを作った面（分からなければ −1）
-  stages: Stages | null; // 段階の区切りと、F2L の区間ごとのペア（src/cube/stages.ts）
   firstPairMs: number | null; // 初動タイム: 回し始め〜F2L 1 個目が入った手の回し終わり
   pauses: Pause[]; // pauseMs 以上の止まり
   pauseTotalMs: number;
@@ -225,12 +224,19 @@ export function solveStats(input: StatsInput, opts: StatsOptions = {}): SolveSta
   const qtm = ids.reduce((s, m) => s + QUARTERS(m), 0);
 
   // フェーズ: クロス・F2L 1〜4・OLL・PLL の区切り（何手回した後に済んだか）
-  const stages = stagesOf(input.startState, ids);
-  const crossFace = stages?.face ?? -1;
+  const sp = cfopSplits(input.startState, ids);
+  const crossFace = sp ? crossFaceOf(input.startState, ids) : -1;
   let bounds: number[] | null = null; // 7 区間それぞれが済んだ手の数
-  if (stages) {
-    bounds = [stages.cross, ...stages.pairs, stages.oll, stages.pll];
-    if (stages.guessed) notes.push("OLL の途中に読み違いがありそうで、OLL の終わりは覚えた手順の終わりから見込んだ");
+  if (sp && crossFace >= 0) {
+    const slots = slotsFor(crossFace);
+    const ci = sp[0].index;
+    const pairs = [1, 2, 3, 4].map((k) => {
+      for (let i = ci; i <= n; i++) if (crossDone(states[i], crossFace) && slots.filter((sl) => slotDone(states[i], crossFace, sl)).length >= k) return i;
+      return n;
+    });
+    pairs[3] = Math.max(pairs[2], Math.min(pairs[3], sp[1].index));
+    bounds = [ci, ...pairs, sp[2].index, sp[3].index];
+    for (let i = 1; i < bounds.length; i++) bounds[i] = Math.max(bounds[i], bounds[i - 1]);
   } else notes.push(solved ? "クロスの面が決まらないので、フェーズの数字は出さない" : "数えた手で揃いに着かないので、フェーズの数字は出さない");
   // 手 i（0 始まり）のフェーズ
   const phaseOf = (i: number): PhaseName | null => {
@@ -242,6 +248,7 @@ export function solveStats(input: StatsInput, opts: StatsOptions = {}): SolveSta
 
   let phases: PhaseStat[] | null = null;
   if (bounds) {
+    const slots = slotsFor(crossFace);
     phases = PHASE_NAMES.map((name, j) => {
       const from = j ? bounds![j - 1] : 0;
       const to = bounds![j];
@@ -253,9 +260,10 @@ export function solveStats(input: StatsInput, opts: StatsOptions = {}): SolveSta
       const t0 = endAt(from);
       const t1 = to > from ? endAt(to) : t0;
       const idle = idleWithin(moves, t0, t1, from, to, sureTime);
-      const slot = name.startsWith("F2L") && to > from ? stages!.slots[j - 1][0] : undefined;
-      const guess = !!stages?.guessed && (name === "OLL" || name === "PLL"); // OLL の終わりは見込み
-      return { name, from, to, moves: to - from, ms: pms, execMs: exec, tps: pms > 0 ? (to - from) / (pms / 1000) : 0, inferred: inf, uncertain: inf > 0 || edgeUnsure || guess, t0, t1, idleMs: idle.ms, idleUncertain: idle.uncertain, ...(slot ? { slot } : {}) };
+      // F2L 1〜4: この区間の最後の手で新しく入ったスロット（区間の始めには入っていなかったもの）
+      let slot: [number, number] | undefined;
+      if (name.startsWith("F2L") && to > from) slot = slots.find((sl) => slotDone(states[to], crossFace, sl) && !slotDone(states[from], crossFace, sl));
+      return { name, from, to, moves: to - from, ms: pms, execMs: exec, tps: pms > 0 ? (to - from) / (pms / 1000) : 0, inferred: inf, uncertain: inf > 0 || edgeUnsure, t0, t1, idleMs: idle.ms, idleUncertain: idle.uncertain, ...(slot ? { slot } : {}) };
     });
   }
   const firstPairMs = bounds && bounds[1] > 0 && start !== null ? Math.max(0, moves[bounds[1] - 1].end - start) : null;
@@ -375,7 +383,6 @@ export function solveStats(input: StatsInput, opts: StatsOptions = {}): SolveSta
     tps: ms > 0 ? htm / (ms / 1000) : 0,
     phases,
     crossFace,
-    stages,
     firstPairMs,
     pauses,
     pauseTotalMs,
