@@ -3,6 +3,7 @@
 // 手元では tests/debug/realVideo.debug.test.ts に REAL_VIDEO=書き出したファイル で通す（圧縮し直さずに読み、始まりの状態・ソルブの範囲・
 // 解析の設定は書き出しから取る）。映像は端末の外に勝手に送らない: 書き出すのは利用者がボタンを押したときだけ
 // 止めた後の画面の開発用の「書き出す」（src/ui/bundleExport.ts）も同じメタデータを使い、ライブの記録と要約を足す
+import { nativeLiveMode } from "../native/nativeReads";
 import { STICKERS } from "../aruco/design";
 import { type SolveRecording, controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
@@ -43,6 +44,7 @@ export function recordingMeta(cap: SolveRecording): Record<string, unknown> {
     perf: controller.perf.between(cap.input.from - 30000),
     rests: controller.perf.rests.filter((r) => (r.t1 ?? Infinity) >= cap.input.from),
     framePath: controller.framePath(),
+    nativeLive: nativeLiveMode(), // ライブの読み方（off・thin・team: src/native/nativeReads.ts）
     // 録画を撮らなかった（?jsrec=0）: 時刻の基準は解析の始まり（録画があれば muxRecording が最初のフレームの時刻を入れる）
     ...(chunks.length ? {} : { timeOriginUs: Math.round(cap.input.from * 1000) }),
   };

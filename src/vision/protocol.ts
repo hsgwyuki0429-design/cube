@@ -48,7 +48,8 @@ export type ToWorker =
   // Swift が読んだフレーム（RefineInput.native。src/track/shape/latticeWire.ts の書き方・撮影時刻 ms。offsetMs を足すとアプリの時間軸）
   | { type: "stream-native"; id: number; data: Float64Array; offsetMs: number }
   // ライブも Swift の読みで回す（?nativelive=1）: 当てはめた読み（src/track/shape/latticeWire.ts）。Worker が間引いて追跡に入れる
-  | { type: "native-live"; data: Float64Array; offsetMs: number; gapMs: number }
+  // all: 間引いた残りも 8 本の多数決（EngineOptions.liveTeam）に入れる
+  | { type: "native-live"; data: Float64Array; offsetMs: number; gapMs: number; all: boolean }
   | { type: "stream-cancel"; id: number }
   // フリーで完成した（時刻 t に状態 target）: そこまでを前後から解き直す
   // 動画ファイル（スロー撮影など）を精密解析する。target: 最後の状態（タイマーなら完成。分からなければ null）
@@ -114,6 +115,8 @@ export type FromWorker =
   | { type: "ready"; ms: number; opencv: boolean }
   | { type: "error"; message: string }
   | FrameMessage
+  // 間引いた残りのフレームで 3D に出す手順か状態が変わった（8 本の多数決。フレームの結果ではない: 開始・停止の判定には使わない）
+  | { type: "live-show"; track: TrackUpdate }
   | { type: "track-snapshot"; id: number; track: TrackUpdate | null }
   | { type: "live-log"; id: number; log: unknown }
   | { type: "perf"; id: number; perf: import("../app/perfLog").WorkerPerf }

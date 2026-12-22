@@ -2,6 +2,7 @@
 // （src/track/shape/latticeWire.ts）を、撮った順に gapMs 以上あけて間引き、当てはめた面をライブの読み（FrameResult）にする。画素は読まない。
 // 今のライブの追跡は 60 枚/秒前後に合わせてあり、全フレームを入れると 3D の一致が下がった（realVideo の REAL_LIVE_NATIVE）。
 // 手元で同じものを通すのは realVideo の REAL_LIVE_NATIVE_GAP
+// 8 本の多数決（?nativelive=team。src/track/liveTeam.ts）では all で全部のフレームを読みにし、間引きで残らない分に extra を付ける
 import { shiftsOf } from "../../vision/arucoFrame";
 import type { FrameResult } from "../../vision/pipeline";
 import { LatticeTracker } from "./lattice";
@@ -14,6 +15,8 @@ export interface NativeLiveFrame {
   height: number;
   result: FrameResult;
   markers: LatFrame["markers"];
+  turning: boolean; // 当てはめが層の回転を見ている
+  extra?: true; // 間引きで残らないフレーム（all のときだけ）。多数決にだけ使い、画面・開始と停止の判定には渡さない
 }
 
 export class NativeLive {
@@ -31,11 +34,13 @@ export class NativeLive {
     readonly skipTurn = true,
   ) {}
   /** 届いた読み（撮った順）のうち、間引いて残ったものを読みにする */
-  read(frames: LatFrame[]): NativeLiveFrame[] {
+  read(frames: LatFrame[], all = false): NativeLiveFrame[] {
     const out: NativeLiveFrame[] = [];
     for (const f of frames) {
-      if (f.t - this.lastT < this.gapMs || (this.skipTurn && f.out.turn)) continue;
-      this.lastT = f.t;
+      const turning = !!f.out.turn;
+      const extra = f.t - this.lastT < this.gapMs || (this.skipTurn && turning);
+      if (extra && !all) continue;
+      if (!extra) this.lastT = f.t;
       const width = Math.round(f.cam.cx * 2);
       const height = Math.round(f.cam.cy * 2);
       if (!this.reader || this.reader.cam.cx * 2 !== width || this.reader.cam.cy * 2 !== height) this.reader = new LatticeReader(width, height);
@@ -51,7 +56,7 @@ export class NativeLive {
       // 開始の判定（startDetect）とソルブ中の状態の推定（liveState）が働かない
       const quads = f.markers.map((k) => [0, 2, 4, 6].map((i): [number, number] => [k.corners[i], k.corners[i + 1]]));
       const result: FrameResult = { ...m, quads, faces: m.faces.map((fc) => ({ ...fc, held: false, shift: shiftsOf(fc.H, fc.ids ?? [], f.markers) })) };
-      out.push({ t: f.t, width, height, result, markers: f.markers });
+      out.push({ t: f.t, width, height, result, markers: f.markers, turning, ...(extra ? { extra } : {}) });
     }
     return out;
   }
