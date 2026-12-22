@@ -4,6 +4,8 @@
 //   入力: t, f, cx, cy, マーカーの数, 四角の数, マーカーごとに (id, side, 四隅 8), 四角ごとに (side, 四隅 8)
 //   答え: 状態（0 lost・1 track・2 coast）, 姿勢 R 9・t 3（なければ NaN）, 層 (axis, layer, angle)（なければ NaN）, turnStart,
 //         inliers, outliers, quadHits, freeHits, 読み 54（なければ全部 NaN）, 回し終わり (axis, layer, quarters, start, end, cameraAxis)（なければ NaN）
+// ID の読めない四角も渡した 2 つ目の当てはめ（見えた通りの 3D だけに使う: RefineInput.latticeQuads）の答えは、すぐ後ろに f = −1・マーカーと
+// 四角の数 0 のフレームとして続ける（読むと前のフレームの motion になる）
 import type { Vec3 } from "../../cube/model";
 import type { Camera, MarkerObs, QuadObs } from "./fit";
 import { type LatticeOut, cameraSlots } from "./lattice";
@@ -14,17 +16,15 @@ export interface LatFrame {
   markers: MarkerObs[];
   quads: QuadObs[];
   out: LatticeOut;
+  motion?: LatticeOut; // 2 つ目の当てはめ（四角あり）の答え
 }
 
 export const OUT_LEN = 81;
 
-export function encodeLat(frames: { t: number; cam: Camera; markers: MarkerObs[]; quads: QuadObs[] }[], outs: LatticeOut[]): Float64Array {
+// motions: 2 つ目の当てはめの答え（フレームごと。なければ省く）
+export function encodeLat(frames: { t: number; cam: Camera; markers: MarkerObs[]; quads: QuadObs[] }[], outs: LatticeOut[], motions?: (LatticeOut | null)[]): Float64Array {
   const v: number[] = [];
-  frames.forEach((fr, i) => {
-    v.push(fr.t, fr.cam.f, fr.cam.cx, fr.cam.cy, fr.markers.length, fr.quads.length);
-    for (const m of fr.markers) v.push(m.id, m.side, ...m.corners);
-    for (const q of fr.quads) v.push(q.side, ...q.corners);
-    const o = outs[i];
+  const put = (o: LatticeOut) => {
     v.push(o.status === "lost" ? 0 : o.status === "track" ? 1 : 2);
     if (o.pose) v.push(...o.pose.R, ...o.pose.t);
     else for (let k = 0; k < 12; k++) v.push(Number.NaN);
@@ -36,6 +36,17 @@ export function encodeLat(frames: { t: number; cam: Camera; markers: MarkerObs[]
     const e = o.ended;
     if (e) v.push(e.axis, e.layer, e.quarters, e.start, e.end, e.cameraAxis);
     else for (let k = 0; k < 6; k++) v.push(Number.NaN);
+  };
+  frames.forEach((fr, i) => {
+    v.push(fr.t, fr.cam.f, fr.cam.cx, fr.cam.cy, fr.markers.length, fr.quads.length);
+    for (const m of fr.markers) v.push(m.id, m.side, ...m.corners);
+    for (const q of fr.quads) v.push(q.side, ...q.corners);
+    put(outs[i]);
+    const mo = motions?.[i];
+    if (mo) {
+      v.push(fr.t, -1, fr.cam.cx, fr.cam.cy, 0, 0);
+      put(mo);
+    }
   });
   return Float64Array.from(v);
 }
@@ -115,6 +126,11 @@ export function decodeLat(d: Float64Array, shiftMs = 0): LatFrame[] {
     const sight = Number.isNaN(o[21]) ? null : Int16Array.from(o.subarray(21, 75));
     const out: LatticeOut = { t, status, pose, turn, turnStart: o[16] + shiftMs, inliers: o[17], outliers: o[18], quadHits: o[19], freeHits: o[20], sight };
     if (!Number.isNaN(o[75])) out.ended = { axis: o[75], layer: o[76], quarters: o[77], start: o[78] + shiftMs, end: o[79] + shiftMs, cameraAxis: o[80] };
+    // 2 つ目の当てはめ（四角あり）の答え: 前のフレームのもの
+    if (cam.f < 0) {
+      if (frames.length) frames[frames.length - 1].motion = out;
+      continue;
+    }
     frames.push({ t, cam, markers, quads, out });
   }
   return frames;

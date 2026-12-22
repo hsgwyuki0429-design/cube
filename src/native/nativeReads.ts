@@ -10,7 +10,7 @@ import type { NativeStream } from "./nativeCamera";
 const READ_KEY = "cv-nativeread";
 const QUADS_KEY = "cv-latquads";
 /** ID の読めない四角も渡したキューブ当てはめを見えた通りの 3D に使う（案1。?latquads=1 か端末の cv-latquads。既定はオフ）: RefineInput.latticeQuads。
- * Swift の読み（readStart の quads は Swift の当てはめ 1 つに四角を渡す）にはまだ使わない */
+ * Swift の読みでは、readStart の quads で Swift が 2 つ目の当てはめ（四角あり）を回して送る */
 export const latticeQuadsOn = (): boolean => {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("latquads");
   if (q !== null) return q === "1";
@@ -84,7 +84,7 @@ const OFFSET_SPAN_MS = 5000;
 export async function startNativeReads(ns: NativeStream): Promise<NativeReads | null> {
   let info: NativeReads["info"];
   try {
-    info = await HighFps.readStart({});
+    info = await HighFps.readStart(latticeQuadsOn() ? { quads: true } : {});
   } catch (e) {
     console.warn("Swift の読みを始められませんでした", e);
     return null;

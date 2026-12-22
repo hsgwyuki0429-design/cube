@@ -84,7 +84,10 @@ export class LatticeReader {
   // 見えた通りの 3D の材料だけの当てはめ（四角も渡す）を 1 フレーム進める。焦点距離は読みの当てはめと同じ（cam を共有）
   stepMotion(t: number, markers: MarkerObs[], quads: QuadObs[]): void {
     this.motion ??= new LatticeTracker(this.cam);
-    const out = this.motion.step(t, markers, quads);
+    this.useMotion(t, markers, this.motion.step(t, markers, quads));
+  }
+  // 2 つ目の当てはめ（四角あり）の答え（Swift が送ったもの・stepMotion）を見えた通りの 3D の材料に
+  useMotion(t: number, markers: MarkerObs[], out: LatticeOut): void {
     if (!out.sight || !out.pose) return;
     const snap = cameraSlots(out.pose);
     const sight = new Int16Array(54);

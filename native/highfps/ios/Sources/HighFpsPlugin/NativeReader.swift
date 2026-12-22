@@ -26,6 +26,9 @@ final class NativeReader {
     private var pending: [Int: (t: Double, markers: [LatticeMarker], quads: [LatticeQuad], w: Int, h: Int, ms: Double)] = [:]
     private var fitSeq = 0
     private var tracker: LatticeTracker?
+    // ID の読めない四角も渡す 2 つ目の当てはめ（quads のとき）。答えは見えた通りの 3D だけに使う（JS の RefineInput.latticeQuads）
+    private var motionTracker: LatticeTracker?
+    private let quads: Bool
     private var detectMs: [Double] = []
     private var fitMs: [Double] = []
     private var markerSum = 0
@@ -38,6 +41,7 @@ final class NativeReader {
     init(focal: Double, threads: Int, maxInflight: Int, quads: Bool = false) {
         self.focal = focal
         self.maxInflight = max(1, maxInflight)
+        self.quads = quads
         var opt = QuadOptions()
         opt.unread = quads
         workers = (0..<max(1, threads)).map { k in
@@ -111,15 +115,22 @@ final class NativeReader {
             let t0 = DispatchTime.now().uptimeNanoseconds
             if tracker == nil { tracker = LatticeTracker(cam: LatticeCamera(f: focal, cx: Double(p.w) / 2, cy: Double(p.h) / 2)) }
             let tr = tracker!
-            let out = tr.step(p.t, p.markers, p.quads)
+            // 読みの当てはめには四角を渡さない（手順が少し悪くなる）。四角ありの当てはめは 2 つ目で回し、f = −1 のフレームとして続ける（latticeWire.ts）
+            let out = tr.step(p.t, p.markers, [])
             var v: [Double] = [p.t, tr.cam.f, tr.cam.cx, tr.cam.cy, Double(p.markers.count), 0]
-            v.reserveCapacity(6 + p.markers.count * 10 + 81)
+            v.reserveCapacity(6 + p.markers.count * 10 + 81 + (quads ? 87 : 0))
             for m in p.markers {
                 v.append(Double(m.id))
                 v.append(m.side)
                 v.append(contentsOf: m.corners)
             }
             v.append(contentsOf: encodeOut(out))
+            if quads {
+                if motionTracker == nil { motionTracker = LatticeTracker(cam: tr.cam) }
+                let mo = motionTracker!.step(p.t, p.markers, p.quads)
+                v.append(contentsOf: [p.t, -1, tr.cam.cx, tr.cam.cy, 0, 0])
+                v.append(contentsOf: encodeOut(mo))
+            }
             fitMs.append(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6)
             detectMs.append(p.ms)
             markerSum += p.markers.count

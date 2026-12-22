@@ -5796,9 +5796,10 @@ CLAUDE.md を「今の決まり」だけにしたとき、決まりの横に書�
 - **重さ**: Node の当てはめ 1 フレーム 2.2 → 2.5ms（四角あり。別の処理と同時に測ったので目安）、精密解析全体（Swift の読みの代わり）5.6〜6.6 → 6.0〜6.4ms
 - **入れ方**: 手順を悪くしないように、四角も渡した当てはめをもう 1 つ回し、見えた通りの 3D の材料だけに使う（`LatticeReader.stepMotion`。読みと手順は
   四角なしの当てはめのまま。進め役の案）。`RefineInput.latticeQuads`（`?latquads=1`・端末の `cv-latquads`。既定はオフ）で、精密解析の検出の設定に `unread` を
-  足し、3D の案B を `turnFrames` にする。当てはめが 2 回になる分だけ重い。Swift の読み（`?nativeread=1`）ではまだ使えない（Swift が 2 つ目の当てはめを
-  送る形がない。Swift の読めない四角の集め方と `readStart` の `quads` は用意した。JS と同じで、四隅は 1 ビットまで、辺の長さは JS の `Math.hypot` が同じ式で
-  最後の 1 ビットが変わることがあるので 1e-9 まで: `testUnreadSameAsJs`）。手元は realVideo の `REAL_LATQUADS=1`
+  足し、3D の案B を `turnFrames` にする。当てはめが 2 回になる分だけ重い。Swift の読み（`?nativeread=1`）では、`readStart` の `quads` で Swift の
+  `NativeReader` が 2 つ目の当てはめを回し、f = −1 のフレームとして送る（`latticeWire.ts` の `LatFrame.motion`。Swift の読めない四角の集め方は JS と同じで、
+  四隅は 1 ビットまで、辺の長さは JS の `Math.hypot` が同じ式で最後の 1 ビットが変わることがあるので 1e-9 まで: `testUnreadSameAsJs`）。
+  手元は realVideo の `REAL_LATQUADS=1`（`REAL_NATIVE_SIM` なら Swift と同じ書き方を通す）
 - **案4（ID を引き継ぐ: `src/track/shape/inherit.ts`）は効かない**: 読めない四角に、前のフレームで同じ場所（真ん中のずれが辺の 0.5 倍以内・辺の比 ±3 割）に
   あったマーカーの ID を引き継いで当てはめに渡す（当てはめの答えは使わない）。1 フレーム約 0.9 個引き継ぐが、四角と広げた案B の 92・91% が 88・88% に下がる。
   絞っても（0.25 倍・続けて 1 フレームまで）91・91%。外れる手が入れ替わるだけ（5667 で 6 手失い 2 手増える）。ID を付けない四角のままの方が当てはめが

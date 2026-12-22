@@ -34,6 +34,22 @@ const pct = (a: number[], q: number) => {
   return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : Number.NaN;
 };
 
+// LM_FRAMES=ファイル（realVideo の REAL_MOTION_FRAMES）: 当てはめは通さず、書き出したフレームで見えた通りの 3D の層の進みだけ数える
+it("書き出したフレームで層の進み", () => {
+  const file = process.env.LM_FRAMES;
+  if (!file) return;
+  const d = JSON.parse(readFileSync(file, "utf8")) as { cam: { f: number; cx: number; cy: number }; quads: boolean; frames: (Omit<LatticeFrame, "sight"> & { sight: number[] })[] };
+  const frames: LatticeFrame[] = d.frames.map((f) => ({ ...f, sight: Int16Array.from(f.sight) }));
+  const ans = JSON.parse(readFileSync(process.env.LM_ANS!, "utf8")) as { moves: { move: number; start: number; end: number }[] };
+  const solveFrom = Number(process.env.LM_SOLVE ?? 0) * 1000;
+  const redo = process.env.LM_NOREDO ? null : { ...DEFAULT_REDO, ...(d.quads ? { turnFrames: true } : {}), ...JSON.parse(process.env.LM_REDO ?? "{}") };
+  const mo = buildMotion(frames, ans.moves as never, solvedState(), { ...DEFAULT_MOTION, redo }, d.cam);
+  const got = new Set(mo.curves.map((c) => c.i));
+  const solve = ans.moves.flatMap((m, i) => (m.start >= solveFrom ? [i] : []));
+  const n = solve.filter((i) => got.has(i)).length;
+  console.log(`書き出したフレーム ${frames.length} 枚（四角あり ${d.quads}）・層の進みが取れた手 ${n}/${solve.length}（${((100 * n) / solve.length).toFixed(0)}%）・取れなかった手 ${solve.filter((i) => !got.has(i)).map((i) => `${MOVE_NAMES[ans.moves[i].move]}@${(ans.moves[i].start / 1000).toFixed(2)}`).join(" ")}`);
+});
+
 it("当てはめの層の取り違え", () => {
   const file = process.env.LM_DUMP;
   if (!file) return;
