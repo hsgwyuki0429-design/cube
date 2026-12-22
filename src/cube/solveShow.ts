@@ -545,4 +545,16 @@ export function showAt(show: SolveShow, t: number): { step: number; active: bool
   return { step: i, active: u < 1, u };
 }
 
+// 手ごとの、見せる時刻（重なりをほどいた後の動きの始まりと終わり）。最初の回し始めと最後の回し終わり（= タイムの両端）はそのまま。
+// 計測した時刻は手どうしが重なることがあり（4 手が 0.1 秒に入るなど）、段階の区切り・時間は 3D と合うこちらから出す
+export function shownTimes(show: SolveShow, n: number, start: number, end: number): { start: number; end: number }[] {
+  const out = Array.from({ length: n }, () => ({ start, end }));
+  for (const s of show.steps) for (const i of s.moves) out[i] = { start: Math.max(start, s.t0), end: Math.min(end, s.t1) };
+  if (n) {
+    out[0].start = start;
+    out[n - 1].end = end;
+  }
+  return out;
+}
+
 export const holdName = (o: number) => `${FACES[cubeFaceAt(o, 0)]}上 ${FACES[cubeFaceAt(o, 2)]}前`;
