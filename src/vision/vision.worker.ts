@@ -201,7 +201,7 @@ function showFor(refiner: Refiner, input: RefineInput, frames: () => ShowFrames)
   try {
     const bc = new BroadcastChannel(input.show.channel);
     const feed = new ShowFeed((m) => bc.postMessage(m), input.show.token, frames);
-    refiner.onFrame = (t, r) => feed.frame(t, r);
+    refiner.onFrame = (t, r) => feed.frame(t, r, refiner.frameSize);
     refiner.onSearch = (stage, e) => feed.search(stage, e);
     return { feed, close: () => bc.close() };
   } catch {

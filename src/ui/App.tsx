@@ -37,7 +37,7 @@ export function App() {
   const accent = useStore(settingsStore, (s) => s.accent);
   return (
     <div
-      class={`shell${focus ? " focus" : ""}`}
+      class={`shell${focus ? " focus" : ""}${comparing ? " comparing" : ""}`}
       data-screen={screen}
       style={{ "--stage-accent": accentColor(accent) }}
     >

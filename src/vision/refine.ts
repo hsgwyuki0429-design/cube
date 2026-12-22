@@ -562,6 +562,7 @@ export class Refiner {
 
   // 精密に処理したフレームの結果（調査用: tests/debug/realVideo.debug.test.ts。止めた後の画面の知らせ: src/vision/showFeed.ts）
   onFrame?: (t: number, r: FrameResult) => void;
+  frameSize: [number, number] = [0, 0]; // onFrame のフレームの大きさ（画素）
   // 解き直しの観測ごとの 1 歩（止めた後の画面の知らせ: src/vision/showFeed.ts）。read = 録画を読みながら進めた前向き
   onSearch?: (stage: SearchStage | "read", e: SearchStep) => void;
   private searchHook(stage: SearchStage): Pick<OfflineOptions, "onSearch"> {
@@ -576,6 +577,7 @@ export class Refiner {
 
   // 精密に処理する。detected: 別の Worker で検出しておいたマーカー
   full(img: PixelSource, t: number, detected?: Marker[]): void {
+    this.frameSize = [img.width, img.height];
     const t0 = performance.now();
     let r = processFrame(this.cv, img, t, this.config, this.memory, detected);
     const t1 = performance.now();
@@ -650,6 +652,7 @@ export class Refiner {
   // つながらず 60 秒の橋渡しになった。ライブのマーカーは縮めて検出した粗い角）
   // img: 録画のこのフレームの画素（あれば、タイムの端を画素で詰めるパッチ・軽い検査の基準を作る。認識はしない）
   fromLive(t: number, r: FrameResult, markers: MarkerObs[], width: number, height: number, img: PixelSource | null = null): void {
+    this.frameSize = [width, height];
     const t1 = performance.now();
     if (this.input.lattice) {
       this.latticeReader ??= new LatticeReader(width, height);
@@ -671,6 +674,7 @@ export class Refiner {
   // 使う（latticeQuads が false のときは使わない）
   fromNative(t: number, markers: MarkerObs[], out: LatticeOut, width: number, height: number, focal: number, motion?: LatticeOut): void {
     if (t < this.input.from || t > this.input.to) return;
+    this.frameSize = [width, height];
     const t1 = performance.now();
     this.latticeReader ??= new LatticeReader(width, height);
     this.latticeReader.cam.f = focal;

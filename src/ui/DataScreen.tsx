@@ -5,6 +5,7 @@ import { useStore } from "../app/store";
 import { downloadText } from "../lib/util";
 import { replaceSolves, timerStore } from "../app/timer";
 import { countMoves, groupLabels } from "../cube/wideMoves";
+import { Band } from "./Band";
 import { CHART_KINDS, Chart, type ChartKind } from "./charts";
 import { ChevronIcon } from "./icons";
 import { AnalysisBadge, openSolve } from "./solveUi";
@@ -83,10 +84,7 @@ export function DataScreen() {
   ];
   return (
     <div class="page data">
-      <header class="page-title">
-        <h1>データ</h1>
-        <span class="page-sub">{solves.length} 回</span>
-      </header>
+      <Band title label={`${solves.length} 回`} main="データ" />
       <section class="stat-tiles" aria-label="成績">
         {stats.map((x) => (
           <div key={x.k} class={`tile${x.hl ? " hl" : ""}`}>

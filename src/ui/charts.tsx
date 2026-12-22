@@ -12,21 +12,24 @@ export const CHART_KINDS: [ChartKind, string][] = [
   ["tps", "TPS の推移"],
 ];
 
-const H = 150;
+const H0 = 150;
+const LEGEND = 24; // 下の凡例の行
 const PAD = { l: 34, r: 30, t: 8, b: 20 };
 
-function useWidth(): [preact.RefObject<HTMLDivElement | null>, number] {
+// 大きさ。横持ちは枠の残りいっぱいの高さ（成績とグラフでちょうど 1 画面）、縦持ちは決めた高さ
+function useSize(): [preact.RefObject<HTMLDivElement | null>, number, number] {
   const ref = useRef<HTMLDivElement>(null);
-  const [w, setW] = useState(0);
+  const [[w, h], setSize] = useState([0, H0]);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setW(el.clientWidth));
+    const measure = () => setSize([el.clientWidth, matchMedia("(orientation: landscape)").matches ? Math.max(100, el.clientHeight - LEGEND) : H0]);
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    setW(el.clientWidth);
+    measure();
     return () => ro.disconnect();
   }, []);
-  return [ref, w];
+  return [ref, w, h];
 }
 
 // 目盛り: 0 からでなくてよい範囲（タイムの推移）の、きりのよい値
@@ -56,7 +59,7 @@ interface Tip {
   lines: string[];
 }
 
-function Frame({ width, children, tip, onMove, onLeave, label }: { width: number; children: preact.ComponentChildren; tip: Tip | null; onMove?: (x: number, y: number) => void; onLeave?: () => void; label: string }) {
+function Frame({ width, H, children, tip, onMove, onLeave, label }: { width: number; H: number; children: preact.ComponentChildren; tip: Tip | null; onMove?: (x: number, y: number) => void; onLeave?: () => void; label: string }) {
   const move = (e: PointerEvent) => {
     const r = (e.currentTarget as SVGElement).getBoundingClientRect();
     onMove?.(e.clientX - r.left, e.clientY - r.top);
@@ -86,7 +89,7 @@ function Empty({ text }: { text: string }) {
 }
 
 // タイムの推移: 各回の点と ao5・ao12 の線（古い → 新しい。直近 100 回）
-function Timeline({ solves, width }: { solves: Solve[]; width: number }) {
+function Timeline({ solves, width, H }: { solves: Solve[]; width: number; H: number }) {
   const [hover, setHover] = useState<number | null>(null);
   const list = solves.slice(0, 100).reverse();
   const times = list.map(effectiveTime);
@@ -123,6 +126,7 @@ function Timeline({ solves, width }: { solves: Solve[]; width: number }) {
     <>
       <Frame
         width={width}
+        H={H}
         tip={tip}
         label="タイムの推移"
         onMove={(x) => setHover(Math.max(0, Math.min(list.length - 1, Math.round(((x - PAD.l) / iw) * (list.length - 1)))))}
@@ -141,12 +145,12 @@ function Timeline({ solves, width }: { solves: Solve[]; width: number }) {
         <path class="viz-line s2" d={path(ao5)} />
         <path class="viz-line s3" d={path(ao12)} />
         {l5 >= 0 && (
-          <text class="viz-label" x={X(l5) + 4} y={Y(ao5[l5]!) + 3}>
+          <text class="viz-label" x={X(l5) + 4} y={Y(ao5[l5]!) + 3 + (l12 >= 0 && Math.abs(Y(ao5[l5]!) - Y(ao12[l12]!)) < 12 ? (ao5[l5]! <= ao12[l12]! ? 6 : -6) : 0)}>
             ao5
           </text>
         )}
         {l12 >= 0 && (
-          <text class="viz-label" x={X(l12) + 4} y={Y(ao12[l12]!) + 12}>
+          <text class="viz-label" x={X(l12) + 4} y={Y(ao12[l12]!) + 3 + (l5 >= 0 && Math.abs(Y(ao5[l5]!) - Y(ao12[l12]!)) < 12 ? (ao5[l5]! <= ao12[l12]! ? -6 : 6) : 0)}>
             ao12
           </text>
         )}
@@ -171,7 +175,7 @@ function Timeline({ solves, width }: { solves: Solve[]; width: number }) {
 }
 
 // CFOP の内訳: 解析で確定した記録の、区間ごとの平均の時間（横棒）
-function Splits({ solves, width }: { solves: Solve[]; width: number }) {
+function Splits({ solves, width, H }: { solves: Solve[]; width: number; H: number }) {
   const [hover, setHover] = useState<number | null>(null);
   const names = ["クロス", "F2L", "OLL", "PLL"];
   const sums = names.map(() => ({ t: 0, moves: 0 }));
@@ -192,11 +196,11 @@ function Splits({ solves, width }: { solves: Solve[]; width: number }) {
   const vw = 44;
   const iw = width - lw - vw - 6;
   const row = (H - 10) / 4;
-  const bh = Math.min(18, row - 8);
+  const bh = Math.min(24, row - 8);
   const tip: Tip | null = hover === null ? null : { x: lw + (avg[hover].t / max) * iw, y: 6 + hover * row, lines: [names[hover], `平均 ${formatTime(avg[hover].t)}`, `${avg[hover].moves.toFixed(1)} 手・${n} 回の平均`] };
   return (
     <>
-      <Frame width={width} tip={tip} label="CFOP の内訳" onMove={(_, y) => setHover(Math.max(0, Math.min(3, Math.floor((y - 5) / row))))} onLeave={() => setHover(null)}>
+      <Frame width={width} H={H} tip={tip} label="CFOP の内訳" onMove={(_, y) => setHover(Math.max(0, Math.min(3, Math.floor((y - 5) / row))))} onLeave={() => setHover(null)}>
         {avg.map((a, i) => {
           const y = 5 + i * row + (row - bh) / 2;
           const w = Math.max(4, (a.t / max) * iw);
@@ -221,7 +225,7 @@ function Splits({ solves, width }: { solves: Solve[]; width: number }) {
 }
 
 // タイムの分布（ヒストグラム）
-function Histogram({ solves, width }: { solves: Solve[]; width: number }) {
+function Histogram({ solves, width, H }: { solves: Solve[]; width: number; H: number }) {
   const [hover, setHover] = useState<number | null>(null);
   const times = solves.map(effectiveTime).filter(Number.isFinite).map(sec);
   if (times.length < 2) return <Empty text="記録が 2 回以上たまると表示します" />;
@@ -237,7 +241,7 @@ function Histogram({ solves, width }: { solves: Solve[]; width: number }) {
   const tip: Tip | null = hover === null ? null : { x: PAD.l + (hover + 0.5) * bw, y: PAD.t + ih - (bins[hover].n / max) * ih, lines: [`${bins[hover].from}〜${bins[hover].from + step} 秒`, `${bins[hover].n} 回`] };
   return (
     <>
-      <Frame width={width} tip={tip} label="タイムの分布" onMove={(x) => setHover(Math.max(0, Math.min(bins.length - 1, Math.floor((x - PAD.l) / bw))))} onLeave={() => setHover(null)}>
+      <Frame width={width} H={H} tip={tip} label="タイムの分布" onMove={(x) => setHover(Math.max(0, Math.min(bins.length - 1, Math.floor((x - PAD.l) / bw))))} onLeave={() => setHover(null)}>
         {ticks(0, max, 2).map((v) => (
           <g key={v}>
             <line class="viz-grid" x1={PAD.l} x2={width - 8} y1={PAD.t + ih - (v / max) * ih} y2={PAD.t + ih - (v / max) * ih} />
@@ -268,7 +272,7 @@ function Histogram({ solves, width }: { solves: Solve[]; width: number }) {
 }
 
 // TPS の推移（1 秒あたりの手数。直近 100 回）
-function Tps({ solves, width }: { solves: Solve[]; width: number }) {
+function Tps({ solves, width, H }: { solves: Solve[]; width: number; H: number }) {
   const [hover, setHover] = useState<number | null>(null);
   const list = solves
     .slice(0, 100)
@@ -285,7 +289,7 @@ function Tps({ solves, width }: { solves: Solve[]; width: number }) {
   const tip: Tip | null = hover === null ? null : { x: X(hover), y: Y(v[hover]), lines: [`${v[hover].toFixed(2)} TPS`, `${list[hover].moves.length} 手・${formatTime(list[hover].timeMs)}`] };
   return (
     <>
-      <Frame width={width} tip={tip} label="TPS の推移" onMove={(x) => setHover(Math.max(0, Math.min(list.length - 1, Math.round(((x - PAD.l) / iw) * (list.length - 1)))))} onLeave={() => setHover(null)}>
+      <Frame width={width} H={H} tip={tip} label="TPS の推移" onMove={(x) => setHover(Math.max(0, Math.min(list.length - 1, Math.round(((x - PAD.l) / iw) * (list.length - 1)))))} onLeave={() => setHover(null)}>
         {ticks(lo, hi).map((t) => (
           <g key={t}>
             <line class="viz-grid" x1={PAD.l} x2={width - 10} y1={Y(t)} y2={Y(t)} />
@@ -306,11 +310,11 @@ function Tps({ solves, width }: { solves: Solve[]; width: number }) {
 }
 
 export function Chart({ kind, solves }: { kind: ChartKind; solves: Solve[] }) {
-  const [ref, width] = useWidth();
+  const [ref, width, H] = useSize();
   return (
     <div class="viz" ref={ref}>
       {width > 0 &&
-        (kind === "timeline" ? <Timeline solves={solves} width={width} /> : kind === "splits" ? <Splits solves={solves} width={width} /> : kind === "histogram" ? <Histogram solves={solves} width={width} /> : <Tps solves={solves} width={width} />)}
+        (kind === "timeline" ? <Timeline solves={solves} width={width} H={H} /> : kind === "splits" ? <Splits solves={solves} width={width} H={H} /> : kind === "histogram" ? <Histogram solves={solves} width={width} H={H} /> : <Tps solves={solves} width={width} H={H} />)}
     </div>
   );
 }

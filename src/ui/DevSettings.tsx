@@ -14,6 +14,7 @@ import { UploadCard } from "./UploadCard";
 export function DevSettings() {
   return (
     <>
+      <div class="set-col">
       <Card title="書き出し">
         <Field label="開発用の書き出し" desc="止めた後の画面に「書き出す」と、最後のソルブの様子を出します。録画・ライブの記録・解析の結果が 1 つのファイルになります。映像が入るので送る相手に注意。iPhone は「ファイルに保存」で">
           <Toggle k="devExport" />
@@ -32,8 +33,9 @@ export function DevSettings() {
           </div>
         </Field>
       </Card>
-      <SmartCubeCard />
-      {isNative() && <NativeCards />}
+      {isNative() && <SmartCubeCard />}
+      </div>
+      <div class="set-col">{isNative() ? <NativeCards /> : <SmartCubeCard />}</div>
     </>
   );
 }

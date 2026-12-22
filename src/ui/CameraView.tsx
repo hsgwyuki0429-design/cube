@@ -35,10 +35,6 @@ const STALE_MS = 400; // これだけ結果が届かなければ図を消す
 // その ID のステッカーの色（ID = 揃った状態の facelet 番号 → その面の表示色）
 const stickerColor = (id: number, display: string[] | null) => (display ?? STICKER_DISPLAY)[Math.floor(id / 9)] ?? "#888";
 
-// 画面いっぱいに広げたときに映す範囲の下限（映像の縦・横の割合）。1 = 映像を全部映す（余白は映像の縁を伸ばしてぼかした絵で埋める:
-// drawBackdrop）。以前は 0.62 で画面いっぱいに広げていたが、カメラに映せる範囲が狭く感じた
-const COVER_MIN = 1;
-
 // 余白に伸ばす映像の縁の幅（画面の画素）
 const EDGE_PX = 10;
 // 余白の絵を描くキャンバスの長辺（ぼかすので粗くてよい）
@@ -58,7 +54,7 @@ function drawBackdrop(c: HTMLCanvasElement, video: HTMLVideoElement, W: number, 
   }
   const ctx = c.getContext("2d");
   if (!ctx) return;
-  const { s } = zoomOf(W, H, vw, vh);
+  const { s } = zoomOf(W, H, vw, vh, false);
   const rw = vw * s * k;
   const rh = vh * s * k;
   const ox = (cw - rw) / 2;
@@ -80,14 +76,15 @@ function drawBackdrop(c: HTMLCanvasElement, video: HTMLVideoElement, W: number, 
   d(vw - e, vh - e, e, e, right - 1, bottom - 1, cw - right + 1, ch - bottom + 1);
 }
 
-// 映像を画面いっぱいに広げる倍率（object-fit: contain からの倍率）。縦・横とも映像の COVER_MIN 以上は映す
-function zoomOf(W: number, H: number, vw: number, vh: number): { s: number; zoom: number } {
+// 映像の倍率（object-fit: contain からの倍率）。cover: 枠の比率で切り抜いて枠いっぱいに（はみ出す分を切る）。そうでなければ映像を全部映し、
+// 余白は映像の縁を伸ばしてぼかした絵で埋める（drawBackdrop。スキャン）
+function zoomOf(W: number, H: number, vw: number, vh: number, cover: boolean): { s: number; zoom: number } {
   const contain = Math.min(W / vw, H / vh);
-  const s = Math.min(Math.max(W / vw, H / vh), contain / COVER_MIN);
+  const s = cover ? Math.max(W / vw, H / vh) : contain;
   return { s, zoom: s / contain };
 }
 
-// crop: 拡大せずに、映像のはみ出した向きだけキューブに合わせてずらす（プレイ画面の 2 分割の正方形の枠: src/ui/cubeCrop.ts の panFor）。読み取りの図も同じだけずらす
+// crop: 枠の比率で切り抜き、映像のはみ出した向きだけキューブに合わせてずらす（プレイ画面の 2 分割: src/ui/cubeCrop.ts の panFor）。読み取りの図も同じだけずらす
 export function CameraView({ crop = false }: { crop?: boolean } = {}) {
   const app = useStore(controller.store, (s) => ({ camera: s.camera, error: s.cameraError, demo: s.demo, scanning: !!s.scan && !s.scan.result, vision: s.vision }));
   const mirrored = useStore(controller.store, (s) => s.mirror);
@@ -123,7 +120,7 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
     let last = 0;
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
-      if (now - last < 66 || document.hidden) return;
+      if (cropOn.current || now - last < 66 || document.hidden) return; // 切り抜くときは余白がない
       last = now;
       const c = backdrop.current;
       const el = host.current;
@@ -171,7 +168,7 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
     const refit = () => {
       const el = host.current;
       if (!el || !video.videoWidth || !video.videoHeight || !el.clientWidth || !el.clientHeight) return;
-      const zoom = zoomOf(el.clientWidth, el.clientHeight, video.videoWidth, video.videoHeight).zoom.toFixed(3);
+      const zoom = zoomOf(el.clientWidth, el.clientHeight, video.videoWidth, video.videoHeight, crop).zoom.toFixed(3);
       if (el.style.getPropertyValue("--zoom") !== zoom) el.style.setProperty("--zoom", zoom);
     };
     const onVisible = () => {
@@ -195,7 +192,7 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
       window.removeEventListener("pageshow", onVisible);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, []);
+  }, [crop]);
 
   useEffect(() => {
     // 結果が届かなくなったら（止めた後の休み・カメラが止まった）古い図を消す
@@ -218,9 +215,8 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
       if (!el) return;
       const W = el.clientWidth;
       const H = el.clientHeight;
-      // 映像の表示: 画面いっぱいに広げる（はみ出す分を切る）。ただし縦・横とも映像の COVER_MIN 以上は映す（縦持ちのスマホに
-      // 横長の映像のとき、画面いっぱいではキューブが画面の外に出る）。video は CSS の --zoom で同じだけ拡大し、重ねる絵も合わせる
-      const { s, zoom: z } = zoomOf(W, H, m.width, m.height);
+      // video は CSS の --zoom で拡大し、重ねる絵も同じ倍率に合わせる
+      const { s, zoom: z } = zoomOf(W, H, m.width, m.height, cropOn.current);
       const zoom = z.toFixed(3);
       if (el.style.getPropertyValue("--zoom") !== zoom) el.style.setProperty("--zoom", zoom);
       const ox = (W - m.width * s) / 2;

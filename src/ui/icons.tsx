@@ -21,12 +21,6 @@ export const SettingsIcon = () => (
   </svg>
 );
 
-export const BackIcon = () => (
-  <svg {...base}>
-    <path d="M15 18l-6-6 6-6" />
-  </svg>
-);
-
 export const ChevronIcon = () => (
   <svg {...base} class="chevron">
     <path d="M9 6l6 6-6 6" />

@@ -1,6 +1,7 @@
-// プレイ画面（2026-12 のデザインの一新: ブルータリズム）: 上に薄い帯（タイム・今の手・1 行）、その下を 2 つに分けて、カメラから
+// プレイ画面（2026-12 のデザインの一新: ブルータリズム）: 上に薄い帯（タイム・今の手）、その下を 2 つに分けて、カメラから
 // キューブの所だけを切り抜いた映像と、同じ大きさ・同じ向きのライブの 3D を並べる（縦持ちは上下・横持ちは左右）。画面録画がそのまま縦動画になる。
-// タイマーの計測中は帯の 1 行・下のバーを隠す（`focus`。下のバーはインスペクションでも隠す）
+// 2 つはいつも同じ大きさの正方形（src/split.css の --sq）。成績・残りの手・戻し方は映像の下の端に黒地の白い文字で重ねる。
+// タイマーの計測中はその行・下のバーを隠す（`focus`。下のバーはインスペクションでも隠す）
 import { useEffect } from "preact/hooks";
 import { controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
@@ -10,6 +11,7 @@ import { useStore } from "../app/store";
 import { inspectionTick, newScramble, stopManually, timerStore } from "../app/timer";
 import { MOVE_NAMES } from "../cube/model";
 import { mergeQuickRepeats, simplifyMoves } from "../track/merge";
+import { Band } from "./Band";
 import { CameraView } from "./CameraView";
 import { LiveCube3D } from "./LiveCube3D";
 import { seenMoves } from "./liveShow";
@@ -28,7 +30,7 @@ export const useNavHidden = () => useStore(timerStore, (t) => t.phase === "solvi
 // 止めた後（done の間）: カメラの映像を隠し、真ん中にキューブを出す画面（src/ui/StoppedScreen.tsx）。カメラは止めない
 const useStopped = () => useStore(timerStore, (t) => t.phase === "done" && !!t.result);
 
-// ---- 上: 薄い帯（タイム・今の手・1 行） ----
+// ---- 上: 薄い帯（タイム・今の手） ----
 
 // 認識の様子（カメラの fps・追跡の状態・精密解析の遅れ）。帯の右上に小さく
 function StatusDot() {
@@ -44,7 +46,7 @@ function StatusDot() {
   );
 }
 
-// スクランブル: 今の手の後に出す手の数（帯の右。残りの全部は帯の下の行に小さく）
+// スクランブル: 今の手の後に出す手の数（帯の右。残りの全部は映像の下の行に小さく）
 const SCRAMBLE_NEAR = 2;
 
 // 帯の右: スクランブルなら 1 つ前・今の手（大きく黄色）・続く手、インスペクションなら始め方、ソルブ中なら回した手
@@ -100,22 +102,14 @@ function LiveMoves({ from }: { from: number }) {
   );
 }
 
-// 帯の下の 1 行: 回す前は best・ao5・ao12 と前回（押すとリザルト）。スクランブルを回し始めたら残りの手、ずれたら戻し方
-function BandLine() {
+// 映像の下の端に重ねる黒い行: 回す前は best・ao5・ao12 と前回（押すとリザルト）。スクランブルを回し始めたら残りの手、ずれたら戻し方
+function CamLine() {
   const t = useStore(timerStore, (s) => s);
   const solves = t.solves;
   if (t.phase === "scrambling" && t.guideFix === null) return <div class="pl-line warn">案内からずれました。キューブを案内の状態に戻してください</div>;
-  if (t.phase === "scrambling" && t.guideFix?.length) return <div class="pl-line warn">ずれています。帯の右の手を回して戻してください</div>;
-  if (t.phase === "scrambling" && (t.guideDone > 0 || t.guideHalf))
-    return (
-      <div class="pl-line rest">
-        {t.guide.slice(t.guideDone + 1 + SCRAMBLE_NEAR).map((m, i) => (
-          <span key={i}>{MOVE_NAMES[m]}</span>
-        ))}
-      </div>
-    );
-  // 帯の高さはどの場面でも同じ（空でも 1 行ぶん取る）
-  if (t.phase === "inspection" || t.phase === "solving") return <div class="pl-line" />;
+  if (t.phase === "scrambling" && t.guideFix?.length) return <div class="pl-line warn">ずれています。右上の手を回して戻してください</div>;
+  if (t.phase === "scrambling" && (t.guideDone > 0 || t.guideHalf)) return null;
+  if (t.phase === "inspection" || t.phase === "solving" || t.phase === "done") return null;
   const valid = solves.filter((s) => Number.isFinite(effectiveTime(s)));
   const best = valid.length ? Math.min(...valid.map(effectiveTime)) : null;
   const last = solves[0];
@@ -134,7 +128,7 @@ function BandLine() {
   );
 }
 
-function Band() {
+function PlayBand() {
   const t = useStore(timerStore, (s) => s);
   const inspection = useStore(settingsStore, (s) => s.inspection);
   const now = useTicker(t.phase === "inspection" || t.phase === "solving");
@@ -153,23 +147,21 @@ function Band() {
     label = `${t.result.moves.length} 手・${t.result.tps.toFixed(2)} TPS`;
   }
   return (
-    <header class={`pl-band ${t.phase}`}>
-      <div class="pl-band-top">
-        <span class="pl-label">{label}</span>
-        {t.phase === "solving" ? (
+    <Band
+      cls={t.phase}
+      label={label}
+      right={
+        t.phase === "solving" ? (
           <button class="pl-stop" onClick={stopManually}>
             止める <span class="kbd">Space</span>
           </button>
         ) : (
           <StatusDot />
-        )}
-      </div>
-      <div class="pl-band-row">
-        <div class="pl-time">{main}</div>
-        <BandSide />
-      </div>
-      <BandLine />
-    </header>
+        )
+      }
+      main={main}
+      side={<BandSide />}
+    />
   );
 }
 
@@ -274,11 +266,12 @@ export function PlayScreen() {
   }, []);
   return (
     <div class={`play stage split${focus ? " focus" : ""}${scanning ? " scanning" : ""}${stopped ? " stopped" : ""}`}>
-      {!stopped && <Band />}
+      {!stopped && <PlayBand />}
       <div class="pl-halves" aria-hidden={stopped ? "true" : undefined}>
         <div class="pl-cam">
           <CameraView crop={!scanning} />
           {!stopped && <CaptureAdvice />}
+          {!stopped && !scanning && <CamLine />}
         </div>
         <div class="pl-rule" aria-hidden="true" />
         <div class="pl-3d">
