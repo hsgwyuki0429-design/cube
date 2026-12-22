@@ -4,7 +4,12 @@
 // 色 = そのセンターが属する面の番号（0..5）。どんな配色のキューブでも同じ扱いになる。
 //
 // facelet の番号: face * 9 + row * 3 + col（face は U R F D L B の順）。
-// 各面の row/col の向きは CLAUDE.md の表どおり（展開図として外側から見た向き）。
+// 各面の row/col の向きは下の ROWDIR・COLDIR（展開図として外側から見た向き。「各面を F の隣に開いたとき、カメラから見える向き」と一致する）。
+// セル (row, col) に対応するキュービーの座標: pos = normal + rowdir * (row - 1) + coldir * (col - 1)。
+// カメラフレームの面（正面 = F、上 = U、右 = R …）のセルの並びにも同じ表を使う（src/vision/layout.ts）。
+//
+// 回転は座標にもステッカーの法線にも同じ変換を適用する（下の FACE_TURN。対象の層は、面の法線の向きの座標が 1 のキュービー）。
+// キューブ全体の回転 x・y・z は、全キュービーに R・U・F の変換を適用したもの。
 
 export type Vec3 = [number, number, number];
 
@@ -81,7 +86,7 @@ export function transpose(m: Mat3): Mat3 {
   return [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
 }
 
-// 面 f を外側から見て時計回り 90° の変換（CLAUDE.md の表）。
+// 面 f を外側から見て時計回り 90° の変換。
 export const FACE_TURN: Mat3[] = [
   [0, 0, -1, 0, 1, 0, 1, 0, 0], // U: (x,y,z) -> (-z, y, x)
   [1, 0, 0, 0, 0, 1, 0, -1, 0], // R: (x,y,z) -> (x, z, -y)

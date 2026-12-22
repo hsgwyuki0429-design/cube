@@ -25,7 +25,7 @@ import { H, W, inPoly, makeScenes } from "../arucoScenes";
 import type { Finger } from "../render";
 import { loadTestOpenCv } from "../cv";
 
-// 本体の録画と同じ形の H.264（CLAUDE.md の ffmpeg の条件。60fps）に圧縮して戻す
+// 本体の録画と同じ形の H.264（tests/debug/CLAUDE.md の ffmpeg の条件。60fps）に圧縮して戻す
 function h264(frames: { data: Uint8ClampedArray; width: number; height: number }[], kbps: number): { data: Uint8ClampedArray; width: number; height: number }[] {
   const { width: w, height: h } = frames[0];
   const raw = Buffer.concat(frames.map((f) => Buffer.from(f.data.buffer, f.data.byteOffset, f.data.byteLength)));

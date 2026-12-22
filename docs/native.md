@@ -1,8 +1,8 @@
 # ネイティブ版（iOS）
 
 今の Web アプリを Capacitor で包んだ iOS アプリ。ブラウザのカメラは 60fps までなので、**高い fps（120・240）で撮る所だけ Swift**
-（`native/highfps`。AVCaptureSession）。それ以外は Web 版と同じ（ライブ・タイマーは WebView の getUserMedia のまま 60fps）。
-最初の目的は、高い fps で撮った動画で認識・精密解析がどう変わるかを測ること（`docs/history.md` の「高い fps で何が変わるか」・`scripts/fps/`）。
+（`native/highfps`。AVCaptureSession）と、マーカーの検出・キューブ当てはめ（`native/detect`）を Swift で持つ。最終形はこのネイティブ版。
+高い fps で何が変わるかは `docs/history.md` の「高い fps で何が変わるか」。
 
 ## しくみ
 
@@ -47,29 +47,25 @@
 `vmaxfps=240` は動画の解析で間引かない上限（既定 `VIDEO_MAX_FPS` = 120）。動画は揃った状態から撮り、最後に揃えたものとして解く。
 結果は「結果を書き出す」で JSON（`kind: cubevision-bench`）。Web 版でも動く。
 
-## 240fps を前提にする設計（2026-12-12。案。確かめたことと見込みを分ける）
+## Swift で読む（検出とキューブ当てはめ。`native/detect`）
 
-**確かめたこと**（`docs/history.md` の「高い fps で何が変わるか」）:
-- スロー撮影の実物（`slowmo-1`、1080p・約 240fps・揃った所から崩して解く 40〜52 秒）2 本: 240・120・60・30fps のどれでも完成・推定 0。
-  手順の違いは、同じ軸の手（U と D など）の順番の入れ替えを除くと 0〜2 手（240fps だけ小さな戻し `D' D` を拾う）。端の時刻の違いは 52ms まで
-- 実機の書き出し（約 50fps）を 30fps に落とすと 8 本で 74 手違う（同じ軸の入れ替えを除いても）→ fps が効くかは場面（回す速さ・明るさ・ぶれ）しだい
-- 合成: 精密解析の開始の時刻は fps に比例して詰まる（30fps 33ms → 240fps 3ms）。ライブの 3D は fps を上げると下がった（回している途中の層がくっきり写る）
-- 待ち（Node）: 50 秒の動画全体で 240fps 197 秒・120fps 134 秒・60fps 94 秒・30fps 63 秒。iPhone は Node の 2〜3 倍（今までの記録から。端末ではまだ測っていない → 測るモード）
+方針: カメラの全フレームを Swift が 1 回だけ読み（検出 → キューブ当てはめ）、ライブも精密解析も同じ読みを使う。JS に残るのは探索（解き直し）・ライブの追跡・画面。
+経緯と数字は history の「Swift で読む」「全部 Swift の 240fps で読む」。どちらも既定はオフで、実機では未確認。
 
-**見込み**（まだ測っていない）と順番:
-1. **書き出しを先に整える**（今までの回し方: 実機でソルブ → 書き出し → 手元で同じ結果を出して直す、を 240fps でも）。タイマーの録画をネイティブの 240fps に
-   （AVAssetWriter・HEVC。フレームの時刻をそのまま）、今の 1 つにまとめた書き出し（`bundleExport.ts`）にライブの記録・タイマーの両端・精密解析の結果を入れ、
-   `realVideo`・`app-readings` で同じ結果を出せるようにする。リリースへの 1 回の操作での送り方は、リポジトリだけに書ける細かい権限のトークンを端末の
-   キーチェーンに入れる形（入れるのは佑樹さん。今は「ファイルに保存 → Safari でリリースに添付」）
-2. **精密解析は 60fps で解いてから、必要な所だけ 240fps で読み直す**（端の時刻・読みが薄い区間・深い解き直しに入った区間）。待ちは 60fps に近く、端は 240fps の細かさ
-3. **ライブの認識を Swift に移す**: WebView には 240fps のフレームを渡せない（getUserMedia は 60fps まで、生のフレームを渡すと毎秒数百 MB）。
-   AVCaptureVideoDataOutput で受けたフレームを、キューブの周りだけ（直前の面の格子から）切り出して、二値化は Metal、格子で読む・検出は Swift で行い、
-   読み（面・ID・位置・ずれ。1 フレーム 1KB ほど）だけを JS の追跡（`src/track`。今のまま）に渡す。今の 1 フレームの多くは格子で読む軽い道なので、
-   1〜3ms に収まり 240fps を 1〜2 コアで回せる見込み。移すのは認識の約 3〜4 千行。同じフレームで TS と Swift の読みが一致することを macOS の CI で確かめる
-4. **撮り方もネイティブで決める**: シャッター速度を短く固定（1/1000〜1/2000 秒）・ホワイトバランスとピントを固定 → どの fps でもぶれが減り色が安定する。
-   ただし回している途中の層がくっきり写ると、今のライブ（回転途中の形を使わない）は崩れやすい（合成）→ Swift で速くなった分、ライブにも回転途中の形を入れる
-5. Vision（四角の検出）・Core ML・Neural Engine は、ArUco の読みには向かない（汎用で遅い・学習した模型が要る）。使うのは Metal と Accelerate
-6. 土台ができたら、今までの案（お蔵入りも入れたものも）を測るモードと書き出しで測り直す
+- 改善は Swift だけに入れる（2026-12-22 に決定）。Swift は 240fps・JS は 60fps なので、同じ仕組みにそろえなくてよい。JS（`src/aruco/quadDetect.ts`・`src/track/shape/lattice.ts`）は今の形のまま、
+  実機で Swift の 240fps を確かめるまでの予備
+- `NativeReader.swift` が 1 フレームごとに読み、`cvframe://localhost/reads` で渡す（受け側は `src/native/nativeReads.ts`、書き方は `src/track/shape/latticeWire.ts`）
+- 精密解析（設定の「精密解析を Swift で全部読む」）: 録画は読まず、この読みだけで解く（Worker の `stream-native` → `Refiner.fromNative`）。録画はやり直しと書き出しのために残す
+- ライブ（設定の「ライブも Swift で読む」）: カメラのフレームは Worker に渡さず、読みを 15ms 以上あけて使う（間引きは応急処置）。当てはめが層の回転を見ているフレームは使わない（`NativeLive.skipTurn`）。
+  `controller.startLiveReads` → `VisionClient.submitNative` → Worker の `native-live` → `src/track/shape/nativeLive.ts`。精密解析も Swift で読むなら同じ読みを分けて使う（`ReadsCollector`）
+- どちらで読んだかは、止めた後の画面と要約の先頭に出る。ネイティブのカメラが動いていなければ、設定がオンでも 60fps の録画を読む
+- 良し悪しは目で読んだ正解との一致で決める。今の CI（`.github/workflows/detect.yml`）は、まだ JS と同じ結果かを照らす形（検出は `nativeDetect`、当てはめは `nativeLattice` の書き出し → `swift test`）。
+  Swift だけを変えるとここが失敗するので、最初に Swift だけを変える PR で、照らす相手を Swift の前の結果か正解に替える
+- 手元の `REAL_NATIVE_SIM`（JS で Swift の読みの代わりを作る）は、Swift だけを変えた後は Swift と同じ結果にならない。Swift の読みは書き出し（`REAL_NATIVE_READS=1`）か `swift run` で作る
+- 実機の 1 フレームの時間は、設定の「Swift の検出を測る」
+
+使えるものと使えないもの: 映像は WebView に 240fps で渡せない（getUserMedia は 60fps まで、生のフレームは毎秒数百 MB）。Vision（四角の検出）・Core ML・Neural Engine は ArUco の読みに向かない（汎用で遅い・
+学習した模型が要る）。使うのは Metal と Accelerate。
 
 ## つなぎ: ネイティブがカメラを持つ（2026-12-12。佑樹さんが選んだ。実機ではまだ確かめていない）
 
