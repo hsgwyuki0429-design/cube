@@ -311,7 +311,7 @@ try {
                 await page.waitForSelector(".rs-video .rs-tag", { timeout: 15000 }).catch(() => undefined);
                 await page.waitForTimeout(2600);
                 await page.screenshot({ path: `${dir}/seed${seed}-7b-compare.png` });
-                // 再生中: 出たフレームごとの、動画の進みと画面の秒数の進みの差（最初の組を 0 に）
+                // 再生中、出たフレームごとの 動画の時刻 − 画面の秒数: 初めと終わりの 10 枚の中央の差（たまっていくずれ）と、揺れの幅（機械の重さで変わるので見るだけ）
                 const drift = await page.evaluate(
                   () =>
                     new Promise((ok) => {
@@ -319,13 +319,15 @@ try {
                       const c = document.querySelector(".rs-cmp-band .pl-time span");
                       if (!v || !c) return ok(null);
                       const d = [];
+                      const mid = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+                      const sum = (a) => ({ drift: Math.abs(mid(a.slice(-10)) - mid(a.slice(0, 10))), width: Math.max(...a) - Math.min(...a) });
                       const f = (_, m) => {
                         d.push(m.mediaTime - Number(c.textContent));
                         if (d.length < 40) v.requestVideoFrameCallback(f);
-                        else ok(Math.max(...d) - Math.min(...d));
+                        else ok(sum(d));
                       };
                       v.requestVideoFrameCallback(f);
-                      setTimeout(() => ok(d.length ? Math.max(...d) - Math.min(...d) : null), 8000);
+                      setTimeout(() => ok(d.length >= 20 ? sum(d) : null), 8000);
                     }),
                 );
                 await page.locator(".rs-cmp-ctl .on").click();
@@ -337,9 +339,9 @@ try {
                 await page.locator(".rs-cmp-back").click();
                 await page.waitForTimeout(700);
                 const back = (await page.locator(".rs-cmp").count()) === 0 && (await page.locator(".rs-phase").count()) === 1;
-                const ok = drift !== null && drift < 0.12 && back;
+                const ok = drift !== null && drift.drift < 0.05 && back;
                 if (!ok) failures++;
-                console.log(`  動画と比べる: ${ok ? "OK" : "NG"}（動画と画面の秒数のずれの幅 ${drift === null ? "動画なし" : `${(drift * 1000).toFixed(0)}ms`}・戻る ${back ? "OK" : "NG"}）`);
+                console.log(`  動画と比べる: ${ok ? "OK" : "NG"}（動画と画面の秒数のずれ ${drift === null ? "動画なし" : `${(drift.drift * 1000).toFixed(0)}ms・揺れ ${(drift.width * 1000).toFixed(0)}ms`}・戻る ${back ? "OK" : "NG"}）`);
               } else {
                 failures++;
                 console.log("  動画と比べる: NG（ボタンが出ない）");
