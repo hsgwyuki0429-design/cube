@@ -3,6 +3,7 @@ import { createStore } from "./store";
 
 export interface Settings {
   cameraId: string;
+  cameraFacing: { id: string; facing: "user" | "environment" } | null; // cameraId のカメラの向き（開いたときに覚える。起動直後は一覧が空で名前から分からない: src/app/cameraPick.ts）
   facingMode: "user" | "environment";
   resolution: 720 | 1080;
   mirror: boolean; // プレビューを鏡像表示（インカメラ向け）
@@ -28,6 +29,7 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   cameraId: "",
+  cameraFacing: null,
   facingMode: "user",
   resolution: 720,
   mirror: true,

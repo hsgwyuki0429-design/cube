@@ -176,6 +176,15 @@ function Band() {
 // 撮り方の案内（src/app/captureGuide.ts）: 直してほしいことを短い文 1 行で。映像の上には何も描かない
 function CaptureAdvice() {
   const key = useStore(adviceStore, (a) => a.key);
+  // 240fps のカメラが動いていない知らせ（src/app/cameraPick.ts）は、直るまで撮り方の案内より先に出す。計っている間は出さない
+  const note = useStore(controller.store, (s) => s.cameraNote);
+  const timing = useStore(timerStore, (t) => t.phase === "inspection" || t.phase === "solving");
+  if (note && !timing)
+    return (
+      <p class="capture-advice" role="status" key="camera">
+        {note}
+      </p>
+    );
   if (!key) return null;
   return (
     <p class="capture-advice" role="status" key={key}>

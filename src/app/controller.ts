@@ -11,7 +11,8 @@ import type { EngineOptions, TrackUpdate } from "../track/engine";
 import { type CameraInfo, CameraSource, cameraErrorMessage, listCameras } from "../vision/camera";
 import { type NativeStream, discardNative, nativeRecStart, nativeRecStop, startNativeStream, useNativeCamera } from "../native/nativeCamera";
 import { type NativeReads, ReadsCollector, nativeLiveGap, nativeLiveOn, nativeReadOn, startNativeReads } from "../native/nativeReads";
-import type { NativeReadStats } from "../native/highFps";
+import { type NativeReadStats, isNative } from "../native/highFps";
+import { nativeCameraNote, requestedFacing } from "./cameraPick";
 import { type Lab, NAMED_COLORS } from "../vision/color";
 import type { PipelineConfig } from "../vision/pipeline";
 import type { FrameMessage, LiveRead, StreamPartial } from "../vision/protocol";
@@ -87,6 +88,7 @@ export interface AppState {
   // ソルブ中から進めている精密解析（録画からの遅れ。null = 動いていない）
   analysis: { behindMs: number; frames: number } | null;
   toast: string | null;
+  cameraNote: string | null; // 240fps のカメラが動いていない知らせ（ネイティブ版だけ: src/app/cameraPick.ts）
 }
 
 // 面ごとの表示色（標準の 6 色）
@@ -201,6 +203,7 @@ class Controller {
     stats: { camFps: 0, procFps: 0, procMs: 0, faces: 0 },
     analysis: null,
     toast: null,
+    cameraNote: null,
   });
   readonly camera = new CameraSource();
   /** ネイティブ版の背面カメラ（src/native/nativeCamera.ts。null なら WebView のカメラ） */
@@ -454,17 +457,26 @@ class Controller {
     const s = settingsStore.get();
     this.store.set({ camera: "starting", cameraError: null });
     try {
-      const label = this.store.get().cameras.find((c) => c.id === s.cameraId)?.label ?? "";
-      const back = s.cameraId ? /背面|back|rear/i.test(label) : s.facingMode === "environment";
+      const asked = requestedFacing(s, this.store.get().cameras);
       let info: CameraInfo;
       this.stopNative();
-      let native: NativeStream | null = null;
-      if (useNativeCamera(back ? "environment" : "user")) {
-        // ネイティブ版の背面カメラ: ネイティブが 240fps で持ち、間引いた映像をここへ（src/native/nativeCamera.ts）。だめなら WebView のカメラ
-        native = await startNativeStream().catch((e) => {
+      // ネイティブ版の背面カメラ: ネイティブが 240fps で持ち、間引いた映像をここへ（src/native/nativeCamera.ts）。だめなら WebView のカメラ
+      const openNative = () =>
+        startNativeStream().catch((e) => {
           this.toast(`ネイティブのカメラを使えませんでした（${errorText(e)}）`);
           return null;
         });
+      const openWeb = () => this.camera.start({ deviceId: s.cameraId || undefined, facingMode: s.facingMode, height: s.resolution, frameRate: s.cameraFps });
+      let native: NativeStream | null = asked && useNativeCamera(asked) ? await openNative() : null;
+      let web: CameraInfo | null = null;
+      if (!native) {
+        web = await openWeb();
+        // 選んだカメラの向きが分からないまま開いた: 背面だったら閉じてネイティブで開き直す（同じカメラを同時には使えない）
+        if (!asked && useNativeCamera(facingOf(web, s.facingMode))) {
+          this.camera.stop();
+          native = await openNative();
+          if (!native) web = await openWeb();
+        }
       }
       if (native) {
         this.native = native;
@@ -472,12 +484,13 @@ class Controller {
         info = { ...(await this.camera.attach(native.stream)), facingMode: "environment", label: `ネイティブ ${Math.round(native.fps)}fps` };
         this.camera.info = info;
       } else {
-        info = await this.camera.start({ deviceId: s.cameraId || undefined, facingMode: s.facingMode, height: s.resolution, frameRate: s.cameraFps });
+        info = web!;
       }
       // カメラの向きから、鏡像と持ち方基準の表記の向きを決める（インカメラ: 鏡像・自分から見た向き。背面: そのまま・カメラから見た向き）
       const facing = facingOf(info, s.facingMode);
-      this.store.set({ camera: "on", cameraInfo: info, mirror: facing === "user" });
-      settingsStore.set({ viewpoint: facing === "user" ? "user" : "camera" });
+      const cameraNote = nativeCameraNote({ app: isNative(), facing, running: !!native, wanted: useNativeCamera(facing), readOn: nativeReadOn() });
+      this.store.set({ camera: "on", cameraInfo: info, mirror: facing === "user", cameraNote });
+      settingsStore.set({ viewpoint: facing === "user" ? "user" : "camera", cameraFacing: s.cameraId ? { id: s.cameraId, facing } : null });
       this.refreshCameras();
     } catch (e) {
       // 指定したカメラが無くなっていたら既定のカメラで再試行
@@ -507,7 +520,7 @@ class Controller {
     this.cancelAnalysis();
     this.camera.stop();
     this.stopNative();
-    this.store.set({ camera: "off" });
+    this.store.set({ camera: "off", cameraNote: null });
   }
 
   // ---- デモ（合成カメラ） ----
@@ -522,7 +535,7 @@ class Controller {
     this.synthetic = syn;
     syn.setView("front", 0);
     const info = await this.camera.attach(syn.stream());
-    this.store.set({ demo: true, camera: "on", cameraInfo: { ...info, label: "デモ（合成カメラ）" }, cameraError: null });
+    this.store.set({ demo: true, camera: "on", cameraNote: null, cameraInfo: { ...info, label: "デモ（合成カメラ）" }, cameraError: null });
     this.applySettings(settingsStore.get());
     if (options.autoplay !== false) {
       const { runDemo } = await import("../synthetic/demo");
@@ -711,6 +724,7 @@ class Controller {
       if (session.reads) session.collector = new ReadsCollector(session.reads, s.debug || s.devExport);
       if (this.session !== session) return abandon();
       if (session.reads) session.input.native = true;
+      else this.toast("Swift の読みを始められませんでした。60fps の録画で解析します", 6000);
     }
     // 止めた後の画面に見せる知らせ（src/app/stopShow.ts。タイマーの解析だけ）
     const show = opts.timed ? beginShow() : undefined;
