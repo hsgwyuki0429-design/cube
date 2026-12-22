@@ -7,7 +7,6 @@
 //   3. 答えが出たら、リザルト画面（src/ui/ResultScreen.tsx。タイムラインを中心に、最初から実際の速さで 1 回再生する）
 // 知らせは精密解析の Worker から（src/app/stopShow.ts・src/vision/showFeed.ts）。途中の前向きだけの答えは出さない（巻き戻しが起きる）。
 // 速報値（failed）はタイムと速報値の印だけ、一部推定（partial）は端が不確かなことを出す
-import { accentColor } from "./accent";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { controller, displayColors } from "../app/controller";
 import { type Solve, effectiveTime, formatTime } from "../app/storage";
@@ -22,7 +21,6 @@ import { type LabelAt, type Size, drawIsoCube, drawTimed, fitCanvas, watchSize }
 import { CropFollower, cropFor } from "./cubeCrop";
 import { TreeSide, TreeView, drawTree } from "./searchTree";
 import { muxRecording } from "../vision/mp4Mux";
-import { settingsStore } from "../app/settings";
 
 const STICKER = displayColors(ARUCO_NAMES); // 面ごとの表示色（揃った状態の facelet の面 → 色）
 const BINS = 40;
@@ -106,7 +104,29 @@ function useRecordingUrl(): { url: string; originUs: number; w: number; h: numbe
   return v;
 }
 
-function FastForward({ rec, read, speed }: { rec: { url: string; originUs: number; w: number; h: number }; read: ReadShow | null; speed: number }) {
+const CUBE_IN_MARKS = 5; // 画面のキューブの幅は、マーカーの 1 辺のおよそ何個分か（切り抜きの大きさの下限）
+const PAINT_WAIT_MS = 2500; // 録画の絵がこれだけ待っても出なければ、2D のキューブに切り替える
+
+// video に絵が出ているか（真っ黒でないか）を小さく描いて確かめる。iPhone は一度も再生していない video を送っても絵を出さないことがある
+let probe: CanvasRenderingContext2D | null = null;
+function painted(v: HTMLVideoElement): boolean {
+  if (v.readyState < 2 || !v.videoWidth) return false;
+  if (!probe) {
+    const c = document.createElement("canvas");
+    c.width = c.height = 8;
+    probe = c.getContext("2d", { willReadFrequently: true });
+  }
+  if (!probe) return true;
+  try {
+    probe.clearRect(0, 0, 8, 8);
+    probe.drawImage(v, 0, 0, 8, 8);
+    return probe.getImageData(0, 0, 8, 8).data.some((x, i) => i % 4 !== 3 && x > 24);
+  } catch {
+    return false;
+  }
+}
+
+function FastForward({ rec, read, speed, fallback }: { rec: { url: string; originUs: number; w: number; h: number }; read: ReadShow | null; speed: number; fallback: preact.ComponentChildren }) {
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<HTMLDivElement>(null);
@@ -115,11 +135,49 @@ function FastForward({ rec, read, speed }: { rec: { url: string; originUs: numbe
   const crop = useRef(new CropFollower());
   const readRef = useRef(read);
   readRef.current = read;
-  // 雑誌の見た目は白黒の録画に赤い枠（ほかはそのステッカーの色）
-  const look = useStore(settingsStore, (x) => x.look);
-  const accent = useStore(settingsStore, (x) => x.accent);
-  const markRef = useRef<string | null>(null);
-  markRef.current = look === "magazine" ? accentColor(look, accent) : null;
+  // 絵が出るまでは 2D のキューブを見せる（真っ黒な枠を見せない）。待っても出なければ、そのまま 2D にする
+  const [state, setState] = useState<"wait" | "ok" | "none">("wait");
+  useEffect(() => {
+    const v = video.current;
+    if (!v) return;
+    let done = false;
+    const check = () => {
+      if (done || !painted(v)) return;
+      done = true;
+      setState("ok");
+    };
+    // 音なしで一度だけ再生して止める: iPhone の video に最初の絵を出させる
+    const prime = () => {
+      void v.play().then(
+        () => {
+          v.pause();
+          check();
+        },
+        () => undefined,
+      );
+    };
+    v.addEventListener("loadeddata", prime, { once: true });
+    v.addEventListener("seeked", check);
+    const poll = window.setInterval(check, 200);
+    const limit = window.setTimeout(() => {
+      if (!done) setState("none");
+      done = true;
+    }, PAINT_WAIT_MS);
+    const fail = () => {
+      done = true;
+      setState("none");
+    };
+    v.addEventListener("error", fail);
+    v.load();
+    return () => {
+      done = true;
+      clearInterval(poll);
+      clearTimeout(limit);
+      v.removeEventListener("loadeddata", prime);
+      v.removeEventListener("seeked", check);
+      v.removeEventListener("error", fail);
+    };
+  }, [rec.url]);
   // 読んだ時刻へ送る（前の送りが終わってから）
   useEffect(() => {
     const v = video.current;
@@ -149,22 +207,29 @@ function FastForward({ rec, read, speed }: { rec: { url: string; originUs: numbe
         const oy = (h - rec.h * k) / 2;
         const m = readRef.current?.marks ?? [];
         const pts: [number, number][] = [];
-        ctx.lineWidth = 2;
+        let side = 0; // いちばん大きいマーカーの 1 辺
         for (let i = 0; i + 8 < m.length; i += 9) {
-          ctx.strokeStyle = markRef.current ?? STICKER[Math.floor(m[i] / 9)] ?? "#fff";
+          for (let j = 0; j < 4; j++) pts.push([ox + m[i + 1 + j * 2] * k, oy + m[i + 2 + j * 2] * k]);
+          const q = pts.slice(-4);
+          for (let j = 0; j < 4; j++) side = Math.max(side, Math.hypot(q[j][0] - q[(j + 1) % 4][0], q[j][1] - q[(j + 1) % 4][1]));
+        }
+        crop.current.see(cropFor(pts, w, h, Math.max(1, side * CUBE_IN_MARKS)), now);
+        crop.current.step(now, dt, w, h);
+        // 枠は切り抜いた後の画面の画素で描く（拡大しても線が太く・ぼやけない）
+        const cc = crop.current.shown;
+        const at = ([x, y]: [number, number]): [number, number] => [(x - w / 2) * cc.k + w / 2 + cc.tx, (y - h / 2) * cc.k + h / 2 + cc.ty];
+        ctx.lineWidth = 2.5;
+        for (let i = 0; i * 9 + 8 < m.length; i++) {
+          ctx.strokeStyle = STICKER[Math.floor(m[i * 9] / 9)] ?? "#fff";
           ctx.beginPath();
           for (let j = 0; j < 4; j++) {
-            const x = ox + m[i + 1 + j * 2] * k;
-            const y = oy + m[i + 2 + j * 2] * k;
-            pts.push([x, y]);
+            const [x, y] = at(pts[i * 4 + j]);
             if (j) ctx.lineTo(x, y);
             else ctx.moveTo(x, y);
           }
           ctx.closePath();
           ctx.stroke();
         }
-        crop.current.see(cropFor(pts, w, h), now);
-        crop.current.step(now, dt, w, h);
       });
       const cc = crop.current.shown;
       if (view.current) view.current.style.transform = `translate(${cc.tx.toFixed(1)}px, ${cc.ty.toFixed(1)}px) scale(${cc.k.toFixed(4)})`;
@@ -175,12 +240,14 @@ function FastForward({ rec, read, speed }: { rec: { url: string; originUs: numbe
       off();
     };
   }, [rec.url]);
+  if (state === "none") return <>{fallback}</>;
   return (
-    <div class="st-ff" ref={host}>
+    <div class={`st-ff${state === "ok" ? "" : " wait"}`} ref={host}>
       <div class="st-ff-view" ref={view}>
         <video ref={video} src={rec.url} muted playsInline preload="auto" />
-        <canvas ref={canvas} aria-hidden="true" />
       </div>
+      <canvas ref={canvas} aria-hidden="true" />
+      {state === "wait" && fallback}
       <span class="st-ff-tag">
         ▶▶ ×{Math.max(1, Math.round(speed))}　録画 {read ? sec1(Math.max(0, read.t * 1000 - rec.originUs) / 1000) : "0.0"} 秒
       </span>
@@ -224,9 +291,10 @@ function ReadStage({ startT, endT }: { startT: number; endT: number }) {
   const began = useRef<{ at: number; t: number } | null>(null);
   if (read && !began.current) began.current = { at: performance.now(), t: read.t };
   const speed = read && began.current ? (read.t - began.current.t) / Math.max(1, performance.now() - began.current.at) : 1;
+  const iso = <IsoCanvas cls="sp-iso" colors={colors} mirrors />;
   return (
     <>
-      <div class="st-media">{rec && rec !== "none" ? <FastForward rec={rec} read={read} speed={speed} /> : <IsoCanvas cls="sp-iso" colors={colors} mirrors />}</div>
+      <div class="st-media">{rec && rec !== "none" ? <FastForward rec={rec} read={read} speed={speed} fallback={iso} /> : iso}</div>
       <section class="st-count" aria-label="録画を読んでいます">
         <div class="st-big">
           <b>{shown.toLocaleString()}</b>
@@ -258,8 +326,6 @@ const STAGE_NAME: Record<SearchShow["stage"], string> = { first: "", deep: "深�
 
 function SearchStage({ startT, total }: { startT: number; total: number }) {
   const s = useStore(showStore, (x) => x.search);
-  const look = useStore(settingsStore, (x) => x.look);
-  const accent = useStore(settingsStore, (x) => x.accent);
   const ref = useRef<HTMLCanvasElement>(null);
   const size = useRef<Size>({ w: 0, h: 0 });
   const view = useRef(new TreeView());
@@ -278,12 +344,7 @@ function SearchStage({ startT, total }: { startT: number; total: number }) {
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
-    const colors =
-      look === "terminal"
-        ? { ink: "#d8e6dd", faint: "rgba(216,230,221,0.3)", accent: accentColor(look, accent), label: "#d8e6dd" }
-        : look === "magazine"
-          ? { ink: "#1a1a1a", faint: "rgba(26,26,26,0.25)", accent: accentColor(look, accent), label: "#1a1a1a" }
-          : { ink: "#000", faint: "rgba(0,0,0,0.3)", accent: "#ff3b1f", label: "#000" };
+    const colors = { ink: "#000", faint: "rgba(0,0,0,0.3)", accent: "#ff3b1f", label: "#000" };
     let raf = 0;
     const off = watchSize(c, size.current, () => undefined);
     const tick = (now: number) => {
@@ -297,7 +358,7 @@ function SearchStage({ startT, total }: { startT: number; total: number }) {
       cancelAnimationFrame(raf);
       off();
     };
-  }, [look, accent]);
+  }, []);
   const seen = useCountUp(s ? s.f.seen + s.b.seen : 0);
   const sec = (d: SearchShow["f"]) => (d.t === null ? "—" : `${sec1(Math.max(0, d.t - startT))} 秒`);
   return (

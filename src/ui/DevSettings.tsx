@@ -1,0 +1,119 @@
+// 設定の「開発・試し用」: 書き出し・スマートキューブ・ネイティブ版の試し（ふだんは触らない）
+import { useState } from "preact/hooks";
+import { controller } from "../app/controller";
+import { isNative } from "../native/highFps";
+import { camLockDenom, nativeCamOn, setCamLockDenom, setNativeCamOn } from "../native/nativeCamera";
+import { nativeLiveOn, nativeReadOn, setNativeLiveOn, setNativeReadOn } from "../native/nativeReads";
+import { DetectBenchPanel } from "./DetectBenchPanel";
+import { exportLiveLog } from "./liveLogExport";
+import { exportRecording } from "./recordingExport";
+import { Card, Field, Switch, Toggle } from "./settingsParts";
+import { SmartCubeCard } from "./SmartCubeCard";
+import { UploadCard } from "./UploadCard";
+
+export function DevSettings() {
+  return (
+    <>
+      <Card title="書き出し">
+        <Field label="開発用の書き出し" desc="止めた後の画面に「書き出す」と、最後のソルブの様子を出します。録画・ライブの記録・解析の結果が 1 つのファイルになります。映像が入るので送る相手に注意。iPhone は「ファイルに保存」で">
+          <Toggle k="devExport" />
+        </Field>
+        <Field label="読み取りを表示" desc="カメラの映像に、読み取った面とマスを重ねます。赤い × は読めないマス">
+          <Toggle k="showReadings" />
+        </Field>
+        <Field label="別々に書き出す" desc="ライブの記録は直前 2 分（映像なし）。録画は直前のソルブで、次のソルブを始めると消えます" group>
+          <div class="btn-row">
+            <button class="btn" aria-label="ライブの記録を書き出す" onClick={() => void exportLiveLog()}>
+              ライブの記録
+            </button>
+            <button class="btn" aria-label="録画を書き出す" onClick={() => void exportRecording()}>
+              録画
+            </button>
+          </div>
+        </Field>
+      </Card>
+      <SmartCubeCard />
+      {isNative() && <NativeCards />}
+    </>
+  );
+}
+
+// 動いているカメラを始め直して、変えた設定を効かせる
+const restartCamera = () => {
+  if (controller.store.get().camera !== "on") return;
+  controller.stopCamera();
+  void controller.startCamera();
+};
+
+function NativeCards() {
+  const [cam, setCam] = useState(nativeCamOn());
+  const [lock, setLock] = useState(camLockDenom());
+  const [read, setRead] = useState(nativeReadOn());
+  const [live, setLive] = useState(nativeLiveOn());
+  return (
+    <>
+      <Card title="240fps のカメラ">
+        <Field label="ネイティブのカメラを使う" desc="背面カメラを 240fps で動かし、録画も 240fps で残します。映らないときはオフに">
+          <Switch
+            on={cam}
+            onChange={(on) => {
+              setNativeCamOn(on);
+              setCam(on);
+              restartCamera();
+            }}
+          />
+        </Field>
+        <Field label="精密解析を Swift で全部読む（試し）" desc="カメラの全フレームを Swift で読んだ結果だけで解きます。次のソルブから">
+          <Switch
+            on={read}
+            onChange={(on) => {
+              setNativeReadOn(on);
+              setRead(on);
+            }}
+          />
+        </Field>
+        <Field label="ライブも Swift で読む（試し）" desc="ライブの追跡と 3D も Swift の読みで動かします。上と一緒なら、読むのは 1 回だけ">
+          <Switch
+            on={live}
+            onChange={(on) => {
+              setNativeLiveOn(on);
+              setLive(on);
+              // 動いているネイティブのカメラは始め直して効かせる
+              if (controller.native) void controller.startCamera();
+            }}
+          />
+        </Field>
+        <Field label="カメラの固定" desc="シャッターをこの速さに、ピントと色合いをその時の値で止めます。ぶれは減り、暗い所ではざらつきます">
+          <select
+            value={String(lock)}
+            onChange={(e) => {
+              const n = Number((e.target as HTMLSelectElement).value);
+              setCamLockDenom(n);
+              setLock(n);
+              restartCamera();
+            }}
+          >
+            <option value="0">しない</option>
+            <option value="500">1/500 秒</option>
+            <option value="1000">1/1000 秒</option>
+            <option value="2000">1/2000 秒</option>
+          </select>
+        </Field>
+      </Card>
+      <UploadCard />
+      <Card title="撮る・測る">
+        <Field label="動画で試す" desc="撮って解析: 240・120fps で撮ってそのまま解析（写真にも保存）。測るモード: 同じ動画を設定ごとに比べます" group>
+          <div class="btn-row">
+            <button class="btn" onClick={() => controller.store.set({ screen: "analyze", analyzeTab: "free-video" })}>
+              撮って解析する
+            </button>
+            <button class="btn" onClick={() => controller.store.set({ screen: "analyze", analyzeTab: "bench" })}>
+              測るモード
+            </button>
+          </div>
+        </Field>
+        <DetectBenchPanel />
+      </Card>
+    </>
+  );
+}
