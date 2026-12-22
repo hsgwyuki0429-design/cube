@@ -90,4 +90,12 @@ describe("mp4Mux", () => {
     expect(d.codec.startsWith("vp08")).toBe(true);
     expect(d.samples.map((s) => Math.round(s.cts))).toEqual([0, 33_000]);
   });
+
+  it("録画のかたまりがない（JS の録画を撮らなかった）ときは、映像のない入れ物にメタデータと uuid ボックスだけを入れる", () => {
+    const m = muxRecording({ config: { codec: "none" }, chunks: [], width: 720, height: 1280 }, { kind: "test", timeOriginUs: 5000 }, [{ uuid: LIVE_LOG_UUID, data: Uint8Array.of(1, 2, 3) }]);
+    expect(m.frames).toBe(0);
+    const u = Uint8Array.from(m.parts.flatMap((p) => Array.from(p)));
+    expect(readRecordingMeta(u)).toMatchObject({ kind: "test", timeOriginUs: 5000 });
+    expect(Array.from(readUuidBox(u, LIVE_LOG_UUID)!)).toEqual([1, 2, 3]);
+  });
 });

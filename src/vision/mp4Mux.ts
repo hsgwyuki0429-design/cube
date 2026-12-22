@@ -45,6 +45,7 @@ function fullBox(type: string, version: number, flags: number, ...body: Uint8Arr
   return box(type, Uint8Array.of(version, (flags >> 16) & 255, (flags >> 8) & 255, flags & 255), ...body);
 }
 const zeros = (n: number) => new Uint8Array(n);
+const FTYP = box("ftyp", enc.encode("isom"), u32(0x200), enc.encode("isomiso2avc1mp41"));
 const MATRIX = cat([u32(0x00010000), u32(0), u32(0), u32(0), u32(0x00010000), u32(0), u32(0), u32(0), u32(0x40000000)]);
 
 // Annex B（00 00 01 / 00 00 00 01 で区切った NAL）を NAL ごとに分ける
@@ -98,7 +99,12 @@ export interface MuxedRecording {
 }
 
 // meta: uuid ボックスに入れる JSON（timeOriginUs は自動で足す）。extra: 最後に足す uuid ボックス（uuid は 16 文字）
+// 録画のかたまりがない（JS の録画を撮らなかった: ?jsrec=0）ときは、映像のない入れ物（ftyp と uuid ボックスだけ。timeOriginUs は meta のもの）
 export function muxRecording(rec: Recording, meta: Record<string, unknown> = {}, extra: { uuid: string; data: Uint8Array }[] = []): MuxedRecording {
+  if (!rec.chunks.length && rec.config.codec === "none") {
+    const t0 = Number(meta.timeOriginUs ?? 0);
+    return { parts: [FTYP, ...uuidBoxes(meta, t0, extra)], frames: 0, timeOriginUs: t0, durationUs: 0 };
+  }
   const codec = rec.config.codec;
   const h264 = codec.startsWith("avc1") || codec.startsWith("avc3");
   const samples: Uint8Array[] = [];
@@ -153,10 +159,9 @@ export function muxRecording(rec: Recording, meta: Record<string, unknown> = {},
   rec.chunks.forEach((c, i) => {
     if (c.type === "key") keys.push(u32(i + 1));
   });
-  const ftyp = box("ftyp", enc.encode("isom"), u32(0x200), enc.encode("isomiso2avc1mp41"));
   let mdatSize = 8;
   for (const s of samples) mdatSize += s.byteLength;
-  const chunkOffset = ftyp.byteLength + 8;
+  const chunkOffset = FTYP.byteLength + 8;
   const durationMs = Math.round(durationUs / 1000);
   const stbl = box(
     "stbl",
@@ -177,13 +182,17 @@ export function muxRecording(rec: Recording, meta: Record<string, unknown> = {},
   const tkhd = fullBox("tkhd", 0, 3, u32(0), u32(0), u32(1), u32(0), u32(durationMs), zeros(8), u16(0), u16(0), u16(0), u16(0), MATRIX, u32(rec.width * 65536), u32(rec.height * 65536));
   const mvhd = fullBox("mvhd", 0, 0, u32(0), u32(0), u32(1000), u32(durationMs), u32(0x00010000), u16(0x0100), zeros(10), MATRIX, zeros(24), u32(2));
   const moov = box("moov", mvhd, box("trak", tkhd, mdia));
+  return { parts: [FTYP, u32(mdatSize), enc.encode("mdat"), ...samples, moov, ...uuidBoxes(meta, t0, extra)], frames: n, timeOriginUs: t0, durationUs };
+}
+
+// メタデータの uuid ボックスと、足すボックス
+function uuidBoxes(meta: Record<string, unknown>, t0: number, extra: { uuid: string; data: Uint8Array }[]): Uint8Array[] {
   const json = enc.encode(stringifyMeta({ ...meta, timeOriginUs: t0 }));
-  const uuid = box("uuid", enc.encode(RECORDING_UUID), json);
   const more = extra.map((x) => {
     if (x.uuid.length !== 16) throw new Error(`uuid は 16 文字: ${x.uuid}`);
     return [u32(x.data.byteLength + 24), enc.encode("uuid"), enc.encode(x.uuid), x.data];
   });
-  return { parts: [ftyp, u32(mdatSize), enc.encode("mdat"), ...samples, moov, uuid, ...more.flat()], frames: n, timeOriginUs: t0, durationUs };
+  return [box("uuid", enc.encode(RECORDING_UUID), json), ...more.flat()];
 }
 
 // メタデータの JSON: 解析の入力・結果には Infinity・-Infinity（JSON では null になる）や型付きの配列があるので、そのまま戻せる形にする
