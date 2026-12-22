@@ -10,7 +10,7 @@ import { stickerIds } from "../../cube/stickers";
 import { type WideGroup, axisTurn, moveQuarters, slicePair, wideTurnSeen } from "../../cube/wideMoves";
 import type { Camera, MarkerObs, Pose } from "./fit";
 import { latticeCost, refineLattice } from "./lattice";
-import { DEFAULT_REDO, type RedoOptions, redoLayerTurns } from "./layerRedo";
+import { type AnswerRedoOptions, type AnswerTurn, DEFAULT_ANSWER_REDO, DEFAULT_REDO, type RedoOptions, redoByAnswer, redoLayerTurns } from "./layerRedo";
 
 export interface LatticeFrame {
   t: number;
@@ -85,8 +85,16 @@ export interface MotionOptions {
   fillGain: number; // 回っているとした方が、回っていないとしたときよりこれだけ合う（latticeCost の単位: 合わないマーカー 1 枚 = 1）
   // 案B: 見えている層だけが短い時間で 90° 回ったのを「体が回った」でなく「その層を回した」と決め直す（layerRedo.ts。null で決め直さない）
   redo: RedoOptions | null;
+  pad?: number; // 答えの手の時刻の前後これだけ（ms）の回っているフレームを、その手の進みにする（既定 30）
+  // 渡すと、層の進みを見た手ごとに、その手の面の外向きの法線がカメラを向いた度合い（デコーダのカメラフレームの z の平均。1 = 真正面）を入れる
+  facing?: Map<number, number>;
+  // 調べ用（tests/debug/layerMiss.debug.test.ts の LM_WHY）: 使ったフレーム（案B の決め直しの後）と、フレームごとの格子 ↔ キューブ固定の向き
+  trace?: { frames?: LatticeFrame[]; frameO?: number[] };
+  // 答えの手に合わせた決め直し（layerRedo.ts の redoByAnswer。null でしない）: 層の進みが取れなかった手の間に、当てはめが体の回転と見た
+  // その手の層の軸のまわりの回転を、その層を回したことにして作り直す
+  answerRedo?: AnswerRedoOptions | null;
 }
-export const DEFAULT_MOTION: MotionOptions = { every: 8, minAgree: 3, fill: true, fillGain: 0.3, redo: DEFAULT_REDO };
+export const DEFAULT_MOTION: MotionOptions = { every: 8, minAgree: 3, fill: true, fillGain: 0.3, redo: DEFAULT_REDO, answerRedo: DEFAULT_ANSWER_REDO };
 
 // t0〜t1 の間に格子の姿勢（回している層を除く）がカメラから見て回った回転（デコーダのカメラフレーム。前後 200ms にフレームがなければ null）
 export function bodyRotOf(frames: LatticeFrame[]): (t0: number, t1: number) => number[] | null {
@@ -141,6 +149,25 @@ function orientTurned(moves: { orient?: number }[], i: number, n: number, G: rea
 }
 
 export function buildMotion(given: LatticeFrame[], moves: { move: number; start: number; end: number; orient?: number }[], start: CubeState | number[], o: MotionOptions = DEFAULT_MOTION, cam?: Camera): MotionTrack {
+  if (o.answerRedo) {
+    const trace: { frames?: LatticeFrame[]; frameO?: number[] } = {};
+    const first = buildMotion(given, moves, start, { ...o, answerRedo: null, fill: false, facing: undefined, trace }, cam);
+    const have = new Set(first.curves.map((c) => c.i));
+    const want: AnswerTurn[] = [];
+    moves.forEach((m, i) => {
+      if (have.has(i)) return;
+      const j = frameAt(trace.frames!, m.start - o.answerRedo!.pad, true);
+      const q = j >= 0 ? trace.frameO![j] : -1;
+      if (q < 0) return;
+      const n2 = apply(ORIENTATIONS[q], NORMAL[moveFace(m.move)]);
+      const axis = n2.findIndex((v) => v !== 0);
+      const amt = moveAmount(m.move);
+      want.push({ start: m.start, end: m.end, axis, layer: n2[axis], deg: amt === 2 ? 180 : amt === 1 ? -90 : 90 });
+    });
+    const r = want.length ? redoByAnswer(trace.frames!, want, !!o.redo?.turnFrames, o.answerRedo) : null;
+    if (r?.done.length) return buildMotion(r.frames, moves, start, { ...o, answerRedo: null, redo: null }, cam);
+    return buildMotion(given, moves, start, { ...o, answerRedo: null }, cam);
+  }
   const frames = o.redo ? redoLayerTurns(given, o.redo).frames : given;
   // 中層回しの候補（同時に回した反対の面の 2 手）。その区間は向きの決め直しをせず、真ん中の層（格子の層 0）が回ったのが見えたら
   // 中層回しとし、終わったら外の 2 層を回してセンターが回った分の向きにする
@@ -166,6 +193,7 @@ export function buildMotion(given: LatticeFrame[], moves: { move: number; start:
   }
   const poses: number[][] = [];
   const curves = new Map<number, number[][]>();
+  const faceZ = new Map<number, number[]>();
   let k = 0;
   let lastO = -1;
   let lastT = -Infinity;
@@ -234,7 +262,7 @@ export function buildMotion(given: LatticeFrame[], moves: { move: number; start:
     if (!fr.turn) continue;
     for (let i = Math.max(0, k - 1); i < Math.min(moves.length, k + 2); i++) {
       const m = moves[i];
-      if (fr.t < m.start - 30 || fr.t > m.end + 30) continue;
+      if (fr.t < m.start - (o.pad ?? 30) || fr.t > m.end + (o.pad ?? 30)) continue;
       const n2 = apply(L, NORMAL[moveFace(m.move)]);
       const ax = n2.findIndex((v) => v !== 0);
       const sign = n2[ax];
@@ -243,17 +271,30 @@ export function buildMotion(given: LatticeFrame[], moves: { move: number; start:
       const out = sign * fr.turn.angle; // 外向きの法線のまわりの角度
       const u = amt === 2 ? Math.abs(out) / Math.PI : out / (amt === 1 ? -Math.PI / 2 : Math.PI / 2);
       const pts = curves.get(i) ?? [];
-      pts.push([Math.round(fr.t * 10) / 10, Math.round(Math.max(-0.2, Math.min(1.2, u)) * 1000) / 1000]);
+      // 1/4 回しは 45° を越えたあたりで格子が隣の 1/4 に乗り換えて角度が 90° 戻ることがあるので、ここでは丸めず unwrapTurn でつなぐ
+      pts.push([Math.round(fr.t * 10) / 10, Math.round((amt === 2 ? Math.max(-0.2, Math.min(1.2, u)) : u) * 1000) / 1000]);
       curves.set(i, pts);
+      if (o.facing) {
+        const C = camRot(fr.R);
+        const z = C[6] * n2[0] + C[7] * n2[1] + C[8] * n2[2];
+        const f = faceZ.get(i) ?? [0, 0];
+        faceZ.set(i, [f[0] + z, f[1] + 1]);
+      }
     }
+  }
+  if (o.trace) {
+    o.trace.frames = frames;
+    o.trace.frameO = frameO;
   }
   const out: MotionTrack["curves"] = [];
   const seenSlices = slices.filter((x) => x.curve);
   const inGroup = new Set(seenSlices.flatMap((x) => [x.g.i, x.g.i + 1]));
   for (const [i, pts] of curves) {
     if (inGroup.has(i)) continue;
-    const c = cleanCurve(pts);
+    const c = cleanCurve(moveAmount(moves[i].move) === 2 ? pts : unwrapTurn(pts));
     if (c) out.push({ i, pts: c });
+    const z = faceZ.get(i);
+    if (c && z && o.facing) o.facing.set(i, z[0] / z[1]);
   }
   // 中層回し: 2 手とも同じ進みで回し、その間の向きはセンターと一緒に回す（外の 2 層がカメラから見て止まったまま）
   for (const x of seenSlices) {
@@ -338,6 +379,25 @@ function fillCurve(frames: LatticeFrame[], frameO: number[], m: { move: number; 
     pts.push([Math.round(fr.t * 10) / 10, Math.round(u * 1000) / 1000]);
   }
   return pts.length >= 2 ? cleanCurve(pts) : null;
+}
+
+// 1/4 回しの進みの点（時刻の順）を、格子が回し途中で隣の 1/4 に乗り換えて進みが 1 戻った所でつなぐ（45° を越えると、回っている層は
+// 隣の 1/4 から −45° 回っているのと同じ形に見える）。乗り換えとみなすのは、回し途中（0.3〜0.65）から 0.2 以下に戻ったときだけ
+// （回し終えた後に同じ層の次の手が始まって 0 に戻るのはつながない）。最後に −0.2〜1.2 に収める
+export function unwrapTurn(pts: number[][]): number[][] {
+  let add = 0;
+  let prev = Number.NaN;
+  const out: number[][] = [];
+  for (const [t, u0] of pts) {
+    let u = u0 + add;
+    if (prev >= 0.3 && prev <= 0.65 && prev - u > 0.3 && u <= 0.2 && add === 0) {
+      add = 1;
+      u += 1;
+    }
+    prev = u;
+    out.push([t, Math.round(Math.max(-0.2, Math.min(1.2, u)) * 1000) / 1000]);
+  }
+  return out;
 }
 
 // 1 手の進みの点を、0 で始まり 1 で終わる、時刻とともに減らない曲線にする（見えた通りの 3D 再生でそのまま使う）。

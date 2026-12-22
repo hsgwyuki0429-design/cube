@@ -6,7 +6,7 @@
 //   npx vitest run -c vitest.debug.config.ts tests/debug/layerMiss.debug.test.ts --silent=false
 // 手ごとの行（LM_LIST）の終わりの 2 文字は、層の進みが取れたか（fill なし・あり）。「時刻がありえる手だけ」（違う軸の手と 10ms 以上同時・25ms 未満の
 // 手を除く）の数え方は history の節を見る
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { it } from "vitest";
 import { MOVE_NAMES, NORMAL, ORIENTATIONS, apply, applyMove, faceletAt, faceletGeometry, moveFace, solvedState } from "../../src/cube/model";
@@ -34,7 +34,8 @@ const pct = (a: number[], q: number) => {
   return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : Number.NaN;
 };
 
-// LM_FRAMES=ファイル（realVideo の REAL_MOTION_FRAMES）: 当てはめは通さず、書き出したフレームで見えた通りの 3D の層の進みだけ数える
+// LM_FRAMES=ファイル（realVideo の REAL_MOTION_FRAMES）: 当てはめは通さず、書き出したフレームで見えた通りの 3D の層の進みだけ数える。
+// LM_START（答えが揃った状態から始まらないとき）・LM_NOFILL=1・LM_PAD=ms・LM_CURVES_OUT=ファイル（手ごとの曲線の始めと終わりと facing。curveTiming の測り）
 it("書き出したフレームで層の進み", () => {
   const file = process.env.LM_FRAMES;
   if (!file) return;
@@ -43,9 +44,104 @@ it("書き出したフレームで層の進み", () => {
   const ans = JSON.parse(readFileSync(process.env.LM_ANS!, "utf8")) as { moves: { move: number; start: number; end: number }[] };
   const solveFrom = Number(process.env.LM_SOLVE ?? 0) * 1000;
   const redo = process.env.LM_NOREDO ? null : { ...DEFAULT_REDO, ...(d.quads ? { turnFrames: true } : {}), ...JSON.parse(process.env.LM_REDO ?? "{}") };
-  const mo = buildMotion(frames, ans.moves as never, solvedState(), { ...DEFAULT_MOTION, redo }, d.cam);
+  // LM_START=ファイル（{"startState":[…]}。目で読んだ正解の .ref.json など）: 答えが揃った状態から始まらないとき
+  const startState = process.env.LM_START ? (JSON.parse(readFileSync(process.env.LM_START, "utf8")).startState as number[]) : solvedState();
+  const facing = new Map<number, number>();
+  const mo = buildMotion(frames, ans.moves as never, startState, { ...DEFAULT_MOTION, redo, facing, ...(process.env.LM_NOFILL ? { fill: false } : {}), ...(process.env.LM_PAD ? { pad: Number(process.env.LM_PAD) } : {}) }, d.cam);
+  if (process.env.LM_CURVES_OUT) writeFileSync(process.env.LM_CURVES_OUT, JSON.stringify(mo.curves.map((c) => ({ i: c.i, t0: c.pts[0][0], t1: c.pts[c.pts.length - 1][0], z: facing.get(c.i) }))));
   const got = new Set(mo.curves.map((c) => c.i));
   const solve = ans.moves.flatMap((m, i) => (m.start >= solveFrom ? [i] : []));
+  // LM_WHY=1: 層の進みが取れなかった手の、その時刻の当てはめの様子（向き・回った層・見えていた層のマーカー）
+  if (process.env.LM_WHY) {
+    const trace: { frames?: LatticeFrame[]; frameO?: number[] } = {};
+    buildMotion(frames, ans.moves as never, startState, { ...DEFAULT_MOTION, redo, fill: false, trace }, d.cam);
+    const fr = trace.frames!;
+    const fo = trace.frameO!;
+    const geo = Array.from({ length: 54 }, (_, k) => faceletGeometry(k));
+    const rows: string[] = [];
+    for (const i of solve) {
+      if (got.has(i)) continue;
+      const m = ans.moves[i];
+      const pad = Number(process.env.LM_WHY_PAD ?? 30);
+      const win = fr.map((f, j) => [f, j] as const).filter(([f]) => f.t >= m.start - pad && f.t <= m.end + pad);
+      const wide = fr.map((f, j) => [f, j] as const).filter(([f]) => f.t >= m.start - 200 && f.t <= m.end + 200);
+      const o = win.length ? fo[win[0][1]] : -1;
+      if (o < 0) {
+        rows.push(`${MOVE_NAMES[m.move]}@${(m.start / 1000).toFixed(2)} 向きが決まらない`);
+        continue;
+      }
+      const n2 = apply(ORIENTATIONS[o], NORMAL[moveFace(m.move)]);
+      const ax = n2.findIndex((v) => v !== 0);
+      const sg = n2[ax];
+      const mine = (f: LatticeFrame) => !!f.turn && f.turn.axis === ax && f.turn.layer === sg;
+      const other = (f: LatticeFrame) => !!f.turn && !mine(f);
+      const maxU = Math.max(0, ...win.filter(([f]) => mine(f)).map(([f]) => Math.abs(f.turn!.angle) / ((m.move % 3 === 1 ? 2 : 1) * (Math.PI / 2))));
+      const lay = (f: LatticeFrame) => {
+        let face = 0;
+        let side = 0;
+        for (let k = 0; k < 54; k++)
+          if (f.sight[k] >= 0 && geo[k].pos[ax] === sg) {
+            if (geo[k].normal[ax] === sg) face++;
+            else side++;
+          }
+        return [face, side];
+      };
+      const ls = win.map(([f]) => lay(f));
+      const avg = (k: number) => (ls.length ? ls.reduce((a, b) => a + b[k], 0) / ls.length : 0);
+      const ids = win.length ? win.reduce((a, [f]) => a + f.sight.filter((v) => v >= 0).length, 0) / win.length : 0;
+      const C = win.length ? [-win[0][0].R[6], -win[0][0].R[7], -win[0][0].R[8]] : [0, 0, 0];
+      const facingZ = C[0] * n2[0] + C[1] * n2[1] + C[2] * n2[2];
+      const otherAx = [...new Set(win.filter(([f]) => other(f)).map(([f]) => `${f.turn!.axis}${f.turn!.layer > 0 ? "+" : f.turn!.layer < 0 ? "-" : "0"}`))].join("/");
+      // fill の各段で落ちた数（latticeMotion.ts の fillCurve と同じ順）
+      const fillWhy: Record<string, number> = {};
+      const bump = (k: string) => (fillWhy[k] = (fillWhy[k] ?? 0) + 1);
+      const amtF = m.move % 3 === 1 ? 2 : m.move % 3 === 2 ? -1 : 1;
+      for (const [f] of fr.map((f, j) => [f, j] as const).filter(([f]) => f.t >= m.start - 60 && f.t <= m.end + 60)) {
+        if (!f.pose || !f.markers?.length) {
+          bump("姿勢なし");
+          continue;
+        }
+        const base = latticeCost(d.cam, f.pose, null, f.markers, []);
+        if (base.inliers >= f.markers.length) {
+          bump("回さずに全部合う");
+          continue;
+        }
+        const fullF = amtF === 2 ? Math.PI : amtF === 1 ? -Math.PI / 2 : Math.PI / 2;
+        let best: { u: number; cost: number; free: number } | null = null;
+        for (let q = 0; q < 9; q++) {
+          const u = 0.1 + (0.8 * q) / 8;
+          const r = latticeCost(d.cam, f.pose, { axis: ax, layer: sg, angle: sg * u * fullF }, f.markers, []);
+          if (!best || r.cost < best.cost) best = { u, cost: r.cost, free: r.freeHits };
+        }
+        if (!best || !best.free) {
+          bump("回した層に合うマーカーなし");
+          continue;
+        }
+        const r = refineLattice(d.cam, f.pose, { axis: ax, layer: sg, angle: sg * best.u * fullF }, f.markers, []);
+        const cost = latticeCost(d.cam, r.pose, r.turn, f.markers, []);
+        if (!r.turn || !cost.freeHits || !cost.bodyHits) {
+          bump("合わせ直すと層か体のマーカーなし");
+          continue;
+        }
+        if (cost.cost + 0.3 > base.cost) {
+          bump(`回さない方が合う`);
+          continue;
+        }
+        const u = amtF === 2 ? Math.abs(r.turn.angle) / Math.PI : (sg * r.turn.angle) / fullF;
+        if (u < 0.1 || u > 0.9) {
+          bump("進みが端");
+          continue;
+        }
+        bump("点になる");
+      }
+      const ownW = wide.filter(([f]) => mine(f));
+      const span = ownW.length ? `その層の回転の時刻 ${(ownW[0][0].t - m.start).toFixed(0)}〜${(ownW[ownW.length - 1][0].t - m.end).toFixed(0)}ms（正解の始め・終わりから）・角度 ${ownW.map(([f]) => ((f.turn!.angle * 180) / Math.PI).toFixed(0)).join(",")}` : "";
+      rows.push(
+        `${span}\n${MOVE_NAMES[m.move]}@${(m.start / 1000).toFixed(2)}〜${(m.end / 1000).toFixed(2)} 層 ${ax}${sg > 0 ? "+" : "-"} カメラ向き ${facingZ.toFixed(2)}・フレーム ${win.length}・その層の回転 ${win.filter(([f]) => mine(f)).length}（最大 ${maxU.toFixed(2)}）・前後 200ms では ${wide.filter(([f]) => mine(f)).length}・別の層 ${win.filter(([f]) => other(f)).length}${otherAx ? `（${otherAx}）` : ""}・回転なし ${win.filter(([f]) => !f.turn).length}・層の面 ${avg(0).toFixed(1)} 側面 ${avg(1).toFixed(1)}・ID ${ids.toFixed(1)}・fill ${JSON.stringify(fillWhy)}`,
+      );
+    }
+    console.log(`取れなかった手の様子\n${rows.join("\n")}`);
+  }
   const n = solve.filter((i) => got.has(i)).length;
   console.log(`書き出したフレーム ${frames.length} 枚（四角あり ${d.quads}）・層の進みが取れた手 ${n}/${solve.length}（${((100 * n) / solve.length).toFixed(0)}%）・取れなかった手 ${solve.filter((i) => !got.has(i)).map((i) => `${MOVE_NAMES[ans.moves[i].move]}@${(ans.moves[i].start / 1000).toFixed(2)}`).join(" ")}`);
 });
