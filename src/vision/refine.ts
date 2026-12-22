@@ -1287,7 +1287,7 @@ export class Refiner {
   // RefineInput.curveTiming: 層の進み（測り直す前の材料）の始めと終わりで手の時刻を直す。タイムの端（最初と最後の手）は変えない
   private timeByCurves(moves: RefinedMove[], start: CubeState | number[]): void {
     const facing = new Map<number, number>();
-    const mo = buildMotion(this.motionFrames(), moves, start, { ...this.motionOptions(), fill: false, facing }, this.latticeReader!.cam);
+    const mo = buildMotion(this.motionFrames(), moves, start, { ...this.motionOptions(), fill: false, answerRedo: null, facing }, this.latticeReader!.cam);
     for (const c of mo.curves) {
       if (c.i === 0 || c.i === moves.length - 1) continue;
       const m = moves[c.i];
