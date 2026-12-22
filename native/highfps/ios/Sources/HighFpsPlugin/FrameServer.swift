@@ -1,4 +1,4 @@
-// ネイティブがカメラを持ち、フレームを WebView（JS）へ渡す「つなぎ」の試し（docs/native.md の「240fps を前提にする設計」）。
+// ネイティブがカメラを持ち、フレームを WebView（JS）へ渡す「つなぎ」の試し（docs/native.md の「つなぎ」）。
 // iOS では WebView の getUserMedia とネイティブの AVCaptureSession が同じカメラを同時に使えないので、240fps で録画するには
 // ネイティブがカメラを持ち、JS のライブには間引いたフレームを渡す必要がある。ここではその費用を実機で測る:
 //   - AVCaptureVideoDataOutput で受けた全フレームを AVAssetWriter（HEVC）に書く（落ちた枚数を数える）
