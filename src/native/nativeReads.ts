@@ -124,6 +124,8 @@ export interface NativeReads {
   info: { focal: number; fov: number; width: number; height: number; fps: number };
   /** 届いた読みを受け取る（受け取る側ごとに別の配列: 渡して使えなくしてよい）。戻り値で受け取りをやめる */
   subscribe(fn: (d: Float64Array) => void): () => void;
+  /** 問い合わせの間隔（ms。ふだんは 50）。映像に当てはめを重ねて描く間だけ短くする */
+  setPoll(ms?: number): void;
   /** 撮影時刻（ms）→ アプリの時間軸に足す値 */
   offsetMs(): number;
   /** 今の時点までに読んだ分を受け取り切る（読みかけが追いつくのを少し待ってから、届かなくなるまで問い合わせる） */
@@ -154,6 +156,7 @@ export async function startNativeReads(ns: NativeStream): Promise<NativeReads | 
   const subs = new Set<(d: Float64Array) => void>();
   let offset: number | undefined;
   let running = true;
+  let pollMs = POLL_MS;
   // 問い合わせは 1 本ずつ（同じ通し番号を 2 回受け取らない）
   let busy: Promise<boolean> | null = null;
   const fetchOnce = async (): Promise<boolean> => {
@@ -196,7 +199,7 @@ export async function startNativeReads(ns: NativeStream): Promise<NativeReads | 
       } catch {
         failed++;
       }
-      if (running) await new Promise((r) => setTimeout(r, POLL_MS));
+      if (running) await new Promise((r) => setTimeout(r, pollMs));
     }
   })();
   return {
@@ -204,6 +207,9 @@ export async function startNativeReads(ns: NativeStream): Promise<NativeReads | 
     subscribe(fn) {
       subs.add(fn);
       return () => subs.delete(fn);
+    },
+    setPoll(ms = POLL_MS) {
+      pollMs = ms;
     },
     offsetMs() {
       if (offset !== undefined) return offset;

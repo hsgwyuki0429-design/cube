@@ -20,6 +20,7 @@ import { stickerScheme } from "../aruco/codes";
 import { detectWithHint, detectorFor, markersOf, orderedSlotJump } from "./arucoFrame";
 import { readGap } from "./readGaps";
 import { NativeLive, type NativeLiveFrame } from "../track/shape/nativeLive";
+import { LiveFitter } from "../track/shape/liveFit";
 import { DEFAULT_PIPELINE, type FrameResult, type PipelineConfig, frameReading, processFrame } from "./pipeline";
 import type { FrameMessage, FromWorker, LiveMarker, LiveRead, StreamPartial, ToWorker } from "./protocol";
 import type { CV, PixelSource } from "./image";
@@ -43,6 +44,7 @@ const memory = {}; // フレームの間で引き継ぐもの（processFrame）
 const order = {}; // 撮った順に見る面の割り当ての入れ替わり（arucoSlotJump "ordered": 主の Worker の追跡だけ）
 // 焦点距離の見積もり（カメラごとに違う。超広角は長辺の 0.4 倍ほど: src/vision/pose.ts）
 const focal = new FocalTracker();
+let liveFit: LiveFitter | null = null; // 映像に重ねて描くキューブ（live-fit がオンの間だけ）
 let lastPose: { t: number; M: Mat3 } | null = null; // 直前に送った 3D の向き（キューブ固定 → カメラ）
 let focus: number[] | undefined; // 追跡が未確定・推定とみているマス（ArUco で先に読み直す）
 
@@ -645,7 +647,8 @@ function trackInner(r: Recognized): void {
       pose = { R: p.R, err: p.err, orient };
     }
   }
-  post({ type: "frame", id: r.id, t: r.t, width: w, height: h, faces: result.faces, quads: result.quads, procMs: r.procMs, track, sight, pose, ...(r.foreign ? { foreign: true } : {}), ...(r.native ? { native: true } : {}), ...(dropped ? { dropped: true } : {}), ...(r.light ? { light: r.light } : {}), ...(r.markers ? { markers: r.markers } : {}) });
+  const fit = liveFit && !r.native && r.markers ? liveFit.step(r.t, w, h, r.markers, result.faces) : undefined;
+  post({ type: "frame", id: r.id, t: r.t, width: w, height: h, faces: result.faces, quads: result.quads, procMs: r.procMs, track, sight, pose, ...(r.foreign ? { foreign: true } : {}), ...(r.native ? { native: true } : {}), ...(dropped ? { dropped: true } : {}), ...(r.light ? { light: r.light } : {}), ...(r.markers ? { markers: r.markers } : {}), ...(fit !== undefined ? { fit } : {}) });
 }
 
 self.onmessage = async (event: MessageEvent<ToWorker>) => {
@@ -668,6 +671,9 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
       }
       case "config":
         config = { ...config, ...msg.config };
+        return;
+      case "live-fit":
+        liveFit = msg.on ? (liveFit ?? new LiveFitter()) : null;
         return;
       case "track-start":
         engine = new TrackerEngine(Uint8Array.from(msg.state), msg.refs, msg.options, msg.orients);

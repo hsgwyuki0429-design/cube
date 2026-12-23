@@ -243,6 +243,11 @@ export class VisionClient {
     this.worker.postMessage({ type: "native-live", data, offsetMs, gapMs, all } satisfies ToWorker, [data.buffer]);
   }
 
+  /** 映像に重ねて描くキューブを、ライブの Worker でも当てはめるか（FrameMessage.fit） */
+  setLiveFit(on: boolean): void {
+    this.post({ type: "live-fit", on });
+  }
+
   async submit(video: HTMLVideoElement, t: number): Promise<boolean> {
     if (!this.isReady || !video.videoWidth) return false;
     // 送り先: 補助の Worker があれば、送って結果の来ていない数の少ない方（同じなら主）
