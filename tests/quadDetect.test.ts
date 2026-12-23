@@ -51,6 +51,30 @@ function cornerErrors(ms: { id: number; corners: number[] }[], truth: { id: numb
 const pct = (v: number[], q: number) => v[Math.min(v.length - 1, Math.floor(v.length * q))] ?? 0;
 
 describe("二値化: WASM と JS", () => {
+  it("明るさ max(R, G, B) が同じ（切り出しの途中から・幅が 16 の倍数でない）", () => {
+    const wasm = makeThresholder();
+    if (!wasm.simd) return;
+    const rnd = rng(5);
+    const width = 211;
+    const height = 90;
+    const data = Uint8ClampedArray.from({ length: width * height * 4 }, () => Math.floor(rnd() * 256));
+    for (const r of [
+      { x: 0, y: 0, w: width, h: height },
+      { x: 13, y: 7, w: 101, h: 60 },
+    ]) {
+      const v = wasm.layout(r.w, r.h);
+      v.fill(9);
+      expect(wasm.luma({ data, width, height }, r)).toBe(true);
+      let bad = 0;
+      for (let y = 0; y < r.h; y++)
+        for (let x = 0; x < wasm.vs; x++) {
+          const i = ((r.y + y) * width + r.x + x) * 4;
+          if (v[y * wasm.vs + x] !== (x < r.w ? Math.max(data[i], data[i + 1], data[i + 2]) : 0)) bad++;
+        }
+      expect(bad).toBe(0);
+    }
+  });
+
   it("同じビット列になる（画像の幅までのビット）", () => {
     const wasm = makeThresholder();
     const js = makeThresholder(true);
@@ -73,7 +97,7 @@ describe("二値化: WASM と JS", () => {
           a[y * wasm.vs + x] = v;
           b[y * js.vs + x] = v;
         }
-      for (const win of [3, 5, 11, 15]) {
+      for (const win of [3, 5, 7, 9, 11, 13, 15]) {
         const p = wasm.run(win, 7);
         const q = js.run(win, 7);
         const sw = wasm.stride >> 2;

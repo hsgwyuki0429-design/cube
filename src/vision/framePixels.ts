@@ -3,6 +3,7 @@
 // タブごと落ちることがある（WebKit の報告: 259676・254974・256366・212214）。止めた後の残りの解析は 1 秒に何十枚もこれを繰り返す。
 // VideoFrame.copyTo で YUV（I420・NV12）か RGB のまま取り出し、JS で RGBA に直す。対応しない形式なら null（呼び出し側は canvas で）
 import type { PixelSource } from "./image";
+import { YUV_WASM } from "./yuvWasm";
 
 export type PlaneFormat = "I420" | "NV12" | "RGBA" | "RGBX" | "BGRA" | "BGRX";
 const FORMATS: readonly string[] = ["I420", "NV12", "RGBA", "RGBX", "BGRA", "BGRX"];
@@ -38,7 +39,7 @@ export function planesToRgba(src: Uint8Array, planes: Plane[], format: PlaneForm
   }
   const { kr, kb } = coefficients(matrix);
   // BT.709 の広い範囲（iPhone の録画）は整数の足し算だけで同じ画素になる（yuvFast。全部の Y・U・V で確かめた: tests/framePixels.test.ts）
-  if (fullRange && kr === 0.2126 && kb === 0.0722 && width % 2 === 0 && LITTLE) return yuvFast(src, planes, format === "NV12", width, height, out);
+  if (fullRange && kr === 0.2126 && kb === 0.0722 && width % 2 === 0 && LITTLE) return yuvSimd(src, planes, format === "NV12", width, height, out) ?? yuvFast(src, planes, format === "NV12", width, height, out);
   return yuvFloat(src, planes, format, width, height, matrix, fullRange, out);
 }
 
@@ -115,7 +116,7 @@ function px(l: number, ro: number, go: number, bo: number): number {
   return (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
 }
 
-function yuvFast(src: Uint8Array, planes: Plane[], nv12: boolean, width: number, height: number, out: Uint8ClampedArray): Uint8ClampedArray {
+export function yuvFast(src: Uint8Array, planes: Plane[], nv12: boolean, width: number, height: number, out: Uint8ClampedArray): Uint8ClampedArray {
   const { r: rT, b: bT, g: gT } = tablesOf();
   const o32 = new Uint32Array(out.buffer, out.byteOffset, width * height);
   const Y = planes[0];
@@ -146,6 +147,56 @@ function yuvFast(src: Uint8Array, planes: Plane[], nv12: boolean, width: number,
       }
     }
   }
+  return out;
+}
+
+// yuvFast と同じ画素を WASM SIMD で（scripts/wasm/yuv.wat）。SIMD がない・幅が小さい・面の並びがふつうでなければ null
+let simd: { mem: WebAssembly.Memory; fn: (...a: number[]) => void } | null | undefined;
+function loadSimd(): NonNullable<typeof simd> | null {
+  if (simd !== undefined) return simd;
+  simd = null;
+  try {
+    const bin = atob(YUV_WASM);
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    if (typeof WebAssembly !== "undefined" && WebAssembly.validate(bytes)) {
+      const e = new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports;
+      simd = { mem: e.mem as WebAssembly.Memory, fn: e.yuv as never };
+    }
+  } catch {
+    simd = null; // yuvFast で
+  }
+  return simd;
+}
+export function yuvSimd(src: Uint8Array, planes: Plane[], nv12: boolean, width: number, height: number, out: Uint8ClampedArray): Uint8ClampedArray | null {
+  if (width < 16 || width % 2) return null;
+  const m = loadSimd();
+  if (!m) return null;
+  const ch = (height + 1) >> 1;
+  const size = (p: Plane, w: number, h: number) => p.stride * (h - 1) + w;
+  const Y = planes[0];
+  const U = planes[1];
+  const V = nv12 ? null : planes[2];
+  const parts = [
+    { p: Y, n: size(Y, width, height) },
+    { p: U, n: size(U, nv12 ? width : width >> 1, ch) },
+    ...(V ? [{ p: V, n: size(V, width >> 1, ch) }] : []),
+  ];
+  let at = 0;
+  const off = parts.map(({ n }) => {
+    const o = at;
+    at = (at + n + 31) & ~15;
+    return o;
+  });
+  const need = at + out.length;
+  try {
+    if (need > m.mem.buffer.byteLength) m.mem.grow(Math.ceil((need - m.mem.buffer.byteLength) / 65536));
+  } catch {
+    return null; // メモリが足りない
+  }
+  const mem = new Uint8Array(m.mem.buffer);
+  parts.forEach(({ p, n }, k) => mem.set(src.subarray(p.offset, p.offset + n), off[k]));
+  m.fn(off[0], Y.stride, off[1], U.stride, V ? off[2] : 0, V ? V.stride : 0, nv12 ? 1 : 0, width, height, at);
+  out.set(mem.subarray(at, at + out.length));
   return out;
 }
 
