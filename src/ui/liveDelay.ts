@@ -49,9 +49,19 @@ export function pathTo(a: Uint8Array, b: Uint8Array): number[] | null {
   return null;
 }
 
+/** 3D に出したもの（書き出しに入れて、手元で正解と比べる）。moves = 回して見せた手・state = その状態に飛んだ */
+export interface ShownLog {
+  delayMs: number;
+  from: number;
+  shown: { t: number; moves?: number[]; state?: string }[];
+  // 精密解析の途中を出すとき（src/ui/liveBlend.ts）: 見失った・戻った時刻と、前向きの知らせごとの遅れ（届いた時刻 − 読んだ所。ms）
+  lost?: { t: number; lost: boolean }[];
+  lag?: number[];
+}
+
 /** 遅らせた状態を 3D へ。手が溜まったときの決まりは LiveShow と同じ */
 export class DelayedShow {
-  private readonly line: DelayLine;
+  readonly log: ShownLog;
   private readonly show = new LiveShow();
   private shown: Uint8Array | null = null;
   private moves: number[] = [];
@@ -63,8 +73,9 @@ export class DelayedShow {
     start: Uint8Array,
     readonly delayMs: number,
     private readonly from: number,
+    private readonly line: { push(u: DelayInput, now: number, keep: number): void; at(t: number): Uint8Array } = new DelayLine(start),
   ) {
-    this.line = new DelayLine(start);
+    this.log = { delayMs, from, shown: [] };
   }
 
   push(u: DelayInput, now: number): void {
@@ -75,8 +86,11 @@ export class DelayedShow {
     const x = this.line.at(Math.max(this.from, now - this.delayMs));
     if (this.shown && statesEqual(x, this.shown)) return;
     const path = this.shown && pathTo(this.shown, x);
-    if (path) this.moves.push(...path);
-    else {
+    if (path) {
+      this.moves.push(...path);
+      this.log.shown.push({ t: Math.round(now), moves: path });
+    } else {
+      this.log.shown.push({ t: Math.round(now), state: x.join("") });
       this.jumps++;
       this.jumpState = Array.from(x);
       this.moves = [];

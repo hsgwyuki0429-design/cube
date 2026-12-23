@@ -9,7 +9,7 @@ import type { Lab } from "./color";
 import type { Pt } from "./homography";
 import type { DetectedFace, PipelineConfig } from "./pipeline";
 import type { Recording } from "./recorder";
-import type { RefineInput, RefineResult } from "./refine";
+import type { ForwardShow, RefineInput, RefineResult } from "./refine";
 import type { VideoFileInfo } from "./videoFile";
 
 export type ToWorker =
@@ -133,6 +133,8 @@ export type FromWorker =
   | { type: "refine-motion"; id: number; motion: MotionTrack | null }
   | { type: "refine-error"; id: number; message: string }
   | { type: "stream-partial"; id: number; partial: StreamPartial }
+  // 前向きの途中の状態（RefineInput.forwardShow のとき。回し始めてから止めるまで）
+  | { type: "stream-forward"; id: number; show: ForwardShow }
   | { type: "video-info"; id: number; info: VideoFileInfo; analyzedFrames: number }
   | { type: "detected"; id: number; markers: Marker[] }
   // 待っている間に、より動きの小さいフレームを選んだので処理しなかったフレーム（送った枚数を数え直すため）
