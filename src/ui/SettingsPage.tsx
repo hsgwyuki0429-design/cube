@@ -149,6 +149,9 @@ export function SettingsPage() {
         <Field label="3D キューブの向き" desc="固定: いつも白が上・緑が前" group>
           <Segments k="cube3dView" options={[["camera", "カメラと同じ"], ["fixed", "固定"]]} />
         </Field>
+        <Field label="動画と比べる：線を重ねる" desc="読み取ったキューブの線を、ソルブの動画に描きます">
+          <Toggle k="compareLines" />
+        </Field>
         <Field label="アクセントの色" desc="次に回す手・自己ベストなどの色" group>
           <AccentPicker />
         </Field>

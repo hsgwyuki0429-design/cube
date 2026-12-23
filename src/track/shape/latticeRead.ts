@@ -56,6 +56,7 @@ export class LatticeReader {
   readonly log: LatticeFrame[] = []; // 見えた通りの 3D 再生の材料（latticeMotion.ts）
   // ID の読めない四角も渡した当てはめ（RefineInput.latticeQuads）: 見えた通りの 3D の材料だけに使う（読みは四角なしの tracker のまま）
   private motion: LatticeTracker | null = null;
+  lastMotion: LatticeOut | null = null;
   readonly motionLog: LatticeFrame[] = [];
   private n = 0;
   private lastO: { o: number; R: number[] } | null = null;
@@ -88,6 +89,7 @@ export class LatticeReader {
   }
   // 2 つ目の当てはめ（四角あり）の答え（Swift が送ったもの・stepMotion）を見えた通りの 3D の材料に
   useMotion(t: number, markers: MarkerObs[], out: LatticeOut): void {
+    this.lastMotion = out;
     if (!out.sight || !out.pose) return;
     const snap = cameraSlots(out.pose);
     const sight = new Int16Array(54);

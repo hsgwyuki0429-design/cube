@@ -7,18 +7,18 @@
 //   3D の向きは「手順の向き」（既定。正面を固定した見せる動き: src/cube/solveShow.ts）と「見やすい向き」（手はスローで、いまそろえている
 //     ピースをずっと追う: src/cube/easyView.ts）を切り替える（端末に覚える）
 //   動画と比べる（残した動画があるとき: src/app/clips.ts）: ソルブ中と同じ 2 分割（実際の動画の切り抜き・同じ角度の 3D）と細いタイムラインに、
-//     同じ部品のまま並べ替える（.rs-cmp）。時計は動画（src/ui/CompareVideo.tsx）
+//     同じ部品のまま並べ替える（.rs-cmp）。時計は動画（src/ui/ClipVideo.tsx）
 // データの画面から記録を開いたとき（src/ui/SolveScreen.tsx）も同じ画面（saved: 次のソルブ・開発用の書き出しの代わりに「データに戻る」。ライブは休ませない）
 // 数字は src/cube/solveStats.ts から。再生している間はライブの認識を休ませる（controller.liveRest.replay。止めたら解く）。
 // 速報値（failed）はタイムと速報値の印だけ（タイムラインは出さない）。一部推定（partial）は端が不確かなことを出す
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { requestedFacing } from "../app/cameraPick";
-import { clipStore, compareStore } from "../app/clips";
+import { clipStore, compareStore, openClip } from "../app/clips";
 import { controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
 import { type Solve, effectiveTime, formatTime } from "../app/storage";
 import { useStore } from "../app/store";
-import { newScramble } from "../app/timer";
+import { newScramble, noteBestDown } from "../app/timer";
 import { easyEyes, easyPace, easyPath, evenPace, type Pace } from "../cube/easyView";
 import { statesOf } from "../cube/stages";
 import { crossLook, f2lLook, f2lPlan } from "../cube/f2l";
@@ -41,9 +41,10 @@ import {
 } from "../cube/solveStats";
 import { countMoves } from "../cube/wideMoves";
 import { Band } from "./Band";
-import { CompareVideo, type VideoApi } from "./CompareVideo";
+import { ClipVideo, type VideoApi } from "./ClipVideo";
 import { DevExport } from "./DevExport";
 import { FACE_COLORS } from "./cubeScene";
+import { bestDownOf } from "../app/angleTarget";
 import { setAngleAdvice } from "../app/captureGuide";
 import { viewAngle } from "../cube/viewAngle";
 import { type ShowPart, type SolveShow, shownTimes, solveShow } from "../cube/solveShow";
@@ -274,6 +275,7 @@ function ResultBody({
   const speedOf = cmp ? "cmp" : view;
   const speed = speeds[speedOf];
   const setSpeed = (slow: number) => setSpeeds((s) => ({ ...s, [speedOf]: slow }));
+  const lines = useStore(settingsStore, (s) => s.compareLines);
   const hasClip = useStore(clipStore, (s) => s.ids.includes(r.id));
   const vid = useRef<VideoApi | null>(null); // 動画と比べているときの動画
   const clock = () => vid.current?.now() ?? null;
@@ -544,7 +546,7 @@ function ResultBody({
               </div>
             }
           />
-          <CompareVideo id={r.id} from={d.from} to={d.to} onReady={onVideo} onTap={toggle} />
+          <ClipVideo open={() => openClip(r.id)} id={r.id} from={d.from} to={d.to} lines={lines} onReady={onVideo} onTap={toggle} />
         </>
       )}
       <div class="rs-hero" ref={hero}>
@@ -772,7 +774,10 @@ function PhoneAngle({ r, d, saved }: { r: Solve; d: ResultData; saved: boolean }
   const a = useMemo(() => (r.view ? viewAngle(showOf(r, d, r.view === "user"), r.view === "user") : null), [r.id, r.moves, r.view]);
   // 次のソルブの前に、カメラの映像の上にも 1 行で出す
   useEffect(() => {
-    if (a && !saved) setAngleAdvice(a.move);
+    if (!a || saved) return;
+    // 傾きが分かるときは、次のソルブの前に合わせる画面（src/ui/AngleFit.tsx）の目標に。分からないときは文 1 行
+    if (r.phoneDown === undefined) setAngleAdvice(a.move);
+    else if (r.bestDown === undefined) noteBestDown(r.id, bestDownOf(r.phoneDown, a));
   }, [a, saved]);
   if (!a) return null;
   const pct = (x: number) => `${Math.round(x * 100)}%`;

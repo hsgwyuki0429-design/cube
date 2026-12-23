@@ -1,4 +1,5 @@
-// リザルト画面の「動画と比べる」（src/ui/CompareVideo.tsx）で見る、直近のソルブの動画を端末に残す（送信はしない）。
+// ソルブの動画（src/ui/ClipVideo.tsx で映す）: 止めた後の待ちの間は撮ったばかりの録画（capClip）、リザルト画面の「動画と比べる」では
+// 端末に残した直近の分（keepClip・openClip）。送信はしない。
 // - 残すのは新しい方から KEEP 本。ネイティブ版は 240fps の録画（Swift が消えない場所に置く: HighFps.keepFile）、それと JS の 60fps の録画があれば
 //   MP4 にして IndexedDB に（240fps が開けないときの控え。Web 版はこれだけ）
 // - 時刻: ソルブの時刻（記録の moves と同じ、計測開始からの ms）+ t0 = 動画の時刻（ms）。動画ごとに持つ
@@ -6,8 +7,10 @@
 import { Capacitor } from "@capacitor/core";
 import { HighFps, isNative } from "../native/highFps";
 import { applyH } from "../vision/homography";
+import { FitTape } from "../track/shape/fitTape";
 import { muxRecording } from "../vision/mp4Mux";
 import { type SolveRecording, controller } from "./controller";
+import { tapeOf } from "./fitTapes";
 import { createStore } from "./store";
 
 export const KEEP = 10;
@@ -23,6 +26,7 @@ interface ClipMeta {
   looks: Look[]; // 時刻はソルブの時刻
   native?: { name: string; t0: number; fps: number };
   rec?: { t0: number };
+  fits?: Float32Array; // フレームごとの当てはめたキューブ（src/track/shape/fitTape.ts。時刻はソルブの時刻）
 }
 export interface ClipSource {
   url: string;
@@ -32,11 +36,15 @@ export interface ClipSource {
 export interface Clip {
   looks: Look[];
   sources: ClipSource[]; // 見せたい順（開けなければ次）
+  fits: FitTape | null; // 重ねる線
   release: () => void;
 }
 
 // 残してある記録の番号（リザルト画面がボタンを出すか決める）
 export const clipStore = createStore<{ ids: string[] }>({ ids: [] });
+// 録画がそろったソルブの番号（止めた後の画面が capClip で開く）
+export const recordedStore = createStore<{ id: string }>({ id: "" });
+controller.onRecording = (cap) => recordedStore.set({ id: cap.live?.solveId ?? "" });
 // 比べる画面を開いている（下のバーを隠す）
 export const compareStore = createStore<{ on: boolean }>({ on: false });
 
@@ -127,35 +135,45 @@ controller.onFrameResult((m) => {
 
 // ---- 残す・出す ----
 
+/** from（performance.now の時間軸）からの切り抜きの点を、ソルブの時刻で */
+export const looksFrom = (from: number, zero: number): Look[] => looks.filter((l) => l[0] >= from).map(([t, x, y, s]) => [Math.round(t - zero), +x.toFixed(4), +y.toFixed(4), +s.toFixed(4)]);
+
+// 240fps の録画の置き場所と、動画の時刻への合わせ
+async function nativeOf(cap: SolveRecording, zero: number): Promise<{ path: string; t0: number; fps: number } | null> {
+  const native = await cap.native;
+  if (!native?.rec.path || native.rec.recorded === false) return null;
+  // アプリの時刻 = 撮影時刻 + offset。精密解析が使った Swift の読みと同じ合わせ方（なければ、描くまでの遅れがいちばん短いフレームから）
+  const offset = cap.nativeReads?.offsetMs ?? native.clock.reduce((a, c) => Math.min(a, c.at - c.pts * 1000), Infinity);
+  return Number.isFinite(offset) ? { path: native.rec.path, t0: zero - (native.rec.first * 1000 + offset), fps: Math.round(native.rec.fps) } : null;
+}
+
+// JS の録画を MP4 に
+function mp4Of(cap: SolveRecording, zero: number): { mp4: Blob; t0: number } | null {
+  if (!cap.recording.chunks.length) return null;
+  const m = muxRecording(cap.recording);
+  return { mp4: new Blob(m.parts as BlobPart[], { type: "video/mp4" }), t0: zero - m.timeOriginUs / 1000 };
+}
+
 /** 精密解析が終わったソルブの動画を残す。zero: 記録の時刻 0（計測開始。performance.now の時間軸の ms） */
 export async function keepClip(cap: SolveRecording | null, id: string, zero: number): Promise<void> {
   if (!cap || cap.live?.solveId !== id) return;
   try {
-    const meta: ClipMeta = {
-      id,
-      at: Date.now(),
-      looks: looks.filter((l) => l[0] >= cap.input.from).map(([t, x, y, s]) => [Math.round(t - zero), +x.toFixed(4), +y.toFixed(4), +s.toFixed(4)]),
-    };
-    const native = await cap.native;
-    if (native?.rec.path && native.rec.recorded !== false) {
-      // アプリの時刻 = 撮影時刻 + offset。精密解析が使った Swift の読みと同じ合わせ方（なければ、描くまでの遅れがいちばん短いフレームから）
-      const offset = cap.nativeReads?.offsetMs ?? native.clock.reduce((a, c) => Math.min(a, c.at - c.pts * 1000), Infinity);
-      if (Number.isFinite(offset)) {
-        const name = `${id}.mov`;
-        try {
-          await HighFps.keepFile({ path: native.rec.path, name });
-          meta.native = { name, t0: zero - (native.rec.first * 1000 + offset), fps: Math.round(native.rec.fps) };
-        } catch (e) {
-          console.warn("240fps の動画を残せませんでした", e);
-        }
+    const meta: ClipMeta = { id, at: Date.now(), looks: looksFrom(cap.input.from, zero) };
+    const fits = tapeOf(cap.input.fitsTo)?.from(zero).cut(-1000, cap.live.endT - zero + 1000);
+    if (fits?.length) meta.fits = fits;
+    const native = await nativeOf(cap, zero);
+    if (native) {
+      const name = `${id}.mov`;
+      try {
+        await HighFps.keepFile({ path: native.path, name });
+        meta.native = { name, t0: native.t0, fps: native.fps };
+      } catch (e) {
+        console.warn("240fps の動画を残せませんでした", e);
       }
     }
-    let mp4: Blob | null = null;
-    if (cap.recording.chunks.length) {
-      const m = muxRecording(cap.recording);
-      mp4 = new Blob(m.parts as BlobPart[], { type: "video/mp4" });
-      meta.rec = { t0: zero - m.timeOriginUs / 1000 };
-    }
+    const rec = mp4Of(cap, zero);
+    const mp4 = rec?.mp4;
+    if (rec) meta.rec = { t0: rec.t0 };
     if (!meta.native && !meta.rec) return;
     await write((ms, video) => {
       ms.put(meta);
@@ -169,6 +187,20 @@ export async function keepClip(cap: SolveRecording | null, id: string, zero: num
 
 export function dropClip(id: string): void {
   if (clipStore.get().ids.includes(id)) void prune(id).catch((e) => console.warn("動画を消せませんでした", e));
+}
+
+/** 止めたばかりの録画（解析が終わる前。controller.lastRecording）。240fps があればそれだけ */
+export async function capClip(id: string): Promise<Clip | null> {
+  const cap = controller.lastRecording;
+  if (!cap?.live || cap.live.solveId !== id) return null;
+  const zero = cap.live.startT;
+  const clip = { looks: looksFrom(cap.input.from, zero), fits: tapeOf(cap.input.fitsTo)?.from(zero) ?? null };
+  const native = await nativeOf(cap, zero);
+  if (native) return { ...clip, sources: [{ url: Capacitor.convertFileSrc(native.path), t0: native.t0, fps: native.fps }], release: () => undefined };
+  const rec = mp4Of(cap, zero);
+  if (!rec) return null;
+  const url = URL.createObjectURL(rec.mp4);
+  return { ...clip, sources: [{ url, t0: rec.t0, fps: null }], release: () => URL.revokeObjectURL(url) };
 }
 
 export async function openClip(id: string): Promise<Clip | null> {
@@ -188,5 +220,5 @@ export async function openClip(id: string): Promise<Clip | null> {
       sources.push({ url: blobUrl, t0: meta.rec.t0, fps: null });
     }
   }
-  return { looks: meta.looks, sources, release: () => blobUrl && URL.revokeObjectURL(blobUrl) };
+  return { looks: meta.looks, sources, fits: meta.fits ? new FitTape([meta.fits]) : null, release: () => blobUrl && URL.revokeObjectURL(blobUrl) };
 }

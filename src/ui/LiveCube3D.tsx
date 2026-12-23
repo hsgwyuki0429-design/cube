@@ -13,6 +13,8 @@ import { ORIENTATIONS, applyMoves, mul, solvedState, type Mat3 } from "../cube/m
 import { CubeScene, approach, matToQuat } from "./cubeScene";
 import { DEFAULT_GYRO, GyroFilter } from "./gyro";
 import type { TrackUpdate } from "../track/engine";
+import { nativeLiveMode } from "../native/nativeReads";
+import { LiveBlend } from "./liveBlend";
 import { DelayedShow } from "./liveDelay";
 import { AGREE_WAIT_MS, LiveShow } from "./liveShow";
 import { LiveFix } from "./liveFix";
@@ -111,7 +113,20 @@ export function LiveCube3D(props: LiveCube3DProps) {
   useEffect(() => {
     const setup = propsRef.current.setupMoves;
     if (!delayMs || setup === null) return;
-    const d = new DelayedShow(applyMoves(solvedState(), setup), delayMs, performance.now());
+    const start = applyMoves(solvedState(), setup);
+    const blend = nativeLiveMode() === "blend" ? new LiveBlend(start, delayMs) : null;
+    const d = new DelayedShow(start, delayMs, performance.now(), blend ?? undefined);
+    controller.liveShown = d.log;
+    if (blend) {
+      d.log.lost = [];
+      d.log.lag = [];
+      controller.onForward = (f, state) => {
+        const was = blend.lost;
+        blend.pushForward(f, state);
+        d.log.lag!.push(Math.round(performance.now() - f.t));
+        if (blend.lost !== was) d.log.lost!.push({ t: Math.round(f.t), lost: blend.lost });
+      };
+    }
     if (propsRef.current.track) d.push(propsRef.current.track, performance.now());
     delayed.current = d;
     clearTimeout(holdTimer.current);
@@ -123,6 +138,7 @@ export function LiveCube3D(props: LiveCube3DProps) {
     tick();
     return () => {
       cancelAnimationFrame(raf);
+      if (blend) controller.onForward = null;
       delayed.current = null;
       show.current.reset();
       apply();

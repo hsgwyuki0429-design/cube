@@ -1,8 +1,13 @@
-// 「動画と比べる」の上（横持ちは左）の半分: 実際のソルブの動画（src/app/clips.ts）を、キューブを真ん中に切り抜いて映す。
+// ソルブの動画（src/app/clips.ts）を、キューブを真ん中に切り抜いて映し、当てはめたキューブの線を重ねる。使う所は 2 つ:
+// 止めた後の待ちの画面（src/ui/StoppedScreen.tsx）と、「動画と比べる」の上（横持ちは左）の半分（src/ui/ResultScreen.tsx）。
 // 再生の時計はこの動画: いま画面に出ているフレームの時刻を now() で返し、3D とタイムラインはそれに合わせる（動画がつかえても、ずれない）
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { type Clip, openClip } from "../app/clips";
+import type { Clip } from "../app/clips";
+import { settingsStore } from "../app/settings";
+import { accentColor } from "./accent";
 import { type ClipCrop, clipCrop, clipPlace } from "./clipCrop";
+import { drawFit } from "./fitShow";
 
 const OPEN_WAIT_MS = 6000; // これだけ待っても絵が出なければ、次の動画（なければ開けない）
 const AHEAD_MS = 80; // 次のフレームが来ないとき、これより先へは進めない
@@ -13,10 +18,21 @@ export interface VideoApi {
   now: () => number | null; // 出ているフレームの時刻。null = 動画が使えない
 }
 
+interface Props {
+  open: (() => Promise<Clip | null>) | null; // null = まだ録画がない
+  id: string; // 開く動画が変わったら変える
+  from: number; // 切り抜きを決める範囲（ソルブの時刻）
+  to: number;
+  lines: boolean; // 当てはめたキューブの線を重ねる
+  onReady: (a: VideoApi | null, clip: Clip | null) => void;
+  onTap?: () => void;
+  children?: ComponentChildren; // 動画の絵が出るまで見せるもの
+}
 
-export function CompareVideo({ id, from, to, onReady, onTap }: { id: string; from: number; to: number; onReady: (a: VideoApi | null) => void; onTap: () => void }) {
+export function ClipVideo({ open: openIt, id, from, to, lines, onReady, onTap, children }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
+  const over = useRef<HTMLCanvasElement>(null);
   const [clip, setClip] = useState<Clip | null>(null);
   const [n, setN] = useState(0); // 使う動画（開けなければ次）
   const [state, setState] = useState<"wait" | "ok" | "none">("wait");
@@ -25,9 +41,10 @@ export function CompareVideo({ id, from, to, onReady, onTap }: { id: string; fro
   ready.current = onReady;
 
   useEffect(() => {
+    if (!openIt) return;
     let alive = true;
     let got: Clip | null = null;
-    openClip(id)
+    openIt()
       .catch((e) => (console.warn("動画を開けませんでした", e), null))
       .then((c) => {
         if (!alive) return c?.release();
@@ -39,10 +56,10 @@ export function CompareVideo({ id, from, to, onReady, onTap }: { id: string; fro
       alive = false;
       got?.release();
     };
-  }, [id]);
+  }, [id, !openIt]);
 
   useEffect(() => {
-    if (state === "none") ready.current(null);
+    if (state === "none") ready.current(null, null);
   }, [state]);
 
   useEffect(() => {
@@ -118,7 +135,7 @@ export function CompareVideo({ id, from, to, onReady, onTap }: { id: string; fro
       opened = true;
       clearTimeout(limit);
       setState("ok");
-      ready.current(api);
+      ready.current(api, clip);
     };
     const prime = () => {
       void v.play().then(() => {
@@ -140,6 +157,7 @@ export function CompareVideo({ id, from, to, onReady, onTap }: { id: string; fro
 
     let raf = 0;
     let sized = "";
+    let drawn = "";
     const tick = () => {
       raf = requestAnimationFrame(tick);
       if (!v.videoWidth || !el.clientWidth) return;
@@ -151,6 +169,20 @@ export function CompareVideo({ id, from, to, onReady, onTap }: { id: string; fro
         v.style.height = `${p.h}px`;
       }
       v.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
+      const c = over.current;
+      if (!c || !opened) return;
+      // 線は、いま画面に出ているフレームの当てはめで（絵が動かない間は描き直さない）
+      const at = framed ? shown : now();
+      const key = `${at} ${size} ${v.style.transform} ${el.clientWidth} ${el.clientHeight}`;
+      if (key === drawn) return;
+      drawn = key;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      c.width = Math.round(el.clientWidth * dpr);
+      c.height = Math.round(el.clientHeight * dpr);
+      const ctx = c.getContext("2d")!;
+      ctx.scale(dpr, dpr);
+      const fit = clip.fits?.at(at);
+      if (fit) drawFit(ctx, fit, ([x, y]) => [p.x + (x / fit.width) * p.w, p.y + (y / fit.height) * p.h], accentColor(settingsStore.get().accent));
     };
     raf = requestAnimationFrame(tick);
     return () => {
@@ -171,7 +203,9 @@ export function CompareVideo({ id, from, to, onReady, onTap }: { id: string; fro
     <div class="rs-video" onClick={onTap}>
       <div class="rs-video-view" ref={host}>
         {src && <video key={src.url} ref={video} src={src.url} muted playsInline preload="auto" />}
-        {state === "none" && <p>この動画は開けませんでした</p>}
+        {lines && <canvas ref={over} aria-hidden="true" />}
+        {state !== "ok" && children}
+        {state === "none" && !children && <p>この動画は開けませんでした</p>}
         {state === "ok" && <span class="rs-tag">実際{src?.fps ? `　${src.fps}fps` : ""}</span>}
       </div>
     </div>
