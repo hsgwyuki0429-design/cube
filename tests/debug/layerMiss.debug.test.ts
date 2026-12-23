@@ -9,7 +9,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { it } from "vitest";
-import { MOVE_NAMES, NORMAL, ORIENTATIONS, apply, applyMove, faceletAt, faceletGeometry, moveFace, solvedState } from "../../src/cube/model";
+import { MOVE_NAMES, NORMAL, ORIENTATIONS, apply, applyMove, faceletAt, faceletGeometry, moveAmount, moveFace, solvedState } from "../../src/cube/model";
 import { stickerIds } from "../../src/cube/stickers";
 import type { MarkerObs, QuadObs } from "../../src/track/shape/fit";
 import { LatticeTracker, type LatticeOut, SLOTS, SlotProj, cameraSlots, latticeCost, projectSlots, refineLattice } from "../../src/track/shape/lattice";
@@ -29,6 +29,7 @@ const deg = (R: number[], S: number[]) => {
   for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) tr += R[i * 3 + k] * S[i * 3 + k];
   return (Math.acos(Math.max(-1, Math.min(1, (tr - 1) / 2))) * 180) / Math.PI;
 };
+const AXIS_FACES = [0, 1, 2, 0, 1, 2]; // 面 → 軸（U・D、R・L、F・B）
 const pct = (a: number[], q: number) => {
   const s = [...a].sort((x, y) => x - y);
   return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : Number.NaN;
@@ -51,6 +52,164 @@ it("書き出したフレームで層の進み", () => {
   if (process.env.LM_CURVES_OUT) writeFileSync(process.env.LM_CURVES_OUT, JSON.stringify(mo.curves.map((c) => ({ i: c.i, t0: c.pts[0][0], t1: c.pts[c.pts.length - 1][0], z: facing.get(c.i) }))));
   const got = new Set(mo.curves.map((c) => c.i));
   const solve = ans.moves.flatMap((m, i) => (m.start >= solveFrom ? [i] : []));
+  // LM_SEEN=1: 答えを見ずに当てはめが読んだ層の回転（案B の決め直しまで。答えに合わせた決め直しは使わない）の正しさ。
+  // 層の回転 = 同じ層が続けて回っていたフレームの並び（2 フレームまでの抜けはつなぐ）で、最後の角度が 1/4 の倍数から 30° 以内のもの。
+  // 面はその層の真ん中のマスに最後に読めたセンターの ID から（答えの状態は使わない）。正解の手と同じ面・同じ回し方で、時刻が前後 100ms で
+  // 重なれば当たり
+  if (process.env.LM_SEEN) {
+    // 層 → 面は、正解の状態から決めた格子の向き（ビームサーチでは仮説の向き。手がかりはカメラから見た層と角度だけにする）
+    const tr0: { frames?: LatticeFrame[]; frameO?: number[] } = {};
+    buildMotion(frames, ans.moves as never, startState, { ...DEFAULT_MOTION, redo, answerRedo: null, fill: false, trace: tr0 }, d.cam);
+    const fs = tr0.frames!;
+    const fo = tr0.frameO!;
+    const byCenter = process.env.LM_SEEN_CENTER === "1";
+    const centerOf = new Int16Array(6).fill(-1); // 格子の面 → センターの面（最後に読めたもの）
+    type Seg = { a: number; l: number; t0: number; t1: number; ang: number; face: number; raw: number; top: number };
+    const segs: Seg[] = [];
+    let cur: Seg | null = null;
+    let gap = 0;
+    const faceOfLayer = (a: number, l: number) => NORMAL.findIndex((n) => n[a] === l);
+    const close = () => {
+      if (cur) segs.push(cur);
+      cur = null;
+    };
+    for (const [j, f] of fs.entries()) {
+      for (let g = 0; g < 6; g++) if (f.sight[g * 9 + 4] >= 0) centerOf[g] = Math.floor(f.sight[g * 9 + 4] / 9);
+      if (!byCenter) for (let g = 0; g < 6; g++) centerOf[g] = fo[j] < 0 ? -1 : NORMAL.findIndex((n) => apply(ORIENTATIONS[fo[j]], n).every((v, k) => v === NORMAL[g][k]));
+      const tn = f.turn;
+      if (tn && tn.layer !== 0) {
+        if (cur && cur.a === tn.axis && cur.l === tn.layer) {
+          cur.t1 = f.t;
+          // 格子が隣の 1/4 に乗り換えて 90° 戻った所はつなぐ（いちばん回った所を層の回転の量にする）
+          let x = tn.angle;
+          while (x - cur.raw > Math.PI / 4) x -= Math.PI / 2;
+          while (x - cur.raw < -Math.PI / 4) x += Math.PI / 2;
+          cur.raw = x;
+          if (Math.abs(x) > Math.abs(cur.top)) cur.top = x;
+          cur.ang = cur.top;
+          gap = 0;
+        } else {
+          close();
+          cur = { a: tn.axis, l: tn.layer, t0: f.t, t1: f.t, ang: tn.angle, face: centerOf[faceOfLayer(tn.axis, tn.layer)], raw: tn.angle, top: tn.angle };
+          gap = 0;
+        }
+      } else if (cur && ++gap > 2) close();
+    }
+    close();
+    const seen = segs
+      .map((g) => {
+        const out = (g.l * g.ang * 180) / Math.PI; // 外向きの法線のまわり
+        const q = Math.round(out / 90);
+        return { ...g, q, ok: q !== 0 && Math.abs(out - 90 * q) <= 30 && g.face >= 0 };
+      })
+      .filter((g) => g.ok && g.t1 >= solveFrom - 100);
+    const truth = ans.moves.filter((m) => m.start >= solveFrom);
+    const amtOf = (q: number) => (((-q % 4) + 4) % 4); // 外向きの法線のまわり −90° = 時計回り 1 回（moveAmount と同じ数え方）
+    const hit = (g: (typeof seen)[number], m: { move: number; start: number; end: number }) =>
+      moveFace(m.move) === g.face && moveAmount(m.move) === amtOf(g.q) && g.t0 <= m.end + 100 && g.t1 >= m.start - 100;
+    const good = seen.filter((g) => truth.some((m) => hit(g, m)));
+    const found = truth.filter((m) => seen.some((g) => hit(g, m)));
+    const sameLayer = seen.filter((g) => !good.includes(g) && truth.some((m) => moveFace(m.move) === g.face && g.t0 <= m.end + 100 && g.t1 >= m.start - 100));
+    console.log(
+      `答えを見ない層の回転: 読んだ ${seen.length}・当たり ${good.length}（${((100 * good.length) / seen.length).toFixed(0)}%。外れのうち面と時刻は合い回し方が違う ${sameLayer.length}）・正解の手 ${truth.length} のうち拾えた ${found.length}（${((100 * found.length) / truth.length).toFixed(0)}%）`,
+    );
+    // 角度を問わず、同じ面の層の回転が時刻で重なった正解の手（取れているが角度が足りない・行き過ぎ）
+    const anyFace = truth.filter((m) => segs.some((g) => g.face === moveFace(m.move) && g.t0 <= m.end + 100 && g.t1 >= m.start - 100));
+    const faceKnown = segs.filter((g) => g.face >= 0).length;
+    console.log(`  角度を問わない: 同じ面の回転が重なった正解の手 ${anyFace.length}・層の回転の並び ${segs.length}（面が分かった ${faceKnown}）・最後の角度の分布 ${JSON.stringify(segs.reduce((h: Record<string, number>, g) => { const k = String(Math.round(Math.abs(g.ang * 180 / Math.PI) / 15) * 15); h[k] = (h[k] ?? 0) + 1; return h; }, {}))}`);
+    // LM_SEEN_OFF=1: 正解の手ごとに、その手の間に写っていた「回る層の外」のマーカーの数（フレームの平均）で分け、拾えた割合を出す（撮る角度の目安）
+    if (process.env.LM_SEEN_OFF) {
+      const geo = Array.from({ length: 54 }, (_, k) => faceletGeometry(k));
+      const edges = [0.5, 1.5, 3, 6, 1e9];
+      const tab = edges.map(() => [0, 0]);
+      for (const m of truth) {
+        const w = fs.map((f, j) => [f, j] as const).filter(([f]) => f.t >= m.start - 60 && f.t <= m.end + 60);
+        if (!w.length || fo[w[0][1]] < 0) continue;
+        const n2 = apply(ORIENTATIONS[fo[w[0][1]]], NORMAL[moveFace(m.move)]);
+        const ax = n2.findIndex((v) => v !== 0);
+        let off = 0;
+        for (const [f] of w) for (let k = 0; k < 54; k++) if (f.sight[k] >= 0 && geo[k].pos[ax] !== n2[ax]) off++;
+        off /= w.length;
+        const b = edges.findIndex((x) => off < x);
+        tab[b][0]++;
+        if (found.includes(m)) tab[b][1]++;
+      }
+      console.log(`層の外のマーカー（手の間の平均）ごとの拾えた手: ${edges.map((x, i) => `〜${x > 100 ? "" : x}: ${tab[i][1]}/${tab[i][0]}`).join("・")}`);
+    }
+    // 外れの内訳: 拾えなかった正解の手・読み違えた層の回転を、その時刻の当てはめの様子で分ける
+    if (process.env.LM_SEEN_WHY) {
+      const geo = Array.from({ length: 54 }, (_, k) => faceletGeometry(k));
+      const near = (t0: number, t1: number) => fs.map((f, j) => [f, j] as const).filter(([f]) => f.t >= t0 && f.t <= t1);
+      const rotAbout = (R0: number[], R1: number[], ax: number) => {
+        // R0ᵀ R1 の格子の軸 ax のまわりの角度（度）と、全体の角度
+        const D = new Array(9).fill(0);
+        for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) for (let k = 0; k < 3; k++) D[r * 3 + c] += R0[k * 3 + r] * R1[k * 3 + c];
+        const tot = (Math.acos(Math.max(-1, Math.min(1, (D[0] + D[4] + D[8] - 1) / 2))) * 180) / Math.PI;
+        const about = ax === 0 ? Math.atan2(D[7], D[4]) : ax === 1 ? Math.atan2(D[2], D[0]) : Math.atan2(D[3], D[0]);
+        return { tot, about: (about * 180) / Math.PI };
+      };
+      const counts: Record<string, number> = {};
+      const lines: string[] = [];
+      for (const m of truth) {
+        if (found.includes(m)) continue;
+        const w = near(m.start - 60, m.end + 60);
+        let why = "";
+        if (!w.length) why = "フレームなし";
+        else {
+          const o = fo[w[0][1]];
+          if (o < 0) why = "向きが決まらない";
+          else {
+            const n2 = apply(ORIENTATIONS[o], NORMAL[moveFace(m.move)]);
+            const ax = n2.findIndex((v) => v !== 0);
+            const sg = n2[ax];
+            let inL = 0;
+            let off = 0;
+            for (const [f] of w) for (let k = 0; k < 54; k++) if (f.sight[k] >= 0) geo[k].pos[ax] === sg ? inL++ : off++;
+            inL /= w.length;
+            off /= w.length;
+            const mineSeg = segs.filter((g) => g.face === moveFace(m.move) && g.t0 <= m.end + 100 && g.t1 >= m.start - 100);
+            const otherSeg = segs.filter((g) => g.face !== moveFace(m.move) && g.t0 <= m.end + 60 && g.t1 >= m.start - 60 && Math.abs(g.ang) > Math.PI / 6);
+            const body = rotAbout(w[0][0].R, w[w.length - 1][0].R, ax);
+            if (inL < 1) why = "層が写っていない";
+            else if (mineSeg.length) {
+              // 外向きの法線のまわりの角度（度）。正解の手の向き: 1 回 = −90°、3 回 = +90°、2 回 = ±180°
+              const outs = mineSeg.map((g) => (g.l * g.ang * 180) / Math.PI);
+              const amt = moveAmount(m.move);
+              const ok = (x: number) => (amt === 2 ? Math.abs(Math.abs(x) - 180) <= 30 : Math.abs(x - (amt === 1 ? -90 : 90)) <= 30);
+              const E = amt === 2 ? 180 : 90;
+              const sum = outs.reduce((a, b) => a + b, 0);
+              const sub = outs.length > 1 ? (ok(sum) ? "細切れ（つなげば合う）" : "細切れ（つないでも合わない）") : ok(outs[0]) ? "量は合う（時刻か向き）" : Math.abs(outs[0]) < E - 30 ? "足りない" : Math.abs(outs[0]) > E + 30 ? "回りすぎ" : "向きが逆";
+              why = `量が違う・${sub}（${outs.map((x) => Math.round(x)).join("/")}°）`;
+            }
+            else if (Math.abs(Math.abs(body.about) - 90 * Math.max(1, Math.round(Math.abs(body.about) / 90))) < 30 && Math.abs(body.about) > 45) why = off <= 1 ? "体が回ったと見た（体のマーカーなし）" : "体が回ったと見た（体のマーカーあり）";
+            else if (otherSeg.length) {
+              const axes = otherSeg.map((g) => (AXIS_FACES[g.face] === AXIS_FACES[moveFace(m.move)] ? "同じ軸の反対の層" : "別の軸の層"));
+              why = `別の層が回ったと見た（${[...new Set(axes)].join("・")}）`;
+            } else why = "回転を見ていない";
+            lines.push(`${MOVE_NAMES[m.move]}@${(m.start / 1000).toFixed(2)} ${why}・層 ${inL.toFixed(1)} 体 ${off.toFixed(1)}・体の回り ${body.about.toFixed(0)}°/${body.tot.toFixed(0)}°`);
+          }
+        }
+        const k = why.replace(/（[-0-9/]+°）/, "");
+        counts[k] = (counts[k] ?? 0) + 1;
+      }
+      // 読み違えた層の回転
+      const wrong: Record<string, number> = {};
+      for (const g of seen) {
+        if (good.includes(g)) continue;
+        const at = truth.filter((m) => g.t0 <= m.end + 100 && g.t1 >= m.start - 100);
+        const k = !at.length ? "正解の手がない時刻" : at.some((m) => moveFace(m.move) === g.face) ? "面は合い回し方が違う" : at.some((m) => AXIS_FACES[moveFace(m.move)] === AXIS_FACES[g.face]) ? "同じ軸の反対の面" : "別の軸の面";
+        wrong[k] = (wrong[k] ?? 0) + 1;
+      }
+      console.log(`拾えなかった手の内訳 ${JSON.stringify(counts)}\n読み違えの内訳 ${JSON.stringify(wrong)}${process.env.LM_SEEN_WHY === "2" ? `\n${lines.join("\n")}` : ""}`);
+    }
+    if (process.env.LM_SEEN === "2")
+      console.log(
+        seen
+          .filter((g) => !good.includes(g))
+          .map((g) => `${"URFDLB"[g.face]} q${g.q}@${(g.t0 / 1000).toFixed(2)}-${(g.t1 / 1000).toFixed(2)}`)
+          .join(" "),
+      );
+  }
   // LM_WHY=1: 層の進みが取れなかった手の、その時刻の当てはめの様子（向き・回った層・見えていた層のマーカー）
   if (process.env.LM_WHY) {
     const trace: { frames?: LatticeFrame[]; frameO?: number[] } = {};

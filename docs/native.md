@@ -64,6 +64,9 @@
   Swift の当てはめの既定が JS と違う所は、JS では既定オフの設定にして、`SWIFT_LATTICE`（`lattice.ts`）に Swift の既定を書く。照らす材料・`Refiner.simNative`・`NativeLive` の当てはめ直しはこれを渡す
   （今は `holdBody`: カメラを向いた面だけが写っていて体が速く回ったことになるなら、体はそのまま・その層を回したと見る。3D 用の 2 つ目の当てはめには入れない）
 - 前の版で撮った書き出しを今の Swift の当てはめで読むのは `realVideo` の `REAL_NATIVE_READS=1 REAL_NATIVE_REFIT=1`（Swift が検出したマーカーを `SWIFT_LATTICE` の JS の当てはめに通す）
+- 当てはめの試作は Swift で作り、実物の書き出しで比べる: `realVideo` の `REAL_NATIVE_READS=1 REAL_NATIVE_LAT_OUT=reads.lat` で読みを書き、
+  `swift run -c release cubelattice-run reads.lat out.lat ['{"holdBody":0}']`（`native/detect`）で読み直し、`REAL_NATIVE_READS=1 REAL_NATIVE_SWIFT=out.lat` で精密解析に通す。
+  よければ JS にも同じ設定を足す（CI が Swift と JS の答えが同じかを照らすため。JS では既定オフにして `SWIFT_LATTICE` に書く）
 - 実機の 1 フレームの時間は、設定の「Swift の検出を測る」
 
 使えるものと使えないもの: 映像は WebView に 240fps で渡せない（getUserMedia は 60fps まで、生のフレームは毎秒数百 MB）。Vision（四角の検出）・Core ML・Neural Engine は ArUco の読みに向かない（汎用で遅い・

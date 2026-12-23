@@ -655,7 +655,11 @@ it("実際のプレイ動画", async () => {
   const NATIVE_SIM = Number(process.env.REAL_NATIVE_SIM ?? 0);
   // REAL_NATIVE_READS=1: 書き出しに入っている、全部 Swift で読んだフレーム（?nativeread=1）で精密解析する（本体の stream-native と同じ: 録画は読まない）
   const readsMeta = (exp as any)?.nativeReads as { offsetMs: number } | undefined;
-  const nativeQ = process.env.REAL_NATIVE_READS === "1" ? decodeLat(loadNativeReads(file) ?? new Float64Array(0), readsMeta?.offsetMs ?? 0) : null;
+  // REAL_NATIVE_LAT_OUT=ファイル: 書き出しの Swift の読み（.lat）をそのまま書く（native/detect の cubelattice-run で今の Swift の当てはめで読み直す材料）。
+  // REAL_NATIVE_SWIFT=ファイル: 書き出しの読みの代わりに、cubelattice-run が読み直したもので精密解析する（試作を Swift で作って比べる）
+  const rawReads = process.env.REAL_NATIVE_READS === "1" ? (process.env.REAL_NATIVE_SWIFT ? new Float64Array(new Uint8Array(readFileSync(process.env.REAL_NATIVE_SWIFT)).buffer) : loadNativeReads(file)) : null;
+  if (rawReads && process.env.REAL_NATIVE_LAT_OUT) writeFileSync(process.env.REAL_NATIVE_LAT_OUT, rawReads);
+  const nativeQ = process.env.REAL_NATIVE_READS === "1" ? decodeLat(rawReads ?? new Float64Array(0), readsMeta?.offsetMs ?? 0) : null;
   if (nativeQ && !nativeQ.length) throw new Error("Swift の読みが入っていません（?nativeread=1 で撮った書き出しか）");
   // REAL_NATIVE_REFIT=1: Swift が検出したマーカーで、キューブ当てはめを JS でやり直す（Swift の当てはめの設定 SWIFT_LATTICE に
   // REAL_LATOPTS='{"holdBody":0}' などを重ねる。前の版で撮った書き出しを、今の Swift の当てはめで読んだらどうなるか）。
