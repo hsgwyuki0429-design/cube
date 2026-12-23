@@ -1,5 +1,5 @@
 // 撮り方の物差し（撮り方の案内: src/app/captureAdvice.ts）。1 フレームの見え方（SightFrame）から、キューブの大きさ・位置・見えている面の数・
-// 正面の面の傾きを、画素からキューブの周りの明るさを測る。DOM もカメラも知らない（Worker と Node の調べる道具で同じものを使う）
+// 正面の面の縮みを、画素からキューブの周りの明るさを測る。DOM もカメラも知らない（Worker と Node の調べる道具で同じものを使う）
 import type { PixelSource } from "./image";
 import type { SightFrame } from "../track/sight";
 
@@ -20,41 +20,14 @@ export interface ViewMetrics {
   cy: number;
   edge: boolean; // 箱が画面の端にかかっている（キューブの一部が画面の外）
   frontCos: number; // いちばん正面を向いた面の、縮んで見える割合（短い方の向きの長さ ÷ 長い方。1 = 正面、0 = 真横）
-  // いちばん正面を向いた面の、画像の上側の辺の長さ ÷ 下側の辺の長さ（遠い辺ほど短い）。1 より小さい = 面の上側が遠い = カメラはその面の
-  // 向きより下にいて、隠れている隣の面は画像で下側。1 より大きい = 隠れている隣の面は上側（2 面の案内: src/app/captureAdvice.ts）
-  frontTb: number;
-}
-
-// 外枠の画像の上側・下側の辺の長さの比（上 ÷ 下）。上側 = 辺の真ん中が外枠の真ん中からいちばん上にある辺
-export function topBottomRatio(q: number[]): number {
-  const cy = (q[1] + q[3] + q[5] + q[7]) / 4;
-  let top = 0;
-  let bot = 0;
-  let topY = Infinity;
-  let botY = -Infinity;
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4;
-    const my = (q[2 * i + 1] + q[2 * j + 1]) / 2 - cy;
-    const len = dist(q, i, j);
-    if (my < topY) {
-      topY = my;
-      top = len;
-    }
-    if (my > botY) {
-      botY = my;
-      bot = len;
-    }
-  }
-  return bot > 0 ? top / bot : 1;
 }
 
 export function viewMetrics(sight: SightFrame | undefined, width: number, height: number): ViewMetrics {
-  const empty: ViewMetrics = { faces: 0, faceEdge: 0, box: null, cx: 0, cy: 0, edge: false, frontCos: 0, frontTb: 1 };
+  const empty: ViewMetrics = { faces: 0, faceEdge: 0, box: null, cx: 0, cy: 0, edge: false, frontCos: 0 };
   if (!sight?.faces.length) return empty;
   let faces = 0;
   let faceEdge = 0;
   let frontCos = 0;
-  let frontTb = 1;
   let best = -1;
   const box: Box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
   for (const f of sight.faces) {
@@ -79,7 +52,6 @@ export function viewMetrics(sight: SightFrame | undefined, width: number, height
     if (area > best) {
       best = area;
       frontCos = c;
-      frontTb = topBottomRatio(q);
     }
   }
   if (!Number.isFinite(box.x0)) return empty;
@@ -92,7 +64,6 @@ export function viewMetrics(sight: SightFrame | undefined, width: number, height
     cy: (box.y0 + box.y1) / 2 / height - 0.5,
     edge: box.x0 < m || box.y0 < m || box.x1 > width - m || box.y1 > height - m,
     frontCos,
-    frontTb,
   };
 }
 
