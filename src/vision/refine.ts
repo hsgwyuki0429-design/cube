@@ -5,8 +5,9 @@ import { type CubeState, OPPOSITE, applyMove, isSolved, moveFace, solvedState, s
 import { type EngineOptions, TrackerEngine } from "../track/engine";
 import { SEEN_APART, type SeenApartOptions, mergeQuickRepeats, seenApart, separateMotions, simplifyMoves } from "../track/merge";
 import { DEFAULT_DECODER } from "../track/decoder";
-import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type OfflineStats, type RichOptions, THIN_LIGHT, THIN_OFFLINE, type ThinOptions, decodeOffline, finishDeep } from "../track/offline";
+import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, type OfflineResult, type OfflineStats, type RichOptions, type SearchStep, THIN_LIGHT, THIN_OFFLINE, type ThinOptions, decodeOffline, finishDeep } from "../track/offline";
 import type { FitsTo } from "./fitFeed";
+import type { SearchStage, ShowRef } from "./showProtocol";
 import { type DecodeOptions as PiecesDecodeOptions, decodePieces } from "../track/pieces/decode";
 import { type SolveOptions as PiecesSolveOptions, solvePieces } from "../track/pieces/solve";
 import { PERM, TOUCH, piecesOf } from "../track/pieces/model";
@@ -150,6 +151,8 @@ export interface RefineInput {
   // 決めたフレーム）。完成までつながったら、手順をこの時刻より前の最後の揃いで打ち切る（src/track/stopCut.ts。止めた後の手は数えない）。
   // 手動・GAN タイマーで止めたときは渡さない
   stop?: LiveStop;
+  // 止めた後の画面に見せる知らせの送り先（src/vision/showFeed.ts。タイマーの解析だけ。解き方は変えない）
+  show?: ShowRef;
   // フレームごとの当てはめたキューブの送り先（src/vision/fitFeed.ts。録画に重ねる線。タイマーの解析だけ。解き方は変えない）
   fitsTo?: FitsTo;
   // ソルブ中はライブの読みを使う（試すときだけ: URL の ?livefeed=1・2。タイマーの解析だけ）: 回し始め（stream-solving の時刻）から headMs の後は、
@@ -427,6 +430,8 @@ const DEEP_AFTER_REJECT_MS = 30000;
 const DEEP_MS = Number.POSITIVE_INFINITY;
 // RefineInput.bridgeEnough の既定（1 回目の橋渡しで足した手の数の上限）
 export const BRIDGE_ENOUGH = 8;
+// 1 回目の後ろ向きを、前向きが見失い始めた所のこれだけ前まで進めてもつながらなければ、一度橋渡しを試す（OfflineOptions.earlyBridge）
+const EARLY_BRIDGE_MS = 3000;
 
 // 精密解析の読みに、同じ時刻のライブの読みで足りないマスを足す（RefineInput.liveFeed の lagMs）。同じスロットの面は ID が食い違わなければ
 // 空いたマスを、精密解析にないスロットの面は ID がほかの面と重ならなければ面ごと。どちらにもない ID だけ足す。
@@ -617,7 +622,7 @@ export class Refiner {
   liveMerged = 0; // ライブの読みを足したフレームの数（調査用）
   liveMatched = 0; // 同じ時刻のライブの読みがあったフレームの数（調査用）
 
-  // 精密に処理したフレームの結果（調査用: tests/debug/realVideo.debug.test.ts。録画に重ねる線: src/vision/fitFeed.ts）
+  // 精密に処理したフレームの結果（調査用: tests/debug/realVideo.debug.test.ts。止めた後の画面の知らせ: src/vision/showFeed.ts・録画に重ねる線: fitFeed.ts）
   onFrame?: (t: number, r: FrameResult) => void;
   frameSize: [number, number] = [0, 0]; // onFrame のフレームの大きさ（画素）
   // いま通したフレームに当てはめたキューブ（録画に重ねる線。onFrame の中で 1 回だけ読む）。2 つ目の当てはめ（四角あり）があればそちら
@@ -626,6 +631,12 @@ export class Refiner {
     const l = this.latticeReader;
     const out = l?.lastMotion ?? l?.last;
     return l && out ? this.fitShow.step(t, l.cam, out, l.lastMarkers) : null;
+  }
+  // 解き直しの観測ごとの 1 歩（止めた後の画面の知らせ: src/vision/showFeed.ts）。read = 録画を読みながら進めた前向き
+  onSearch?: (stage: SearchStage | "read", e: SearchStep) => void;
+  private searchHook(stage: SearchStage): Pick<OfflineOptions, "onSearch"> {
+    const f = this.onSearch;
+    return f ? { onSearch: (e) => f(stage, e) } : {};
   }
 
   // 次に検出するフレームの切り出し（別の Worker で検出するとき。最後に処理し終えたフレームのマーカーの範囲から）
@@ -816,6 +827,8 @@ export class Refiner {
         const n = this.forward.F.length;
         this.forward.feed(log[this.fedObs]);
         if (this.input.forwardShow && this.forward.F.length > n) this.forwardCosts.push({ t: log[this.fedObs].t, cost: this.forward.F[n].hyps[0]?.obsCost ?? 0 });
+        // 止めた後の画面: 録画を読みながら進めた前向きの様子（送らずに数えるだけ）
+        if (this.onSearch && this.forward.F.length > n) this.onSearch("read", { dir: "f", t: log[this.fedObs].t, hyps: this.forward.F[n].hyps });
       }
     }
     this.looks.push({ t, solved: reading.faces.length > 0 && this.engine.looksSolved(reading) });
@@ -979,34 +992,43 @@ export class Refiner {
     // 2 回目に入るなら、1 回目の橋渡し・前向きを補う所は 2 回目の後に回す（defer。2 回目が推定なしでつながれば省く）
     const deepOn = !pieces && !!target && this.input.deep !== false;
     const defer = deepOn && this.input.defer !== false;
-    let off: OfflineResult = pieces ?? decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...this.offlineOptions(), tick, stats: this.stats.first, ...(defer ? { defer: true } : {}) }, this.forward ?? undefined);
+    // 1 回目の橋渡しで完成までつながり、足した手が少なければ、絞らずのやり直しにも 2 回目にも入らない（RefineInput.bridgeEnough）
+    const enough = this.input.bridgeEnough === false ? -1 : (this.input.bridgeEnough ?? BRIDGE_ENOUGH);
+    const early = deepOn && enough >= 0 ? { earlyBridge: { ms: EARLY_BRIDGE_MS, enough } } : {};
+    let off: OfflineResult = pieces ?? decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...this.offlineOptions(), tick, stats: this.stats.first, ...this.searchHook("first"), ...(defer ? { defer: true } : {}), ...early }, this.forward ?? undefined);
+    const joined = (r: OfflineResult) => r.method === "meet" || r.method === "backward";
+    const joinT = (r: OfflineResult) => (r.method === "meet" || r.method === "bridge") && r.meetAt >= 0 ? (this.engine.observationLog.filter((o) => o.faces.length)[r.meetAt]?.t ?? null) : null;
+    // 後に回した橋渡し（resume）をここで進める
+    let bridged = false;
+    const isEnough = (x: OfflineResult) => x.reachedEnd && x.method === "bridge" && x.moves.filter((m) => m.inferred).length <= enough;
+    const tryBridge = (r: OfflineResult): OfflineResult => {
+      if (!deepOn || !target || enough < 0 || joined(r)) return r;
+      if (!r.resume) {
+        bridged = isEnough(r);
+        return r;
+      }
+      const x = r.resume();
+      bridged = isEnough(x);
+      return x;
+    };
+    off = tryBridge(off);
     // 読みの多い観測で候補を絞った（rich）1 回目がつながらなければ、絞らずに 1 回目をやり直してから 2 回目へ（絞ったせいで 2 回目に
     // 入らないように: 実機 201953 で 2.1 → 22.9 秒になった）。前向きは絞らないので使い回す
-    const joined = (r: OfflineResult) => r.method === "meet" || r.method === "backward";
     let richRetry = false;
-    if (!pieces && target && this.offlineOptions().rich && !joined(off)) {
+    if (!pieces && target && this.offlineOptions().rich && !joined(off) && !bridged) {
       richRetry = true;
-      off = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...this.offlineOptions(), rich: undefined, tick, stats: this.stats.first, ...(defer ? { defer: true } : {}) }, this.forward ?? undefined);
+      off = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...this.offlineOptions(), rich: undefined, tick, stats: this.stats.first, ...this.searchHook("first"), ...(defer ? { defer: true } : {}), ...early }, this.forward ?? undefined);
+      off = tryBridge(off);
     }
-    const joinT = (r: OfflineResult) => (r.method === "meet" || r.method === "bridge") && r.meetAt >= 0 ? (this.engine.observationLog.filter((o) => o.faces.length)[r.meetAt]?.t ?? null) : null;
-    this.passes = { first: off.resume ? "deferred" : off.method, firstJoinT: joinT(off), ...(richRetry ? { richRetry } : {}) };
-    // 1 回目の橋渡しで完成までつながり、足した手が少なければ 2 回目に入らない（RefineInput.bridgeEnough）
-    const enough = this.input.bridgeEnough === false ? -1 : (this.input.bridgeEnough ?? BRIDGE_ENOUGH);
-    if (deepOn && target && enough >= 0 && off.resume && off.method !== "meet" && off.method !== "backward") {
-      const r = off.resume();
-      this.passes.first = r.method;
-      this.passes.firstJoinT = joinT(r);
-      off = r;
-      if (r.reachedEnd && r.method === "bridge" && r.moves.filter((m) => m.inferred).length <= enough) this.passes.deep = "skipped";
-    }
-    if (deepOn && target && off.method !== "meet" && off.method !== "backward" && this.passes.deep !== "skipped") {
+    this.passes = { first: off.resume ? "deferred" : off.method, firstJoinT: joinT(off), ...(richRetry ? { richRetry } : {}), ...(bridged ? { deep: "skipped" } : {}) };
+    if (deepOn && target && off.method !== "meet" && off.method !== "backward" && !bridged) {
       if (onQuick) onQuick(this.finish(off, stage, null, target, tick, undefined, true));
       const base = this.offlineOptions();
       const verdict = this.startVerdict as StartVerdict | null; // 1 回目の解き直しの中で書き換わる
       const rejected = verdict !== null && !verdict.ok;
       this.stats.deep = { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 };
       const deepMs = this.input.deepMs ?? DEEP_MS;
-      const deep = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...base, rich: undefined, decoder: { ...base.decoder, ...DEEP_DECODER }, backwardMs: DEEP_BACKWARD_MS, backwardEvals: this.input.deepBackEvals ?? DEEP_BACK_EVALS, ...(Number.isFinite(deepMs) ? { searchDeadline: performance.now() + deepMs } : {}), ...(this.input.deepSearchEvals !== undefined ? { searchEvals: this.input.deepSearchEvals } : {}), tick, stats: this.stats.deep, ...(rejected ? { deadline: performance.now() + DEEP_AFTER_REJECT_MS } : {}), ...(this.input.deepEvals !== undefined ? { maxEvals: this.input.deepEvals } : {}) });
+      const deep = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...base, rich: undefined, decoder: { ...base.decoder, ...DEEP_DECODER }, backwardMs: DEEP_BACKWARD_MS, backwardEvals: this.input.deepBackEvals ?? DEEP_BACK_EVALS, ...(Number.isFinite(deepMs) ? { searchDeadline: performance.now() + deepMs } : {}), ...(this.input.deepSearchEvals !== undefined ? { searchEvals: this.input.deepSearchEvals } : {}), tick, stats: this.stats.deep, ...this.searchHook("deep"), ...(rejected ? { deadline: performance.now() + DEEP_AFTER_REJECT_MS } : {}), ...(this.input.deepEvals !== undefined ? { maxEvals: this.input.deepEvals } : {}) });
       this.deepTimedOut = !!deep.timedOut;
       this.passes.deep = deep.method;
       this.passes.deepJoinT = joinT(deep);
@@ -1101,7 +1123,7 @@ export class Refiner {
           let s0: CubeState = startState;
           for (const m of head) s0 = applyMove(s0, m.move);
           const obs = this.engine.observationLog.filter((o) => o.t > from && o.t <= until);
-          const again = decodeOffline(obs, s0, target, until, { ...this.offlineOptions(), startCheck: undefined, tick });
+          const again = decodeOffline(obs, s0, target, until, { ...this.offlineOptions(), startCheck: undefined, tick, ...this.searchHook("stop") });
           const guessed = (ms: DecodedMove[]) => ms.filter((m) => m.inferred).length;
           this.stopTried = `decode-rejected: ${again.method}${again.reachedEnd ? "" : "・届かない"}${again.startState ? "・始まりが違う" : ""}・推定 ${guessed(again.moves)}/${guessed(moves.slice(k))}`;
           if (again.reachedEnd && again.method === "meet" && !again.startState && again.moves.length && guessed(again.moves) <= guessed(moves.slice(k))) {

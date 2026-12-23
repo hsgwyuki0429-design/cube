@@ -8,6 +8,7 @@ import { STICKERS } from "../aruco/design";
 import { type SolveRecording, controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
 import { timerStore } from "../app/timer";
+import { lastPlays } from "../app/clipLog";
 import { BUILD } from "../app/version";
 import { muxRecording } from "../vision/mp4Mux";
 
@@ -42,6 +43,7 @@ export function recordingMeta(cap: SolveRecording): Record<string, unknown> {
     solve,
     // 1 秒ごとの処理の様子（src/app/perfLog.ts）: 録画の始まりから
     perf: controller.perf.between(cap.input.from - 30000),
+    clipPlays: lastPlays(), // 「動画と比べる」の直近の再生で、動画が飛んだ・止まった所（src/app/clipLog.ts）
     rests: controller.perf.rests.filter((r) => (r.t1 ?? Infinity) >= cap.input.from),
     framePath: controller.framePath(),
     nativeLive: nativeLiveMode(), // ライブの読み方（off・thin・team・blend: src/native/nativeReads.ts）

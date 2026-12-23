@@ -27,6 +27,7 @@ export interface Settings {
   showReadings: boolean; // 読み取りを表示（カメラの映像に、当てはめたキューブの線を重ねる。既定はオフ: src/ui/fitShow.ts）
   compareLines: boolean; // 「動画と比べる」の動画に、当てはめたキューブの線を重ねる（src/ui/ClipVideo.tsx）
   captureAdvice: boolean; // 撮り方の案内（近づける・明るく・真ん中に…）を出す（src/app/captureAdvice.ts）
+  angleFit: boolean; // 回す前に、スマホの角度がずれていたら合わせる画面を自動で出す（src/ui/AngleFit.tsx。撮り方の案内とは別）
   accent: string; // アクセントの色（src/ui/accent.ts の ACCENTS）
   paper: string; // 背景の色（はじめは白）・文字と線の色（はじめは黒）: src/ui/accent.ts の BASES
   ink: string;
@@ -57,6 +58,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showReadings: false,
   compareLines: true,
   captureAdvice: true,
+  angleFit: true,
   devExport: false,
   autoSend: "odd",
   accent: "yellow",

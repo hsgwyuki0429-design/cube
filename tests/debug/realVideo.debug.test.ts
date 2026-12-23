@@ -112,6 +112,7 @@ import { sightFrame } from "../../src/track/sight";
 import { REFINE_PIPELINE, type RefineInput, type RefineResult, Refiner } from "../../src/vision/refine";
 type RefineInputMeetLost = RefineInput["meetLost"];
 import { FitFeed } from "../../src/vision/fitFeed";
+import { ShowFeed } from "../../src/vision/showFeed";
 import { DEFAULT_PIPELINE } from "../../src/vision/pipeline";
 import { summaryLines } from "../../src/app/solveSummary";
 import { type StatFrame, compareResults, exportLayout, exportPlan, loadExport, loadNativeReads, readExportFrames, readStats, statFrame } from "./lib/recording";
@@ -606,16 +607,23 @@ it("実際のプレイ動画", async () => {
   let trackMs = 0;
   let evals = 0;
   let obsN = 0;
-  // REAL_SHOW=1: 録画に重ねる線の知らせ（src/vision/fitFeed.ts）を本体の Worker と同じように付ける（送り先は数えるだけ）。付けても結果と
+  // REAL_SHOW=1: 止めた後の画面の知らせ（src/vision/showFeed.ts）を本体の Worker と同じように付ける（送り先は数えるだけ）。付けても結果と
   // 時間が変わらないことを確かめる（知らせの中で使った時間 showMs も出す）
   const show = { ms: 0, posts: 0 };
   if (refiner && process.env.REAL_SHOW === "1") {
-    const feed = new FitFeed(() => show.posts++, 1);
+    const feed = new ShowFeed(() => show.posts++, 1);
+    const lines = new FitFeed(() => show.posts++, 1);
     const prev = refiner.onFrame;
     refiner.onFrame = (t, r) => {
       prev?.(t, r);
       const a = performance.now();
-      feed.push(t, refiner.fitNow(t));
+      feed.frame(t, r);
+      lines.push(t, refiner.fitNow(t));
+      show.ms += performance.now() - a;
+    };
+    refiner.onSearch = (stage, e) => {
+      const a = performance.now();
+      feed.search(stage, e);
       show.ms += performance.now() - a;
     };
   }
@@ -1228,6 +1236,7 @@ it("実際のプレイ動画", async () => {
       }
     }
     if (rstat.frames) out.push(`精密解析の読み: 精密に処理した ${rstat.frames} 枚・面なし ${((100 * rstat.empty) / rstat.frames).toFixed(1)}%・平均 ${(rstat.faces / rstat.frames).toFixed(2)} 面・ID が読めたマス 平均 ${(rstat.ids / rstat.frames).toFixed(2)}`);
+    if (refiner) out.push(`解き直しの段: ${JSON.stringify(refiner.passes)}・${JSON.stringify(refiner.stats)}`);
     out.push(`精密解析${cached ? "（書き出した結果）" : ""} ${(refineMs / frames).toFixed(1)}ms/フレーム（渡した ${refineFrames} 枚・計 ${(refineMs / 1000).toFixed(1)} 秒）・解き直し ${(performance.now() - r0).toFixed(0)}ms・${res.method}${refiner?.deepUsed ? "（2 回目の深い解き直し）" : ""}・${res.solved ? "完成まで" : "完成に届かない"}・推定した手 ${res.moves.filter((m) => m.inferred).length}${process.env.REAL_SHOW === "1" ? `・知らせ ${show.posts} 回 ${show.ms.toFixed(1)}ms` : ""}`);
     // REAL_MOTION_FRAMES=ファイル: 見えた通りの 3D の材料（当てはめのフレーム。四角ありの当てはめがあればそちら）を JSON で（layerMiss の LM_FRAMES）
     if (process.env.REAL_MOTION_FRAMES && refiner?.latticeReader) {

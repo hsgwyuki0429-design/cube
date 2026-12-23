@@ -26,6 +26,7 @@ export interface ShowInput {
   poses?: number[][]; // カメラから見えていた向き [ms, x, y, z, w]（Solve.motion.poses か Solve.poses）
   flip?: boolean; // 解いた人はカメラの反対側から見ていた（インカメラ）
   wide?: WideGroup[]; // 当てはめが見た 2 層回し・中層回し
+  tight?: boolean; // 手の長さの下限を短くし、計測した時刻にいちばん近く並べる（動画と比べるとき）
 }
 
 // 1 つの動き（手・2 層回し・中層回し・持ち替え）
@@ -349,7 +350,8 @@ function holdPath(input: ShowInput, seenAll: Seen): { label: string; moves: numb
 }
 
 // 動きの長さ（ms）: 詰まった所での下限と、間があいているときの上限
-const minLen = (moves: number[], ms: ShowMove[]) => (!moves.length ? 190 : moveAmount(ms[moves[0]].move) === 2 ? 135 : 95);
+// tight: 動画と並べるとき。下限を短くして、速い手順（15 手を 1.1 秒など）でも 3D が動画より先に進まないように
+const minLen = (moves: number[], ms: ShowMove[], tight = false) => (!moves.length ? (tight ? 90 : 190) : moveAmount(ms[moves[0]].move) === 2 ? (tight ? 70 : 135) : tight ? 45 : 95);
 const maxLen = (moves: number[], ms: ShowMove[]) => {
   if (!moves.length) return 420;
   const span = Math.max(...moves.map((i) => ms[i].t)) - Math.min(...moves.map((i) => ms[i].s));
@@ -402,7 +404,7 @@ export function solveShow(input: ShowInput, phaseAt: number[] = [], body: BodyOp
       weight.push(1 / 250);
     }
   });
-  const lens = path.map((p) => minLen(p.moves, ms));
+  const lens = path.map((p) => minLen(p.moves, ms, input.tight));
   const at = spreadTimes(want, weight, lens, Math.min(0, ms[0].s), Math.max(input.timeMs, 1));
   // 長さ: 隣との境まで（下限の比で分ける）広げ、長さの上限で止める
   const steps: ShowStep[] = path.map((p, i) => {

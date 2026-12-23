@@ -42,16 +42,6 @@ describe("録画に重ねる線（フレームごとの当てはめたキュー�
     expect(kept.at(150)).toEqual(fit(150));
   });
 
-  it("いちばんよく回している所", () => {
-    const tape = new FitTape();
-    const turn = { axis: 0, layer: 1, angle: 0.8 } as NonNullable<LiveFit["turn"]>;
-    for (let t = 0; t < 10000; t += 10) tape.push(Float64Array.from(row(t, fit(t, (t >= 1000 && t < 1300) || (t >= 6000 && t < 8000) ? turn : null))));
-    const s = tape.busiest(0, 10000, 3000);
-    expect(s).toBeGreaterThanOrEqual(5000);
-    expect(s).toBeLessThanOrEqual(6000);
-    expect(new FitTape().busiest(0, 10000, 3000)).toBe(0);
-  });
-
   it("まとめて送り、受けた側は解析ごとに分けて持つ", () => {
     const out: FitsMessage[] = [];
     let now = 1000;

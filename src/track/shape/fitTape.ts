@@ -5,7 +5,6 @@ import type { LatticeTurn } from "./lattice";
 
 const LEN = 20; // 時刻・幅・高さ・焦点距離・R 9・t 3・軸・層・角度・held。幅 0 = 当てはまらなかったフレーム
 const NEAR_MS = 400; // 止まっている間は飛ばしたフレームがあるので、これまでは前後の当てはめを使う（見失ったフレームは「なし」と書いてある）
-const TURNING = 0.1; // 回っていると見る角度（rad）
 
 type Row = Float32Array | Float64Array;
 
@@ -86,28 +85,6 @@ export class FitTape {
     if (!best) return null;
     const [row, i] = best as [Row, number];
     return unpack(row, i, row[i] - this.zero);
-  }
-
-  /** from〜to のうち、層が回っている時間がいちばん長い span ms の始まり */
-  busiest(from: number, to: number, span: number): number {
-    const turning: [number, number][] = []; // 時刻と、次のフレームまでの長さ
-    let prev: number | null = null;
-    for (const c of this.chunks)
-      for (let i = 0; i < c.length; i += LEN) {
-        const t = c[i] - this.zero;
-        if (prev !== null) turning.push([prev, Math.min(50, t - prev)]);
-        prev = t >= from && t <= to && c[i + 1] && c[i + 16] >= 0 && Math.abs(c[i + 18]) > TURNING ? t : null;
-      }
-    let best = from;
-    let most = 0;
-    for (let s = from; s + span <= to; s += 100) {
-      const ms = turning.reduce((a, [t, d]) => (t >= s && t < s + span ? a + d : a), 0);
-      if (ms > most) {
-        most = ms;
-        best = s;
-      }
-    }
-    return best;
   }
 
   /** from〜to だけを、その時刻のまま 1 つの列に（端末に残す形。new FitTape([…]) で戻す） */
