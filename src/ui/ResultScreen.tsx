@@ -44,6 +44,8 @@ import { Band } from "./Band";
 import { CompareVideo, type VideoApi } from "./CompareVideo";
 import { DevExport } from "./DevExport";
 import { FACE_COLORS } from "./cubeScene";
+import { setAngleAdvice } from "../app/captureGuide";
+import { viewAngle } from "../cube/viewAngle";
 import { type ShowPart, type SolveShow, shownTimes, solveShow } from "../cube/solveShow";
 import { type ReplayApi, SolveCube, SolveLine } from "./SolveCube";
 import { replayMoves } from "./replayMoves";
@@ -182,7 +184,7 @@ export function ResultScreen({
         />
       )}
     </div>
-    {!cmp && <ResultMore r={r} saved={!!saved} />}
+    {!cmp && <ResultMore r={r} d={failed ? null : data} saved={!!saved} />}
     </>
   );
 }
@@ -225,6 +227,18 @@ const blockTiny = (b: TimelineBlock) =>
 const blockLabel = (b: TimelineBlock, px: number) =>
   px >= blockShort(b).length * 7 + 8 ? blockShort(b) : px >= 12 ? blockTiny(b) : "";
 
+// 見せる動き（src/cube/solveShow.ts）。3D とスマホの角度が同じものを使うので、最後の 1 つを覚えておく
+let lastShow: { moves: Solve["moves"]; flip: boolean; show: SolveShow } | null = null;
+function showOf(r: Solve, d: ResultData, flip: boolean): SolveShow {
+  if (lastShow?.moves === r.moves && lastShow.flip === flip) return lastShow.show;
+  const show = solveShow(
+    { start: d.start, moves: replayMoves(r.moves, d.ids), timeMs: d.to, crossFace: d.stats.crossFace, poses: r.motion?.poses ?? r.poses, flip, wide: r.motion?.wide },
+    (d.stats.phases ?? []).map((p) => p.to),
+  );
+  lastShow = { moves: r.moves, flip, show };
+  return show;
+}
+
 // actions: 下のボタン（横持ちでは右の列の下に）
 function ResultBody({
   r,
@@ -266,21 +280,10 @@ function ResultBody({
   // F2L の間、いま入れているペアを目立たせる（ほかを白っぽくする: src/ui/cubeScene.ts）
   const [glow, setGlow] = usePref<boolean>("f2lPair", true);
   const plan = useMemo(() => f2lPlan(d.stats.stages, d.ids.length), [r.id]);
-  const rmoves = useMemo(() => replayMoves(r.moves, d.ids), [r.id, r.moves]);
   // 手順の向き（既定）: 手順のまとまりの間は正面を固定し、読んだ向きのとおりに傾き・持ち替える「見せる動き」（src/cube/solveShow.ts）
-  const shown = useMemo(
-    () =>
-      solveShow(
-        { start: d.start, moves: rmoves, timeMs: d.to, crossFace: d.stats.crossFace, poses: r.motion?.poses ?? r.poses, flip: selfView, wide: r.motion?.wide },
-        (d.stats.phases ?? []).map((p) => p.to),
-      ),
-    [r.id, r.moves, selfView],
-  );
+  const shown = useMemo(() => showOf(r, d, selfView), [r.id, r.moves, selfView]);
   // 動画と比べるときは、いつもカメラから見た向きで（自分の方を向いたカメラでも、映像と同じ側から）
-  const onCube = useMemo(
-    () => (cmp && selfView ? solveShow({ start: d.start, moves: rmoves, timeMs: d.to, crossFace: d.stats.crossFace, poses: r.motion?.poses ?? r.poses, flip: false, wide: r.motion?.wide }, (d.stats.phases ?? []).map((p) => p.to)) : shown),
-    [shown, cmp],
-  );
+  const onCube = useMemo(() => (cmp && selfView ? showOf(r, d, false) : shown), [shown, cmp]);
   // 段階のブロックと TPS は、3D で見せる時刻から（計測した時刻の重なりをほどいた後: shownTimes）
   const { blocks, tps } = useMemo(() => {
     const input = statsInputFromSolve(r);
@@ -763,11 +766,47 @@ function ResultActions({ r, solves, saved }: { r: Solve; solves: Solve[]; saved?
   );
 }
 
-// 1 画面目の下（スクロールした先）: タイムの端が不確かなこと・ライブが読んだマス・確定までの秒数・開発用の書き出し
-function ResultMore({ r, saved }: { r: Solve; saved: boolean }) {
+// スマホの角度（src/cube/viewAngle.ts）: あと何度、上か下に動かすと、2 面がカメラを向く時間が長くなりそうか。横から見た図（右が解く人から見た手前）つき
+function PhoneAngle({ r, d, saved }: { r: Solve; d: ResultData; saved: boolean }) {
+  // 撮ったカメラの印のない前の記録では、上と下を取り違えるので出さない
+  const a = useMemo(() => (r.view ? viewAngle(showOf(r, d, r.view === "user"), r.view === "user") : null), [r.id, r.moves, r.view]);
+  // 次のソルブの前に、カメラの映像の上にも 1 行で出す
+  useEffect(() => {
+    if (a && !saved) setAngleAdvice(a.move);
+  }, [a, saved]);
+  if (!a) return null;
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  const phone = (deg: number, cls: string) => (
+    <g class={cls} transform={`rotate(${-deg} 22 74) translate(84 74)`}>
+      <rect x="-3" y="-11" width="6" height="22" rx="1.5" />
+    </g>
+  );
+  return (
+    <section class="rs-angle">
+      <svg viewBox="0 0 100 92" aria-hidden="true">
+        <rect class="cube" x="10" y="62" width="24" height="24" />
+        <path class="cube" d="M18 62v24M26 62v24M10 70h24M10 78h24" />
+        {phone(a.now, a.move ? "now old" : "now")}
+        {a.move !== 0 && phone(a.now + a.move, "best")}
+      </svg>
+      <div>
+        <h2>{a.move ? `スマホをあと ${Math.abs(a.move)}° くらい${a.move > 0 ? "上から" : "低く"}` : "スマホの角度はこのままでよさそうです"}</h2>
+        <p>
+          2 面がカメラを向いていた時間 {pct(a.share)}
+          {a.move !== 0 && `。動かすと ${pct(a.bestShare)} くらいになりそうです`}
+        </p>
+        <p>キューブの向きからの計算で、指で隠れる分は入っていません</p>
+      </div>
+    </section>
+  );
+}
+
+// 1 画面目の下（スクロールした先）: スマホの角度・タイムの端が不確かなこと・ライブが読んだマス・確定までの秒数・開発用の書き出し
+function ResultMore({ r, d, saved }: { r: Solve; d: ResultData | null; saved: boolean }) {
   const reads = r.liveReads;
   return (
     <div class="rs-more">
+      {d && <PhoneAngle r={r} d={d} saved={saved} />}
       {r.analysis === "partial" && <p>{edgeNote(r)}</p>}
       {(reads || r.settleMs !== undefined) && (
         <p>
