@@ -9,9 +9,11 @@
 import { useEffect, useRef } from "preact/hooks";
 import { Quaternion } from "three";
 import { LIVE_FIX, controller } from "../app/controller";
-import { ORIENTATIONS, mul, type Mat3 } from "../cube/model";
+import { ORIENTATIONS, applyMoves, mul, solvedState, type Mat3 } from "../cube/model";
 import { CubeScene, approach, matToQuat } from "./cubeScene";
 import { DEFAULT_GYRO, GyroFilter } from "./gyro";
+import type { TrackUpdate } from "../track/engine";
+import { DelayedShow } from "./liveDelay";
 import { AGREE_WAIT_MS, LiveShow } from "./liveShow";
 import { LiveFix } from "./liveFix";
 
@@ -27,6 +29,9 @@ export interface LiveCube3DProps {
   seen?: { n: number; state: number[] } | null;
   // ソルブ中のライブの状態の推定（TrackUpdate.agreed）: 候補の状態がどれも同じ手順で説明できる手の数。それより後の手は少し待って確かめる
   agreed?: number;
+  // 0 より大きければ、3D（状態と傾き）をこの長さ（ms）だけ遅らせて流す（src/ui/liveDelay.ts）
+  delayMs?: number;
+  track?: TrackUpdate | null;
 }
 
 const NO_POSE_MS = 700; // これより姿勢が届かなければ持ち方の向きに戻す
@@ -39,6 +44,7 @@ export function LiveCube3D(props: LiveCube3DProps) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<CubeScene | null>(null);
   const show = useRef(new LiveShow());
+  const holdTimer = useRef(0);
   // ?livefix=1: 3D が直接読めた ID と食い違い続けたら読みに合わせて塗り替える（表示だけ: src/ui/liveFix.ts）
   const fix = useRef(LIVE_FIX ? new LiveFix() : null);
   const propsRef = useRef(props);
@@ -99,12 +105,40 @@ export function LiveCube3D(props: LiveCube3DProps) {
     });
   }, []);
 
+  // 決まった遅れで流す: 追跡の答えをためて、毎フレーム「遅れの分だけ前の時刻の状態」を出す
+  const delayed = useRef<DelayedShow | null>(null);
+  const delayMs = props.delayMs ?? 0;
+  useEffect(() => {
+    const setup = propsRef.current.setupMoves;
+    if (!delayMs || setup === null) return;
+    const d = new DelayedShow(applyMoves(solvedState(), setup), delayMs, performance.now());
+    if (propsRef.current.track) d.push(propsRef.current.track, performance.now());
+    delayed.current = d;
+    clearTimeout(holdTimer.current);
+    let raf = 0;
+    const tick = () => {
+      if (scene.current) d.apply(scene.current, performance.now());
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => {
+      cancelAnimationFrame(raf);
+      delayed.current = null;
+      show.current.reset();
+      apply();
+    };
+  }, [delayMs, props.epoch, props.setupMoves]);
+  useEffect(() => {
+    if (props.track) delayed.current?.push(props.track, performance.now());
+  }, [props.track]);
+
   // 毎フレームの姿勢
   useEffect(() => {
     if (!props.follow) return;
     let cur = -1;
     let pending = -1;
     let count = 0;
+    const waits = new Set<number>();
     const off = controller.onFrameResult((m) => {
       if (!m.pose) return;
       const o = m.pose.orient;
@@ -117,25 +151,37 @@ export function LiveCube3D(props: LiveCube3DProps) {
       cur = o;
       // カメラに映っているのと同じ向き: キューブ固定 → カメラ = 傾き R · 持ち方
       const q = toView(mul(m.pose.R, ORIENTATIONS[o]));
-      const now = performance.now();
-      if (now - lastPoseAt.current > 600) gyro.current.reset();
-      gyro.current.push(q, now);
-      targetQ.current = q;
-      lastPoseAt.current = now;
-      scene.current?.invalidate();
+      const put = () => {
+        const now = performance.now();
+        if (now - lastPoseAt.current > 600) gyro.current.reset();
+        gyro.current.push(q, now);
+        targetQ.current = q;
+        lastPoseAt.current = now;
+        scene.current?.invalidate();
+      };
+      // 遅らせて流すときは、傾きも手と同じ時刻に
+      const wait = delayMs ? m.t + delayMs - performance.now() : 0;
+      if (wait <= 0) return put();
+      const id = window.setTimeout(() => {
+        waits.delete(id);
+        put();
+      }, wait);
+      waits.add(id);
     });
-    return off;
-  }, [props.follow]);
+    return () => {
+      off();
+      for (const id of waits) clearTimeout(id);
+    };
+  }, [props.follow, delayMs]);
 
   // 追従するときは真正面から（カメラと同じ見え方）、固定は少し上・右から
   useEffect(() => scene.current?.setEye(props.follow), [props.follow]);
   useEffect(() => scene.current?.invalidate(), [props.orient, props.follow]);
 
-  const holdTimer = useRef(0);
   const apply = () => {
     const s = scene.current;
     const p = propsRef.current;
-    if (!s) return;
+    if (!s || delayed.current) return;
     const run = () =>
       show.current.apply(s, { epoch: p.epoch, setupMoves: p.setupMoves, moves: p.moves, moveSeen: p.moveSeen, base: p.base, view: p.seen, ...(p.agreed !== undefined ? { agreed: p.agreed, now: performance.now() } : {}) });
     if (fix.current) fix.current.wrap(s, run);

@@ -33,6 +33,8 @@ import { markPhase } from "./crashGuard";
 import { PerfLog, summarizePerf } from "./perfLog";
 import { parseSolveLoad } from "./solveLoad";
 import { LiveRest } from "./liveRest";
+import { FitTrail, type LiveFit, fitOf } from "../track/shape/liveFit";
+import { decodeLat } from "../track/shape/latticeWire";
 import { beginShow } from "./stopShow";
 
 // 画面: プレイ・データ（グラフと履歴）・1 回の記録（リザルト画面と同じ）・解析（スロー動画・ArUco の画面）・設定（使い方も）
@@ -191,6 +193,9 @@ const LIVE_GRID = typeof location !== "undefined" && new URLSearchParams(locatio
 const LIVE_JUMP_OLD = typeof location !== "undefined" && new URLSearchParams(location.search).get("livejump") === "1";
 const UNSLOTTED = typeof location !== "undefined" && new URLSearchParams(location.search).get("unslotted") === "1";
 
+// 当てはめを映像に重ねて描く間、Swift の読みを問い合わせる間隔（ms）。ふだんの 50ms だと、映っているフレームの当てはめが届くのが遅れて線がずれる
+const FIT_POLL_MS = 16;
+
 class Controller {
   readonly store = createStore<AppState>({
     screen: openedAruco() || openedBench() ? "analyze" : "play",
@@ -225,6 +230,7 @@ class Controller {
     this.liveReadsOff = null;
     if (this.liveReads) {
       void this.liveReads.stop();
+      this.watchFits(null, this.liveReads);
       this.liveReads = null;
       this.vision?.setTrackingOptions(this.liveEngineOptions()); // 8 本の多数決をやめる
     }
@@ -241,6 +247,7 @@ class Controller {
       return;
     }
     this.liveReads = reads;
+    this.watchFits(reads);
     this.vision?.setTrackingOptions(this.liveEngineOptions());
     const gap = nativeLiveGap();
     const all = nativeLiveMode() === "team";
@@ -248,6 +255,47 @@ class Controller {
       if (!this.liveRest.resting) this.vision?.submitNative(d, reads.offsetMs(), gap, all);
     });
   }
+
+  // ---- 映像に重ねて描く、当てはめたキューブ（src/ui/CameraView.tsx。?debug か設定の「読み取りを表示」のときだけ） ----
+  // Swift が読んでいる間はその当てはめから、映っているフレームの撮影時刻に合うものを出す。読んでいない間はライブの Worker が当てはめる（FrameMessage.fit）
+  private fitOn = false;
+  private fitReads: NativeReads | null = null;
+  private fitOff: (() => void) | null = null;
+  private readonly fits = new FitTrail();
+  /** Swift の当てはめが届いた（描き直す） */
+  onFits: (() => void) | null = null;
+  // reads: 使う Swift の読み。null は終わり（was: 終わった読み。ほかの読みに替わっていれば何もしない）
+  private watchFits(reads: NativeReads | null, was?: NativeReads | null): void {
+    if (!reads && was !== undefined && was !== this.fitReads) return;
+    this.fitReads = reads;
+    this.syncFits();
+  }
+  private syncFits(): void {
+    this.fitOff?.();
+    this.fitOff = null;
+    this.fits.clear();
+    const reads = this.fitReads;
+    reads?.setPoll(this.fitOn ? FIT_POLL_MS : undefined);
+    this.vision?.setLiveFit(this.fitOn && !reads);
+    if (!reads || !this.fitOn) return;
+    this.fitOff = reads.subscribe((d) => {
+      if (this.liveRest.resting) return;
+      this.fits.push(decodeLat(d, reads.offsetMs()).map(fitOf).filter((f) => f !== null));
+      this.onFits?.();
+    });
+  }
+  /** 線が映像のフレームごとに替わる（Swift の当てはめを描いている） */
+  get fitFollowsVideo(): boolean {
+    return this.fitOff !== null;
+  }
+  /** 今映っているフレームに重ねるキューブ（描かない・見失っているときは null） */
+  fitNow(): LiveFit | null {
+    if (!this.fitOn || this.liveRest.resting) return null;
+    if (!this.fitReads) return this.latestFrame?.fit ?? null;
+    const pts = this.native?.ptsAt(this.lastCamT + 1) ?? null;
+    return pts === null ? null : this.fits.at(pts * 1000 + this.fitReads.offsetMs());
+  }
+
   vision: VisionClient | null = null;
   readonly recorder = new FrameRecorder(); // タイマー計測中の録画（ソルブ後の精密解析用）
   readonly perf = new PerfLog(); // 1 秒ごとの処理の様子（調査用: 書き出しに入れる）
@@ -391,6 +439,11 @@ class Controller {
     this.vision.workWidth = s.workWidth;
     this.vision.setConfig(this.liveConfig());
     this.vision.setTrackingOptions(this.liveEngineOptions(s));
+    const fitOn = s.debug || s.showReadings;
+    if (fitOn !== this.fitOn) {
+      this.fitOn = fitOn;
+      this.syncFits();
+    }
   }
 
   // 認識の設定（ステッカーの符号・マーカーの配置は STICKERS だけ: 1 枚に 1 個）。ライブも直前の
@@ -696,7 +749,16 @@ class Controller {
   // timed: タイマーの計測（止めたときに結果を使う）。keep: いまの追跡の手のうち、解析の前からある手の数
   async startAnalysis(opts: { state: ArrayLike<number>; refs?: Lab[]; keep: number; timed: boolean }): Promise<boolean> {
     this.cancelAnalysis();
-    void this.lastRecording?.native?.then((n) => n?.rec.path && discardNative(n.rec.path)); // ネイティブの録画（一時ファイル）も
+    // ネイティブの録画（一時ファイル）も。前のソルブの解析がまだなら（長い解き直しの間に次を始めた）、終わって残す・書き出すまで待つ
+    const old = this.lastRecording;
+    void old?.native?.then(async (n) => {
+      if (!n?.rec.path) return;
+      if (!old.result && !old.error) {
+        await old.settled;
+        await new Promise((ok) => setTimeout(ok, 10000));
+      }
+      discardNative(n.rec.path);
+    });
     this.lastRecording = null; // 前のソルブの録画は、次の録画を始めるときに手放す（持ち方の上限は録画 1 回分のまま）
     const s = settingsStore.get();
     const refs = opts.refs ?? this.store.get().track?.refs ?? this.store.get().cube?.refs;
@@ -718,7 +780,8 @@ class Controller {
       const shared = this.liveReads;
       session.reads = shared ?? (await startNativeReads(ns));
       session.ownReads = !shared;
-      if (session.reads) session.collector = new ReadsCollector(session.reads, s.debug || s.devExport);
+      if (session.reads && session.ownReads) this.watchFits(session.reads);
+      if (session.reads) session.collector = new ReadsCollector(session.reads, s.debug || s.devExport || s.autoSend !== "off");
     };
     // JS の録画を撮らない（?jsrec=0）: Swift の読みを始められたときだけ。始められなければ録画を撮る
     const tryNoRec = !!native && !jsRecOn();
@@ -773,7 +836,9 @@ class Controller {
   // 解析をやめた: 読みの受け取りをやめる（ライブの読みを分けてもらっていたら止めない）
   private dropReads(session: AnalysisSession): void {
     session.collector?.off();
-    if (session.ownReads) void session.reads?.stop();
+    if (!session.ownReads || !session.reads) return;
+    this.watchFits(null, session.reads);
+    void session.reads.stop();
   }
 
   private feedAnalysis(session: AnalysisSession, untilMs = Infinity, final = false): void {
@@ -826,6 +891,7 @@ class Controller {
     const nativeRec = session.nativeRec ? nativeRecStop() : null;
     const nativeClock = session.nativeRec ? (this.native?.clock(session.from - 2000) ?? []) : [];
     // Swift の読みは読みかけを読み終えてから残りを受け取る（録画の残りの圧縮と同時に）
+    if (session.ownReads) this.watchFits(null, session.reads);
     const readsDone = session.reads ? (session.ownReads ? session.reads.stop() : session.reads.flush().then(() => null)) : undefined;
     await this.recorder.finish(to);
     const readStats = (await readsDone) ?? null;
@@ -890,6 +956,7 @@ class Controller {
         ...(session.reads ? { nativeReads: { info: session.reads.info, stats: readStats, client: session.reads.stats(), offsetMs: session.reads.offsetMs(), data: session.collector?.all ?? [], arrived: session.collector?.arrived ?? [], ...(session.ownReads ? {} : { shared: true }) } } : {}),
       };
       this.lastRecording = cap;
+      cap.settled = motionDone;
       const endAt = performance.now();
       result.then(
         (r) => {
@@ -1101,6 +1168,7 @@ export interface SolveRecording {
   result?: RefineResult;
   error?: string;
   retried?: string; // ソルブ中から進めた解析が失敗し、録画全体を解析し直した（その理由）
+  settled?: Promise<void>; // 解析が終わった（失敗でも）
   waitMs?: number; // 止めてから解析の結果が出るまで（ms。止めた後の待ち）
   quickMs?: number; // 2 回目に入る前の結果（タイムを先に出す: RefineResult.quick）が届くまで（ms。届かなければ無い）
   solveLoad?: string; // ソルブ中の重さの配り方（URL の ?solveload=）

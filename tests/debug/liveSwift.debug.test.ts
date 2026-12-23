@@ -20,7 +20,7 @@ import { StartDetector } from "../../src/app/startDetect";
 import { MOVE_NAMES, NORMAL, ORIENTATIONS, VIEW, apply, applyMove, faceOfNormal, inverseMove, statesEqual } from "../../src/cube/model";
 import { stickerIds } from "../../src/cube/stickers";
 import { TrackerEngine } from "../../src/track/engine";
-import type { FrameReading } from "../../src/track/observer";
+import { ARUCO_OBSERVER, type FrameReading } from "../../src/track/observer";
 import type { OfflineForward } from "../../src/track/offline";
 import { LatticeTracker, SWIFT_LATTICE } from "../../src/track/shape/lattice";
 import { type LatFrame, decodeLat, encodeLat } from "../../src/track/shape/latticeWire";
@@ -29,6 +29,7 @@ import type { LayerHint, LiveStateOptions } from "../../src/track/liveState";
 import { type SightFrame, sightFrame } from "../../src/track/sight";
 import { slotsPlausible } from "../../src/track/slotCheck";
 import type { DecodedMove } from "../../src/track/types";
+import { DelayLine, pathTo } from "../../src/ui/liveDelay";
 import { markersOf, orderedSlotJump } from "../../src/vision/arucoFrame";
 import { DEFAULT_PIPELINE, frameReading, processFrame } from "../../src/vision/pipeline";
 import { REFINE_PIPELINE, type RefineInput, type RefineResult, Refiner } from "../../src/vision/refine";
@@ -271,9 +272,7 @@ it("比べる", () => {
       let lastBase = 0;
       const firstAt = new Map<number, number>();
       const shows = SHOW.map((d) => new DelayedShow(d, start));
-      const past: { t: number; state: Uint8Array }[] = []; // その時に出していた状態（変わったときだけ）
-      let brokeAt = -Infinity; // 手順のつながらない所ができた時刻
-      let baseWas = 0;
+      const line = new DelayLine(start);
       let used = 0;
       let usedIn = 0;
       let lag = -Infinity; // LS_SEEDS=5: 読みの 3% を乱数で落として N 回通し、平均と幅を見る。LS_DROP=0.3 で落とす割合（外れは 1 回起きると長く続き、読みが少し違うだけで 1 本の数字が何十ポイントも動く）
@@ -294,18 +293,13 @@ it("比べる", () => {
           lags.push(lag - times[i]);
         }
         if (SHOW.length && ref) {
-          const b = run.base?.() ?? 0;
-          if (b !== baseWas) brokeAt = T;
-          baseWas = b;
-          const cur = run.shown(0, T).state;
-          if (!past.length || !statesEqual(past[past.length - 1].state, cur)) past.push({ t: T, state: cur });
+          // 本体と同じ流し方（src/ui/liveDelay.ts）。手順の始まりの状態は、ソルブ中の推定・追跡のどちらも base か始まりの状態
+          const live = run.engine?.live;
+          line.push({ moves: run.moves?.() ?? [], base: (live ? live.best().base : run.engine?.base) ?? null, view: (live ? null : run.engine?.view) ?? null }, T, Math.max(...SHOW));
           for (const sh of shows) {
             const t = T - sh.delay;
             if (t < s0 - 100 || t > s1) continue;
-            // 手順がつながらない所より前は、その時に出していた状態
-            let x: Uint8Array;
-            if (t < brokeAt) x = (past.findLast((q) => q.t <= t) ?? past[0]).state;
-            else x = run.shown(sh.delay, T).state;
+            const x = line.at(t);
             sh.push(t, x, t >= s0 ? truthAt(t).some((j) => statesEqual(S[j], x)) : null);
           }
         }
@@ -404,14 +398,6 @@ class DelayedShow {
     const m = matchMoves(this.moves, ref.moves.map((r) => ({ move: r.move, t: r.end })), 400);
     return { match: +((100 * this.same) / Math.max(1, this.n)).toFixed(1), moves: +((100 * m.hit) / m.truth).toFixed(1), extra: m.shown - m.hit, jumps: this.jumps };
   }
-}
-function pathTo(a: Uint8Array, b: Uint8Array): number[] | null {
-  for (let m = 0; m < 18; m++) if (statesEqual(applyMove(a, m), b)) return [m];
-  for (let m = 0; m < 18; m++) {
-    const x = applyMove(a, m);
-    for (let k = 0; k < 18; k++) if (statesEqual(applyMove(x, k), b)) return [m, k];
-  }
-  return null;
 }
 // 同じ軸の続いた手をまとめてから（R R と R2・R L と L R は同じ）、時刻が tol より離れない手だけを並びの順に突き合わせる
 function matchMoves(a: { move: number; t: number }[], b: { move: number; t: number }[], tol: number): { hit: number; truth: number; shown: number } {
@@ -634,6 +620,9 @@ function teamRunner(lat: LatFrame[], start: Uint8Array, v: Variant): Runner {
   };
   return {
     switched: () => all[lead].switched!(),
+    get engine() {
+      return all[lead].engine;
+    },
     moves: () => all[lead].moves!(),
     note: () => all[lead].note!(),
     push(i) {
@@ -659,7 +648,8 @@ function forwardRunner(lat: LatFrame[], start: Uint8Array, v: Variant, s0: numbe
     lattice: "only",
     native: true,
     latticeQuads: false,
-    engine: v.prior ? {} : { decoder: { priorWeight: 0 } },
+    // 観測の設定は本体（controller の observerOptions）と同じマーカー用
+    engine: { observer: ARUCO_OBSERVER, ...(v.prior ? {} : { decoder: { priorWeight: 0 } }) },
   };
   const refiner = new Refiner(null as never, input);
   const fwd = (refiner as unknown as { forward: OfflineForward }).forward.fwd;

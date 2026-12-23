@@ -10,6 +10,7 @@ URL の `?名前=値`。ネイティブ版は URL を付けられないので、
 | `?nativeread=0`（`cv-nativeread`・設定「精密解析を Swift で全部読む」） | オン（ネイティブのカメラのタイマーだけ） | 録画を読む形に戻す。オンなら、Swift が 240fps の全フレームを検出・当てはめした読みだけで解く |
 | `?jsrec=0`（`cv-jsrec`・設定「JS の録画を止める」） | 撮る | JS の録画を撮らず、ライブが速くなるかを比べる（早送りは 2D のキューブ・書き出しは映像なし・読みが途切れても解き直せない） |
 | `?nativelive=1`・`team`（`cv-nativelive`・設定「ライブの読み方」） | オフ | ライブも Swift の読みで回す。1 = 間引く・team = 全部のフレームを 8 本の追跡に配って多数決（`src/track/liveTeam.ts`） |
+| `?livedelay=100`・`500`（`cv-livedelay`・設定「ライブの 3D の遅れ」） | 0（なし） | 計測中の 3D（状態と傾き）をこの ms だけ遅らせて流す（`src/ui/liveDelay.ts`）。`?nativelive=team` と合わせて使う。100 = 自分用・500 = 対戦の相手側の見え方 |
 | `?nativelivegap=` | 15 | 上の読みを何 ms 以上あけて使うか |
 | `?nativecam=0`（設定「ネイティブのカメラを使う」） | オン | WebView のカメラに戻す |
 | `?nativefps=`・`?nativepull=` | 240・60 | ネイティブのカメラの fps・JS へ渡す fps の上限 |
@@ -56,7 +57,7 @@ URL の `?名前=値`。ネイティブ版は URL を付けられないので、
 
 | 切り替え | 意味 |
 |---|---|
-| `?debug` | 読み取りの図・処理時間・開発用の書き出しを出す |
+| `?debug` | 当てはめたキューブの線・マーカーの四隅・処理時間・開発用の書き出しを出す |
 | `?demo` | 合成カメラで動かす。E2E は `?demo=e2e` と `seed`・`moves`・`tps`・`view`・`timer`・`inspect`・`look`・`pad`（`src/main.tsx`・`src/synthetic/demo.ts`） |
 | `?scramble=` | 決まったスクランブルを出す |
 | `?bench=run`・`?vmaxfps=` | 測るモード（`#bench`。`docs/native.md`）・動画の解析で間引かない上限 |

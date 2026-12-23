@@ -1,6 +1,9 @@
 // 設定画面の「送り先」（開発・試し用の画面・ネイティブ版だけ）: 開発用の書き出しを iPhone からワンタップで GitHub のリリースに送るための鍵と送り先（src/native/upload.ts）。
 // 鍵は端末のキーチェーンに入れる（画面には末尾も出さない）。作り方は docs/native.md の「ワンタップで送る」
 import { useEffect, useState } from "preact/hooks";
+import { settingsStore, updateSettings } from "../app/settings";
+import { useStore } from "../app/store";
+import { autoSendStore } from "./autoSend";
 import { hasToken, setToken, setUploadTarget, uploadTarget } from "../native/upload";
 
 export function UploadCard() {
@@ -8,6 +11,8 @@ export function UploadCard() {
   const [token, setTok] = useState("");
   const [target, setTarget] = useState(uploadTarget());
   const [msg, setMsg] = useState<string | null>(null);
+  const auto = useStore(settingsStore, (s) => s.autoSend);
+  const queue = useStore(autoSendStore, (s) => s);
   useEffect(() => {
     void hasToken().then(setSaved, () => setSaved(false));
   }, []);
@@ -29,6 +34,21 @@ export function UploadCard() {
           鍵を入れると、止めた後の画面の「書き出す」の隣に「送る」が出て、書き出しを 1 回で GitHub のリリースに送れます。鍵は GitHub の「細かい権限のトークン」（このリポジトリだけ・Contents の読み書きだけ）。{saved === null ? "" : saved ? "鍵は入っています。" : "鍵はまだありません。"}
         </p>
         <div class="form">
+          <label class="field">
+            <span>自動で送る</span>
+            <span>
+              <select value={auto} onChange={(e) => updateSettings({ autoSend: (e.target as HTMLSelectElement).value as typeof auto })}>
+                <option value="off">しない</option>
+                <option value="odd">おかしいソルブだけ</option>
+                <option value="all">全部</option>
+              </select>
+            </span>
+            <span class="desc">
+              おかしい = 深い解き直しになった・待ちが 10 秒以上・確定しなかった。Wi-Fi のときだけ、計測していない間に送ります。送り先が公開のリポジトリなら送りません。
+              {queue.waiting > 0 && ` 送るのを待っているもの ${queue.waiting} 本。`}
+              {queue.error && ` 前の失敗: ${queue.error}`}
+            </span>
+          </label>
           <label class="field">
             <span>リポジトリ</span>
             <span>

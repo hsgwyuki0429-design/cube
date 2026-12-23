@@ -2,9 +2,10 @@
 // キューブの所だけを切り抜いた映像と、同じ大きさ・同じ向きのライブの 3D を並べる（縦持ちは上下・横持ちは左右）。画面録画がそのまま縦動画になる。
 // 2 つはいつも同じ大きさの正方形（src/split.css の --sq）。成績・残りの手・戻し方は映像の下の端に黒地の白い文字で重ねる。
 // タイマーの計測中はその行・下のバーを隠す（`focus`。下のバーはインスペクションでも隠す）
-import { useEffect } from "preact/hooks";
+import { useEffect, useMemo } from "preact/hooks";
 import { controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
+import { liveDelayMs } from "../native/nativeReads";
 import { averageOf, effectiveTime, formatTime } from "../app/storage";
 import { padStore } from "../app/ganTimer";
 import { useStore } from "../app/store";
@@ -212,6 +213,9 @@ function CubeInset() {
   const mirror = useStore(controller.store, (s) => s.mirror);
   const demo = useStore(controller.store, (s) => s.demo);
   const doneId = useStore(timerStore, (t) => (t.phase === "done" ? (t.result?.id ?? null) : null));
+  // 計測中だけ、決まった遅れで流す（?livedelay=・設定「ライブの 3D の遅れ」）
+  const solving = useStore(timerStore, (t) => t.phase === "solving");
+  const delayMs = useMemo(() => (solving ? liveDelayMs() : 0), [solving]);
   if (!cube) return null;
   // 見えているキューブと同じ状態にする: いまの見え方に一番合う仮説の手順（確定を待つと、その間 3D が見えているキューブとずれた）。
   // 足された手は回して見せ、解釈が変わったら回さずにその状態へ切り替える（LiveCube3D）。手順を追えずに見えている色に合わせて
@@ -227,7 +231,7 @@ function CubeInset() {
   return (
     <div class={`cube-inset${party ? " party" : ""}`}>
       {party && <Celebrate key={party} />}
-      <LiveCube3D epoch={cube.epoch} setupMoves={cube.setupMoves} moves={moves} moveSeen={moveSeen} orient={orient} follow={follow} mirror={mirror && !demo} base={track?.base ?? null} seen={track?.view ?? null} agreed={track?.agreed} />
+      <LiveCube3D epoch={cube.epoch} setupMoves={cube.setupMoves} moves={moves} moveSeen={moveSeen} orient={orient} follow={follow} mirror={mirror && !demo} base={track?.base ?? null} seen={track?.view ?? null} agreed={track?.agreed} delayMs={delayMs} track={track} />
     </div>
   );
 }

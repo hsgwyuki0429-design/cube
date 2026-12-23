@@ -3,7 +3,7 @@ import { useState } from "preact/hooks";
 import { controller } from "../app/controller";
 import { isNative } from "../native/highFps";
 import { camLockDenom, nativeCamOn, setCamLockDenom, setNativeCamOn } from "../native/nativeCamera";
-import { type NativeLiveMode, jsRecOn, nativeLiveMode, nativeReadOn, setJsRecOn, setNativeLiveMode, setNativeReadOn } from "../native/nativeReads";
+import { type NativeLiveMode, jsRecOn, liveDelayMs, nativeLiveMode, nativeReadOn, setJsRecOn, setLiveDelayMs, setNativeLiveMode, setNativeReadOn } from "../native/nativeReads";
 import { DetectBenchPanel } from "./DetectBenchPanel";
 import { exportLiveLog } from "./liveLogExport";
 import { exportRecording } from "./recordingExport";
@@ -19,7 +19,7 @@ export function DevSettings() {
         <Field label="開発用の書き出し" desc="止めた後の画面に「書き出す」と、最後のソルブの様子を出します。録画・ライブの記録・解析の結果が 1 つのファイルになります。映像が入るので送る相手に注意。iPhone は「ファイルに保存」で">
           <Toggle k="devExport" />
         </Field>
-        <Field label="読み取りを表示" desc="カメラの映像に、読み取った面とマスを重ねます。赤い × は読めないマス">
+        <Field label="読み取りを表示" desc="カメラの映像に、当てはめたキューブの線を重ねます。回っている層は色が変わります">
           <Toggle k="showReadings" />
         </Field>
         <Field label="別々に書き出す" desc="ライブの記録は直前 2 分（映像なし）。録画は直前のソルブで、次のソルブを始めると消えます" group>
@@ -53,6 +53,7 @@ function NativeCards() {
   const [read, setRead] = useState(nativeReadOn());
   const [rec, setRec] = useState(jsRecOn());
   const [live, setLive] = useState(nativeLiveMode());
+  const [delay, setDelay] = useState(liveDelayMs());
   return (
     <>
       <Card title="240fps のカメラ">
@@ -98,6 +99,20 @@ function NativeCards() {
             <option value="off">今まで通り</option>
             <option value="thin">Swift・間引く</option>
             <option value="team">Swift・8 本の多数決</option>
+          </select>
+        </Field>
+        <Field label="ライブの 3D の遅れ（試し）" desc="計測中の 3D を、決まった分だけ遅らせて流します。テンポはそのままで、飛びが減り、手を回して見せられます。0.1 秒は自分用、0.5 秒は対戦の相手側の見え方。「Swift・8 本の多数決」と合わせて使います。次のソルブから">
+          <select
+            value={String(delay)}
+            onChange={(e) => {
+              const ms = Number((e.target as HTMLSelectElement).value);
+              setLiveDelayMs(ms);
+              setDelay(ms);
+            }}
+          >
+            <option value="0">なし</option>
+            <option value="100">0.1 秒</option>
+            <option value="500">0.5 秒</option>
           </select>
         </Field>
         <Field label="カメラの固定" desc="シャッターをこの速さに、ピントと色合いをその時の値で止めます。ぶれは減り、暗い所ではざらつきます">
