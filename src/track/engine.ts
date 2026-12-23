@@ -8,6 +8,7 @@ import { ColorModel, type ColorModelOptions } from "./colorModel";
 import { type DecoderOptions, type Hypothesis, type HypothesisOrigin, MoveDecoder, observationCost } from "./decoder";
 import { movePrior } from "./prior";
 import { snapToObservation } from "./snap";
+import { type GuidePath, type Located, PathFinder } from "./relocate";
 import { FaceObserver, type FrameReading, type ObserverOptions } from "./observer";
 import { DEFAULT_TIMING, type LoggedFrame, type MoveTiming, type TimingOptions, moveTiming } from "./timing";
 import { OrientTracker, type OrientOptions } from "./orient";
@@ -37,6 +38,9 @@ export interface EngineOptions {
   snapToView?: boolean;
   // 見失ったところからの復帰（ライブ）: 見失う直前の確かな状態から、後で読めたステッカーが全部合う手順を探して仮説に足す（src/track/recover.ts）
   recover?: boolean | Partial<RecoverOptions>;
+  // スクランブル中（snapToView を使わない間）に案内の手順を渡す: 合わない見え方が続いたら、案内の道筋のどこかに合う状態へ戻る。道筋にも、その近くにも
+  // 合う所がなければ、見えているマスで上書きする（src/track/relocate.ts）。null = 渡さない
+  path?: GuidePath | null;
   // キューブ全体の向きを手とは別に追う（ライブ。src/track/orient.ts）: 前後のフレームで同じ面を突き合わせ、観測ごとに前の観測から
   // 動いていないステッカーをデコーダに渡す（デコーダの trackedOrient で使う）。push に見え方（sight）を渡したときだけ外枠を使える
   orient?: boolean | Partial<OrientOptions>;
@@ -73,6 +77,9 @@ const ANCHOR_COST = 0.5;
 const RECOVER_MS = 2500;
 const RECOVER_GAP_MS = 100;
 const RECOVER_BONUS = 0.3;
+// スクランブル中に見失ったところからの復帰（path）: 合わない見え方がこれだけ続いたら、道筋の近く・見えているマスでの上書きを試す
+const PATH_NEAR_MS = 450;
+const PATH_SNAP_MS = 650;
 const INJECT_COST = 0.5; // 作り変えた仮説を足すときの上乗せ（観測をよく説明する分 SNAP_GAIN より小さいので、足した時点では一番になる）
 const MAX_REPEATS = 2; // 同じ読みで出し直す回数の上限（指で隠れたままの誤読を重ねすぎない）
 
@@ -99,6 +106,8 @@ export interface TrackUpdate {
   // ライブの状態の推定（EngineOptions.pieces）: 候補の状態がどれも同じ手順で説明できる手の数（3D で層を回して見せてよいのはこれより前の手だけ。
   // ほかは塗り替える）。今までの追跡では出さない
   agreed?: number;
+  // スクランブル中（EngineOptions.path）に案内のどこにも合わず、見えているマスで上書きした。見えていない面は推測なので、全部の面を見直すまで true
+  guessed?: boolean;
 }
 
 // マスごとの確からしさ。添え字はキューブ固定の facelet（最良の仮説の状態の並び）。
@@ -211,6 +220,7 @@ export class TrackerEngine {
     this.timingOpts = options.timing ?? {};
     this.snapToView = !!options.snapToView;
     this.recoverOpts = options.recover ? (options.recover === true ? {} : options.recover) : null;
+    this.path = options.path ? new PathFinder(options.path) : null;
     if (options.personal?.length && this.decoder.prior) this.decoder.prior = movePrior(options.personal);
     if (options.orient) this.orient = new OrientTracker(options.orient === true ? {} : options.orient);
     if (options.pieces !== undefined) {
@@ -310,6 +320,12 @@ export class TrackerEngine {
   recoverMs = 0; // 復帰の探索にかかった時間の合計（調査用）
   recoverMax = 0; // 1 回の探索にかかった時間の最大（調査用）
   recoverTries = 0; // 探索した回数（調査用）
+  // スクランブル中の復帰（EngineOptions.path）: pathBad = 合わない見え方が始まった時刻と観測の数・pathLost = 上書きを始めた時刻（その後に全部の
+  // ステッカーを見るまで。続けて上書きしても数え直さない: 数え直すと、先に見せた面をもう一度見せるまで案内が戻らない）
+  private path: PathFinder | null = null;
+  private pathBad: { t: number; n: number } | null = null;
+  private pathLost: number | null = null;
+  relocations = 0; // 道筋に戻した・上書きした回数（調査用）
   private snaps = 0; // 作り変えた仮説を足した回数
   // 一番合う仮説が作り変えで足した仮説（の続き）なら、その作り変え
   get base(): TrackUpdate["base"] {
@@ -330,6 +346,11 @@ export class TrackerEngine {
         this.view = null;
         this.snapStreak = 0;
       }
+    }
+    if (options.path !== undefined) {
+      this.path = options.path ? new PathFinder(options.path) : null;
+      this.pathBad = null;
+      this.pathLost = null;
     }
     if (options.personal && this.decoder.options.priorWeight > 0) this.decoder.prior = movePrior(options.personal);
     if (options.piecesMix !== undefined) this.mix = options.piecesMix ? { windowMs: 300, margin: 4, ...(options.piecesMix === true ? {} : options.piecesMix) } : null;
@@ -547,7 +568,7 @@ export class TrackerEngine {
     if (this.snapToView && !recovered) {
       this.snap(obs);
       this.preferSolved(obs);
-    }
+    } else if (this.path && !recovered) this.relocate(obs, this.path);
     const best = this.decoder.best();
     this.markSeen(obs);
     // デコーダが確信していて、観測とよく合っているときだけ代表色を寄せる
@@ -604,11 +625,51 @@ export class TrackerEngine {
     return true;
   }
 
+  // スクランブル中に見失ったところからの復帰。1 回の読み違いでは動かさない: 合わない観測が 2 つ続いてから
+  private relocate(obs: Observation, path: PathFinder): void {
+    const best = this.decoder.best();
+    if (best.obsCost < SNAP_COST) {
+      this.pathBad = null;
+      const on = path.follow(best.state);
+      if (this.pathLost !== null && (on || this.seenSince(this.pathLost))) this.pathLost = null;
+      return;
+    }
+    this.pathBad = { t: this.pathBad?.t ?? obs.t, n: (this.pathBad?.n ?? 0) + 1 };
+    if (this.pathBad.n < 2) return;
+    const orients = orientsOf(obs, [best.orient]);
+    const lasted = obs.t - this.pathBad.t;
+    let found: Located[] = path.find(obs, orients).slice(0, 4);
+    const onPath = found.length > 0;
+    if (!found.length && lasted >= PATH_NEAR_MS) found = path.findNear(obs, orients);
+    if (!found.length && (lasted >= PATH_SNAP_MS || this.pathLost !== null)) {
+      const r = snapToObservation(best.state, best.orient, obs);
+      if (r && r.cost <= best.obsCost - SNAP_GAIN) {
+        found = [{ ...r, done: path.done }];
+        this.pathLost ??= obs.t;
+      }
+    } else if (found.length) this.pathLost = null;
+    if (!found.length) return;
+    const at = this.decoder.bestMoves().length;
+    // 同じくらい合う所がいくつもあれば、最後にいた所に近いものを先に（後の観測で決まる）
+    found.forEach((f, k) => {
+      this.snaps++;
+      const cost = observationCost(f.state, f.orient, obs);
+      this.decoder.inject(f.state, f.orient, cost, { n: this.snaps, at, state: Array.from(f.state), t: obs.t }, k * 0.05 - (onPath ? RECOVER_BONUS : 0));
+    });
+    path.follow(this.decoder.best().state);
+    this.relocations++;
+    this.pathBad = null;
+  }
+
   // 錨にしてよい仮説: 作り変えで足した仮説（の続き）は、見えていない面が推測なので、作り変えた後にどのステッカーも一度は見直してから
   // （実物のソルブで、推測のままの状態を錨にして、そこから間違った手順に復帰していた）
   private trusted(h: Hypothesis): boolean {
     if (!h.origin) return true;
-    for (let s = 0; s < 54; s++) if (s % 9 !== 4 && this.lastSeen[s] < h.origin.t) return false;
+    return this.seenSince(h.origin.t);
+  }
+
+  private seenSince(t: number): boolean {
+    for (let s = 0; s < 54; s++) if (s % 9 !== 4 && this.lastSeen[s] < t) return false;
     return true;
   }
 
@@ -840,6 +901,7 @@ export class TrackerEngine {
             view: this.view ? { ...this.view, n: 1e6 * this.mixSwitches + this.view.n } : null,
           }
         : { base: this.base, view: this.view }),
+      ...(this.pathLost !== null ? { guessed: true } : {}),
     };
   }
 }

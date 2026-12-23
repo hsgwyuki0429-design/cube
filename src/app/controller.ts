@@ -7,6 +7,7 @@ import { F, isSolved, solvedState } from "../cube/model";
 import { setupMovesFor } from "../cube/solver";
 import { FaceCapture, type ScanResult, type ScanStep, type ScannedFace, assembleScan, scanSteps } from "../scan/scan";
 import { analyzeState, type StateProblem } from "../cube/pattern";
+import type { GuidePath } from "../track/relocate";
 import type { EngineOptions, TrackUpdate } from "../track/engine";
 import { type CameraInfo, CameraSource, cameraErrorMessage, listCameras } from "../vision/camera";
 import { type CameraPace, type NativeStream, discardNative, nativeRecStart, nativeRecStop, startNativeStream, useNativeCamera } from "../native/nativeCamera";
@@ -360,6 +361,7 @@ class Controller {
   readonly liveRest = new LiveRest();
   lastCamT = 0; // 最後に届いたカメラのフレームの撮影時刻（画面の図の遅れを測る: perfLog の drawLag） // 止めた後の残りの解析の間（ライブの認識を休む）
   private snapLive = true; // ライブの作り変えを使うか（タイマーのスクランブル中は使わない）
+  private guidePath: GuidePath | null = null; // スクランブル中の案内の手順（見失ったときに戻る先: src/track/relocate.ts）
   private piecesLive = false; // ソルブ中のライブの状態の推定を使うか（タイマーの計測中だけ）
   private solvingNow = false; // タイマーの計測中
 
@@ -381,6 +383,13 @@ class Controller {
   setLiveSnap(on: boolean): void {
     if (this.snapLive === on) return;
     this.snapLive = on;
+    this.vision?.setTrackingOptions(this.liveEngineOptions());
+  }
+
+  // スクランブル中の案内の手順を追跡に渡す（null = 案内していない）
+  setGuidePath(path: GuidePath | null): void {
+    if (this.guidePath === path) return;
+    this.guidePath = path;
     this.vision?.setTrackingOptions(this.liveEngineOptions());
   }
 
@@ -528,6 +537,8 @@ class Controller {
       snapToView: this.snapLive,
       // 見失ったら、見失う前の確かな状態から後で読めたステッカーが全部合う手順を探して戻る（src/track/recover.ts）
       recover: true,
+      // スクランブル中は案内の手順のどこかに戻る。どこにも合わなければ見えているマスで上書きする
+      path: this.guidePath,
       // ソルブ中は状態を表の AND で推定する（setLivePieces。false の間もセンターの向きを見ておく）
       ...(LIVE_PIECES ? { pieces: this.piecesLive && (LIVE_RESYNC || LIVE_ROT_OFF) ? { ...(LIVE_RESYNC ? { resyncN: 3 } : {}), ...(LIVE_ROT_OFF ? { rotBits: 0 } : {}) } : this.piecesLive } : {}),
       ...(LIVE_PIECES && LIVE_MIX ? { piecesMix: true } : {}),
