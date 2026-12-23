@@ -81,7 +81,7 @@
 | 進まなければやり直す（`STALL_MS`） | 30 秒進みが届かなければ Worker を作り直す | ○ | なし | `controller.ts` | — | #94 以前 |
 | 解析中に落ちたら残す（`crashGuard.ts`） | 段階を端末に残す | ○ | なし | `controller.ts` | — | #94 以前 |
 | 検出を別の Worker に（`DetectPool`） | 精密解析の検出を別の Worker で並べる | △（動画ファイルだけ） | `?refinepool=` | `vision.worker.ts` | — | #94 以前 |
-| 止めた後の画面への知らせ（`showFeed.ts`） | 読み・探索の枝を 1 秒 10 回まで | ○ | `RefineInput.show` | `Refiner.onFrame`・`onSearch` | 結果・時間は変わらない | #128 |
+| 録画に重ねる線の知らせ（`fitFeed.ts`） | フレームごとの当てはめたキューブを 0.25 秒ごとに | ○ | `RefineInput.fitsTo` | `Refiner.onFrame`・`fitNow` | 結果・時間は変わらない | #128 |
 
 ## 3. ライブ（`src/track/engine.ts`・`liveState.ts`・`src/app` ほか）
 

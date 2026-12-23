@@ -57,10 +57,10 @@
   Web 版と、Swift の読みが使えないときの予備
 - `NativeReader.swift` が 1 フレームごとに読み、`cvframe://localhost/reads` で渡す（受け側は `src/native/nativeReads.ts`、書き方は `src/track/shape/latticeWire.ts`）
 - 精密解析（ネイティブのカメラのタイマーの既定。外すのは `?nativeread=0`）: 録画は読まず、この読みだけで解く（Worker の `stream-native` → `Refiner.fromNative`）。読みを始められない・録画はあるのに
-  読みが 0.5 秒より長く途切れた（`src/vision/readGaps.ts`）なら録画で解き直す。JS の録画はそのため・早送りの画面・書き出しのために撮る（`?jsrec=0` で撮らずに比べられる）
+  読みが 0.5 秒より長く途切れた（`src/vision/readGaps.ts`）なら録画で解き直す。JS の録画はそのため・240fps の動画が開けないときの控え・書き出しのために撮る（`?jsrec=0` で撮らずに比べられる）
 - ライブ（設定の「ライブも Swift で読む」）: カメラのフレームは Worker に渡さず、読みを 15ms 以上あけて使う（間引きは応急処置）。当てはめが層の回転を見ているフレームは使わない（`NativeLive.skipTurn`）。
   `controller.startLiveReads` → `VisionClient.submitNative` → Worker の `native-live` → `src/track/shape/nativeLive.ts`。精密解析も Swift で読むなら同じ読みを分けて使う（`ReadsCollector`）
-- どちらで読んだかは、止めた後の画面と要約の先頭に出る。ネイティブのカメラが動いていなければ、設定がオンでも 60fps の録画を読む
+- どちらで読んだかは、要約の先頭に出る。ネイティブのカメラが動いていなければ、設定がオンでも 60fps の録画を読む
 - 良し悪しは目で読んだ正解との一致で決める。CI（`.github/workflows/detect.yml`）は JS と同じ結果かを照らす形（検出は `nativeDetect`、当てはめは `nativeLattice` の書き出し → `swift test`）。
   Swift の当てはめの既定が JS と違う所は、JS では既定オフの設定にして、`SWIFT_LATTICE`（`lattice.ts`）に Swift の既定を書く。照らす材料・`Refiner.simNative`・`NativeLive` の当てはめ直しはこれを渡す
   （今は `holdBody`: カメラを向いた面だけが写っていて体が速く回ったことになるなら、体はそのまま・その層を回したと見る。3D 用の 2 つ目の当てはめには入れない）

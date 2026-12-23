@@ -16,13 +16,14 @@ export interface LiveFit {
   held: boolean; // このフレームでは合うマーカーが足りず、前の姿勢のまま
 }
 
-const make = (t: number, cam: Camera, out: LatticeOut): LiveFit | null =>
+/** 当てはめ 1 回分の答えから（見失っていれば null） */
+export const fitFrom = (t: number, cam: Camera, out: LatticeOut): LiveFit | null =>
   out.pose && out.status !== "lost"
     ? { t, width: Math.round(cam.cx * 2), height: Math.round(cam.cy * 2), f: cam.f, pose: out.pose, turn: out.turn, held: out.status === "coast" }
     : null;
 
 /** Swift の読み 1 枚から。四角も使った 2 つ目の当てはめ（見えた通りの 3D 用）があればそちら */
-export const fitOf = (fr: LatFrame): LiveFit | null => make(fr.t, fr.cam, fr.motion ?? fr.out);
+export const fitOf = (fr: LatFrame): LiveFit | null => fitFrom(fr.t, fr.cam, fr.motion ?? fr.out);
 
 const FOCAL_EVERY = 30; // 焦点距離を面から見直す間隔（フレーム。src/track/shape/latticeRead.ts と同じ）
 
@@ -40,7 +41,7 @@ export class LiveFitter {
       this.focal.estimate(faces, width, height);
       tr.cam.f = this.focal.focal;
     }
-    return make(t, tr.cam, tr.step(t, markers, []));
+    return fitFrom(t, tr.cam, tr.step(t, markers, []));
   }
 }
 
