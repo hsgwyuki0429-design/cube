@@ -1,6 +1,6 @@
 // ネイティブ版だけ: 開発用の書き出しを iPhone からワンタップで GitHub のリリースに送る（native/highfps の UploadPlugin.swift・docs/native.md の「ワンタップで送る」）。
 // 鍵はリポジトリ 1 つの Contents（読み書き）だけを許した細かい権限のトークン。端末のキーチェーンに入れ、JS には送るときだけ読む。
-// 送り先（リポジトリ・リリースのタグ）は端末に覚える。リリースがなければ作る（下書きではない pre-release）。同じ名前があれば末尾に番号を足す。
+// 送り先（リポジトリ・リリースのタグ）は端末に覚える。リリースがなければ作る（下書きではない pre-release）。同じ名前（ソルブの日時が入る）がもう上がっていれば送らない。
 // 大きなファイル（240fps の録画）は WebView を通さず、ファイルのまま Swift の URLSession で送る
 import { registerPlugin } from "@capacitor/core";
 import { isNative } from "./highFps";
@@ -10,7 +10,7 @@ interface UploadPlugin {
   secretGet(o: { key: string }): Promise<{ value?: string }>;
   fileAppend(o: { name: string; base64: string; reset?: boolean }): Promise<{ path: string }>;
   request(o: { url: string; token: string; method?: string; body?: string }): Promise<{ status: number; body: string }>;
-  upload(o: { url: string; token: string; path: string; contentType?: string }): Promise<{ status: number; body: string }>;
+  upload(o: { url: string; token: string; path: string; contentType?: string; wifiOnly?: boolean }): Promise<{ status: number; body: string }>;
 }
 const Upload = registerPlugin<UploadPlugin>("Upload");
 
@@ -63,8 +63,17 @@ async function blobToFile(name: string, blob: Blob, progress?: (s: string) => vo
 
 const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, "_");
 
-/** files をリリースに送る。送ったファイルの URL を返す（だめなら例外: 文はそのまま画面に出す） */
-export async function uploadFiles(files: UploadFile[], progress?: (s: string) => void): Promise<string[]> {
+/** 送り先のリポジトリが非公開か（確かめられなければ例外） */
+export async function targetIsPrivate(): Promise<boolean> {
+  const token = (await Upload.secretGet({ key: TOKEN_KEY })).value;
+  if (!token) throw new Error("送り先の鍵がありません（設定 → 送り先）");
+  const r = await Upload.request({ url: `https://api.github.com/repos/${uploadTarget().repo}`, token });
+  if (r.status !== 200) throw new Error(`送り先のリポジトリを開けません（${r.status}）`);
+  return (JSON.parse(r.body) as { private?: boolean }).private === true;
+}
+
+/** files をリリースに送る。送ったファイルの URL を返す（だめなら例外: 文はそのまま画面に出す）。wifiOnly: モバイル通信では送らない */
+export async function uploadFiles(files: UploadFile[], progress?: (s: string) => void, opts: { wifiOnly?: boolean } = {}): Promise<string[]> {
   const token = (await Upload.secretGet({ key: TOKEN_KEY })).value;
   if (!token) throw new Error("送り先の鍵がありません（設定 → 送り先）");
   const { repo, tag } = uploadTarget();
@@ -75,16 +84,20 @@ export async function uploadFiles(files: UploadFile[], progress?: (s: string) =>
     r = await Upload.request({ url: `${api}/releases`, token, method: "POST", body: JSON.stringify({ tag_name: tag, name: `書き出し（${tag}）`, prerelease: true, body: "CubeVision の開発用の書き出し（iPhone から送ったもの）" }) });
   }
   if (r.status < 200 || r.status >= 300) throw new Error(`リリースを開けません（${r.status}: ${r.body.slice(0, 160)}）`);
-  const rel = JSON.parse(r.body) as { id: number; html_url: string; assets?: { name: string }[] };
-  const taken = new Set((rel.assets ?? []).map((a) => a.name));
+  const rel = JSON.parse(r.body) as { id: number; html_url: string; assets?: { id: number; name: string; state: string; browser_download_url: string }[] };
   const out: string[] = [];
   for (const [k, f] of files.entries()) {
-    let name = safeName(f.name);
-    for (let n = 2; taken.has(name); n++) name = safeName(f.name).replace(/(\.[^.]+)?$/, `-${n}$1`);
-    taken.add(name);
+    const name = safeName(f.name);
+    const old = rel.assets?.find((a) => a.name === name);
+    if (old?.state === "uploaded") {
+      out.push(old.browser_download_url);
+      continue;
+    }
+    // 途中で切れた残り（starter）があると同じ名前で送れないので消す
+    if (old) await Upload.request({ url: `${api}/releases/assets/${old.id}`, token, method: "DELETE" });
     const path = "path" in f ? f.path : await blobToFile(name, f.blob, (s) => progress?.(`${k + 1}/${files.length} ${s}`));
     progress?.(`${k + 1}/${files.length} 送っています…`);
-    const u = await Upload.upload({ url: `https://uploads.github.com/repos/${repo}/releases/${rel.id}/assets?name=${encodeURIComponent(name)}`, token, path, contentType: f.type });
+    const u = await Upload.upload({ url: `https://uploads.github.com/repos/${repo}/releases/${rel.id}/assets?name=${encodeURIComponent(name)}`, token, path, contentType: f.type, wifiOnly: opts.wifiOnly });
     if (u.status < 200 || u.status >= 300) throw new Error(`${name} を送れません（${u.status}: ${u.body.slice(0, 160)}）`);
     out.push((JSON.parse(u.body) as { browser_download_url: string }).browser_download_url);
   }
