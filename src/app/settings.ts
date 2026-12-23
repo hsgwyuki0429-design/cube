@@ -24,7 +24,7 @@ export interface Settings {
   stableMs: number;
   cameraFps: number;
   rotationCost: number;
-  showReadings: boolean; // 読み取りを表示（カメラの映像の上に面の格子・マス・面の札。既定はオフ: src/ui/CameraView.tsx）
+  showReadings: boolean; // 読み取りを表示（カメラの映像に、当てはめたキューブの線を重ねる。既定はオフ: src/ui/fitShow.ts）
   captureAdvice: boolean; // 撮り方の案内（近づける・明るく・真ん中に…）を出す（src/app/captureAdvice.ts）
   accent: string; // アクセントの色（src/ui/accent.ts の ACCENTS）
   devExport: boolean; // 開発用の書き出し: 止めた後の画面に「書き出す」と最後のソルブの様子を出す（?debug でも出る: src/ui/DevExport.tsx）

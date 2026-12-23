@@ -29,6 +29,8 @@ export interface NativeStream {
   stats(): { pulled: number; empty: number; failed: number; fetchMs: number };
   /** 時刻の組（直近 MAX_CLOCK 個） */
   clock(from?: number): ClockSample[];
+  /** 時刻 at（performance.now、ms）に canvas にあったフレームの撮影時刻（秒。まだなければ null） */
+  ptsAt(at: number): number | null;
 }
 
 const MAX_CLOCK = 20000;
@@ -189,6 +191,7 @@ export async function startNativeStream(zoom = 1): Promise<NativeStream> {
     },
     stats: () => ({ pulled, empty, failed, fetchMs: pulled ? Math.round((fetchSum / pulled) * 10) / 10 : 0 }),
     clock: (from = -Infinity) => clock.filter((c) => c.at >= from),
+    ptsAt: (at) => clock.findLast((c) => c.at <= at)?.pts ?? null,
   };
 }
 

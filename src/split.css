@@ -245,14 +245,14 @@
   background: #1b1b1b;
   overflow: hidden;
 }
-/* 切り抜き: 映像・余白の絵・読み取りの図をまとめてずらす */
+/* 切り抜き: 映像・余白の絵・重ねる線をまとめてずらす */
 .cam-view {
   position: absolute;
   inset: 0;
   transform-origin: 50% 50%;
   will-change: transform;
 }
-/* 読み取りの図は映像のはみ出した分まで広げて描く（CameraView の --spill-x・--spill-y） */
+/* 重ねる絵は映像のはみ出した分まで広げて描く（CameraView の --spill-x・--spill-y） */
 .cam-view canvas:not(.backdrop) {
   left: calc(-1 * var(--spill-x, 0px));
   top: calc(-1 * var(--spill-y, 0px));

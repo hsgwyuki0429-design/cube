@@ -1,39 +1,18 @@
-// カメラ映像と、検出結果のオーバーレイ（スキャン中の隠れたセル。読み取りの図 = 面の格子・マス・面の札は ?debug か設定の「読み取りを表示」の
-// ときだけ。マーカーの四隅・処理時間の文字は ?debug のときだけ）。読み取りの図は今の方式に合わせる: マスはマーカーの ID を直接読めたら
-// その ID のステッカーの色（揃った状態の facelet → その面の表示色）、ID はあるが直接は読んでいない（前のフレームから引き継いだなど）なら
-// 薄い印、ID がなければ「読めない」の印。そのフレームで 1 マスも直接読めなかった面（ライブが最近見えていた面の格子で追っているだけ）は描かない。
-// 色の分類では塗らない（ライブは色で補わない）。止めた後にライブが休んでいる間は描かない
+// カメラ映像と、その上に重ねる絵: 当てはめたキューブの線（?debug か設定の「読み取りを表示」のとき。src/ui/fitShow.ts）・スキャン中の隠れたマス・
+// マーカーの四隅と処理時間の文字（?debug のときだけ）。止めた後にライブが休んでいる間は線を描かない
 import { useEffect, useRef } from "preact/hooks";
 import { controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
 import { useStore } from "../app/store";
-import { ARUCO_NAMES } from "../aruco/palette";
-import { displayColors } from "../app/controller";
-import { type Mat3, type Pt, applyH } from "../vision/homography";
+import { type Pt, applyH } from "../vision/homography";
 import { slotPoint } from "../vision/layout";
 import type { FrameMessage } from "../vision/protocol";
 import { polygonPath } from "./canvas";
-import { SLOT_LABEL } from "./notation";
-import { cellH, type FaceLayer } from "../aruco/cube";
-import { cellReads } from "./readings";
+import { accentColor } from "./accent";
+import { drawFit } from "./fitShow";
 import { CropFollower, panFor } from "./cubeCrop";
 
-// 面の格子のまとまり: ふだんは 3×3 の 1 つ。回している途中の層があれば、本体（残りの 2 列）と層（外側の 1 列）
-function blocksOf(face: { H: Mat3; layer?: FaceLayer }): { H: Mat3; rect: [number, number, number, number]; layer: boolean }[] {
-  const L = face.layer;
-  if (!L) return [{ H: face.H, rect: [0, 0, 3, 3], layer: false }];
-  const [x0, y0, x1] = L.rect;
-  const body: [number, number, number, number] = x1 - x0 === 1 ? (x0 === 0 ? [1, 0, 3, 3] : [0, 0, 2, 3]) : y0 === 0 ? [0, 1, 3, 3] : [0, 0, 3, 2];
-  return [
-    { H: face.H, rect: body, layer: false },
-    { H: L.H, rect: L.rect, layer: true },
-  ];
-}
-
-const STICKER_DISPLAY = displayColors(ARUCO_NAMES);
 const STALE_MS = 400; // これだけ結果が届かなければ図を消す
-// その ID のステッカーの色（ID = 揃った状態の facelet 番号 → その面の表示色）
-const stickerColor = (id: number, display: string[] | null) => (display ?? STICKER_DISPLAY)[Math.floor(id / 9)] ?? "#888";
 
 // 余白に伸ばす映像の縁の幅（画面の画素）
 const EDGE_PX = 10;
@@ -84,7 +63,7 @@ function zoomOf(W: number, H: number, vw: number, vh: number, cover: boolean): {
   return { s, zoom: s / contain };
 }
 
-// crop: 枠の比率で切り抜き、映像のはみ出した向きだけキューブに合わせてずらす（プレイ画面の 2 分割: src/ui/cubeCrop.ts の panFor）。読み取りの図も同じだけずらす
+// crop: 枠の比率で切り抜き、映像のはみ出した向きだけキューブに合わせてずらす（プレイ画面の 2 分割: src/ui/cubeCrop.ts の panFor）。重ねる絵も同じだけずらす
 export function CameraView({ crop = false }: { crop?: boolean } = {}) {
   const app = useStore(controller.store, (s) => ({ camera: s.camera, error: s.cameraError, demo: s.demo, scanning: !!s.scan && !s.scan.result, vision: s.vision }));
   const mirrored = useStore(controller.store, (s) => s.mirror);
@@ -135,7 +114,7 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  // 切り抜き: なめらかに追い、映像・余白の絵・読み取りの図をまとめて拡大してずらす
+  // 切り抜き: なめらかに追い、映像・余白の絵・重ねる絵をまとめて拡大してずらす
   useEffect(() => {
     let raf = 0;
     let last = performance.now();
@@ -197,16 +176,22 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
   useEffect(() => {
     // 結果が届かなくなったら（止めた後の休み・カメラが止まった）古い図を消す
     let stale = 0;
+    let last: FrameMessage | null = null;
     const clear = () => {
+      last = null;
       const c = canvas.current;
       c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
     };
     controller.liveRest.onChange = (resting) => {
       if (resting) clear();
     };
-    const draw = (m: FrameMessage) => {
-      clearTimeout(stale);
-      stale = window.setTimeout(clear, STALE_MS);
+    // again: 同じ結果のまま、線だけ新しくして描き直す（Swift の当てはめが届いた・映像が次のフレームになった）
+    const draw = (m: FrameMessage, again = false) => {
+      last = m;
+      if (!again) {
+        clearTimeout(stale);
+        stale = window.setTimeout(clear, STALE_MS);
+      }
       const c = canvas.current;
       const video = controller.camera.video;
       if (!c || !video.videoWidth) return;
@@ -222,7 +207,7 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
       const ox = (W - m.width * s) / 2;
       const oy = (H - m.height * s) / 2;
       spill.current = [Math.max(0, -ox), Math.max(0, -oy)];
-      // ずらして映すときは、読み取りの図の canvas を映像のはみ出した分まで広げる（ずらした先にも図がある）
+      // ずらして映すときは、重ねる絵の canvas を映像のはみ出した分まで広げる（ずらした先にも図がある）
       const [ex, ey] = cropOn.current ? spill.current.map((v) => Math.round(v)) : [0, 0];
       const sx = `${ex}px`;
       const sy = `${ey}px`;
@@ -239,16 +224,19 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
       ctx.clearRect(-ex, -ey, W + 2 * ex, H + 2 * ey);
       const mirror = controller.store.get().mirror && !controller.store.get().demo;
       const map = ([x, y]: Pt): Pt => [mirror ? ox + (m.width - x) * s : ox + x * s, oy + y * s];
-      if (cropOn.current) {
+      if (cropOn.current && !again) {
         const outline: Pt[] = [];
         for (const f of m.faces) for (const [x, y] of [[0, 0], [3, 0], [3, 3], [0, 3]]) outline.push(map(applyH(f.H, x, y)));
         follower.current.see(panFor(outline, W, H, spill.current[0], spill.current[1]), performance.now());
       }
       const st = controller.store.get();
-      const display = st.cube?.display ?? null;
       const debug = settingsStore.get().debug;
-      // 読み取りの図: ?debug か設定の「読み取りを表示」。止めた後にライブが休んでいる間は描かない
-      const readings = (debug || settingsStore.get().showReadings) && !controller.liveRest.resting;
+      // 当てはめたキューブの線（ほかの絵より先に: 隠れる線を消しながら描く）。持ち方を変えた直後の、縦横の違う当てはめは描かない
+      const fit = controller.fitNow();
+      if (fit && Math.abs(fit.width * m.height - fit.height * m.width) < m.width * 2) {
+        const k = m.width / fit.width;
+        drawFit(ctx, fit, ([x, y]) => map([x * k, y * k]), accentColor(settingsStore.get().accent));
+      }
 
       if (debug) {
         ctx.strokeStyle = "rgba(255,0,255,0.7)";
@@ -261,75 +249,6 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
 
       for (const face of m.faces) {
         const anchor = face.slot === 2;
-        const reads = cellReads(face);
-        const direct = reads.filter((r) => r === "direct").length;
-        // 1 マスも直接読めなかった面は描かない（最近見えていた面の格子で追っているだけで、もう見えていないことがある）
-        const show = readings && direct > 0;
-        // 枠と格子: 回している途中の層（外側の 1 列）があれば、本体（残りの 2 列）と層を別々の格子で描く
-        const blocks = show ? blocksOf(face) : [];
-        for (const bl of blocks) {
-          const [x0, y0, x1, y1] = bl.rect;
-          const at = (x: number, y: number) => map(applyH(bl.H, x, y));
-          ctx.lineWidth = anchor ? 3 : 2;
-          ctx.strokeStyle = bl.layer ? "rgba(255,176,32,0.95)" : anchor ? "rgba(111,211,255,0.95)" : "rgba(111,211,255,0.6)";
-          polygonPath(ctx, [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)]);
-          ctx.stroke();
-          ctx.lineWidth = 1;
-          ctx.strokeStyle = bl.layer ? "rgba(255,176,32,0.5)" : "rgba(111,211,255,0.45)";
-          ctx.beginPath();
-          for (let x = x0 + 1; x < x1; x++) {
-            ctx.moveTo(...at(x, y0));
-            ctx.lineTo(...at(x, y1));
-          }
-          for (let y = y0 + 1; y < y1; y++) {
-            ctx.moveTo(...at(x0, y));
-            ctx.lineTo(...at(x1, y));
-          }
-          ctx.stroke();
-        }
-        // マス（小さな四角。層のマスは層の格子で置く）: 直接読めた = その ID のステッカーの色・直接は読んでいない ID = 薄い印・ID なし = 読めない
-        for (let cell = 0; cell < (show ? 9 : 0); cell++) {
-          const x = (cell % 3) + 0.5;
-          const y = Math.floor(cell / 3) + 0.5;
-          const Hc = cellH(face, cell);
-          const pts = ([[x - 0.17, y - 0.17], [x + 0.17, y - 0.17], [x + 0.17, y + 0.17], [x - 0.17, y + 0.17]] as Pt[]).map(([u, v]) => map(applyH(Hc, u, v)));
-          polygonPath(ctx, pts);
-          const read = reads[cell];
-          if (read === "direct") {
-            ctx.fillStyle = stickerColor(face.ids![cell], display);
-            ctx.fill();
-            ctx.lineWidth = 3;
-            ctx.strokeStyle = "rgba(0,0,0,0.75)";
-            ctx.stroke();
-            ctx.lineWidth = 1.5;
-            ctx.strokeStyle = "rgba(255,255,255,0.95)";
-            ctx.stroke();
-            ctx.lineWidth = 1;
-          } else if (read === "kept") {
-            // 薄い印: その ID の色を薄く・細い点線の枠
-            ctx.globalAlpha = 0.35;
-            ctx.fillStyle = stickerColor(face.ids![cell], display);
-            ctx.fill();
-            ctx.globalAlpha = 1;
-            ctx.setLineDash([3, 3]);
-            ctx.lineWidth = 1.2;
-            ctx.strokeStyle = "rgba(255,255,255,0.7)";
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.lineWidth = 1;
-          } else {
-            ctx.strokeStyle = "rgba(255,84,104,0.9)";
-            ctx.lineWidth = 2;
-            ctx.stroke();
-            ctx.beginPath();
-            ctx.moveTo(...pts[0]);
-            ctx.lineTo(...pts[2]);
-            ctx.moveTo(...pts[1]);
-            ctx.lineTo(...pts[3]);
-            ctx.stroke();
-            ctx.lineWidth = 1;
-          }
-        }
         // スキャン中: まだ読みがそろっていないマス（指で隠れているなど）を点線で示す
         const covered = st.scan && !st.scan.result && anchor ? st.scan.covered : undefined;
         if (covered && st.scan!.progress > 0.05) {
@@ -347,17 +266,6 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
           ctx.setLineDash([]);
           ctx.lineWidth = 1;
         }
-        // 面の札（正面は下に: 上面と重ならないように）: 直接読めたマス / 9
-        if (!show) continue;
-        const label = map(slotPoint(face, 1.5, anchor ? 3.3 : -0.3));
-        ctx.font = "600 12px system-ui, sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillStyle = "rgba(10,12,18,0.7)";
-        const text = `${SLOT_LABEL[face.slot]} ${direct}/9`;
-        const tw = ctx.measureText(text).width + 12;
-        ctx.fillRect(label[0] - tw / 2, label[1] - 10, tw, 18);
-        ctx.fillStyle = "#fff";
-        ctx.fillText(text, label[0], label[1] + 3);
       }
 
       if (debug) {
@@ -369,7 +277,7 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
         ctx.fillText(`${m.width}x${m.height} 処理 ${m.procMs.toFixed(1)}ms 候補 ${m.quads.length} 面 ${m.faces.length}`, 14, H - 12);
       }
 
-      if (hint.current) {
+      if (hint.current && !again) {
         const scanning = !!st.scan && !st.scan.result;
         let text = "";
         if (scanning) {
@@ -389,9 +297,24 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
         hint.current.style.display = text ? "" : "none";
       }
     };
-    const off = controller.onFrameResult(draw);
+    const off = controller.onFrameResult((m) => draw(m));
+    let raf = 0;
+    const redraw = () => {
+      if (raf || !last) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        if (last) draw(last, true);
+      });
+    };
+    controller.onFits = redraw;
+    const offCam = controller.camera.onFrame(() => {
+      if (controller.fitFollowsVideo) redraw();
+    });
     return () => {
       off();
+      offCam();
+      cancelAnimationFrame(raf);
+      controller.onFits = null;
       clearTimeout(stale);
       controller.liveRest.onChange = null;
     };
