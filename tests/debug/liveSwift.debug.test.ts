@@ -9,6 +9,7 @@
 //   回し終わり + 1 秒）。遅らせる案（先 N ms）は、N ms 前の状態を、いままでの読みで決めて出す。許す遅れは同じ 300ms なので、遅らせた分も中に入る
 // LS_REFIT=swift: 今の Swift の当てはめでやり直してから比べる
 // LS_SEEDS=5: 読みの 3% を乱数で落として N 回通し、平均と幅を見る。LS_DROP=0.3 で落とす割合（外れは 1 回起きると長く続き、読みが少し違うだけで 1 本の数字が何十ポイントも動く）
+// LS_SHOW=0,100,300,500: 決まった遅れ（ms）でずっと流す形（対戦の相手側に出すライブ 3D）。状態が合う時間・回して見せた手・飛んだ回数
 // 追いつき: 1 フレームの時間（Node）× LS_K（既定 2.5。iPhone の JS の遅さの見込み）を撮った時刻に積んだときの遅れ。物差しの一致には入れていない
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -169,6 +170,8 @@ export const VARIANTS: Record<string, Variant> = {
 };
 const DELAYS = [0, 100, 200, 250];
 const LAG = 300;
+// LS_SHOW=300,500,1000,2000: 決まった遅れでずっと流す形（相手側のライブ 3D）も測る
+const SHOW = (process.env.LS_SHOW ?? "").split(",").filter(Boolean).map(Number);
 
 // 手順 moves（この状態までの手。at 番目より前は、作り変えの前なので戻さない）のうち until より後に見た手を戻した状態
 function rewind(state: Uint8Array, moves: DecodedMove[], at: number, until: number): Uint8Array {
@@ -182,6 +185,8 @@ interface Runner {
   engine?: TrackerEngine;
   see?(i: number): void; // 使わないフレームの、層の回し終わりだけ見る
   moves?(): DecodedMove[];
+  final?(): { move: number }[]; // 前後からつないだ最後の答え（前向きの変種だけ。通し方が本体と同じかの確かめ）
+  base?(): number; // 手順のつながらない所の番号
   note?(): string;
   switched?(): number | null; // 開始と決めてソルブ中の推定に切り替えた時刻（ms）
   shown(delay: number, now: number): { state: Uint8Array; orient: number };
@@ -261,13 +266,22 @@ it("比べる", () => {
       // late: 遅らせた分も許したとき（N ms 前の 300ms 前〜N ms 前の状態と比べる）。先を見て中身が正しくなったかを、遅れと分けて見る
       const acc = D.map(() => ({ same: 0, seen: 0, late: 0, n: 0, run: 0, worst: 0, lost: [] as [number, number][] }));
       const ms: number[] = [];
+      const hist: { move: number; at: number }[] = [];
+      const redo = { n: 0, moves: 0, late: 0 };
+      let lastBase = 0;
+      const firstAt = new Map<number, number>();
+      const shows = SHOW.map((d) => new DelayedShow(d, start));
+      const past: { t: number; state: Uint8Array }[] = []; // その時に出していた状態（変わったときだけ）
+      let brokeAt = -Infinity; // 手順のつながらない所ができた時刻
+      let baseWas = 0;
       let used = 0;
       let usedIn = 0;
       let lag = -Infinity; // LS_SEEDS=5: 読みの 3% を乱数で落として N 回通し、平均と幅を見る。LS_DROP=0.3 で落とす割合（外れは 1 回起きると長く続き、読みが少し違うだけで 1 本の数字が何十ポイントも動く）
 // 追いつき: 処理し終わる時刻
       const lags: number[] = [];
       let i = 0;
-      for (let T = times[0]; T <= s1; T += 5) {
+      // 読みは s1 まで。遅れて流す形だけ、その分だけ後まで進める
+      for (let T = times[0]; T <= s1 + Math.max(0, ...SHOW); T += 5) {
         for (; i < times.length && times[i] <= T; i++) {
           const a = performance.now();
           const ok = run.push(i);
@@ -279,8 +293,41 @@ it("比べる", () => {
           ms.push(spent);
           lags.push(lag - times[i]);
         }
-        if (T < s0 || !ref) continue;
+        if (SHOW.length && ref) {
+          const b = run.base?.() ?? 0;
+          if (b !== baseWas) brokeAt = T;
+          baseWas = b;
+          const cur = run.shown(0, T).state;
+          if (!past.length || !statesEqual(past[past.length - 1].state, cur)) past.push({ t: T, state: cur });
+          for (const sh of shows) {
+            const t = T - sh.delay;
+            if (t < s0 - 100 || t > s1) continue;
+            // 手順がつながらない所より前は、その時に出していた状態
+            let x: Uint8Array;
+            if (t < brokeAt) x = (past.findLast((q) => q.t <= t) ?? past[0]).state;
+            else x = run.shown(sh.delay, T).state;
+            sh.push(t, x, t >= s0 ? truthAt(t).some((j) => statesEqual(S[j], x)) : null);
+          }
+        }
+        if (T < s0 || T > s1 || !ref) continue;
         const cand = truthAt(T);
+        // 出した手順の書き換え: 前に出した手が消えた・違う手になった・手順がつながらなくなった回数と、消えた手の数。
+        // 書き換えのうち、出してから 0.3 秒より後に変わったもの（late）
+        const mv = run.moves?.() ?? [];
+        const bs = run.base?.() ?? 0;
+        let keep = 0;
+        while (keep < hist.length && keep < mv.length && hist[keep].move === mv[keep].move) keep++;
+        if (keep < hist.length || bs !== lastBase) {
+          redo.n++;
+          redo.moves += hist.length - keep;
+          if (hist.slice(keep).some((h) => T - h.at > 300)) redo.late++;
+        }
+        hist.length = keep;
+        for (let k = keep; k < mv.length; k++) hist.push({ move: mv[k].move, at: T });
+        lastBase = bs;
+        // 本当の手が回し終わってから、その後の状態が出るまで（その状態のうちに出たものだけ）
+        const now = run.shown(0, T).state;
+        for (const j of cand) if (j > 0 && !firstAt.has(j) && statesEqual(S[j], now)) firstAt.set(j, T - ref.moves[j - 1].end);
         D.forEach((d, k) => {
           const { state, orient } = run.shown(d, T);
           const x = acc[k];
@@ -311,6 +358,13 @@ it("比べる", () => {
         seen: Object.fromEntries(D.map((d, k) => [d, pct(acc[k].seen, acc[k].n)])),
         worst: Object.fromEntries(D.map((d, k) => [d, +(acc[k].worst / 1000).toFixed(2)])),
         switched: run.switched?.() ?? null,
+        redo,
+        // 状態が出るまでの遅れ（計算の遅れは含まない）と、出なかった状態の割合
+        delay: firstAt.size ? { p50: q([...firstAt.values()], 0.5), p90: q([...firstAt.values()], 0.9), missed: pct(S.length - 1 - firstAt.size, S.length - 1) } : null,
+        // 最後の手を回し終わって 1 秒後: 手順のうち正解と並びの合う手（最長の共通の並び）・揃った状態か・計算の遅れ
+        end: ref ? { moves: hist.length, truth: ref.moves.length, same: lcs(hist.map((h) => h.move), ref.moves.map((m) => m.move)), solved: statesEqual(run.shown(0, s1).state, S[S.length - 1]), lag: +lags[lags.length - 1].toFixed(0) } : null,
+        final: ref && run.final ? matchMoves(run.final().map((m) => ({ move: m.move, t: 0 })), ref.moves.map((m) => ({ move: m.move, t: 0 })), 1) : null,
+        show: ref ? Object.fromEntries(shows.map((x) => [x.delay, x.result(ref!)])) : null,
         ms: { mean: +(ms.reduce((a, b) => a + b, 0) / ms.length).toFixed(2), p99: +q(ms, 0.99).toFixed(1), max: +Math.max(...ms).toFixed(1) },
         lag: { p99: +q(lags, 0.99).toFixed(0), max: +Math.max(...lags).toFixed(0), over300: pct(lags.filter((x) => x > 300).length, lags.length) },
       };
@@ -324,6 +378,76 @@ it("比べる", () => {
   }
 }, 3600000);
 
+// 決まった遅れで流す 3D。状態の変わり目を「回して見せられる（2 手まで）」と「飛ぶ（作り変え）」に分ける
+class DelayedShow {
+  private readonly moves: { move: number; t: number }[] = [];
+  private n = 0;
+  private same = 0;
+  private jumps = 0;
+  constructor(
+    readonly delay: number,
+    private prev: Uint8Array,
+  ) {}
+  push(t: number, x: Uint8Array, ok: boolean | null): void {
+    if (ok !== null) {
+      this.n++;
+      if (ok) this.same++;
+    }
+    if (statesEqual(x, this.prev)) return;
+    const path = pathTo(this.prev, x);
+    if (path) for (const move of path) this.moves.push({ move, t });
+    else this.jumps++;
+    this.prev = x;
+  }
+  // match: 状態が合う時間・moves: 本当の手のうち同じ順・同じ頃に回して見せた割合・extra: 見せた手のうち本当でないもの・jumps: 飛んだ回数
+  result(ref: RefineResult): { match: number; moves: number; extra: number; jumps: number } {
+    const m = matchMoves(this.moves, ref.moves.map((r) => ({ move: r.move, t: r.end })), 400);
+    return { match: +((100 * this.same) / Math.max(1, this.n)).toFixed(1), moves: +((100 * m.hit) / m.truth).toFixed(1), extra: m.shown - m.hit, jumps: this.jumps };
+  }
+}
+function pathTo(a: Uint8Array, b: Uint8Array): number[] | null {
+  for (let m = 0; m < 18; m++) if (statesEqual(applyMove(a, m), b)) return [m];
+  for (let m = 0; m < 18; m++) {
+    const x = applyMove(a, m);
+    for (let k = 0; k < 18; k++) if (statesEqual(applyMove(x, k), b)) return [m, k];
+  }
+  return null;
+}
+// 同じ軸の続いた手をまとめてから（R R と R2・R L と L R は同じ）、時刻が tol より離れない手だけを並びの順に突き合わせる
+function matchMoves(a: { move: number; t: number }[], b: { move: number; t: number }[], tol: number): { hit: number; truth: number; shown: number } {
+  const merge = (ms: { move: number; t: number }[]) => {
+    const out: { move: number; t: number }[] = [];
+    for (let i = 0; i < ms.length; ) {
+      const axis = Math.floor(ms[i].move / 3) % 3;
+      const turns = [0, 0];
+      const at = [0, 0];
+      for (; i < ms.length && Math.floor(ms[i].move / 3) % 3 === axis; i++) {
+        const side = ms[i].move >= 9 ? 1 : 0;
+        turns[side] += (ms[i].move % 3) + 1;
+        at[side] = ms[i].t;
+      }
+      for (const side of [0, 1]) if (turns[side] % 4) out.push({ move: (axis + side * 3) * 3 + (turns[side] % 4) - 1, t: at[side] });
+    }
+    return out;
+  };
+  const [x, y] = [merge(a), merge(b)];
+  let prev = new Array(y.length + 1).fill(0);
+  for (const p of x) {
+    const cur = [0];
+    y.forEach((q, j) => cur.push(Math.max(prev[j + 1], cur[j], p.move === q.move && Math.abs(p.t - q.t) <= tol ? prev[j] + 1 : 0)));
+    prev = cur;
+  }
+  return { hit: prev[y.length], truth: y.length, shown: x.length };
+}
+function lcs(a: number[], b: number[]): number {
+  let prev = new Array(b.length + 1).fill(0);
+  for (const x of a) {
+    const cur = [0];
+    b.forEach((y, j) => cur.push(x === y ? prev[j] + 1 : Math.max(prev[j + 1], cur[j])));
+    prev = cur;
+  }
+  return prev[b.length];
+}
 const AXIS_FACE = [0, 1, 2].map((a) => [1, -1].map((d) => NORMAL.findIndex((n) => n[a] === d)));
 const hintStat = { n: 0, ok: 0, bad: [] as string[] };
 function cellsOf(f: NativeLiveFrame): Map<number, number> {
@@ -412,6 +536,7 @@ function liveRunner(js: Reading[] | null, lat: LatFrame[], start: Uint8Array, v:
     engine,
     see,
     switched: () => switched || null,
+    base: () => (engine.live ? (engine.live.best().base?.n ?? 0) : (engine.base?.n ?? 0)),
     moves: () => (engine.live ? engine.live.moves() : engine.decoder.bestMoves()),
     note: () => {
       const st = engine.live?.stats;
@@ -547,6 +672,8 @@ function forwardRunner(lat: LatFrame[], start: Uint8Array, v: Variant, s0: numbe
       refiner.fromNative(f.t, f.markers, f.out, f.cam.cx * 2, f.cam.cy * 2, f.cam.f);
       return true;
     },
+    moves: () => fwd.bestMoves(),
+    final: () => refiner.result().moves,
     shown(delay, now) {
       const b = fwd.best();
       return { state: delay ? rewind(Uint8Array.from(b.state), fwd.bestMoves(), 0, now - delay) : Uint8Array.from(b.state), orient: b.orient };
