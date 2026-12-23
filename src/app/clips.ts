@@ -1,5 +1,4 @@
-// ソルブの動画（src/ui/ClipVideo.tsx で映す）: 止めた後の待ちの間は撮ったばかりの録画（capClip）、リザルト画面の「動画と比べる」では
-// 端末に残した直近の分（keepClip・openClip）。送信はしない。
+// ソルブの動画: リザルト画面の「動画と比べる」（src/ui/ClipVideo.tsx で映す）で使う、端末に残した直近の分。送信はしない。
 // - 残すのは新しい方から KEEP 本。ネイティブ版は 240fps の録画（Swift が消えない場所に置く: HighFps.keepFile）、それと JS の 60fps の録画があれば
 //   MP4 にして IndexedDB に（240fps が開けないときの控え。Web 版はこれだけ）
 // - 時刻: ソルブの時刻（記録の moves と同じ、計測開始からの ms）+ t0 = 動画の時刻（ms）。動画ごとに持つ
@@ -42,9 +41,6 @@ export interface Clip {
 
 // 残してある記録の番号（リザルト画面がボタンを出すか決める）
 export const clipStore = createStore<{ ids: string[] }>({ ids: [] });
-// 録画がそろったソルブの番号（止めた後の画面が capClip で開く）
-export const recordedStore = createStore<{ id: string }>({ id: "" });
-controller.onRecording = (cap) => recordedStore.set({ id: cap.live?.solveId ?? "" });
 // 比べる画面を開いている（下のバーを隠す）
 export const compareStore = createStore<{ on: boolean }>({ on: false });
 
@@ -136,7 +132,7 @@ controller.onFrameResult((m) => {
 // ---- 残す・出す ----
 
 /** from（performance.now の時間軸）からの切り抜きの点を、ソルブの時刻で */
-export const looksFrom = (from: number, zero: number): Look[] => looks.filter((l) => l[0] >= from).map(([t, x, y, s]) => [Math.round(t - zero), +x.toFixed(4), +y.toFixed(4), +s.toFixed(4)]);
+const looksFrom = (from: number, zero: number): Look[] => looks.filter((l) => l[0] >= from).map(([t, x, y, s]) => [Math.round(t - zero), +x.toFixed(4), +y.toFixed(4), +s.toFixed(4)]);
 
 // 240fps の録画の置き場所と、動画の時刻への合わせ
 async function nativeOf(cap: SolveRecording, zero: number): Promise<{ path: string; t0: number; fps: number } | null> {
@@ -187,20 +183,6 @@ export async function keepClip(cap: SolveRecording | null, id: string, zero: num
 
 export function dropClip(id: string): void {
   if (clipStore.get().ids.includes(id)) void prune(id).catch((e) => console.warn("動画を消せませんでした", e));
-}
-
-/** 止めたばかりの録画（解析が終わる前。controller.lastRecording）。240fps があればそれだけ */
-export async function capClip(id: string): Promise<Clip | null> {
-  const cap = controller.lastRecording;
-  if (!cap?.live || cap.live.solveId !== id) return null;
-  const zero = cap.live.startT;
-  const clip = { looks: looksFrom(cap.input.from, zero), fits: tapeOf(cap.input.fitsTo)?.from(zero) ?? null };
-  const native = await nativeOf(cap, zero);
-  if (native) return { ...clip, sources: [{ url: Capacitor.convertFileSrc(native.path), t0: native.t0, fps: native.fps }], release: () => undefined };
-  const rec = mp4Of(cap, zero);
-  if (!rec) return null;
-  const url = URL.createObjectURL(rec.mp4);
-  return { ...clip, sources: [{ url, t0: rec.t0, fps: null }], release: () => URL.revokeObjectURL(url) };
 }
 
 export async function openClip(id: string): Promise<Clip | null> {

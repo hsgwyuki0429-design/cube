@@ -52,5 +52,7 @@
 - メモリ: 復号したフレームは `VideoFrame.copyTo` で YUV のまま取り出す（canvas の getImageData を繰り返すと iPhone で落ちた）。BT.709・全範囲は整数の表で RGBA にする（`yuvFast`:
   浮動小数の式と同じ画素）。橋渡しの表は直近の観測分だけ持つ。解析が終わったら解析の Worker を閉じる
 - 動画ファイルの解析（`src/ui/VideoAnalysis.tsx`・`controller.analyzeVideo`）: スロー撮影（120・240fps）の動画を同じ `Refiner` に通す。120fps を超える分は間引く。誤ったタイムは記録に足さない
+- 止めた後の画面への知らせ（`showFeed.ts`）: 精密解析がどのみち出しているもの（`Refiner.onFrame`・`onSearch`）だけを Worker の中でまとめて 1 秒 10 回まで、BroadcastChannel
+  （`RefineInput.show`・`src/app/stopShow.ts`）で送る。`visionClient.ts` の受け口は増やさない。知らせを足しても精密解析の結果・時間は変えない（`realVideo` の `REAL_SHOW=1`）
 - 録画に重ねる線の知らせ（`fitFeed.ts`）: 処理したフレームごとの当てはめたキューブ（`Refiner.fitNow`）だけを 0.25 秒ごとにまとめて、BroadcastChannel（`RefineInput.fitsTo`・
   `src/app/fitTapes.ts`）で送る。`visionClient.ts` の受け口は増やさない。知らせを足しても精密解析の結果・時間は変えない（`realVideo` の `REAL_SHOW=1`）

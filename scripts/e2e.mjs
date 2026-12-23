@@ -246,7 +246,7 @@ try {
       }
       await page.screenshot({ path: `${OUT}/seed${seed}-timer-done.png` });
       const live = await page.evaluate(() => window.__cubevisionTimer.get().result);
-      // E2E_STOP_SHOTS=フォルダ: 止めた後の画面（src/ui/StoppedScreen.tsx・ResultScreen.tsx）を段ごとに撮る（止めた直後・待ちの録画・
+      // E2E_STOP_SHOTS=フォルダ: 止めた後の画面（src/ui/StoppedScreen.tsx・ResultScreen.tsx）を段ごとに撮る（止めた直後・録画を読む段の途中・枝・
       // リザルト画面の自動再生の途中・フェーズの帯を押した後）。描画の時間（1 回の最大・平均）・知らせの数と、リザルト画面の再生中と止まっている間の
       // メインスレッドの時間（CDP の Performance.getMetrics の TaskDuration。1 秒あたり）・再生中にライブが休んでいたかも出す
       if (process.env.E2E_STOP_SHOTS) {
@@ -268,7 +268,7 @@ try {
         let restDuring = { yes: 0, no: 0 };
         let mainLine = "";
         while (Date.now() - t0s < 240000) {
-          const st = await page.evaluate(() => ({ stage: window.__cubevisionStopStage, drawn: !!document.querySelector('.st-video .rs-tag'), playing: !!window.__cubevisionResultPlaying, resting: window.__cubevision.liveRest.resting }));
+          const st = await page.evaluate(() => ({ stage: window.__cubevisionStopStage, cells: window.__cubevisionShow?.get().read?.cells ?? -1, playing: !!window.__cubevisionResultPlaying, resting: window.__cubevision.liveRest.resting }));
           if (!st.stage) break;
           const first = seen[st.stage] === undefined;
           seen[st.stage] ??= Date.now();
@@ -392,19 +392,20 @@ try {
               break;
             }
           } else {
-            // 待ち（wait）: 録画が流れ出したらすぐと、その 0.4 秒後
-            if (st.drawn) seen.playing ??= Date.now();
-            if (seen.playing && (readShots === 0 || (readShots === 1 && Date.now() - seen.playing >= 400))) {
-              await page.screenshot({ path: `${dir}/seed${seed}-1-wait${readShots}.png` });
-              console.log(`  止めた後の画面: ${dir}/seed${seed}-1-wait${readShots}.png（止めてから ${since}ms）`);
+            const want = st.stage === "read" ? readShots === 0 && since >= 5000 && st.cells > 0 : st.stage === "search" ? first || (!seen.searchLate && since >= 300) : false;
+            if (want) {
+              const name = st.stage === "search" ? "2-search" : "1-read";
+              await page.screenshot({ path: `${dir}/seed${seed}-${name}.png` });
+              console.log(`  止めた後の画面: ${dir}/seed${seed}-${name}.png`);
               await measure(st.stage);
-              readShots++;
+              if (st.stage === "read") readShots++;
+              if (st.stage === "search" && since >= 300) seen.searchLate = true;
             }
           }
           await page.waitForTimeout(40);
         }
-        const ds = await page.evaluate(() => ({ draw: { ...window.__cubevisionShowDraw } }));
-        console.log(`  止めた後の画面: 段 ${Object.keys(seen).filter((k) => !["resultShot", "playing", "crossShot"].includes(k)).join("→")}・描画 ${ds.draw.n} 回 平均 ${(ds.draw.total / Math.max(1, ds.draw.n)).toFixed(2)}ms 最大 ${ds.draw.max.toFixed(2)}ms・2ms を超えた ${ds.draw.over2} 回（canvas の大きさを決めた描画 ${ds.draw.sized} 回・最大 ${ds.draw.sizedMax.toFixed(2)}ms、それ以外の最大 ${ds.draw.steadyMax.toFixed(2)}ms）`);
+        const ds = await page.evaluate(() => ({ draw: { ...window.__cubevisionShowDraw }, received: window.__cubevisionShow?.get().received }));
+        console.log(`  止めた後の画面: 段 ${Object.keys(seen).filter((k) => !["resultShot", "searchLate", "crossShot"].includes(k)).join("→")}・知らせ ${ds.received}・描画 ${ds.draw.n} 回 平均 ${(ds.draw.total / Math.max(1, ds.draw.n)).toFixed(2)}ms 最大 ${ds.draw.max.toFixed(2)}ms・2ms を超えた ${ds.draw.over2} 回（canvas の大きさを決めた描画 ${ds.draw.sized} 回・最大 ${ds.draw.sizedMax.toFixed(2)}ms、それ以外の最大 ${ds.draw.steadyMax.toFixed(2)}ms）`);
         const sizes = Object.values(frames);
         const same = new Set(sizes.flatMap((f) => f[0])).size === 1 && new Set(sizes.flatMap((f) => f[1])).size === 1;
         if (!same) failures++;

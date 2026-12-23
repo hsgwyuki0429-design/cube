@@ -228,14 +228,15 @@ const blockLabel = (b: TimelineBlock, px: number) =>
   px >= blockShort(b).length * 7 + 8 ? blockShort(b) : px >= 12 ? blockTiny(b) : "";
 
 // 見せる動き（src/cube/solveShow.ts）。3D とスマホの角度が同じものを使うので、最後の 1 つを覚えておく
-let lastShow: { moves: Solve["moves"]; flip: boolean; show: SolveShow } | null = null;
-function showOf(r: Solve, d: ResultData, flip: boolean): SolveShow {
-  if (lastShow?.moves === r.moves && lastShow.flip === flip) return lastShow.show;
+let lastShow: { moves: Solve["moves"]; flip: boolean; tight: boolean; show: SolveShow } | null = null;
+// tight: 動画と比べるとき（手の時刻を動画にいちばん近く）
+function showOf(r: Solve, d: ResultData, flip: boolean, tight = false): SolveShow {
+  if (lastShow?.moves === r.moves && lastShow.flip === flip && lastShow.tight === tight) return lastShow.show;
   const show = solveShow(
-    { start: d.start, moves: replayMoves(r.moves, d.ids), timeMs: d.to, crossFace: d.stats.crossFace, poses: r.motion?.poses ?? r.poses, flip, wide: r.motion?.wide },
+    { start: d.start, moves: replayMoves(r.moves, d.ids), timeMs: d.to, crossFace: d.stats.crossFace, poses: r.motion?.poses ?? r.poses, flip, wide: r.motion?.wide, tight },
     (d.stats.phases ?? []).map((p) => p.to),
   );
-  lastShow = { moves: r.moves, flip, show };
+  lastShow = { moves: r.moves, flip, tight, show };
   return show;
 }
 
@@ -284,7 +285,7 @@ function ResultBody({
   // 手順の向き（既定）: 手順のまとまりの間は正面を固定し、読んだ向きのとおりに傾き・持ち替える「見せる動き」（src/cube/solveShow.ts）
   const shown = useMemo(() => showOf(r, d, selfView), [r.id, r.moves, selfView]);
   // 動画と比べるときは、いつもカメラから見た向きで（自分の方を向いたカメラでも、映像と同じ側から）
-  const onCube = useMemo(() => (cmp && selfView ? showOf(r, d, false) : shown), [shown, cmp]);
+  const onCube = useMemo(() => (cmp ? showOf(r, d, false, true) : shown), [shown, cmp]);
   // 段階のブロックと TPS は、3D で見せる時刻から（計測した時刻の重なりをほどいた後: shownTimes）
   const { blocks, tps } = useMemo(() => {
     const input = statsInputFromSolve(r);
