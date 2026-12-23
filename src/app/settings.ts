@@ -2,10 +2,13 @@
 import type { AutoSend } from "./sendQueue";
 import { createStore } from "./store";
 
+export type CameraZoom = 0.5 | 1 | 2;
+
 export interface Settings {
   cameraId: string;
   cameraFacing: { id: string; facing: "user" | "environment" } | null; // cameraId のカメラの向き（開いたときに覚える。起動直後は一覧が空で名前から分からない: src/app/cameraPick.ts）
   facingMode: "user" | "environment";
+  cameraZoom: CameraZoom; // 背面カメラの倍率（ネイティブ版だけ。0.5 = 超広角のレンズ・2 = 広角を切り出す: src/native/nativeCamera.ts）
   resolution: 720 | 1080;
   mirror: boolean; // プレビューを鏡像表示（インカメラ向け）
   notation: "relative" | "absolute"; // 持ち方基準 / 色（センター）基準
@@ -32,6 +35,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cameraId: "",
   cameraFacing: null,
   facingMode: "user",
+  cameraZoom: 1,
   resolution: 720,
   mirror: true,
   notation: "relative",
@@ -86,6 +90,7 @@ function load(): Settings {
       // 見た目はブルータリズムだけにした（ターミナル風・雑誌は 2026-12-22 に消した）。「見た目に合わせる」と、雑誌のための赤もなくした
       delete saved.look;
       if (saved.accent === "auto" || saved.accent === "red") delete saved.accent;
+      if (![0.5, 1, 2].includes(saved.cameraZoom)) delete saved.cameraZoom;
       return { ...DEFAULT_SETTINGS, ...saved, ...urlFlags() };
     }
   } catch {

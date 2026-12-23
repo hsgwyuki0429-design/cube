@@ -476,13 +476,23 @@ class Controller {
     try {
       const asked = requestedFacing(s, this.store.get().cameras);
       let info: CameraInfo;
+      let zoom = s.cameraZoom;
       this.stopNative();
       // ネイティブ版の背面カメラ: ネイティブが 240fps で持ち、間引いた映像をここへ（src/native/nativeCamera.ts）。だめなら WebView のカメラ
       const openNative = () =>
-        startNativeStream().catch((e) => {
-          this.toast(`ネイティブのカメラを使えませんでした（${errorText(e)}）`);
-          return null;
-        });
+        startNativeStream(zoom)
+          .catch(async (e) => {
+            if (zoom === 1) throw e;
+            // その倍率で開けない端末: 1 倍に戻す（WebView の 60fps にはしない）
+            const n = await startNativeStream(1);
+            this.toast(`${zoom} 倍では撮れませんでした。1 倍で撮ります（${errorText(e)}）`);
+            settingsStore.set({ cameraZoom: (zoom = 1) });
+            return n;
+          })
+          .catch((e) => {
+            this.toast(`ネイティブのカメラを使えませんでした（${errorText(e)}）`);
+            return null;
+          });
       const openWeb = () => this.camera.start({ deviceId: s.cameraId || undefined, facingMode: s.facingMode, height: s.resolution, frameRate: s.cameraFps });
       let native: NativeStream | null = asked && useNativeCamera(asked) ? await openNative() : null;
       let web: CameraInfo | null = null;
@@ -498,7 +508,7 @@ class Controller {
       if (native) {
         this.native = native;
         void this.startLiveReads(native);
-        info = { ...(await this.camera.attach(native.stream)), facingMode: "environment", label: `ネイティブ ${Math.round(native.fps)}fps` };
+        info = { ...(await this.camera.attach(native.stream)), facingMode: "environment", label: `ネイティブ ${Math.round(native.fps)}fps${native.lens && native.lens.zoom !== 1 ? `・${native.lens.zoom} 倍` : ""}`, lens: native.lens };
         this.camera.info = info;
       } else {
         info = web!;
@@ -509,6 +519,8 @@ class Controller {
       this.store.set({ camera: "on", cameraInfo: info, mirror: facing === "user", cameraNote });
       settingsStore.set({ viewpoint: facing === "user" ? "user" : "camera", cameraFacing: s.cameraId ? { id: s.cameraId, facing } : null });
       this.refreshCameras();
+      // 開いている間に倍率を選び直した
+      if (native && settingsStore.get().cameraZoom !== zoom) return this.startCamera();
     } catch (e) {
       // 指定したカメラが無くなっていたら既定のカメラで再試行
       if (s.cameraId) {

@@ -21,7 +21,8 @@ interface HighFpsPlugin {
   record(options: { fps: number; minWidth?: number }): Promise<HighFpsRecording>;
   probeStart(options: { fps: number; minWidth?: number; record?: boolean }): Promise<{ width: number; height: number; fps: number }>;
   probeStop(): Promise<Record<string, unknown>>;
-  camStart(options: { fps: number; minWidth?: number; lockShutter?: number; lockFocus?: boolean; lockWb?: boolean; lockAfter?: number }): Promise<{ width: number; height: number; fps: number }>;
+  /** zoom: 0.5 = 超広角のレンズ・2 = 広角のレンズを 2 倍に切り出す（既定 1） */
+  camStart(options: { fps: number; zoom?: number; minWidth?: number; lockShutter?: number; lockFocus?: boolean; lockWb?: boolean; lockAfter?: number }): Promise<{ width: number; height: number; fps: number; lens?: NativeLens }>;
   camStop(): Promise<Record<string, unknown>>;
   recStart(options: { bitrate?: number; turn?: number }): Promise<void>;
   recStop(): Promise<NativeRecording | Record<string, never>>;
@@ -35,6 +36,19 @@ interface HighFpsPlugin {
   readStart(options: { threads?: number; maxInflight?: number; focal?: number; quads?: boolean }): Promise<{ focal: number; fov: number; width: number; height: number; fps: number }>;
   readStop(): Promise<NativeReadStats | Record<string, never>>;
   detectBench(options: { fps: number; seconds: number; mode: "live" | "full"; record?: boolean; minWidth?: number }): Promise<DetectBenchResult>;
+}
+
+/** 使っているレンズと倍率（FrameServer.swift の lensInfo）。fov: 撮れている映像の画角・upscaleAt: これを超える倍率は引き伸ばすだけ・
+ * nativeZooms: センサーの読み方を変えて引き伸ばさずに撮れる倍率・corrected: ゆがみの補正 */
+export interface NativeLens {
+  zoom: number;
+  lens: "wide" | "ultraWide";
+  fov: number;
+  formatFov: number;
+  corrected: boolean;
+  upscaleAt: number;
+  binned: boolean;
+  nativeZooms?: number[];
 }
 
 /** Swift のマーカーの検出（native/detect）を撮ったフレームに通した結果（DetectBench.swift）。ms は 1 枚（画素を開く〜検出）、stage は段ごとの平均 */

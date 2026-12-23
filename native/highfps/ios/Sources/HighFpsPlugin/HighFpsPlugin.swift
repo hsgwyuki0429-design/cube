@@ -35,6 +35,7 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
     private func startCamera(_ call: CAPPluginCall, then: @escaping (NativeCamera) -> Void) {
         let fps = call.getDouble("fps") ?? 240
         let minWidth = Int32(call.getInt("minWidth") ?? 1280)
+        let zoom = call.getDouble("zoom") ?? 1
         AVCaptureDevice.requestAccess(for: .video) { ok in
             guard ok else { return call.reject("カメラの使用が許可されていません（設定 → CubeVision → カメラ）") }
             let old = self.camera
@@ -42,7 +43,7 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
             let go = {
                 let c = NativeCamera()
                 do {
-                    try c.start(fps: fps, minWidth: minWidth)
+                    try c.start(fps: fps, minWidth: minWidth, zoom: zoom)
                     self.camera = c
                     then(c)
                 } catch {
@@ -82,7 +83,7 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
             let focus = call.getBool("lockFocus") ?? false
             let wb = call.getBool("lockWb") ?? false
             if shutter > 0 || focus || wb { c.lock(shutter: shutter, focus: focus, whiteBalance: wb, after: call.getDouble("lockAfter") ?? 1.5) }
-            call.resolve(["width": c.chosen.width, "height": c.chosen.height, "fps": c.chosen.fps])
+            call.resolve(["width": c.chosen.width, "height": c.chosen.height, "fps": c.chosen.fps, "lens": c.lensInfo])
         }
     }
 
