@@ -9,7 +9,7 @@ import { FaceCapture, type ScanResult, type ScanStep, type ScannedFace, assemble
 import { analyzeState, type StateProblem } from "../cube/pattern";
 import type { EngineOptions, TrackUpdate } from "../track/engine";
 import { type CameraInfo, CameraSource, cameraErrorMessage, listCameras } from "../vision/camera";
-import { type NativeStream, discardNative, nativeRecStart, nativeRecStop, startNativeStream, useNativeCamera } from "../native/nativeCamera";
+import { type CameraPace, type NativeStream, discardNative, nativeRecStart, nativeRecStop, startNativeStream, useNativeCamera } from "../native/nativeCamera";
 import { type NativeReads, ReadsCollector, jsRecOn, latticeQuadsOn, nativeLiveGap, nativeLiveMode, nativeLiveOn, nativeLiveTeam, nativeReadOn, startNativeReads } from "../native/nativeReads";
 import { type NativeReadStats, isNative } from "../native/highFps";
 import { lensFocalOf, nativeCameraNote, requestedFacing } from "./cameraPick";
@@ -204,6 +204,12 @@ const FORWARD_FEED_MS = 40;
 const FIT_POLL_MS = 16;
 // Swift の読みからライブの結果がこれだけ出なければ、カメラのフレームを読む形に戻す
 const LIVE_READ_STALL_MS = 1000;
+/** iPhone が直接映す映像の、撮ってから映すまでの長さ（ms）。Swift の読みが届いて線を描くのに間に合う長さ（熱いときの届くまで 90% 点 60〜80ms） */
+export const PREVIEW_DELAY_MS = 90;
+// 線を描いてから画面に出るまで（ms）
+const LINE_LEAD_MS = 16;
+// カメラと読みが休んでいる間（リザルトの再生など）に問い合わせる間隔（ms）
+const REST_POLL_MS = 200;
 
 class Controller {
   readonly store = createStore<AppState>({
@@ -267,6 +273,22 @@ class Controller {
     });
   }
 
+  // ネイティブのカメラの働き方。止めて、録画と読みを受け取り終えてからだけ落とす（計測の 240fps の読みには触らない）
+  /** カメラの映像を iPhone が直接映しているか（src/ui/nativeView.ts が決める） */
+  preview = false;
+  private closing = 0; // 止めたソルブの録画・読みの残りを受け取っている数
+  private pace: CameraPace = "full";
+  private syncPace(): void {
+    const free = this.liveRest.stopped && !this.session && !this.closing;
+    const pace: CameraPace = !free ? "full" : this.liveRest.resting ? "rest" : "idle";
+    if (pace !== this.pace && this.pace === "rest") this.liveReadAt = performance.now(); // 読みが戻るまで待つ
+    this.pace = pace;
+    // 映像は iPhone が直接映し、ライブも Swift の読みで回っている間は、JS へは少なく渡す
+    const reading = !!this.liveReads && performance.now() - this.liveReadAt < LIVE_READ_STALL_MS;
+    this.native?.setPace(pace, this.preview && reading);
+    this.liveReads?.setPoll(pace === "rest" ? REST_POLL_MS : this.fitOn ? FIT_POLL_MS : undefined);
+  }
+
   // ---- 映像に重ねて描く、当てはめたキューブ（src/ui/CameraView.tsx。?debug か設定の「読み取りを表示」のときだけ） ----
   // Swift が読んでいる間はその当てはめから、映っているフレームの撮影時刻に合うものを出す。読んでいない間はライブの Worker が当てはめる（FrameMessage.fit）
   private fitOn = false;
@@ -304,6 +326,9 @@ class Controller {
   fitNow(): LiveFit | null {
     if (!this.fitOn || this.liveRest.resting) return null;
     if (!this.fitReads) return this.latestFrame?.fit ?? null;
+    // iPhone が直接映しているときは、決まった遅れの分だけ前に撮ったフレームが映っている
+    const host = this.preview ? (this.native?.hostNow() ?? null) : null;
+    if (host !== null) return this.fits.at(host + LINE_LEAD_MS - PREVIEW_DELAY_MS + this.fitReads.offsetMs());
     const pts = this.native?.ptsAt(this.lastCamT + 1) ?? null;
     return pts === null ? null : this.fits.at(pts * 1000 + this.fitReads.offsetMs());
   }
@@ -427,7 +452,9 @@ class Controller {
       perf.addMs("mainMs", performance.now() - a);
     });
     this.camera.onEnded(() => this.onCameraLost());
+    this.liveRest.onChange(() => this.syncPace());
     this.statsTimer = window.setInterval(() => {
+      this.syncPace();
       const v = this.vision;
       // カメラは「オン」なのに映像が来ない（Windows のカメラ設定・他のアプリ・USB の接触など）
       if (this.store.get().camera === "on" && !this.store.get().demo && this.camera.fps === 0) {
@@ -938,7 +965,13 @@ class Controller {
     // Swift の読みは読みかけを読み終えてから残りを受け取る（録画の残りの圧縮と同時に）
     if (session.ownReads) this.watchFits(null, session.reads);
     const readsDone = session.reads ? (session.ownReads ? session.reads.stop() : session.reads.flush().then(() => null)) : undefined;
-    await this.recorder.finish(to);
+    const finished = this.recorder.finish(to);
+    this.closing++;
+    void Promise.allSettled([finished, readsDone, nativeRec]).then(() => {
+      this.closing--;
+      this.syncPace();
+    });
+    await finished;
     const readStats = (await readsDone) ?? null;
     session.collector?.off();
     if (session.id >= 0) this.feedAnalysis(session, to, true);

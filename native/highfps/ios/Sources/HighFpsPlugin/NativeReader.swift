@@ -19,6 +19,7 @@ final class NativeReader {
     private var inflight = 0
     private var nextSeq = 0
     private var offered = 0
+    private var resting = false
     private var dropped = 0
     private var reads: [(seq: Int, data: [Double])] = []
     private var lastOffered = 0.0
@@ -49,9 +50,20 @@ final class NativeReader {
         }
     }
 
+    /// 休む間は、届いたフレームを読まない（抜けにも数えない）
+    func rest(_ on: Bool) {
+        lock.lock()
+        resting = on
+        lock.unlock()
+    }
+
     /// カメラの queue から呼ぶ（t: 撮影時刻の秒）
     func offer(_ buf: CVPixelBuffer, _ t: Double) {
         lock.lock()
+        if resting {
+            lock.unlock()
+            return
+        }
         offered += 1
         lastOffered = t
         if inflight >= maxInflight {

@@ -132,6 +132,16 @@ input {
 .camera video {
   transform: scale(var(--zoom, 1));
 }
+/* iPhone がカメラの映像を直接映す場所（src/ui/nativeView.ts）。スクロールの箱にすると、WebKit がこの場所に部品を作り、Swift がその中に映す */
+.camera .native-cam {
+  position: absolute;
+  display: none;
+  overflow: scroll;
+  pointer-events: none;
+}
+.camera .native-cam > div {
+  height: 200%;
+}
 .camera video.mirror {
   transform: scale(var(--zoom, 1)) scaleX(-1);
 }

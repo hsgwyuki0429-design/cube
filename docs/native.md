@@ -83,6 +83,11 @@ iOS では WebView の getUserMedia とネイティブの AVCaptureSession が�
   `CAPBridgeViewController` のままで登録されず、実機で Load failed → history の「ネイティブの受け渡しが Load failed」）。ホストは `localhost`）。予備は 127.0.0.1 だけで待つ HTTP（`LoopbackServer.swift`）。
   JS はカメラを持つ前に使える受け口を確かめ（`pickFrameBase`）、どれもだめなら WebView のカメラに戻る。JS は 60fps（`?nativepull=`）まで受け取り、
   端末の持ち方に合わせて 90° ずつ回して（`turnOf`: 縦持ちは時計回りに 1 回。横持ちは映像も横長になる）canvas に描き、`canvas.captureStream()` を今までのカメラ（`CameraSource.attach`）に渡す → ライブ・JS の録画・精密解析は今のまま
+- **映像は iPhone が直接映す**（既定。`?nativeview=0` か設定で前の形）: プレイ画面で切り抜いて映す間、`CameraPreview.swift` が撮ったフレームを 60fps に間引き、撮ってから 90ms 後（`PREVIEW_DELAY_MS`。
+  重ねる線が Swift の読みに間に合う長さ）に、ページの印 `.native-cam` の中に映す（`src/ui/nativeView.ts`。印に合わせて WebKit が作るスクロールの部品の中に入れるので、重なり・切り抜き・ずらしはページのまま）。
+  JS の映像は下に敷いたままで、映せなければそれが見える。ライブも Swift の読みで回っていれば、JS に渡すのは 30fps（JS の録画の控えも 30fps になる）。重ねる線は、映っているフレームの撮影時刻を
+  ホストの時計から出して合わせる。CI の `simulator` が偽のカメラ（`FakeCamera.swift`）で画面まで通す
+- **働き方**（`CameraPace`・`camPace`）: 解析の待ち・リザルトの再生中は 30fps で撮って読まない、リザルトを止めて見ている間は 60fps、ほかは 240fps（`controller.syncPace`。熱を減らすため →「画面のラグ」）
 - **倍率**（設定の「カメラの倍率」。既定 1 倍。→ history の「カメラの倍率」）: 0.5 倍は超広角のレンズ、2 倍は広角のレンズの真ん中を切り出す（`videoZoomFactor`）。どれも幅 1280 以上で 240fps が
   出るいちばん小さい形式。Swift の当てはめの焦点距離は、ズームとゆがみの補正の後の画角から出し（`NativeCamera.fov`）、0.5・2 倍では iPhone が 1 枚ごとに付ける値を使う。JS の認識には `lensFocal` で渡す。レンズの詳しい値は書き出しの `camera.lens` に残る（`upscaleAt` = これを
   超える倍率は引き伸ばすだけ）。その倍率で開けなければ 1 倍に戻す。「使うカメラ」は背面・インカメラの 2 つだけにする（背面のどのレンズを選んでも広角で撮っていたため）

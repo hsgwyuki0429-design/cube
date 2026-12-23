@@ -48,6 +48,22 @@ describe("止めた後のライブの休み", () => {
   });
 });
 
+describe("休みの知らせ", () => {
+  it("始まりと終わりを、聞いている全部に知らせる（知らせた時点で resting・stopped が新しい）", () => {
+    const r = new LiveRest();
+    const got: string[] = [];
+    r.onChange((on) => got.push(`a${on}`));
+    const off = r.onChange((on) => got.push(`b${on}/${r.resting}/${r.stopped}`));
+    r.setPhase("done", 0);
+    r.start(1);
+    r.setPhase("preparing", 2);
+    off();
+    r.setPhase("done", 3);
+    r.start(4);
+    expect(got).toEqual(["atrue", "btrue/true/true", "afalse", "bfalse/false/false", "atrue"]);
+  });
+});
+
 describe("リザルト画面の再生の間の休み", () => {
   it("done の間だけ・止めたら解く・解析の休みには触らない・次のソルブで解ける", () => {
     const r = new LiveRest();

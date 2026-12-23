@@ -18,7 +18,21 @@ export class LiveRest {
   readonly spans: RestSpan[] = [];
   private cur: RestSpan | null = null;
   private allowed = false; // タイマーの場面が done（休んでよい）か。done 以外ではそもそも休まない（timer.ts が setPhase で知らせる）
-  onChange: ((resting: boolean) => void) | null = null;
+  private listeners = new Set<(resting: boolean) => void>();
+
+  // 休み始めた・解けたとき。戻り値でやめる
+  onChange(fn: (resting: boolean) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+  private tell(resting: boolean): void {
+    for (const fn of this.listeners) fn(resting);
+  }
+
+  // 止めた後（タイマーの場面が done）か
+  get stopped(): boolean {
+    return this.allowed;
+  }
 
   get resting(): boolean {
     return this.cur !== null;
@@ -30,7 +44,7 @@ export class LiveRest {
     this.cur = { t0: t };
     this.spans.push(this.cur);
     if (this.spans.length > 50) this.spans.shift();
-    this.onChange?.(true);
+    this.tell(true);
     return this.cur;
   }
 
@@ -40,7 +54,7 @@ export class LiveRest {
     this.cur.t1 = t;
     this.cur.why = why;
     this.cur = null;
-    this.onChange?.(false);
+    this.tell(false);
   }
 
   // リザルト画面（src/ui/ResultScreen.tsx）で手順を再生している間も休む（再生の描画がライブとメインスレッドを取り合わないように）。

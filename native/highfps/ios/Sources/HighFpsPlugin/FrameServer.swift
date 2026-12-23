@@ -189,6 +189,9 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var wantIntrinsic = false
     var intrinsics: (fx: Double, cx: Double, cy: Double)? { queue.sync { intrinsic } }
     private var device: AVCaptureDevice?
+    #if targetEnvironment(simulator)
+    private let fake = FakeCamera()
+    #endif
     /// カメラの固定（lock）で決めた値。書き出しのメタデータに入る（recStop・stop の lock）
     private(set) var lockInfo: [String: Any] = [:]
     /// 撮ったフレームごとに呼ぶ（カメラの queue の上で。重い処理は別の queue に回すこと: DetectBench.swift）
@@ -196,6 +199,16 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     /// zoom: 倍率。1 未満は超広角のレンズ（0.5 倍）、1 以上は広角のレンズをその倍率まで切り出す（2 倍）
     func start(fps wantFps: Double, minWidth: Int32, zoom: Double = 1) throws {
+        #if targetEnvironment(simulator)
+        if FakeCamera.wanted {
+            chosen = (1280, 720, 60)
+            fov = 70
+            lensInfo = ["zoom": 1.0]
+            FrameServer.shared.resetServed()
+            fake.start(on: queue) { [weak self] buf, t in self?.got(buf, t) }
+            return
+        }
+        #endif
         let ultra = zoom < 1
         guard let device = AVCaptureDevice.default(ultra ? .builtInUltraWideCamera : .builtInWideAngleCamera, for: .video, position: .back) else {
             throw NSError(domain: "camera", code: 1, userInfo: [NSLocalizedDescriptionKey: ultra ? "0.5 倍のカメラがありません" : "背面カメラがありません"])
@@ -309,6 +322,39 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
     }
 
+    /// 撮る速さを変える（1 秒 want 枚。形式の出せる範囲と、始めたときの fps まで）。リザルト画面を見ている間など、全部のフレームが要らないときに
+    /// 熱を減らす。録画の間は変えない。シャッターは撮るときの fps より長くしない（戻したときに明るさが揺れない）。戻り値: 今の fps
+    func setPace(_ want: Double, done: @escaping (Double) -> Void) {
+        queue.async { done(self.writer == nil ? self.applyPace(want) : self.paceNow()) }
+    }
+
+    private func paceNow() -> Double {
+        let t = device.map { CMTimeGetSeconds($0.activeVideoMinFrameDuration) } ?? 0
+        return t > 0 ? 1 / t : chosen.fps
+    }
+
+    // queue の中
+    private func applyPace(_ want: Double) -> Double {
+        let now = paceNow()
+        guard let d = device, let range = d.activeFormat.videoSupportedFrameRateRanges.max(by: { $0.maxFrameRate < $1.maxFrameRate }) else { return now }
+        let fps = max(range.minFrameRate, min(want, chosen.fps))
+        if abs(fps - now) < 0.5 { return now }
+        do { try d.lockForConfiguration() } catch { return now }
+        let t = CMTime(value: 1000, timescale: CMTimeScale(fps * 1000))
+        // いつも 最小 ≦ 最大 になる順番で
+        if fps < now {
+            let top = CMTime(value: 1000, timescale: CMTimeScale(chosen.fps * 1000))
+            if CMTimeCompare(top, d.activeFormat.minExposureDuration) >= 0, CMTimeCompare(top, d.activeFormat.maxExposureDuration) <= 0 { d.activeMaxExposureDuration = top }
+            d.activeVideoMaxFrameDuration = t
+            d.activeVideoMinFrameDuration = t
+        } else {
+            d.activeVideoMinFrameDuration = t
+            d.activeVideoMaxFrameDuration = t
+        }
+        d.unlockForConfiguration()
+        return fps
+    }
+
     /// 録画を始める（前の録画が残っていれば捨てる）。最初のフレームの時刻から書く。turn: 見るときに時計回りに何回（× 90°）回すか（縦持ちは 1）
     func recStart(bitrate: Int, turn: Int = 1) throws {
         let u = FileManager.default.temporaryDirectory.appendingPathComponent("cubevision-native-\(Int(Date().timeIntervalSince1970 * 1000)).mov")
@@ -324,6 +370,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         guard w.canAdd(i) else { throw NSError(domain: "camera", code: 5, userInfo: [NSLocalizedDescriptionKey: "録画を用意できません"]) }
         w.add(i)
         queue.sync {
+            _ = self.applyPace(self.chosen.fps) // 休ませたままなら、撮る fps に戻してから
             if let old = self.recUrl, !self.recStarted { try? FileManager.default.removeItem(at: old) }
             self.writer = w
             self.input = i
@@ -385,6 +432,9 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         recStop { rec in
             self.queue.async {
                 self.session.stopRunning()
+                #if targetEnvironment(simulator)
+                self.fake.stop()
+                #endif
                 FrameServer.shared.clear()
                 var r = rec
                 r["frames"] = self.seq
@@ -419,10 +469,14 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             recCaptured += 1
             if i.isReadyForMoreMediaData, i.append(sample) { written += 1 } else { notReady += 1 }
         }
-        if let buf = CMSampleBufferGetImageBuffer(sample) {
-            frameHook?(buf, t)
-            FrameServer.shared.publish(buf, seq: seq, pts: t)
-        }
+        if let buf = CMSampleBufferGetImageBuffer(sample) { got(buf, t, seq) }
+    }
+
+    private func got(_ buf: CVPixelBuffer, _ t: Double, _ n: Int? = nil) {
+        if n == nil { seq += 1 }
+        frameHook?(buf, t)
+        FrameServer.shared.publish(buf, seq: n ?? seq, pts: t)
+        CameraPreview.shared.offer(buf, t)
     }
 
     func captureOutput(_ output: AVCaptureOutput, didDrop sample: CMSampleBuffer, from connection: AVCaptureConnection) {

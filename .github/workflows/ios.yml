@@ -86,7 +86,7 @@ jobs:
   # シミュレーターで、ページ（capacitor://localhost）の JS からフレームの受け口（cvframe://localhost・127.0.0.1 の HTTP）を実際に fetch できるか確かめる。
   # カメラはないので、ネイティブが小さな試しのフレームを 1 枚出す（MainViewController の -cvFrameSelfTest）。結果は Documents/frame-selftest.json
   simulator:
-    runs-on: macos-15
+    runs-on: macos-15-intel # arm の Mac（macos-15）は空かずに取り消しになることが続いた
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -137,3 +137,44 @@ jobs:
           loop = [x for x in r["results"] if x["url"].startswith("http://127.0.0.1") and x["url"].endswith("after=-1") and x.get("status") == 200]
           print("127.0.0.1:", "ok" if loop else "だめ", r.get("loopError"))
           PY
+      # 偽のカメラの絵を、カメラの映像の場所に iPhone が直接映すか（native/highfps の CameraPreview.swift・src/ui/nativeView.ts）
+      - name: 映像を直接映す
+        run: |
+          set -e
+          APP=build/Build/Products/Debug-iphonesimulator/App.app
+          BID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
+          xcrun simctl terminate booted "$BID" || true
+          xcrun simctl launch --stdout="$PWD/view-out.txt" --stderr="$PWD/view-err.txt" booted "$BID" -cvFakeCamera
+          DATA=$(xcrun simctl get_app_container booted "$BID" data)
+          for i in $(seq 1 60); do test -f "$DATA/Documents/preview-selftest.json" && break; sleep 2; done
+          xcrun simctl io booted screenshot preview-a.png
+          sleep 1
+          xcrun simctl io booted screenshot preview-b.png
+          cp "$DATA/Documents/preview-selftest.json" preview-selftest.json || { tail -n 60 "$DATA/Documents/frame-selftest.log" view-out.txt view-err.txt; exit 1; }
+          cat preview-selftest.json
+          python3 - <<'PY'
+          import json, subprocess
+          r = json.load(open("preview-selftest.json"))
+          assert r["preview"], "映像の場所が見つからない"
+          assert any(x.get("shown", 0) > 5 for x in r["rows"]), "映した枚数が増えていない"
+          # 画面の写真の、映像の枠の真ん中が偽のカメラの緑か（JS の映像は隠してある）
+          import struct
+          for name in ("preview-a", "preview-b"):
+              subprocess.run(["sips", "-s", "format", "bmp", name + ".png", "--out", name + ".bmp"], check=True, stdout=subprocess.DEVNULL)
+              d = open(name + ".bmp", "rb").read()
+              off, w, h, bits = struct.unpack_from("<I", d, 10)[0], *struct.unpack_from("<ii", d, 18), struct.unpack_from("<H", d, 28)[0]
+              n, row = bits // 8, (w * bits + 31) // 32 * 4
+              x, y = int((r["clip"][0] + r["clip"][2] * 0.6) * r["dpr"]), int((r["clip"][1] + r["clip"][3] * 0.6) * r["dpr"])
+              b, g, red = d[off + (y if h < 0 else h - 1 - y) * row + x * n:][:3]
+              print(name, (w, h, bits), (x, y), "RGB", red, g, b)
+              assert g > red + 40 and g > b + 40, "直接映した映像が画面に出ていない"
+          PY
+      # 画面の写真を小さくして文字（base64）で出す。ログから戻して目で見る
+      - name: 画面の写真
+        if: always()
+        run: |
+          for x in a b; do
+            test -f preview-$x.png || continue
+            sips -Z 700 -s format jpeg -s formatOptions 60 preview-$x.png --out preview-$x.jpg > /dev/null
+            echo "PREVIEW-$x $(base64 -i preview-$x.jpg | tr -d '\n')"
+          done

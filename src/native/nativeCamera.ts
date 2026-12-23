@@ -25,6 +25,10 @@ export interface NativeStream {
   stop(): void;
   /** 今、フレームを時計回りに何回（× 90°）回して描いているか（縦持ちは 1） */
   turn(): number;
+  /** 撮る・渡す・読む量（PACES）。light: 映像は iPhone が直接映しているので、JS へは少なく渡す（JS の録画の控えの分だけ） */
+  setPace(pace: CameraPace, light?: boolean): void;
+  /** 今（performance.now）のホストの時計（撮影時刻と同じ軸の ms）。まだ合わせていなければ null */
+  hostNow(): number | null;
   /** 渡したフレームの数・受け取りにかかった時間など */
   stats(): { pulled: number; empty: number; failed: number; fetchMs: number };
   /** 時刻の組（直近 MAX_CLOCK 個） */
@@ -32,6 +36,40 @@ export interface NativeStream {
   /** 時刻 at（performance.now、ms）に canvas にあったフレームの撮影時刻（秒。まだなければ null） */
   ptsAt(at: number): number | null;
 }
+
+/**
+ * カメラの働き方: full = 全部（240fps で撮って読む）・idle = リザルト画面を止めて見ている間（ライブが追えるだけ）・
+ * rest = ライブが休んでいる間（解析の待ち・リザルトの再生。読まない）。見ていない映像のために 240fps で撮って読み続けると、
+ * iPhone が熱くなって再生も次のソルブも遅くなる（→ history の「画面のラグ」）
+ */
+export type CameraPace = "full" | "idle" | "rest";
+const PACES: Record<CameraPace, { cam: number; pull: number; read: boolean }> = {
+  full: { cam: Infinity, pull: Infinity, read: true },
+  idle: { cam: 60, pull: 60, read: true },
+  rest: { cam: 30, pull: 5, read: false },
+};
+
+// 映像を iPhone が直接映している間に JS へ渡す fps（JS の録画の控え・映像の下に敷く予備の絵）
+const LIGHT_PULL = 30;
+
+const NATIVE_VIEW_KEY = "cv-nativeview";
+/** カメラの映像を iPhone が直接映す（CameraPreview.swift。既定はオン。?nativeview=0 か設定で、JS を通した今までの映像） */
+export const nativeViewOn = (): boolean => {
+  const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("nativeview");
+  if (q !== null) return q !== "0";
+  try {
+    return localStorage.getItem(NATIVE_VIEW_KEY) !== "0";
+  } catch {
+    return true;
+  }
+};
+export const setNativeViewOn = (on: boolean): void => {
+  try {
+    localStorage.setItem(NATIVE_VIEW_KEY, on ? "1" : "0");
+  } catch {
+    /* 覚えられなくても次に URL で */
+  }
+};
 
 const MAX_CLOCK = 20000;
 
@@ -130,12 +168,20 @@ export async function startNativeStream(zoom = 1): Promise<NativeStream> {
   let empty = 0;
   let failed = 0;
   let fetchSum = 0;
-  const minGap = 1000 / pullFps();
+  const full = 1000 / pullFps();
+  let minGap = full;
+  let pace: CameraPace = "full";
+  // performance.now − ホストの時計（ms）。答えに付いてくる時刻との差のいちばん小さいもの（受け取りの遅れがいちばん短い）
+  let hostOffset = Infinity;
   let lastDraw = 0;
   const loop = async () => {
     while (running) {
       const wait = lastDraw + minGap - performance.now();
-      if (wait > 1) await new Promise((r) => setTimeout(r, wait));
+      if (wait > 1) {
+        // 長く待つときは細かく分ける（休みが解けたらすぐ戻る）
+        await new Promise((r) => setTimeout(r, Math.min(wait, 40)));
+        continue;
+      }
       if (!running) break;
       const a = performance.now();
       let res: Response;
@@ -151,6 +197,8 @@ export async function startNativeStream(zoom = 1): Promise<NativeStream> {
         await new Promise((r) => setTimeout(r, 2));
         continue;
       }
+      const host = Number(res.headers.get("X-Now")) * 1000;
+      if (host > 0) hostOffset = Math.min(hostOffset, performance.now() - host);
       const buf = await res.arrayBuffer();
       fetchSum += performance.now() - a;
       const w = Number(res.headers.get("X-Width"));
@@ -188,6 +236,15 @@ export async function startNativeStream(zoom = 1): Promise<NativeStream> {
       running = false;
       stream.getTracks().forEach((t) => t.stop());
       void HighFps.camStop().catch(() => undefined);
+    },
+    hostNow: () => (Number.isFinite(hostOffset) ? performance.now() - hostOffset : null),
+    setPace(p, light = false) {
+      if (!running) return;
+      const { cam: want, pull, read } = PACES[p];
+      minGap = Math.max(full, 1000 / (light ? Math.min(pull, LIGHT_PULL) : pull));
+      if (p === pace) return;
+      pace = p;
+      void HighFps.camPace({ fps: Math.min(cam.fps, want), read }).catch((e) => console.warn("カメラの速さを変えられませんでした", e));
     },
     stats: () => ({ pulled, empty, failed, fetchMs: pulled ? Math.round((fetchSum / pulled) * 10) / 10 : 0 }),
     clock: (from = -Infinity) => clock.filter((c) => c.at >= from),

@@ -13,6 +13,7 @@ URL の `?名前=値`。ネイティブ版は URL を付けられないので、
 | `?livedelay=100`・`500`・`300`（`cv-livedelay`・設定「ライブの 3D の遅れ」） | 0（なし。`blend` で選んでいなければ 300） | 計測中の 3D（状態と傾き）をこの ms だけ遅らせて流す（`src/ui/liveDelay.ts`）。`?nativelive=team`・`blend` と合わせて使う。100 = 自分用・500 = 対戦の相手側の見え方 |
 | `?nativelivegap=` | 15 | 上の読みを何 ms 以上あけて使うか |
 | `?nativecam=0`（設定「ネイティブのカメラを使う」） | オン | WebView のカメラに戻す |
+| `?nativeview=0`（`cv-nativeview`・設定「映像を iPhone が直接映す」） | オン | カメラの映像を JS の canvas・video を通して映す形に戻す（→「画面のラグ」） |
 | `?nativefps=`・`?nativepull=` | 240・60 | ネイティブのカメラの fps・JS へ渡す fps の上限 |
 | `?latquads=0`・`1`（`cv-latquads`） | Swift の読みではオン・JS の読みではオフ | ID の読めない四角も渡した当てはめをもう 1 つ回し、見えた通りの 3D に使う（手順は変えない） |
 | `?camlock=1000`（`cv-camlock`・設定「カメラの固定」） | 0（しない） | シャッターの分母。ピントと色合いも固定する |
