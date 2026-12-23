@@ -11,4 +11,3 @@ export function moveLabel(m: DecodedMove, s: Pick<Settings, "viewpoint" | "notat
   return s.notation === "relative" ? MOVE_NAMES[relativeMove(m.move, viewOrient(m.orient, s))] : MOVE_NAMES[m.move];
 }
 
-export const SLOT_LABEL = ["上", "右", "正面", "下", "左", "背面"];

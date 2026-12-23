@@ -19,7 +19,7 @@ export function DevSettings() {
         <Field label="開発用の書き出し" desc="止めた後の画面に「書き出す」と、最後のソルブの様子を出します。録画・ライブの記録・解析の結果が 1 つのファイルになります。映像が入るので送る相手に注意。iPhone は「ファイルに保存」で">
           <Toggle k="devExport" />
         </Field>
-        <Field label="読み取りを表示" desc="カメラの映像に、読み取った面とマスを重ねます。赤い × は読めないマス">
+        <Field label="読み取りを表示" desc="カメラの映像に、当てはめたキューブの線を重ねます。回っている層は色が変わります">
           <Toggle k="showReadings" />
         </Field>
         <Field label="別々に書き出す" desc="ライブの記録は直前 2 分（映像なし）。録画は直前のソルブで、次のソルブを始めると消えます" group>
