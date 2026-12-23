@@ -18,6 +18,7 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "probeStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "camStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "camStop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "camPace", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "removeFile", returnType: CAPPluginReturnPromise),
@@ -93,6 +94,17 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
         c.stop { r in
             if let s = r["path"] as? String, let u = URL(string: s) { try? FileManager.default.removeItem(at: u) }
             call.resolve(r)
+        }
+    }
+
+    /// 撮る速さと、読むかどうかを変える（fps・read）。リザルト画面を見ている間は休ませて熱を減らす。今の fps と熱を返す
+    @objc func camPace(_ call: CAPPluginCall) {
+        guard let c = camera else { return call.resolve([:]) }
+        let read = call.getBool("read") ?? true
+        if !read { FrameServer.shared.reader?.rest(true) }
+        c.setPace(call.getDouble("fps") ?? 240) { fps in
+            if read { FrameServer.shared.reader?.rest(false) }
+            call.resolve(["fps": fps, "thermal": NativeCamera.thermalName()])
         }
     }
 

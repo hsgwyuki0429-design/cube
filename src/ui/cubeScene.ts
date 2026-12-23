@@ -4,13 +4,16 @@
 // 目線（上・正面・右の 3 面が見える）で、遠近をつけて描く。
 // 状態は facelet の色（src/cube/model.ts と同じ 54 枚）で持ち、ステッカーの色を塗り替えて表す。手を回すときは、その層の
 // キューブを回転の軸のまわりに回して見せ、回し終えたら回転を戻して回した後の色に塗り替える（見た目は同じ）。
+// 26 個の本体と 54 枚のステッカーは、材料ごとにまとめて描く（InstancedMesh）: 1 つずつだと 1 枚に 81 回の描画の命令になり、
+// iPhone が熱いときに再生が 1 秒 45 回まで落ちた（→ history の「画面のラグ」）。
 import {
   AmbientLight,
+  type BufferGeometry,
   CanvasTexture,
   Color,
   DirectionalLight,
   Group,
-  type Material,
+  InstancedMesh,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -66,16 +69,16 @@ export class CubeScene {
   private scene = new Scene();
   private camera = new PerspectiveCamera(FOV, 1, 5, 40);
   private root = new Group(); // キューブ全体（傾き）
-  private pivot = new Group(); // 回している層
-  private cubies: { group: Group; pos: [number, number, number] }[] = [];
-  private stickers: Mesh[] = []; // facelet 番号の順
-  private mats: (MeshStandardMaterial | MeshBasicMaterial)[];
+  private pivot = new Quaternion(); // 回している層の回転
+  private inTurn: boolean[] = POS.map(() => false); // 回している層のピース
+  // 本体とステッカー（光の当たる描き方・いつも同じ色の描き方）。使う分だけ count に入れる
+  private bodies: { plain: InstancedMesh; pale: InstancedMesh };
+  private stickers: { lit: InstancedMesh; plain: InstancedMesh };
+  private placed = false; // 置き場所と色が、いまの状態・回転のとおりか
   private state: CubeState = solvedState();
   private turn: Turn | null = null;
   private queue: { move: number; dur: number; instant?: boolean }[] = [];
-  private paleMats: Record<"solved" | "rest", MeshBasicMaterial[]>; // ペアを目立たせている間の、ほかのピースの色
-  private bodyMat: { plain: Material; pale: MeshBasicMaterial };
-  private boxes: Mesh[] = []; // PIECES と同じ順
+  private pale: Record<"solved" | "rest", Color[]> = { solved: FACE_COLORS.map(() => new Color()), rest: FACE_COLORS.map(() => new Color()) }; // ペアを目立たせている間の、ほかのピースの色
   private mask: PieceMask | null = null;
   // 手を回し始めたとき（instant: 回さずに塗り替えた）
   onTurn: ((move: number, instant: boolean) => void) | null = null;
@@ -106,51 +109,34 @@ export class CubeScene {
 
     this.setEye(false);
 
-    this.mats = FACE_COLORS.map((c) => (opts.flat ? new MeshBasicMaterial({ color: new Color(c) }) : new MeshStandardMaterial({ color: new Color(c), roughness: 0.28, metalness: 0, envMapIntensity: 0.55 })));
-    this.mats.push(new MeshBasicMaterial({ color: 0x26262a }));
     // F2L のペアを目立たせる: ペアはふつうの色と黒い本体のまま、ほかは色を白っぽく・本体も明るい灰色にする（入れ終えた所は少し濃く残す）。
     // 前はほかを暗くしていて、ペアの黒い本体と暗くした色が混ざり、キューブ全体も見えにくかった
     // 地が暗いときは、白っぽい方が目立ってしまうので暗い灰色に寄せる（setDark）
-    this.paleMats = { solved: FACE_COLORS.map(() => new MeshBasicMaterial()), rest: FACE_COLORS.map(() => new MeshBasicMaterial()) };
-    this.bodyMat = {
-      plain: new MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.42, metalness: 0, envMapIntensity: 0.6 }),
-      pale: new MeshBasicMaterial(),
-    };
-    this.setDark(false);
     const boxGeo = new RoundedBoxGeometry(0.985, 0.985, 0.985, 4, 0.11);
     const stickerGeo = roundedSquare(0.86, 0.14);
     this.scene.add(this.root);
-    this.root.add(this.pivot);
+    const batch = (geo: BufferGeometry, mat: MeshStandardMaterial | MeshBasicMaterial, n: number) => {
+      const m = new InstancedMesh(geo, mat, n);
+      m.count = 0;
+      m.frustumCulled = false; // 置き場所が変わるので、最初の置き場所で決めた範囲で消されないように
+      this.root.add(m);
+      return m;
+    };
+    this.bodies = {
+      plain: batch(boxGeo, new MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.42, metalness: 0, envMapIntensity: 0.6 }), POS.length),
+      pale: batch(boxGeo, new MeshBasicMaterial(), POS.length),
+    };
+    const plain = batch(stickerGeo, new MeshBasicMaterial(), 54);
+    this.stickers = { plain, lit: opts.flat ? plain : batch(stickerGeo, new MeshStandardMaterial({ roughness: 0.28, metalness: 0, envMapIntensity: 0.55 }), 54) };
+    // 色の置き場は最初の描画より前に作る（後から足しても、組み立て済みの描き方には入らない）
+    for (const m of [this.stickers.plain, this.stickers.lit]) m.setColorAt(0, UNKNOWN);
+    this.setDark(false);
 
     // 床の影（キューブの下にぼんやり。縁はぼかす）
     const shadow = new Mesh(new PlaneGeometry(5, 5), new MeshBasicMaterial({ map: softSpot(), transparent: true, depthWrite: false }));
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = -2.6;
     this.scene.add(shadow);
-
-    const byPos = new Map<string, Group>();
-    for (let x = -1; x <= 1; x++)
-      for (let y = -1; y <= 1; y++)
-        for (let z = -1; z <= 1; z++) {
-          if (!x && !y && !z) continue;
-          const g = new Group();
-          g.position.set(x, y, z);
-          const box = new Mesh(boxGeo, this.bodyMat.plain);
-          this.boxes.push(box);
-          g.add(box);
-          this.root.add(g);
-          this.cubies.push({ group: g, pos: [x, y, z] });
-          byPos.set(`${x},${y},${z}`, g);
-        }
-    for (let i = 0; i < 54; i++) {
-      const { pos, normal } = faceletGeometry(i);
-      const m = new Mesh(stickerGeo, this.mats[Math.floor(i / 9)]);
-      const n = new Vector3(...normal);
-      m.position.copy(n.clone().multiplyScalar(0.4945));
-      m.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), n);
-      byPos.get(pos.join(","))!.add(m);
-      this.stickers.push(m);
-    }
     this.raf = requestAnimationFrame(this.loop);
   }
 
@@ -209,22 +195,14 @@ export class CubeScene {
     if (this.shown.state !== state || this.shown.move !== mv || this.shown.with !== w) {
       this.shown = { state, move: mv, with: w };
       this.cancelTurns();
-      for (const c of this.cubies) if (c.group.parent === this.pivot) this.root.add(c.group);
-      this.pivot.quaternion.identity();
+      this.pickLayer(turn ? mv : -1, w >= 0);
       this.state = Uint8Array.from(state);
       this.paint();
-      if (turn) {
-        const n = NORMAL[moveFace(mv)];
-        for (const c of this.cubies) {
-          const d = c.pos[0] * n[0] + c.pos[1] * n[1] + c.pos[2] * n[2];
-          if (d === 1 || (w >= 0 && d === -1)) this.pivot.add(c.group);
-        }
-      }
     }
     if (turn) {
       const amount = moveAmount(mv);
       const angle = amount === 1 ? -Math.PI / 2 : amount === 2 ? -Math.PI : Math.PI / 2;
-      this.pivot.quaternion.setFromAxisAngle(new Vector3(...NORMAL[moveFace(mv)]), angle * turn.k);
+      this.spin(new Vector3(...NORMAL[moveFace(mv)]), angle * turn.k);
     }
     this.dirty = true;
   }
@@ -277,21 +255,61 @@ export class CubeScene {
   setDark(dark: boolean): void {
     const to = dark ? "#3a3a40" : "#ececee";
     FACE_COLORS.forEach((c, i) => {
-      this.paleMats.solved[i].color.copy(toward(c, to, 0.45));
-      this.paleMats.rest[i].color.copy(toward(c, to, 0.85));
+      this.pale.solved[i].copy(toward(c, to, 0.45));
+      this.pale.rest[i].copy(toward(c, to, 0.85));
     });
-    this.bodyMat.pale.color.set(dark ? 0x77777e : 0xb9b9be);
-    this.dirty = true;
+    (this.bodies.pale.material as MeshBasicMaterial).color.set(dark ? 0x77777e : 0xb9b9be);
+    this.paint();
   }
 
   private paint(): void {
+    this.placed = false;
+    this.dirty = true;
+  }
+
+  // 回す層のピースを決める（move < 0 なら回さない）。both: 向かい側の層も一緒に
+  private pickLayer(move: number, both = false): void {
+    const n = move < 0 ? [0, 0, 0] : NORMAL[moveFace(move)];
+    this.inTurn = POS.map((p) => {
+      const d = p[0] * n[0] + p[1] * n[1] + p[2] * n[2];
+      return d === 1 || (both && d === -1);
+    });
+    this.pivot.identity();
+    this.placed = false;
+  }
+
+  private spin(axis: Vector3, angle: number): void {
+    this.pivot.setFromAxisAngle(axis, angle);
+    this.placed = false;
+  }
+
+  // いまの状態・見せ方・回転のとおりに、本体とステッカーを並べる
+  private place(): void {
+    this.placed = true;
+    const { bodies, stickers } = this;
+    for (const m of [bodies.plain, bodies.pale, stickers.plain, stickers.lit]) m.count = 0;
+    const turn = new Matrix4().makeRotationFromQuaternion(this.pivot);
+    const at = new Matrix4();
+    const put = (m: InstancedMesh, place: Matrix4, turned: boolean, color?: Color) => {
+      m.setMatrixAt(m.count, turned ? at.multiplyMatrices(turn, place) : place);
+      if (color) m.setColorAt(m.count, color);
+      m.count++;
+    };
     PIECES.forEach((ids, p) => {
       const look = this.mask?.(ids.map((i) => this.state[i])) ?? "pair";
-      this.boxes[p].material = look === "pair" ? this.bodyMat.plain : this.bodyMat.pale;
-      const mats = look === "pair" ? this.mats : this.paleMats[look];
-      for (const i of ids) this.stickers[i].material = mats[this.state[i]];
+      const turned = this.inTurn[p];
+      put(look === "pair" ? bodies.plain : bodies.pale, BODY_AT[p], turned);
+      for (const i of ids) {
+        const c = this.state[i];
+        if (look !== "pair" && c < 6) put(stickers.plain, STICKER_AT[i], turned, this.pale[look][c]);
+        else put(c < 6 ? stickers.lit : stickers.plain, STICKER_AT[i], turned, COLORS[c] ?? UNKNOWN);
+      }
     });
-    this.dirty = true;
+    for (const m of [bodies.plain, bodies.pale, stickers.plain, stickers.lit]) {
+      m.visible = m.count > 0;
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
   }
 
   private startTurn(now: number): void {
@@ -310,10 +328,7 @@ export class CubeScene {
     // 時計回り（外から見て）= 外向きの法線のまわりに -90°
     const angle = amount === 1 ? -Math.PI / 2 : amount === 2 ? -Math.PI : Math.PI / 2;
     const dur = next.dur > 0 ? next.dur : turnMs(amount, this.queue.filter((q) => !q.instant).length);
-    for (const c of this.cubies) {
-      const d = c.pos[0] * n[0] + c.pos[1] * n[1] + c.pos[2] * n[2];
-      if (d === 1) this.pivot.add(c.group);
-    }
+    this.pickLayer(next.move);
     this.turn = { move: next.move, start: now, dur, axis: new Vector3(...n), angle };
     this.onTurn?.(next.move, false);
   }
@@ -321,8 +336,7 @@ export class CubeScene {
   private endTurn(done: boolean): void {
     const t = this.turn!;
     this.turn = null;
-    for (const c of this.cubies) if (c.group.parent === this.pivot) this.root.add(c.group);
-    this.pivot.quaternion.identity();
+    this.pickLayer(-1);
     if (done) this.state = applyMove(this.state, t.move);
     this.paint();
   }
@@ -338,12 +352,13 @@ export class CubeScene {
         this.endTurn(true);
         if (this.queue.length) this.startTurn(now);
       }
-      if (this.turn) this.pivot.quaternion.setFromAxisAngle(this.turn.axis, this.turn.angle * turnEase((now - this.turn.start) / this.turn.dur));
+      if (this.turn) this.spin(this.turn.axis, this.turn.angle * turnEase((now - this.turn.start) / this.turn.dur));
       this.dirty = true;
     }
     if (this.onFrame?.(now, dt, this.root)) this.dirty = true;
     if (this.dirty) {
       this.dirty = false;
+      if (!this.placed) this.place();
       this.renderer.render(this.scene, this.camera);
     }
     this.raf = requestAnimationFrame(this.loop);
@@ -354,13 +369,23 @@ export class CubeScene {
 export type PieceLook = "pair" | "solved" | "rest";
 export type PieceMask = (colors: number[]) => PieceLook;
 
-// キュービーごとの facelet 番号（センター・エッジ・コーナー。x・y・z の小さい順 = CubeScene が作る順）
-const PIECES: number[][] = (() => {
-  const by = new Map<string, number[]>();
-  for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) if (x || y || z) by.set(`${x},${y},${z}`, []);
-  for (let i = 0; i < 54; i++) by.get(faceletGeometry(i).pos.join(","))!.push(i);
-  return [...by.values()];
-})();
+// 26 個のピースの位置（x・y・z の小さい順）
+const AXIS = [-1, 0, 1];
+const POS: number[][] = AXIS.flatMap((x) => AXIS.flatMap((y) => AXIS.map((z) => [x, y, z]))).filter((p) => p.some((v) => v !== 0));
+// ピースごとの facelet 番号（センター・エッジ・コーナー。POS と同じ順）
+const PIECES: number[][] = POS.map((p) => Array.from({ length: 54 }, (_, i) => i).filter((i) => faceletGeometry(i).pos.join() === p.join()));
+
+// 回していないときの置き場所（本体は POS の順・ステッカーは facelet 番号の順）
+const BODY_AT = POS.map(([x, y, z]) => new Matrix4().makeTranslation(x, y, z));
+const STICKER_AT = Array.from({ length: 54 }, (_, i) => {
+  const { pos, normal } = faceletGeometry(i);
+  const n = new Vector3(...normal);
+  return new Matrix4()
+    .makeRotationFromQuaternion(new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), n))
+    .setPosition(n.multiplyScalar(0.4945).add(new Vector3(...pos)));
+});
+const COLORS = FACE_COLORS.map((c) => new Color(c));
+const UNKNOWN = new Color(0x26262a); // まだ分からないマス
 
 // 灰色に寄せた色（k = 1 でその灰色。見た目の濃さどおりに sRGB で混ぜる）
 function toward(color: string, gray: string, k: number): Color {

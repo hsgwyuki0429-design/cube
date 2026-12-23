@@ -182,9 +182,9 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
       const c = canvas.current;
       c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
     };
-    controller.liveRest.onChange = (resting) => {
+    const offRest = controller.liveRest.onChange((resting) => {
       if (resting) clear();
-    };
+    });
     // again: 同じ結果のまま、線だけ新しくして描き直す（Swift の当てはめが届いた・映像が次のフレームになった）
     const draw = (m: FrameMessage, again = false) => {
       last = m;
@@ -316,7 +316,7 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
       cancelAnimationFrame(raf);
       controller.onFits = null;
       clearTimeout(stale);
-      controller.liveRest.onChange = null;
+      offRest();
     };
   }, []);
 

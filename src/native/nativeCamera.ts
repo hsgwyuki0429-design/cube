@@ -25,6 +25,8 @@ export interface NativeStream {
   stop(): void;
   /** 今、フレームを時計回りに何回（× 90°）回して描いているか（縦持ちは 1） */
   turn(): number;
+  /** 撮る・渡す・読む量（PACES） */
+  setPace(pace: CameraPace): void;
   /** 渡したフレームの数・受け取りにかかった時間など */
   stats(): { pulled: number; empty: number; failed: number; fetchMs: number };
   /** 時刻の組（直近 MAX_CLOCK 個） */
@@ -32,6 +34,18 @@ export interface NativeStream {
   /** 時刻 at（performance.now、ms）に canvas にあったフレームの撮影時刻（秒。まだなければ null） */
   ptsAt(at: number): number | null;
 }
+
+/**
+ * カメラの働き方: full = 全部（240fps で撮って読む）・idle = リザルト画面を止めて見ている間（ライブが追えるだけ）・
+ * rest = ライブが休んでいる間（解析の待ち・リザルトの再生。読まない）。見ていない映像のために 240fps で撮って読み続けると、
+ * iPhone が熱くなって再生も次のソルブも遅くなる（→ history の「画面のラグ」）
+ */
+export type CameraPace = "full" | "idle" | "rest";
+const PACES: Record<CameraPace, { cam: number; pull: number; read: boolean }> = {
+  full: { cam: Infinity, pull: Infinity, read: true },
+  idle: { cam: 60, pull: 60, read: true },
+  rest: { cam: 30, pull: 5, read: false },
+};
 
 const MAX_CLOCK = 20000;
 
@@ -130,12 +144,18 @@ export async function startNativeStream(zoom = 1): Promise<NativeStream> {
   let empty = 0;
   let failed = 0;
   let fetchSum = 0;
-  const minGap = 1000 / pullFps();
+  const full = 1000 / pullFps();
+  let minGap = full;
+  let pace: CameraPace = "full";
   let lastDraw = 0;
   const loop = async () => {
     while (running) {
       const wait = lastDraw + minGap - performance.now();
-      if (wait > 1) await new Promise((r) => setTimeout(r, wait));
+      if (wait > 1) {
+        // 長く待つときは細かく分ける（休みが解けたらすぐ戻る）
+        await new Promise((r) => setTimeout(r, Math.min(wait, 40)));
+        continue;
+      }
       if (!running) break;
       const a = performance.now();
       let res: Response;
@@ -188,6 +208,13 @@ export async function startNativeStream(zoom = 1): Promise<NativeStream> {
       running = false;
       stream.getTracks().forEach((t) => t.stop());
       void HighFps.camStop().catch(() => undefined);
+    },
+    setPace(p) {
+      if (p === pace || !running) return;
+      pace = p;
+      const { cam: want, pull, read } = PACES[p];
+      minGap = Math.max(full, 1000 / pull);
+      void HighFps.camPace({ fps: Math.min(cam.fps, want), read }).catch((e) => console.warn("カメラの速さを変えられませんでした", e));
     },
     stats: () => ({ pulled, empty, failed, fetchMs: pulled ? Math.round((fetchSum / pulled) * 10) / 10 : 0 }),
     clock: (from = -Infinity) => clock.filter((c) => c.at >= from),

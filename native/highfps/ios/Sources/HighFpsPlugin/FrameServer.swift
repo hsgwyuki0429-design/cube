@@ -309,6 +309,39 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
     }
 
+    /// 撮る速さを変える（1 秒 want 枚。形式の出せる範囲と、始めたときの fps まで）。リザルト画面を見ている間など、全部のフレームが要らないときに
+    /// 熱を減らす。録画の間は変えない。シャッターは撮るときの fps より長くしない（戻したときに明るさが揺れない）。戻り値: 今の fps
+    func setPace(_ want: Double, done: @escaping (Double) -> Void) {
+        queue.async { done(self.writer == nil ? self.applyPace(want) : self.paceNow()) }
+    }
+
+    private func paceNow() -> Double {
+        let t = device.map { CMTimeGetSeconds($0.activeVideoMinFrameDuration) } ?? 0
+        return t > 0 ? 1 / t : chosen.fps
+    }
+
+    // queue の中
+    private func applyPace(_ want: Double) -> Double {
+        let now = paceNow()
+        guard let d = device, let range = d.activeFormat.videoSupportedFrameRateRanges.max(by: { $0.maxFrameRate < $1.maxFrameRate }) else { return now }
+        let fps = max(range.minFrameRate, min(want, chosen.fps))
+        if abs(fps - now) < 0.5 { return now }
+        do { try d.lockForConfiguration() } catch { return now }
+        let t = CMTime(value: 1000, timescale: CMTimeScale(fps * 1000))
+        // いつも 最小 ≦ 最大 になる順番で
+        if fps < now {
+            let top = CMTime(value: 1000, timescale: CMTimeScale(chosen.fps * 1000))
+            if CMTimeCompare(top, d.activeFormat.minExposureDuration) >= 0, CMTimeCompare(top, d.activeFormat.maxExposureDuration) <= 0 { d.activeMaxExposureDuration = top }
+            d.activeVideoMaxFrameDuration = t
+            d.activeVideoMinFrameDuration = t
+        } else {
+            d.activeVideoMinFrameDuration = t
+            d.activeVideoMaxFrameDuration = t
+        }
+        d.unlockForConfiguration()
+        return fps
+    }
+
     /// 録画を始める（前の録画が残っていれば捨てる）。最初のフレームの時刻から書く。turn: 見るときに時計回りに何回（× 90°）回すか（縦持ちは 1）
     func recStart(bitrate: Int, turn: Int = 1) throws {
         let u = FileManager.default.temporaryDirectory.appendingPathComponent("cubevision-native-\(Int(Date().timeIntervalSince1970 * 1000)).mov")
@@ -324,6 +357,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         guard w.canAdd(i) else { throw NSError(domain: "camera", code: 5, userInfo: [NSLocalizedDescriptionKey: "録画を用意できません"]) }
         w.add(i)
         queue.sync {
+            _ = self.applyPace(self.chosen.fps) // 休ませたままなら、撮る fps に戻してから
             if let old = self.recUrl, !self.recStarted { try? FileManager.default.removeItem(at: old) }
             self.writer = w
             self.input = i
