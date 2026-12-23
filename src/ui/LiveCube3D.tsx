@@ -14,6 +14,7 @@ import { CubeScene, approach, matToQuat } from "./cubeScene";
 import { DEFAULT_GYRO, GyroFilter } from "./gyro";
 import type { TrackUpdate } from "../track/engine";
 import { nativeLiveMode } from "../native/nativeReads";
+import { AHEAD_MIN_DELAY, AheadShowing, flowEase } from "./liveAhead";
 import { LiveBlend } from "./liveBlend";
 import { DelayedShow } from "./liveDelay";
 import { AGREE_WAIT_MS, LiveShow } from "./liveShow";
@@ -79,6 +80,21 @@ export function LiveCube3D(props: LiveCube3DProps) {
       if (controller.synthetic) (window.__cubevisionTurns ??= []).push({ move, t: performance.now(), instant });
     };
     s.onFrame = (now, dt, root) => {
+      const a = delayed.current;
+      if (a instanceof AheadShowing) {
+        // 遅らせて流すときは、先の読みを使って手と傾きをつなぐ（src/ui/liveAhead.ts）
+        const f = a.frame(performance.now(), dt, shownQ.current);
+        const key = `${f.turn?.move}:${f.turn?.k}`;
+        const moved = f.state !== drawn.current.state || key !== drawn.current.key;
+        if (moved) s.showTurn(f.state, f.turn && { move: f.turn.move, k: flowEase(f.turn.k) });
+        drawn.current = { state: f.state, key };
+        if (f.began) s.onTurn?.(f.turn!.move, false);
+        const was = root.quaternion.clone();
+        if (f.q) shownQ.current.copy(f.q);
+        else if (now - lastPoseAt.current > NO_POSE_MS + delayMsRef.current) approach(shownQ.current, holdQ(), dt, HOLD_TAU);
+        root.quaternion.copy(shownQ.current);
+        return moved || was.angleTo(root.quaternion) > 1e-4;
+      }
       const live = now - lastPoseAt.current < NO_POSE_MS;
       const target = live ? (gyro.current.target(now) ?? targetQ.current) : holdQ();
       const before = shownQ.current.clone();
@@ -106,14 +122,17 @@ export function LiveCube3D(props: LiveCube3DProps) {
   }, []);
 
   // 決まった遅れで流す: 追跡の答えをためて、毎フレーム「遅れの分だけ前の時刻の状態」を出す
-  const delayed = useRef<DelayedShow | null>(null);
+  const delayed = useRef<DelayedShow | AheadShowing | null>(null);
   const delayMs = props.delayMs ?? 0;
+  const drawn = useRef<{ state: Uint8Array | null; key: string }>({ state: null, key: "" }); // AheadShowing で最後に描いたもの
+  const delayMsRef = useRef(delayMs);
+  delayMsRef.current = delayMs;
   useEffect(() => {
     const setup = propsRef.current.setupMoves;
     if (!delayMs || setup === null) return;
     const start = applyMoves(solvedState(), setup);
     const blend = nativeLiveMode() === "blend" ? new LiveBlend(start, delayMs) : null;
-    const d = new DelayedShow(start, delayMs, performance.now(), blend ?? undefined);
+    const d = new (delayMs >= AHEAD_MIN_DELAY ? AheadShowing : DelayedShow)(start, delayMs, performance.now(), blend ?? undefined);
     controller.liveShown = d.log;
     if (blend) {
       d.log.lost = [];
@@ -130,14 +149,18 @@ export function LiveCube3D(props: LiveCube3DProps) {
     clearTimeout(holdTimer.current);
     let raf = 0;
     const tick = () => {
-      if (scene.current) d.apply(scene.current, performance.now());
+      if (scene.current && d instanceof DelayedShow) d.apply(scene.current, performance.now());
       raf = requestAnimationFrame(tick);
     };
-    tick();
+    if (d instanceof DelayedShow) tick();
     return () => {
       cancelAnimationFrame(raf);
       if (blend) controller.onForward = null;
       delayed.current = null;
+      if (d instanceof AheadShowing) scene.current?.showTurn(scene.current.getState(), null); // 回している途中の層を戻す
+      // 傾きは、いま見せている向きから続ける
+      gyro.current.reset();
+      targetQ.current = shownQ.current.clone();
       show.current.reset();
       apply();
     };
@@ -154,6 +177,12 @@ export function LiveCube3D(props: LiveCube3DProps) {
     const waits = new Set<number>();
     const off = controller.onFrameResult((m) => {
       if (!m.pose) return;
+      const a = delayed.current;
+      if (a instanceof AheadShowing) {
+        lastPoseAt.current = performance.now();
+        a.pushPose({ t: m.t, R: m.pose.R, marks: (m.sight?.faces ?? []).flatMap((f) => f.ids.flatMap((id, c): [number, number][] => (id >= 0 ? [[f.slot * 9 + c, id]] : []))) });
+        return;
+      }
       const o = m.pose.orient;
       // 持ち替えは 2 フレーム続いてから（1 フレームの誤読で 90° 跳ねない）
       if (cur >= 0 && o !== cur) {
