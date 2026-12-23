@@ -13,6 +13,9 @@ const Tilt = registerPlugin<TiltPlugin>("Tilt");
 
 export const tiltStore = createStore<{ down: number | null }>({ down: null });
 
+// 合わせる画面（src/ui/AngleFit.tsx）をこのソルブの前に出した時間（ms）と、そのときの目標・自動で出す設定か。記録に残す（Solve.phoneFit）
+export const fitLog = { target: 0, auto: true, ms: 0 };
+
 // up: 端末の画面の向き（背中のカメラの反対）が、どれだけ真上を向いているか（1 = 画面を上にして平ら）
 export const downOf = (up: number, facing: "user" | "environment"): number => (Math.asin(Math.max(-1, Math.min(1, facing === "user" ? -up : up))) * 180) / Math.PI;
 
