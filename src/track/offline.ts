@@ -48,6 +48,10 @@ export interface OfflineOptions {
   // true: 前後がつながらず後ろ向きだけの答えもないとき、隠れた区間の橋渡し・前向きを補う所へ進まずに返す（OfflineResult.resume で
   // 後から続ける）。精密解析は 1 回目がつながらなければ 2 回目に入るので、2 回目が推定なしでつながればこの続きは要らない（refine.ts）
   defer?: boolean;
+  // 前向きが見失い始めた観測（矛盾 LOST_COST 以上が 3 観測続いた最初）より ms 前まで後ろ向きを進めてもつながらなければ、そこで一度橋渡しを
+  // 試し、足した手が enough 以下ならそれを答えにする（後ろ向きを最初の観測まで進めない）。そうでなければ今まで通り続ける。終わり近くで
+  // 隠れた所（指で隠して回した PLL）で、見失った後ろ向きがソルブ全体を戻っていた
+  earlyBridge?: { ms: number; enough: number };
   // 後ろ向きで評価してよい候補の数（MoveDecoder.totalExpanded）。超えたら backwardMs と同じく後ろ向きをそこでやめて、つなぐ・橋渡しへ進む
   // （maxEvals と違って打ち切った答えにはしない）。計算機の速さによらない
   backwardEvals?: number;
@@ -90,6 +94,7 @@ export interface OfflineStats {
   backEvals?: number;
   bridgeSteps?: number; // 橋渡しで調べた観測の数
   searchCut?: "fwd" | "back"; // 探す所の上限（searchDeadline・searchEvals）で前向き・後ろ向きをやめた
+  earlyBridge?: boolean; // 後ろ向きを途中でやめて橋渡しで答えた（OfflineOptions.earlyBridge）
 }
 
 export const DEFAULT_OFFLINE: OfflineOptions = {
@@ -321,6 +326,16 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   let best: { cost: number; k: number; f: Hypothesis; b: Hypothesis } | null = null;
   const backDeadline = Math.min(performance.now() + (options.backwardMs ?? Infinity), options.deadline ?? Infinity);
   let cut = false; // deadline で後ろ向きを途中でやめた
+  // earlyBridge: 前向きが見失い始めた所の ms 前（それより前の観測に入ったら一度だけ橋渡しを試す）
+  let earlyAt = Number.NEGATIVE_INFINITY;
+  if (options.earlyBridge && options.bridge !== false) {
+    const badF = (k: number) => k < valid.length && (F[k].hyps[0]?.obsCost ?? Infinity) >= LOST_COST;
+    for (let k = 0; k < valid.length; k++)
+      if (badF(k) && badF(k + 1) && badF(k + 2)) {
+        earlyAt = valid[k].t - options.earlyBridge.ms;
+        break;
+      }
+  }
   let lostFrom = Number.NaN; // 後ろ向きが見失い続けている区間の始まり（時刻。逆向きに進むので、そこから時刻が下がっていく）
   let lostN = 0;
   for (let j = 0; j < rev.length; j++) {
@@ -333,6 +348,15 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     if (searchOver()) {
       if (st) st.searchCut = "back";
       break;
+    }
+    if (!best && valid[k].t < earlyAt) {
+      earlyAt = Number.NEGATIVE_INFINITY;
+      const early = bridge(F, B, valid, options.tick, options.deadline, options.bridgeSteps, st);
+      if (early && early.moves.filter((m) => m.inferred).length <= options.earlyBridge!.enough) {
+        lap("backMs");
+        if (st) st.earlyBridge = true;
+        return early;
+      }
     }
     const bw = beamAt(options, rev, j, true, bwd.hypotheses());
     if (bw) bwd.setOptions(bw);
