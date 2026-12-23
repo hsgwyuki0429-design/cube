@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nativeCameraNote, requestedFacing } from "../src/app/cameraPick";
+import { lensFocalOf, nativeCameraNote, requestedFacing } from "../src/app/cameraPick";
 
 const list = [
   { id: "f", label: "Front Camera" },
@@ -40,5 +40,16 @@ describe("240fps で撮れていない知らせ", () => {
   it("自分でオフにしたときは、Swift で読む設定がオンのときだけ", () => {
     expect(nativeCameraNote({ ...x, wanted: false })).toContain("オフ");
     expect(nativeCameraNote({ ...x, wanted: false, readOn: false })).toBeNull();
+  });
+});
+
+describe("レンズの焦点距離", () => {
+  it("1 倍・分からないカメラは渡さない（今までの仮定のまま）。0.5・2 倍は画角から", () => {
+    expect(lensFocalOf(null)).toBeUndefined();
+    expect(lensFocalOf({ label: "Back Camera" })).toBeUndefined();
+    expect(lensFocalOf({ lens: { zoom: 1, fov: 70.65 } })).toBeUndefined();
+    expect(lensFocalOf({ lens: { zoom: 0.5, fov: 106 } })).toBeCloseTo(0.377, 2);
+    expect(lensFocalOf({ lens: { zoom: 2, fov: 39 } })).toBeCloseTo(1.41, 2);
+    expect(lensFocalOf({ label: "背面超広角カメラ" })).toBe(0.4);
   });
 });

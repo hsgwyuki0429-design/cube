@@ -3,6 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ACCENTS, BASES, pickBase } from "./accent";
 import { controller } from "../app/controller";
 import { settingsStore, updateSettings } from "../app/settings";
+import { requestedFacing } from "../app/cameraPick";
+import { useNativeCamera } from "../native/nativeCamera";
 import { connectPad, disconnectPad, padStore } from "../app/ganTimer";
 import { useStore } from "../app/store";
 import { Band } from "./Band";
@@ -12,15 +14,16 @@ import { Card, Field, Segments, SettingsLink, Toggle } from "./settingsParts";
 import { VersionLine } from "./VersionLine";
 
 // 使うカメラ: 端末が持っているカメラ（前面・背面・超広角など）から選ぶ。名前の一覧はカメラを一度許可すると取れるので、
-// それまではインカメラ / 背面の 2 つだけ
-function CameraSelect() {
+// それまではインカメラ / 背面の 2 つだけ。背面をネイティブのカメラ（240fps）で撮るときも 2 つだけ: 背面のどのレンズを選んでも広角で撮っていて、
+// 超広角を選んでも効かなかった。レンズは「カメラの倍率」で選ぶ
+function CameraSelect({ native }: { native: boolean }) {
   const cameras = useStore(controller.store, (s) => s.cameras);
   const inUse = useStore(controller.store, (s) => s.cameraInfo?.deviceId ?? "");
   const cameraId = useStore(settingsStore, (s) => s.cameraId);
   const facing = useStore(settingsStore, (s) => s.facingMode);
-  if (!cameras.length)
+  if (!cameras.length || native)
     return (
-      <select value={facing} onChange={(e) => updateSettings({ cameraId: "", facingMode: (e.target as HTMLSelectElement).value as "user" | "environment" })}>
+      <select value={native ? "environment" : facing} onChange={(e) => updateSettings({ cameraId: "", facingMode: (e.target as HTMLSelectElement).value as "user" | "environment" })}>
         <option value="user">インカメラ（自分側）</option>
         <option value="environment">背面カメラ</option>
       </select>
@@ -86,6 +89,10 @@ export function SettingsPage() {
   const info = useStore(controller.store, (s) => s.cameraInfo);
   const facing = useStore(settingsStore, (s) => s.facingMode);
   const cameraId = useStore(settingsStore, (s) => s.cameraId);
+  const zoom = useStore(settingsStore, (s) => s.cameraZoom);
+  const cameras = useStore(controller.store, (s) => s.cameras);
+  const asked = requestedFacing(settingsStore.get(), cameras);
+  const native = !!asked && useNativeCamera(asked);
   const page = useRef<HTMLDivElement>(null);
   useEffect(() => {
     controller.refreshCameras();
@@ -98,7 +105,7 @@ export function SettingsPage() {
       return;
     }
     if (controller.store.get().camera === "on" && !controller.store.get().demo) void controller.startCamera();
-  }, [facing, cameraId]);
+  }, [facing, cameraId, zoom]);
   // 奥の画面へ移ったら・戻ったら、先頭から見せる
   useLayoutEffect(() => {
     page.current?.scrollIntoView({ block: "start" });
@@ -126,8 +133,13 @@ export function SettingsPage() {
       <div class="set-col">
       <Card title="カメラ">
         <Field label="使うカメラ" desc={info ? `使用中: ${info.label || "カメラ"}（${info.width}×${info.height}${info.frameRate ? `・${Math.round(info.frameRate)}fps` : ""}）` : "カメラを一度許可すると、超広角なども選べます"}>
-          <CameraSelect />
+          <CameraSelect native={native} />
         </Field>
+        {native && (
+          <Field label="カメラの倍率" desc="0.5 倍: 近くに置くとき。2 倍: 遠くに置くとき。ふだんは 1 倍" group>
+            <Segments k="cameraZoom" options={[[0.5, "0.5 倍"], [1, "1 倍"], [2, "2 倍"]]} />
+          </Field>
+        )}
         <Field label="撮り方の案内" desc="小さい・暗い・端に寄っているときに、直し方を 1 行で出します">
           <Toggle k="captureAdvice" />
         </Field>

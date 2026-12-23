@@ -104,8 +104,14 @@ function solve(A: number[][], b: number[]): number[] | null {
 
 // 焦点距離の仮定（px）。スマホや PC のカメラの画角は長辺方向で 65〜75° 程度なので、長辺の 0.8 倍。
 // 縦向きの動画では短辺（幅）が基準だと画角を広く見積もりすぎ、傾きが大きく狂う
+const PHONE_FOCAL = 0.8;
+let lensFocal = PHONE_FOCAL;
+// 使っているレンズの焦点距離が分かっているとき（0.5・2 倍: PipelineConfig.lensFocal）、長辺に対する割合で渡す。なければ元の仮定に戻す
+export function setLensFocal(ratio: number | undefined): void {
+  lensFocal = ratio && ratio > 0.2 && ratio < 3 ? ratio : PHONE_FOCAL;
+}
 export function defaultFocal(width: number, height: number): number {
-  return Math.max(width, height) * 0.8;
+  return Math.max(width, height) * lensFocal;
 }
 
 // 画像処理の座標系（x 右・y 下・z 奥）とアプリのカメラフレーム（x 右・y 上・z 手前）の変換
@@ -238,7 +244,7 @@ export class FocalTracker {
   }
 
   estimate(faces: PoseFace[], width: number, height: number): Pose | null {
-    const key = `${width}x${height}`;
+    const key = `${width}x${height}/${lensFocal}`; // レンズを替えたら覚えた値もやり直す
     if (key !== this.size) {
       this.size = key;
       this.logF = Math.log(defaultFocal(width, height));
