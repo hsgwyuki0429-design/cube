@@ -42,7 +42,7 @@
 
 ## 測るモード（`src/app/bench.ts`・`src/ui/BenchPanel.tsx`）
 
-端末の上で、同じ動画を URL の設定ごとに精密解析して、待ち時間と結果を並べる（今までの案を 240fps の土台で測り直すため）。設定 →「開発・試し用」→「測るモード」か `#bench`。
+端末の上で、同じ動画を URL の設定ごとに精密解析して、待ち時間と結果を並べる（今までの案を 240fps の土台で測り直すため）。`#bench` で開く（設定のボタンは 2026-12-23 に消した。ネイティブ版では開けない）。
 動画は IndexedDB にためる（「動画を足す」・ネイティブ版は「240fps で撮って足す」）。設定は 1 行 1 つ（URL の `?` の後ろ。空の行 = 既定）で、
 1 回ごとに `?bench=run&設定#bench` で読み直して切り替える（設定は読み込んだときに決まるものが多い）。順番と結果は localStorage なので、落ちても「続きから」。
 `vmaxfps=240` は動画の解析で間引かない上限（既定 `VIDEO_MAX_FPS` = 120）。動画は揃った状態から撮り、最後に揃えたものとして解く。
@@ -68,7 +68,7 @@
 - 当てはめの試作は Swift で作り、実物の書き出しで比べる: `realVideo` の `REAL_NATIVE_READS=1 REAL_NATIVE_LAT_OUT=reads.lat` で読みを書き、
   `swift run -c release cubelattice-run reads.lat out.lat ['{"holdBody":0}']`（`native/detect`）で読み直し、`REAL_NATIVE_READS=1 REAL_NATIVE_SWIFT=out.lat` で精密解析に通す。
   よければ JS にも同じ設定を足す（CI が Swift と JS の答えが同じかを照らすため。JS では既定オフにして `SWIFT_LATTICE` に書く）
-- 実機の 1 フレームの時間は、設定の「Swift の検出を測る」
+- 実機の 1 フレームの時間は、開発用の書き出しの要約（検出・当てはめの ms）に出る
 
 使えるものと使えないもの: 映像は WebView に 240fps で渡せない（getUserMedia は 60fps まで、生のフレームは毎秒数百 MB）。Vision（四角の検出）・Core ML・Neural Engine は ArUco の読みに向かない（汎用で遅い・
 学習した模型が要る）。使うのは Metal と Accelerate。
@@ -96,7 +96,7 @@ iOS では WebView の getUserMedia とネイティブの AVCaptureSession が�
   いちばん小さい値）を入れる。フレームはセンサーの向きのまま書くので、回す回数を `turn` に残す
 - **書き出し**: 開発用の「書き出す」が 2 つのファイルになる（今までの `….mp4` と、同じ名前に `-native240.mov`）。手元では
   `REAL_VIDEO=….mp4 REAL_NATIVE=…-native240.mov` で、精密解析とライブをネイティブの録画のフレームで、アプリの時間軸のまま通す（`realVideo`）
-- 受け渡しの費用を測る「フレームの受け渡しを測る」は 2026-12-22 に設定から消した（撮れた fps は「Swift の検出を測る」に出る）。受け口は CI のシミュレーターでも確かめる（`ios.yml` の `simulator`: 起動の引数
+- 受け渡しの費用を測る「フレームの受け渡しを測る」は 2026-12-22 に設定から消した（撮れた fps は開発用の書き出しの要約に出る）。受け口は CI のシミュレーターでも確かめる（`ios.yml` の `simulator`: 起動の引数
   `-cvFrameSelfTest` でページの JS から fetch し、`Documents/frame-selftest.json` に書く）
 
 ## スマートキューブ（2026-12-18。実機ではまだ確かめていない → history の「スマートキューブの読み取り」）
@@ -163,16 +163,14 @@ GitHub のリリースにそのまま上げる（`src/native/upload.ts`・`nativ
   フレーム）→ `cd native/detect && CUBEDETECT_FIXTURES=フォルダ swift test`・`swift run -c release cubedetect-bench フォルダ`（1 枚の時間と段ごと）。速さを変えるときは
   実物の動画で前の版と時間・答えを比べる（`cubedetect-bench nv12`。使い方は `main.swift` の先頭）。CI は
   `.github/workflows/detect.yml`（Linux）。手元に Swift がなければ `docker run -v $PWD/native/detect:/src -w /src swift:6.0-noble swift test`
-- 実機で測る: 設定の「Swift の検出を測る」（`src/ui/DetectBenchPanel.tsx` → `HighFps.detectBench` → `DetectBench.swift`）。ネイティブのカメラのフレームを
-  別の queue で 1 枚ずつ検出し（前の 1 枚を読み終えていなければ読まない）、読めた枚数/秒・1 枚の時間・段ごと・熱を 4 通り × 8 秒（240fps・周りだけ／録画あり／毎回全体、
-  120fps）
-- **精密解析を Swift の読みだけで**（設定の「精密解析を Swift で全部読む」。ネイティブのカメラのタイマーの既定で、外すのは `?nativeread=0`）: インスペクションの始まりから、Swift がカメラの全フレームを
+- 実機で測る: 開発用の書き出しの要約に、読めた枚数/秒・1 枚の時間・抜けた枚数・熱が出る。設定の「Swift の検出を測る」は 2026-12-23 に消した（Swift の受け口 `DetectBench.swift` は残っている）
+- **精密解析を Swift の読みだけで**（ネイティブのカメラのタイマーの既定で、外すのは `?nativeread=0`）: インスペクションの始まりから、Swift がカメラの全フレームを
   検出（`LiveDetector`。縮めない）→ 撮った順にキューブ当てはめ（`LatticeTracker`。JS と 1 ビットまで同じ）に通し（`NativeReader.swift`。検出は queue 2 本で並べ、
   途中のフレームが 6 枚を超えたら読まずに数える）、`cvframe://localhost/reads?after=通し番号` で出す（書き方は `src/track/shape/latticeWire.ts`）。JS は 50ms ごとに
   受け取り（`src/native/nativeReads.ts`）、精密解析の Worker が録画を読まずに `Refiner.fromNative` に入れる（`stream-native`。インスペクションの間は録画と同じく
-  3 秒遅らせて 60ms に 1 枚）。時刻は撮影時刻 + 描いた時刻との差のいちばん小さい値。JS の録画はやり直しの解析（読みを始められない・0.5 秒より長く途切れた）と書き出しのために撮り、設定の「JS の録画を止める（試し）」で撮らずに比べられる。開発用の書き出しに
+  3 秒遅らせて 60ms に 1 枚）。時刻は撮影時刻 + 描いた時刻との差のいちばん小さい値。JS の録画はやり直しの解析（読みを始められない・0.5 秒より長く途切れた）と書き出しのために撮り、`?jsrec=0` で撮らずに比べられる。開発用の書き出しに
   読みが入り（uuid `cubevision-nrd01`）、手元では `REAL_VIDEO=書き出し REAL_NATIVE_READS=1` で同じ読みから解析し直せる。焦点距離は形式の画角から（決めたまま）
-- **ライブも Swift の読みで**（設定の「ライブの読み方」か `?nativelive=1`・`team`。既定はオフ）: ネイティブのカメラを始めたら、時刻の組が 0.5 秒分そろうのを待って Swift の読みを始め（カメラの間ずっと。
+- **ライブも Swift の読みで**（設定の「ライブの読み方」か `?nativelive=team`・`blend`・`1`（1 は URL だけ）。既定はオフ）: ネイティブのカメラを始めたら、時刻の組が 0.5 秒分そろうのを待って Swift の読みを始め（カメラの間ずっと。
   読みからライブの結果が 1 秒出なければ、今まで通りカメラのフレームを読む）、
   ライブの Worker にはカメラのフレームを渡さず、Swift の読みを 15ms 以上あけて間引いて当てはめた面を読みにする（`src/track/shape/nativeLive.ts`。今の追跡が
   60 枚/秒前後に合わせてあるため。`?nativelivegap=`。当てはめが層の回転を見ているフレームは使わない）。精密解析も Swift で読むなら同じ読みを使う（Swift が読むのは 1 回）。画素を読まないので撮り方の案内の

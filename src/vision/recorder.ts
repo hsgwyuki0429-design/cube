@@ -313,7 +313,7 @@ export class FrameRecorder {
     return { config: this.decoderConfig, chunks, width: this.width, height: this.height };
   }
 
-  // 録画の設定と数（開発用の「録画を書き出す」: src/ui/recordingExport.ts）
+  // 録画の設定と数（開発用の「書き出す」: src/ui/recordingExport.ts）
   info(): RecorderInfo {
     return { codec: this.codec, hw: this.hw, bitrate: this.bitrate, width: this.width, height: this.height, framerate: 60, latencyMode: "realtime", keyIntervalMs: 1000, frames: this.frames, dropped: this.dropped };
   }

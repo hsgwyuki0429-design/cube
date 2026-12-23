@@ -49,7 +49,7 @@
 
 - `stats.sh <動画> <5000k|2500k>`: 本体の条件のソルブだけで、読める量の物差し（1 フレームに読めたマス・ピース、確かな読みのない区間、fps・抜け）を
   `$BENCH/stats/rows_<画質>.jsonl` に 1 行ずつ。5000k を先に（その結果の範囲を 2500k にも使う）。まとめは `RS_ROWS=… tests/debug/recordingStats.debug.test.ts`
-- 実機の録画（設定画面の「録画を書き出す」）は `REAL_VIDEO=書き出したファイル REAL_STATS_OUT=… REAL_STATS_LABEL=実機` で同じ行を足す（`docs/history.md` の
+- 実機の録画（開発用の「書き出す」）は `REAL_VIDEO=書き出したファイル REAL_STATS_OUT=… REAL_STATS_LABEL=実機` で同じ行を足す（`docs/history.md` の
   「実機の録画を書き出して比べる道具」）
 
 ## 島に分けて解く案の上限（精密解析 3 の前）

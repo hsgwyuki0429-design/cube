@@ -25,7 +25,6 @@ export interface LiveCube3DProps {
   moves: number[];
   moveSeen: boolean[]; // moves と同じ並び: その手の層が動いたのをフレームで見た（回して見せる。見ていない手は回さずに塗り替える）
   orient: number | null; // 持ち方の向き（カメラフレーム）。null なら白上・緑前
-  follow: boolean; // 映っている傾きに追従する
   mirror: boolean; // 鏡像で描く（カメラのプレビューが鏡像のとき: インカメラ）
   base?: { n: number; at: number; state: number[] } | null;
   seen?: { n: number; state: number[] } | null;
@@ -61,12 +60,12 @@ export function LiveCube3D(props: LiveCube3DProps) {
   const toView = (m: Mat3) => matToQuat(m);
   const holdQ = () => {
     const o = propsRef.current.orient;
-    return propsRef.current.follow && o !== null ? toView(ORIENTATIONS[o]) : new Quaternion();
+    return o !== null ? toView(ORIENTATIONS[o]) : new Quaternion();
   };
 
   useEffect(() => {
     const s = new CubeScene();
-    s.setEye(propsRef.current.follow);
+    s.setEye(true);
     scene.current = s;
     host.current!.appendChild(s.canvas);
     const ro = new ResizeObserver(() => {
@@ -80,8 +79,7 @@ export function LiveCube3D(props: LiveCube3DProps) {
       if (controller.synthetic) (window.__cubevisionTurns ??= []).push({ move, t: performance.now(), instant });
     };
     s.onFrame = (now, dt, root) => {
-      const p = propsRef.current;
-      const live = p.follow && now - lastPoseAt.current < NO_POSE_MS;
+      const live = now - lastPoseAt.current < NO_POSE_MS;
       const target = live ? (gyro.current.target(now) ?? targetQ.current) : holdQ();
       const before = shownQ.current.clone();
       approach(shownQ.current, target, dt, live ? POSE_TAU : HOLD_TAU);
@@ -150,7 +148,6 @@ export function LiveCube3D(props: LiveCube3DProps) {
 
   // 毎フレームの姿勢
   useEffect(() => {
-    if (!props.follow) return;
     let cur = -1;
     let pending = -1;
     let count = 0;
@@ -188,11 +185,10 @@ export function LiveCube3D(props: LiveCube3DProps) {
       off();
       for (const id of waits) clearTimeout(id);
     };
-  }, [props.follow, delayMs]);
+  }, [delayMs]);
 
   // 追従するときは真正面から（カメラと同じ見え方）、固定は少し上・右から
-  useEffect(() => scene.current?.setEye(props.follow), [props.follow]);
-  useEffect(() => scene.current?.invalidate(), [props.orient, props.follow]);
+  useEffect(() => scene.current?.invalidate(), [props.orient]);
 
   const apply = () => {
     const s = scene.current;
@@ -211,7 +207,7 @@ export function LiveCube3D(props: LiveCube3DProps) {
   useEffect(() => () => clearTimeout(holdTimer.current), []);
 
   return (
-    <div class={`cube3d live-cube${props.mirror && props.follow ? " mirrored" : ""}`} ref={host}>
+    <div class={`cube3d live-cube${props.mirror ? " mirrored" : ""}`} ref={host}>
       {props.setupMoves === null && <div class="loading">3D表示を準備中…</div>}
     </div>
   );

@@ -8,6 +8,7 @@
 // 知らせは精密解析の Worker から（src/app/stopShow.ts・src/vision/showFeed.ts）。途中の前向きだけの答えは出さない（巻き戻しが起きる）。
 // 速報値（failed）はタイムと速報値の印だけ、一部推定（partial）は端が不確かなことを出す
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { controller } from "../app/controller";
 import { type Solve, effectiveTime, formatTime } from "../app/storage";
 import { readBins, showStore } from "../app/stopShow";
 import { useStore } from "../app/store";
@@ -182,6 +183,8 @@ function Stopped({ advice }: { advice?: preact.ComponentChildren }) {
   useEffect(() => {
     (window as unknown as { __cubevisionStopStage?: Stage }).__cubevisionStopStage = stage;
   }, [stage]);
+  // リザルトの再生が最初の手から鳴るように、待っている間に音を読んでおく
+  useEffect(() => controller.loadTurnSound(), []);
   if (stage === "result")
     return (
       <div class="stop-screen sp-is-result">

@@ -27,6 +27,7 @@ import { ARUCO_OBSERVER, LIVE_OBSERVER } from "../track/observer";
 import { REFINE_TIMING } from "../track/timing";
 import { ARUCO_NAMES, ARUCO_REFS } from "../aruco/palette";
 import { type Settings, facingOf, settingsStore } from "./settings";
+import { TurnSound } from "./turnSound";
 import { STICKERS, stickerPipeline } from "../aruco/design";
 import { loadSolves, personalSequences } from "./storage";
 import { createStore } from "./store";
@@ -1017,7 +1018,7 @@ class Controller {
       },
       () => {},
     );
-    // 開発用の「録画を書き出す」（設定画面）: 直近のソルブの録画（解析に渡した圧縮のまま）と、解析の入力・結果を次の録画を始めるまで持つ。
+    // 開発用の「書き出す」: 直近のソルブの録画（解析に渡した圧縮のまま）と、解析の入力・結果を次の録画を始めるまで持つ。
     // 録画のかたまりは解析が終わるまで持っている backup と同じもの（写さない）。書き出すのは利用者がボタンを押したときだけ
     if (backup || session.noRec) {
       const cap: SolveRecording = {
@@ -1164,31 +1165,28 @@ class Controller {
   }
 
   // ---- 効果音 ----
-  // 層を回した音（記録の再生）: 短いノイズを帯域で絞って、カチッという音にする
-  turnSound(): void {
+  // 層を回した音（記録の再生）。ms 後に回り終わるのに合わせて鳴らす
+  turnSound(ms: number): void {
+    this.withTurnAudio((a) => this.turns.play(a, ms));
+  }
+
+  // 最初の手から鳴るように、音を先に読んでおく
+  loadTurnSound(): void {
+    this.withTurnAudio((a) => void this.turns.load(a));
+  }
+
+  private withTurnAudio(use: (a: AudioContext) => void): void {
     if (!settingsStore.get().sound) return;
     try {
       this.audio ??= new AudioContext();
-      const a = this.audio;
-      const len = Math.floor(a.sampleRate * 0.06);
-      const buf = a.createBuffer(1, len, a.sampleRate);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3;
-      const src = a.createBufferSource();
-      src.buffer = buf;
-      const bp = a.createBiquadFilter();
-      bp.type = "bandpass";
-      bp.frequency.value = 1800 + Math.random() * 600;
-      bp.Q.value = 1.2;
-      const gain = a.createGain();
-      gain.gain.value = 0.5;
-      src.connect(bp).connect(gain).connect(a.destination);
-      src.start();
+      if (this.audio.state !== "running") void this.audio.resume().catch(() => {});
+      use(this.audio);
     } catch {
       // 音が出せない環境
     }
   }
 
+  private turns = new TurnSound();
   private audio: AudioContext | null = null;
   beep(freq = 880, duration = 0.1): void {
     if (!settingsStore.get().sound) return;

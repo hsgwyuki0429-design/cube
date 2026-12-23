@@ -11,7 +11,7 @@ const TABS: [AnalyzeTab, string][] = [
   ["timer-video", "スロー動画から記録"],
   ["free-video", "動画を解析"],
   ["aruco", "ArUco"],
-  ["bench", "測る"],
+  ["bench", "測る"], // #bench で開いたときだけ出す
 ];
 
 export function AnalyzeScreen({ active }: { active: boolean }) {
@@ -24,7 +24,7 @@ export function AnalyzeScreen({ active }: { active: boolean }) {
   return (
     <div class="analyze" style={{ display: active ? undefined : "none" }}>
       <div class="page-tabs" role="tablist">
-        {TABS.map(([id, label]) => (
+        {TABS.filter(([id]) => id !== "bench" || opened.has("bench")).map(([id, label]) => (
           <button key={id} role="tab" aria-selected={tab === id} onClick={() => controller.store.set({ analyzeTab: id })}>
             {label}
           </button>

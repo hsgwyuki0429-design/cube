@@ -40,7 +40,7 @@ export interface SolveCubeProps {
   onStep?: (step: number) => void; // いまの動きの番号（始まる前は −1）
   onClock?: (t: number) => void;
   onPlaying?: (playing: boolean) => void;
-  onTurn?: () => void;
+  onTurn?: (ms: number) => void; // 再生中に手が回り始めた（ms 後に回り終わる）
   onAim?: (aimed: boolean) => void; // 見る角度を指で変えているか
 }
 
@@ -131,7 +131,8 @@ export function SolveCube(props: SolveCubeProps) {
         scene.setMask(lookSeen?.(k) ?? null);
       }
       if (step !== stepSeen) {
-        if (run && step > stepSeen && s?.moves.length) p.current.onTurn?.();
+        // 3D を作り直した直後（−2）に、もう回し終えている手の音をもう一度鳴らさない
+        if (run && step > stepSeen && (active || stepSeen > -2) && s?.moves.length) p.current.onTurn?.(Math.max(0, run.pace.wall(s.t1) - run.pace.wall(t)));
         stepSeen = step;
         p.current.onStep?.(step);
       }

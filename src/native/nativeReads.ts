@@ -7,7 +7,6 @@ import { HighFps, type NativeReadStats } from "./highFps";
 import { decodeLat, turnLat } from "../track/shape/latticeWire";
 import type { NativeStream } from "./nativeCamera";
 
-const READ_KEY = "cv-nativeread";
 const QUADS_KEY = "cv-latquads";
 /** ID の読めない四角も渡したキューブ当てはめを見えた通りの 3D に使う（案1。?latquads=1・0 か端末の cv-latquads の "1"・"0"）: RefineInput.latticeQuads。
  * Swift の読み（native）では既定でオン: readStart の quads で Swift が 2 つ目の当てはめ（四角あり）を回して送る。録画を JS で読むときは既定でオフ */
@@ -22,49 +21,22 @@ export const latticeQuadsOn = (native = false): boolean => {
   }
   return native;
 };
-/** 設定の「精密解析を Swift で全部読む」（端末に覚える。2026-12-22 から既定はオン）か ?nativeread=1・0 */
+/** 精密解析を Swift の読みだけで解くか（いつもオン。?nativeread=0 で録画を読む形に）。設定の切り替えは 2026-12-23 に消し、端末に残った値（cv-nativeread）は見ない */
 export const nativeReadOn = (): boolean => {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("nativeread");
-  if (q !== null) return q === "1";
-  try {
-    return localStorage.getItem(READ_KEY) !== "0";
-  } catch {
-    return true;
-  }
-};
-export const setNativeReadOn = (on: boolean): void => {
-  try {
-    localStorage.setItem(READ_KEY, on ? "1" : "0");
-  } catch {
-    /* 覚えられなくても次に URL で */
-  }
+  return q === null || q === "1";
 };
 
-const JSREC_KEY = "cv-jsrec";
 /**
- * Swift で全部読むソルブでも JS の 60fps の録画を撮るか（既定は撮る: 読みが途切れたときの解き直し・早送りの画面・書き出しの映像に使う）。
- * 設定の「JS の録画を止める」か ?jsrec=0 で撮らない（ライブがどれだけ速くなるかを実機で比べる用）
+ * Swift で全部読むソルブでも JS の 60fps の録画を撮るか（いつも撮る: 読みが途切れたときの解き直し・早送りの画面・書き出しの映像に使う）。
+ * ?jsrec=0 で撮らない（比べる用）。設定の切り替えは 2026-12-23 に消し、端末に残った値（cv-jsrec）は見ない
  */
-export const jsRecOn = (): boolean => {
-  const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("jsrec");
-  if (q !== null) return q !== "0";
-  try {
-    return localStorage.getItem(JSREC_KEY) !== "0";
-  } catch {
-    return true;
-  }
-};
-export const setJsRecOn = (on: boolean): void => {
-  try {
-    localStorage.setItem(JSREC_KEY, on ? "1" : "0");
-  } catch {
-    /* 覚えられなくても次に URL で */
-  }
-};
+export const jsRecOn = (): boolean => (typeof location === "undefined" ? null : new URLSearchParams(location.search).get("jsrec")) !== "0";
 
 const LIVE_KEY = "cv-nativelive";
 /**
- * ライブの読み方（設定の「ライブの読み方」。端末に覚える）: off = 今までの JS（既定）・thin = Swift の読みを間引いて（?nativelive=1）・
+ * ライブの読み方（設定の「ライブの読み方」。端末に覚える）: off = 今までの JS（既定）・thin = Swift の読みを間引いて（?nativelive=1 だけ。
+ * 設定からは 2026-12-23 に消し、端末に残った "1" は off にする）・
  * team = Swift の読みを全部使い、8 本の追跡の多数決で決める（?nativelive=team。src/track/liveTeam.ts）・
  * blend = 精密解析の前向きの途中の状態を出し、見失ったときだけ 8 本の多数決（?nativelive=blend。src/ui/liveBlend.ts）
  */
@@ -74,7 +46,8 @@ export const nativeLiveMode = (): NativeLiveMode => {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("nativelive");
   if (q !== null) return liveModeOf(q);
   try {
-    return liveModeOf(localStorage.getItem(LIVE_KEY));
+    const m = liveModeOf(localStorage.getItem(LIVE_KEY));
+    return m === "thin" ? "off" : m;
   } catch {
     return "off";
   }
@@ -82,9 +55,9 @@ export const nativeLiveMode = (): NativeLiveMode => {
 export const nativeLiveOn = (): boolean => nativeLiveMode() !== "off";
 /** 8 本の多数決を動かすか */
 export const nativeLiveTeam = (): boolean => nativeLiveMode() === "team" || nativeLiveMode() === "blend";
-export const setNativeLiveMode = (mode: NativeLiveMode): void => {
+export const setNativeLiveMode = (mode: Exclude<NativeLiveMode, "thin">): void => {
   try {
-    localStorage.setItem(LIVE_KEY, mode === "team" || mode === "blend" ? mode : mode === "thin" ? "1" : "0");
+    localStorage.setItem(LIVE_KEY, mode === "off" ? "0" : mode);
   } catch {
     /* 覚えられなくても次に URL で */
   }

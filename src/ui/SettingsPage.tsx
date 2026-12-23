@@ -160,12 +160,6 @@ export function SettingsPage() {
       </div>
       <div class="set-col">
       <Card title="表示">
-        <Field label="手順の表記" desc="持ち方: いまの持ち方で見た R・U。色: 白を U・緑を F に固定" group>
-          <Segments k="notation" options={[["relative", "持ち方"], ["absolute", "色"]]} />
-        </Field>
-        <Field label="3D キューブの向き" desc="固定: いつも白が上・緑が前" group>
-          <Segments k="cube3dView" options={[["camera", "カメラと同じ"], ["fixed", "固定"]]} />
-        </Field>
         <Field label="動画と比べる：線を重ねる" desc="読み取ったキューブの線を、ソルブの動画に描きます">
           <Toggle k="compareLines" />
         </Field>
