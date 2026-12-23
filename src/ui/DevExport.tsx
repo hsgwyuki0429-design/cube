@@ -7,7 +7,7 @@ import { summaryLines } from "../app/solveSummary";
 import { useStore } from "../app/store";
 import { timerStore } from "../app/timer";
 import type { NativeRecording } from "../native/highFps";
-import { type ReadsSummary, nativeLiveMode } from "../native/nativeReads";
+import { type ReadsSummary, nativeLiveTeam } from "../native/nativeReads";
 import { hasToken, uploadAvailable } from "../native/upload";
 import { bundleStore, devExportOn, exportBundle, prepareBundle, sendBundle, sendStore, summaryOf } from "./bundleExport";
 
@@ -44,7 +44,7 @@ export function DevExport() {
   const rs = ready ? (cap!.bundle!.nativeReads?.meta.solve as ReadsSummary | null | undefined) : null;
   if (rs) lines.unshift(`計測中の Swift の読み ${rs.perSec} 枚/秒・最長の抜け ${rs.maxGapMs}ms・届くまで 中央 ${rs.lagMs.p50}ms 最大 ${rs.lagMs.max}ms`);
   const lp = mine && cap?.live ? controller.perf.between(cap.live.startT, cap.live.endT).filter((r) => r.nat) : [];
-  if (lp.length) lines.unshift(`${nativeLiveMode() === "team" ? "ライブ 8 本の多数決" : "ライブ Swift・間引き"} ${Math.round(lp.reduce((s, r) => s + (r.nat ?? 0), 0) / lp.length)} 枚/秒・1 枚 平均 ${(lp.reduce((s, r) => s + (r.natMs ?? 0), 0) / lp.length).toFixed(2)}ms・最大 ${Math.max(...lp.map((r) => r.natMax ?? 0))}ms`);
+  if (lp.length) lines.unshift(`${nativeLiveTeam() ? "ライブ 8 本の多数決" : "ライブ Swift・間引き"} ${Math.round(lp.reduce((s, r) => s + (r.nat ?? 0), 0) / lp.length)} 枚/秒・1 枚 平均 ${(lp.reduce((s, r) => s + (r.natMs ?? 0), 0) / lp.length).toFixed(2)}ms・最大 ${Math.max(...lp.map((r) => r.natMax ?? 0))}ms`);
   // カメラが捨てた枚数と本体の熱（ネイティブの録画）
   const nm = ready ? (cap!.bundle!.native?.meta as Partial<NativeRecording> | undefined) : undefined;
   if (nm?.drops) lines.unshift(`カメラ 撮れた ${nm.captured} 枚・抜け ${dropsText(nm.drops)}・熱 ${nm.thermal?.join("→") ?? "?"}${nm.lowPower ? "・低電力モード" : ""}`);

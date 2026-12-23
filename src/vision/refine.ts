@@ -158,6 +158,15 @@ export interface RefineInput {
   // 全部 Swift の 240fps で読む（ネイティブのカメラのタイマーの既定）: 録画は読まず、Swift が読んだフレーム（マーカーとキューブ当てはめ:
   // 本体の stream-native → fromNative）だけで精密解析する。録画はやり直しの解析（読みが届かなかった・失敗した）と書き出しのために撮る
   native?: boolean;
+  // 前向きの途中の状態を計測中のライブの 3D に出す（?nativelive=blend: src/ui/liveBlend.ts）ために、観測ごとの食い違いをためる。解き方は変えない
+  forwardShow?: boolean;
+}
+
+// 精密解析の前向きの途中（Refiner.takeForward）: ここまでに分かった手順と、前に渡した後の観測ごとの、一番よい仮説の食い違い
+export interface ForwardShow {
+  t: number; // ここまでのフレームを読んだ（ms）
+  moves: { move: number; t: number }[]; // 解析の始まりの状態から
+  costs: { t: number; cost: number }[];
 }
 
 // 軽い検査: 全フレームを精密に処理する代わりに、前に精密に処理したフレーム（基準）の面の格子で、各マスの真ん中あたりの色を数点だけ測り
@@ -493,6 +502,15 @@ export class Refiner {
     this.input.stop = stop;
   }
 
+  private forwardCosts: ForwardShow["costs"] = [];
+  /** 前向きの途中（RefineInput.forwardShow のときだけ） */
+  takeForward(): ForwardShow | null {
+    if (!this.forward || !this.input.forwardShow) return null;
+    const costs = this.forwardCosts;
+    this.forwardCosts = [];
+    return { t: this.lastT, moves: this.forward.fwd.bestMoves().map((m) => ({ move: m.move, t: m.t })), costs };
+  }
+
   private offlineOptions(): OfflineOptions {
     const th = this.input.thin;
     return {
@@ -758,7 +776,11 @@ export class Refiner {
     this.engine.push(reading);
     if (this.forward) {
       const log = this.engine.observationLog;
-      for (; this.fedObs < log.length; this.fedObs++) this.forward.feed(log[this.fedObs]);
+      for (; this.fedObs < log.length; this.fedObs++) {
+        const n = this.forward.F.length;
+        this.forward.feed(log[this.fedObs]);
+        if (this.input.forwardShow && this.forward.F.length > n) this.forwardCosts.push({ t: log[this.fedObs].t, cost: this.forward.F[n].hyps[0]?.obsCost ?? 0 });
+      }
     }
     this.looks.push({ t, solved: reading.faces.length > 0 && this.engine.looksSolved(reading) });
     if (img) this.patches.push({ t, faces: r.faces.map((f) => facePatch(img, { ...f, labs: f.labs })) });

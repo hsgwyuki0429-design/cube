@@ -29,10 +29,11 @@ import type { LayerHint, LiveStateOptions } from "../../src/track/liveState";
 import { type SightFrame, sightFrame } from "../../src/track/sight";
 import { slotsPlausible } from "../../src/track/slotCheck";
 import type { DecodedMove } from "../../src/track/types";
+import { DEFAULT_BLEND, LiveBlend } from "../../src/ui/liveBlend";
 import { DelayLine, pathTo } from "../../src/ui/liveDelay";
 import { markersOf, orderedSlotJump } from "../../src/vision/arucoFrame";
 import { DEFAULT_PIPELINE, frameReading, processFrame } from "../../src/vision/pipeline";
-import { REFINE_PIPELINE, type RefineInput, type RefineResult, Refiner } from "../../src/vision/refine";
+import { REFINE_PIPELINE, type ForwardShow, type RefineInput, type RefineResult, Refiner } from "../../src/vision/refine";
 import { liveEngineOptions } from "./liveReplay.debug.test";
 import { loadBundleLive, loadExport, loadNativeReads } from "./lib/recording";
 
@@ -119,6 +120,7 @@ interface Variant {
   oracle?: number;
   hint?: boolean; // 当てはめが見た層の回転（全フレーム）を渡す
   pieces?: Partial<LiveStateOptions>; // ソルブ中の推定の設定
+  blend?: boolean;
   prior?: boolean; // 手順の知識（精密解析の既定）を使う
 }
 export const VARIANTS: Record<string, Variant> = {
@@ -168,10 +170,13 @@ export const VARIANTS: Record<string, Variant> = {
   app8: { kind: "live", gap: 15, app: true }, // 本体の ?nativelive=team
   fwd: { kind: "forward" },
   fwdprior: { kind: "forward", prior: true },
+  // 前向きを出し、見失ったときだけ 8 本の多数決（src/ui/liveBlend.ts）。遅れて流す形（LS_SHOW）だけを見る。LS_FWDLAG = 前向きが届く遅れ（ms）
+  blend: { kind: "live", gap: 15, app: true, blend: true },
 };
 const DELAYS = [0, 100, 200, 250];
 const LAG = 300;
 // LS_SHOW=300,500,1000,2000: 決まった遅れでずっと流す形（相手側のライブ 3D）も測る
+const FWD_LAG = Number(process.env.LS_FWDLAG ?? 0);
 const SHOW = (process.env.LS_SHOW ?? "").split(",").filter(Boolean).map(Number);
 
 // 手順 moves（この状態までの手。at 番目より前は、作り変えの前なので戻さない）のうち until より後に見た手を戻した状態
@@ -186,6 +191,7 @@ interface Runner {
   engine?: TrackerEngine;
   see?(i: number): void; // 使わないフレームの、層の回し終わりだけ見る
   moves?(): DecodedMove[];
+  forward?(): ForwardShow | null; // 前向きの途中（本体の stream-forward と同じもの）
   final?(): { move: number }[]; // 前後からつないだ最後の答え（前向きの変種だけ。通し方が本体と同じかの確かめ）
   base?(): number; // 手順のつながらない所の番号
   note?(): string;
@@ -273,6 +279,7 @@ it("比べる", () => {
       const firstAt = new Map<number, number>();
       const shows = SHOW.map((d) => new DelayedShow(d, start));
       const line = new DelayLine(start);
+      const blend = v.blend ? { b: new LiveBlend(start, Math.max(...SHOW), { ...DEFAULT_BLEND, ...JSON.parse(process.env.LS_BLEND ?? "{}") }), run: forwardRunner(lat, start, { kind: "forward", prior: true }, s0), wait: [] as ForwardShow[], lostMs: 0 } : null;
       let used = 0;
       let usedIn = 0;
       let lag = -Infinity; // LS_SEEDS=5: 読みの 3% を乱数で落として N 回通し、平均と幅を見る。LS_DROP=0.3 で落とす割合（外れは 1 回起きると長く続き、読みが少し違うだけで 1 本の数字が何十ポイントも動く）
@@ -284,6 +291,11 @@ it("比べる", () => {
         for (; i < times.length && times[i] <= T; i++) {
           const a = performance.now();
           const ok = run.push(i);
+          if (blend) {
+            blend.run.push(i);
+            const f = blend.run.forward!();
+            if (f) blend.wait.push(f);
+          }
           const spent = performance.now() - a;
           if (ok) used++;
           lag = Math.max(lag, times[i]) + spent * K;
@@ -295,11 +307,13 @@ it("比べる", () => {
         if (SHOW.length && ref) {
           // 本体と同じ流し方（src/ui/liveDelay.ts）。手順の始まりの状態は、ソルブ中の推定・追跡のどちらも base か始まりの状態
           const live = run.engine?.live;
-          line.push({ moves: run.moves?.() ?? [], base: (live ? live.best().base : run.engine?.base) ?? null, view: (live ? null : run.engine?.view) ?? null }, T, Math.max(...SHOW));
+          while (blend?.wait.length && blend.wait[0].t + FWD_LAG <= T) blend.b.pushForward(blend.wait.shift()!, Array.from(start));
+          if (blend?.b.lost && T <= s1) blend.lostMs += 5;
+          (blend?.b ?? line).push({ moves: run.moves?.() ?? [], base: (live ? live.best().base : run.engine?.base) ?? null, view: (live ? null : run.engine?.view) ?? null }, T, Math.max(...SHOW));
           for (const sh of shows) {
             const t = T - sh.delay;
             if (t < s0 - 100 || t > s1) continue;
-            const x = line.at(t);
+            const x = (blend?.b ?? line).at(t);
             sh.push(t, x, t >= s0 ? truthAt(t).some((j) => statesEqual(S[j], x)) : null);
           }
         }
@@ -353,6 +367,7 @@ it("比べる", () => {
         worst: Object.fromEntries(D.map((d, k) => [d, +(acc[k].worst / 1000).toFixed(2)])),
         switched: run.switched?.() ?? null,
         redo,
+        ...(blend ? { blend: { switches: blend.b.switches, lostMs: blend.lostMs } } : {}),
         // 状態が出るまでの遅れ（計算の遅れは含まない）と、出なかった状態の割合
         delay: firstAt.size ? { p50: q([...firstAt.values()], 0.5), p90: q([...firstAt.values()], 0.9), missed: pct(S.length - 1 - firstAt.size, S.length - 1) } : null,
         // 最後の手を回し終わって 1 秒後: 手順のうち正解と並びの合う手（最長の共通の並び）・揃った状態か・計算の遅れ
@@ -648,6 +663,7 @@ function forwardRunner(lat: LatFrame[], start: Uint8Array, v: Variant, s0: numbe
     lattice: "only",
     native: true,
     latticeQuads: false,
+    forwardShow: true,
     // 観測の設定は本体（controller の observerOptions）と同じマーカー用
     engine: { observer: ARUCO_OBSERVER, ...(v.prior ? {} : { decoder: { priorWeight: 0 } }) },
   };
@@ -663,6 +679,7 @@ function forwardRunner(lat: LatFrame[], start: Uint8Array, v: Variant, s0: numbe
       return true;
     },
     moves: () => fwd.bestMoves(),
+    forward: () => refiner.takeForward(),
     final: () => refiner.result().moves,
     shown(delay, now) {
       const b = fwd.best();
