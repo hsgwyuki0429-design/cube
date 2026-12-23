@@ -1236,6 +1236,7 @@ it("実際のプレイ動画", async () => {
       }
     }
     if (rstat.frames) out.push(`精密解析の読み: 精密に処理した ${rstat.frames} 枚・面なし ${((100 * rstat.empty) / rstat.frames).toFixed(1)}%・平均 ${(rstat.faces / rstat.frames).toFixed(2)} 面・ID が読めたマス 平均 ${(rstat.ids / rstat.frames).toFixed(2)}`);
+    if (refiner) out.push(`解き直しの段: ${JSON.stringify(refiner.passes)}・${JSON.stringify(refiner.stats)}`);
     out.push(`精密解析${cached ? "（書き出した結果）" : ""} ${(refineMs / frames).toFixed(1)}ms/フレーム（渡した ${refineFrames} 枚・計 ${(refineMs / 1000).toFixed(1)} 秒）・解き直し ${(performance.now() - r0).toFixed(0)}ms・${res.method}${refiner?.deepUsed ? "（2 回目の深い解き直し）" : ""}・${res.solved ? "完成まで" : "完成に届かない"}・推定した手 ${res.moves.filter((m) => m.inferred).length}${process.env.REAL_SHOW === "1" ? `・知らせ ${show.posts} 回 ${show.ms.toFixed(1)}ms` : ""}`);
     // REAL_MOTION_FRAMES=ファイル: 見えた通りの 3D の材料（当てはめのフレーム。四角ありの当てはめがあればそちら）を JSON で（layerMiss の LM_FRAMES）
     if (process.env.REAL_MOTION_FRAMES && refiner?.latticeReader) {
