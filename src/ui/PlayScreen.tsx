@@ -108,6 +108,7 @@ function LiveMoves({ from }: { from: number }) {
 function CamLine() {
   const t = useStore(timerStore, (s) => s);
   const solves = t.solves;
+  if (t.phase === "scrambling" && t.guideLost) return <div class="pl-line warn">見失いました。キューブを回して、全部の面をカメラに見せてください</div>;
   if (t.phase === "scrambling" && t.guideFix === null) return <div class="pl-line warn">案内からずれました。キューブを案内の状態に戻してください</div>;
   if (t.phase === "scrambling" && t.guideFix?.length) return <div class="pl-line warn">ずれています。右上の手を回して戻してください</div>;
   if (t.phase === "scrambling" && (t.guideDone > 0 || t.guideHalf)) return null;

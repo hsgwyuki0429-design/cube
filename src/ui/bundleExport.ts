@@ -19,7 +19,7 @@ import { gzip, liveLogData } from "./liveLogExport";
 import { recordingMeta, shareOrSave } from "./recordingExport";
 
 export const BUNDLE_VERSION = 1;
-const LIVE_LEAD_MS = 2000; // ライブの記録は録画の始まり（インスペクションの始まり）のこの長さ前から通し直せる分
+const LIVE_LEAD_MS = 2000; // ライブの記録は、スクランブルの案内を始めた所（分からなければ録画の始まり = インスペクションの始まり）のこの長さ前から通し直せる分
 
 export const devExportOn = (s = settingsStore.get()) => s.debug || s.devExport;
 
@@ -27,14 +27,16 @@ export const devExportOn = (s = settingsStore.get()) => s.debug || s.devExport;
 export const bundleStore = createStore<{ rev: number }>({ rev: 0 });
 
 // 止めたときのタイマーの場面（休み中に「次のソルブ」を押すとスクランブルが替わるので、止めた時点のものを記録に入れる）
-const timerAtStop = new Map<string, { phase: string; startT: number; startIndex: number; scramble: number[] }>();
+const timerAtStop = new Map<string, { phase: string; startT: number; startIndex: number; scramble: number[]; scrambleT: number }>();
 let prevPhase = timerStore.get().phase;
+let scrambleT = Infinity; // スクランブルの案内を始めた時刻
 timerStore.subscribe((t) => {
   if (t.phase === prevPhase) return;
   prevPhase = t.phase;
+  if (t.phase === "scrambling") scrambleT = performance.now();
   if (t.phase === "done" && t.result) {
     timerAtStop.clear();
-    timerAtStop.set(t.result.id, { phase: t.phase, startT: t.startT, startIndex: t.startIndex, scramble: [...t.scramble] });
+    timerAtStop.set(t.result.id, { phase: t.phase, startT: t.startT, startIndex: t.startIndex, scramble: [...t.scramble], scrambleT });
   }
 });
 
@@ -52,8 +54,9 @@ export function prepareBundle(cap: SolveRecording, force = false): Promise<void>
 }
 async function makeBundle(cap: SolveRecording): Promise<void> {
   try {
-    const log = await controller.vision?.liveLog(cap.input.from - LIVE_LEAD_MS);
     const solveId = cap.live?.solveId;
+    const began = (solveId ? timerAtStop.get(solveId)?.scrambleT : undefined) ?? Infinity;
+    const log = await controller.vision?.liveLog(Math.min(began, cap.input.from) - LIVE_LEAD_MS);
     const live = liveLogData(log ?? { version: 0, segments: [] }, solveId ? timerAtStop.get(solveId) : undefined);
     live.pair = pairOf(cap);
     const text = JSON.stringify(live);
@@ -135,7 +138,7 @@ function pairOf(cap: SolveRecording) {
 // 要約（記録の analysis は今の値で）
 export function summaryOf(cap: SolveRecording, live = cap.bundle?.live): SolveSummary {
   const solve = cap.live ? timerStore.get().solves.find((x) => x.id === cap.live!.solveId) : undefined;
-  const segs = ((live?.log as { segments?: { readings: never[] }[] } | undefined)?.segments ?? []).flatMap((s) => s.readings);
+  const segs = ((live?.log as { segments?: { readings: { t: number }[] }[] } | undefined)?.segments ?? []).flatMap((s) => s.readings).filter((r) => r.t >= cap.input.from - LIVE_LEAD_MS) as never[];
   return summarizeSolve({
     solveId: cap.live?.solveId,
     timeMs: solve?.timeMs,

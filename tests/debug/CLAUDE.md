@@ -14,6 +14,7 @@
 | 1 フレームの時間 | `refineProfile`（`PROFILE=1`）・`realVideo` の `REAL_REFINE_PROFILE=1` |
 | 解き直しだけを比べる | `realVideo` の `REAL_OBS=` で書き出し → `obsReplay`・`decodeBench`・`piecesBench`・`refinerCompare`（`REAL_METHODS`） |
 | ライブの追跡だけを比べる | `realVideo` の `REAL_READINGS=` で書き出し → `liveReplay`（3D の見せ方は `LIVE_ANIM=1`）・`liveMiss`（外れの内訳・見えている面の物差し） |
+| スクランブル中に見失ったところから戻れるか | `liveScramble`（`SC_FILES=`・`SC_GAP=0,3000`・`SC_OPT='{"path":true}'`・`SC_OFF=1`） |
 | ライブを Swift の読みで回す案（間引き・先を見る・時間） | `liveSwift`（`LS_SETS=`・`LS_VARIANTS=`・`LS_SEEDS=6`。決まった遅れで流す形は `LS_SHOW=0,300`） |
 | 実機のライブの記録を通し直す | `liveLog`（`LIVE_LOG=`。`scripts/real/README.md`） |
 | 読めた ID がどこで減るか | `idFunnel`（`REAL_FUNNEL`・`LIVE_FUNNEL`） |

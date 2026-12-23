@@ -36,6 +36,7 @@ export interface TimerState {
   guideDone: number; // guide のうち済んだ手数
   guideHalf: boolean; // 次の手（半回転）を半分だけ回した
   guideFix: number[] | null; // 案内からずれたときに戻す手（空 = ずれていない。null = 近くに戻り道がない）
+  guideLost: boolean; // 見失って、見えているマスだけで状態を作り直した（全部の面を見直すまで、戻す手は出せない）
   recomputing: boolean; // 崩れた状態から始めたときの案内を計算中
   inspectionStart: number;
   startT: number;
@@ -55,6 +56,7 @@ export const timerStore = createStore<TimerState>({
   guideDone: 0,
   guideHalf: false,
   guideFix: [],
+  guideLost: false,
   recomputing: false,
   inspectionStart: 0,
   startT: 0,
@@ -113,7 +115,8 @@ const viewOrient = (o: number) => (selfView() ? rotateOrientation(o, "y", 2) : o
 function setGuide(from: CubeState, moves: number[]): void {
   guide = new ScrambleGuide(from, moves);
   onPathMoves = controller.store.get().track?.moves.length ?? 0;
-  timerStore.set({ guide: moves, guideDone: 0, guideHalf: false, guideFix: [], recomputing: false });
+  timerStore.set({ guide: moves, guideDone: 0, guideHalf: false, guideFix: [], guideLost: false, recomputing: false });
+  controller.setGuidePath({ start: Array.from(from), moves });
 }
 
 // 次に回す手（案内の表示・デモ）: 戻す手があればその先頭、半回転の途中なら残りの 1/4 回転
@@ -170,7 +173,7 @@ function onTrack(u: TrackUpdate): void {
       startWhy = null;
       warned8 = warned12 = false;
       controller.beep(660, 0.15);
-      timerStore.set({ phase: "inspection", inspectionStart: performance.now(), guideDone: s.guide.length, guideHalf: false, guideFix: [], recomputing: false });
+      timerStore.set({ phase: "inspection", inspectionStart: performance.now(), guideDone: s.guide.length, guideHalf: false, guideFix: [], guideLost: false, recomputing: false });
       recording = false;
       // 精密解析をここ（スクランブルの状態が分かっている所）から進める。止めたときには大半が終わっている
       controller.startAnalysis({ state, keep: readyMoves, timed: true }).then((ok) => {
@@ -186,6 +189,11 @@ function onTrack(u: TrackUpdate): void {
     // 近くに戻り道がない（追跡がしばらく見失っていた）: 道筋から外れた後に読めた手を逆にたどる。
     // 見えている色に合わせて作り変えた後（手順がつながらない）・たどる手がないときは、いまの状態からスクランブルの状態までを
     // 1 回だけ作り直す（作り変えで状態が飛ぶと、戻し方のないまま案内が止まっていた）
+    // 上書きした直後は見えていない面が推測なので、全部の面を見直すまで待つ（推測から作った案内は間違う）
+    if (fix === null && u.guessed) {
+      timerStore.set({ guideFix: null, guideLost: true });
+      return;
+    }
     const snapped = !!u.base && u.base.at >= onPathMoves;
     if (fix === null && (snapped || u.moves.length <= onPathMoves)) {
       const key = `${u.base?.n ?? 0}:${u.moves.length}`;
@@ -202,7 +210,7 @@ function onTrack(u: TrackUpdate): void {
       return;
     }
     if (fix === null) fix = undoMoves(u.moves.slice(onPathMoves).map((m) => m.move));
-    timerStore.set({ guideDone: pos.done, guideHalf: pos.half, guideFix: fix });
+    timerStore.set({ guideDone: pos.done, guideHalf: pos.half, guideFix: fix, guideLost: false });
     return;
   }
   if (s.phase === "inspection") {
@@ -635,6 +643,7 @@ void loadClips();
 // スクランブル中は、ライブを前の動き（一番合う手順を回して見せる。見えている色への作り変えはしない）にする
 timerStore.subscribe((t) => {
   controller.setLiveSnap(t.phase !== "scrambling" && t.phase !== "preparing");
+  if (t.phase !== "scrambling") controller.setGuidePath(null);
   controller.setLivePieces(t.phase === "solving");
   // 止めた後のライブの休みは done の間だけ（「次のソルブ」で離れたら解く: src/app/liveRest.ts）
   controller.liveRest.setPhase(t.phase, performance.now());
