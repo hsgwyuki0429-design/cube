@@ -7,7 +7,7 @@ export const FIRST_DOWN = 45;
 const FIRST_COUNT = 2;
 const RECENT = 5;
 export const FIT_DEG = 3; // これより近ければ合った
-export const SHOW_DEG = 8; // これより離れているときだけ、合わせる画面を出す
+export const SHOW_DEG = 5; // これより離れているときだけ、合わせる画面を出す
 
 // solves は新しい順
 export function targetDown(solves: Pick<Solve, "bestDown">[]): number {
