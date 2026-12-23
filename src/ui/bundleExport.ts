@@ -38,12 +38,19 @@ timerStore.subscribe((t) => {
   }
 });
 
-const preparing = new WeakSet<SolveRecording>();
+const preparing = new WeakMap<SolveRecording, Promise<void>>();
 
-// 材料を作る（ライブの記録・要約）。オンでなければ作らない（作るのは解析の後だけ: 認識・追跡・精密解析は変えない）
-export async function prepareBundle(cap: SolveRecording): Promise<void> {
-  if (cap.bundle || preparing.has(cap) || !devExportOn() || (!cap.result && !cap.error)) return;
-  preparing.add(cap);
+// 材料を作る（ライブの記録・要約）。オンでなければ作らない（作るのは解析の後だけ: 認識・追跡・精密解析は変えない）。
+// force: 自動で送るとき（src/ui/autoSend.ts）は「開発用の書き出し」がオフでも作る
+export function prepareBundle(cap: SolveRecording, force = false): Promise<void> {
+  const now = preparing.get(cap);
+  if (now) return now;
+  if (cap.bundle || !(force || devExportOn()) || (!cap.result && !cap.error)) return Promise.resolve();
+  const p = makeBundle(cap);
+  preparing.set(cap, p);
+  return p;
+}
+async function makeBundle(cap: SolveRecording): Promise<void> {
   try {
     const log = await controller.vision?.liveLog(cap.input.from - LIVE_LEAD_MS);
     const solveId = cap.live?.solveId;
@@ -161,13 +168,9 @@ export function bundleName(date: number, timeMs: number | undefined, penalty?: s
   return `cubevision-${stamp}-${time}-${lay}${tag}.mp4`;
 }
 
-// 書き出すファイル（録画の MP4 + ネイティブ版は 240fps の録画）。材料がなければ null（理由は toast）
-function bundleFiles(): { files: File[]; nativePath?: string; note: string } | null {
-  const cap = controller.lastRecording;
-  if (!cap?.bundle) {
-    controller.toast("書き出す材料がまだありません（精密解析が終わるのを待ってください）");
-    return null;
-  }
+// 書き出すファイル（録画の MP4 + ネイティブ版は 240fps の録画）。作れなければその理由
+export function bundleFiles(cap: SolveRecording | null): { files: File[]; nativePath?: string; note: string } | { error: string } {
+  if (!cap?.bundle) return { error: "書き出す材料がまだありません（精密解析が終わるのを待ってください）" };
   const summary = summaryOf(cap);
   const native = cap.bundle.native;
   const cube = cap.bundle.smartcube;
@@ -177,8 +180,7 @@ function bundleFiles(): { files: File[]; nativePath?: string; note: string } | n
   try {
     muxed = muxRecording(cap.recording, meta, [{ uuid: LIVE_LOG_UUID, data: cap.bundle.liveBytes }, ...(cube ? [{ uuid: SMARTCUBE_UUID, data: cube.bytes }] : []), ...(reads ? [{ uuid: NATIVE_READS_UUID, data: reads.bytes }] : [])]);
   } catch (e) {
-    controller.toast(`書き出せませんでした（${(e as Error).message}）`);
-    return null;
+    return { error: `書き出せませんでした（${(e as Error).message}）` };
   }
   const solve = cap.live ? timerStore.get().solves.find((x) => x.id === cap.live!.solveId) : undefined;
   const name = bundleName(solve?.date ?? Date.now(), solve?.timeMs, solve?.penalty, solve?.analysis, solve?.stickers ?? STICKERS.arucoDesign);
@@ -190,8 +192,9 @@ function bundleFiles(): { files: File[]; nativePath?: string; note: string } | n
 }
 
 export async function exportBundle(): Promise<void> {
-  const b = bundleFiles();
-  if (b) await shareOrSave(b.files, `書き出しました（${b.note}）`);
+  const b = bundleFiles(controller.lastRecording);
+  if ("error" in b) controller.toast(b.error);
+  else await shareOrSave(b.files, `書き出しました（${b.note}）`);
 }
 
 // ワンタップで送る（ネイティブ版・送り先の鍵があるとき: src/native/upload.ts）。送っている間の様子は sendStore
@@ -199,8 +202,8 @@ export const sendStore = createStore<{ busy: boolean; text: string | null }>({ b
 
 export async function sendBundle(): Promise<void> {
   if (sendStore.get().busy) return;
-  const b = bundleFiles();
-  if (!b) return;
+  const b = bundleFiles(controller.lastRecording);
+  if ("error" in b) return controller.toast(b.error);
   sendStore.set({ busy: true, text: "送っています…" });
   try {
     const { uploadFiles, uploadTarget } = await import("../native/upload");

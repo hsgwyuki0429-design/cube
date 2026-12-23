@@ -696,7 +696,16 @@ class Controller {
   // timed: タイマーの計測（止めたときに結果を使う）。keep: いまの追跡の手のうち、解析の前からある手の数
   async startAnalysis(opts: { state: ArrayLike<number>; refs?: Lab[]; keep: number; timed: boolean }): Promise<boolean> {
     this.cancelAnalysis();
-    void this.lastRecording?.native?.then((n) => n?.rec.path && discardNative(n.rec.path)); // ネイティブの録画（一時ファイル）も
+    // ネイティブの録画（一時ファイル）も。前のソルブの解析がまだなら（長い解き直しの間に次を始めた）、終わって残す・書き出すまで待つ
+    const old = this.lastRecording;
+    void old?.native?.then(async (n) => {
+      if (!n?.rec.path) return;
+      if (!old.result && !old.error) {
+        await old.settled;
+        await new Promise((ok) => setTimeout(ok, 10000));
+      }
+      discardNative(n.rec.path);
+    });
     this.lastRecording = null; // 前のソルブの録画は、次の録画を始めるときに手放す（持ち方の上限は録画 1 回分のまま）
     const s = settingsStore.get();
     const refs = opts.refs ?? this.store.get().track?.refs ?? this.store.get().cube?.refs;
@@ -718,7 +727,7 @@ class Controller {
       const shared = this.liveReads;
       session.reads = shared ?? (await startNativeReads(ns));
       session.ownReads = !shared;
-      if (session.reads) session.collector = new ReadsCollector(session.reads, s.debug || s.devExport);
+      if (session.reads) session.collector = new ReadsCollector(session.reads, s.debug || s.devExport || s.autoSend !== "off");
     };
     // JS の録画を撮らない（?jsrec=0）: Swift の読みを始められたときだけ。始められなければ録画を撮る
     const tryNoRec = !!native && !jsRecOn();
@@ -890,6 +899,7 @@ class Controller {
         ...(session.reads ? { nativeReads: { info: session.reads.info, stats: readStats, client: session.reads.stats(), offsetMs: session.reads.offsetMs(), data: session.collector?.all ?? [], arrived: session.collector?.arrived ?? [], ...(session.ownReads ? {} : { shared: true }) } } : {}),
       };
       this.lastRecording = cap;
+      cap.settled = motionDone;
       const endAt = performance.now();
       result.then(
         (r) => {
@@ -1101,6 +1111,7 @@ export interface SolveRecording {
   result?: RefineResult;
   error?: string;
   retried?: string; // ソルブ中から進めた解析が失敗し、録画全体を解析し直した（その理由）
+  settled?: Promise<void>; // 解析が終わった（失敗でも）
   waitMs?: number; // 止めてから解析の結果が出るまで（ms。止めた後の待ち）
   quickMs?: number; // 2 回目に入る前の結果（タイムを先に出す: RefineResult.quick）が届くまで（ms。届かなければ無い）
   solveLoad?: string; // ソルブ中の重さの配り方（URL の ?solveload=）

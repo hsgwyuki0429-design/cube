@@ -93,7 +93,7 @@ public class UploadPlugin: CAPPlugin, CAPBridgedPlugin {
         }.resume()
     }
 
-    /// ファイル（path は file:// の URL かパス）をそのまま POST する。{ status, body }
+    /// ファイル（path は file:// の URL かパス）をそのまま POST する。wifiOnly: モバイル通信では送らない。{ status, body }
     @objc func upload(_ call: CAPPluginCall) {
         guard let s = call.getString("url"), let url = URL(string: s), let token = call.getString("token"), let p = call.getString("path") else {
             return call.reject("url・token・path が要る")
@@ -105,6 +105,8 @@ public class UploadPlugin: CAPPlugin, CAPBridgedPlugin {
         req.timeoutInterval = 600
         headers(&req, token: token)
         req.setValue(call.getString("contentType") ?? "application/octet-stream", forHTTPHeaderField: "Content-Type")
+        // 自動で送るときは、モバイル通信・テザリングを使わない（つながらなければ失敗し、JS が後で送り直す）
+        if call.getBool("wifiOnly") ?? false { req.allowsExpensiveNetworkAccess = false }
         URLSession.shared.uploadTask(with: req, fromFile: file) { data, res, err in
             if let err { return call.reject(err.localizedDescription) }
             call.resolve(["status": (res as? HTTPURLResponse)?.statusCode ?? 0, "body": data.flatMap { String(data: $0, encoding: .utf8) } ?? ""])
