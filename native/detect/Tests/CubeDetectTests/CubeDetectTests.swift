@@ -1,5 +1,5 @@
 // JS の検出（src/aruco/quadDetect.ts）と同じ結果になるか。画像は tests/debug/nativeDetect.debug.test.ts が書き出す（CUBEDETECT_FIXTURES=フォルダ）
-import CubeDetect
+@testable import CubeDetect
 import XCTest
 
 final class CubeDetectTests: XCTestCase {
@@ -84,6 +84,57 @@ final class CubeDetectTests: XCTestCase {
         XCTAssertGreaterThan(js, 0)
         XCTAssertGreaterThanOrEqual(Double(same), Double(js) * 0.85, "YUV で読めた \(same)/\(js)")
         print("YUV で JS と同じ所に読めた \(same)/\(js)")
+    }
+
+    // まとめて計算する二値化が、1 画素ずつ窓を足す素直な計算と同じ（幅の余り・真っ白な画像のあふれも）
+    func testThresholdSameAsPlain() {
+        var seed: UInt64 = 7
+        func rnd() -> Int { seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407; return Int(seed >> 40) }
+        let det = QuadDetector()
+        for (w, h) in [(64, 40), (95, 33), (161, 24), (24, 24), (200, 14)] {
+            for kind in 0..<3 {
+                let lum = (0..<w * h).map { _ in UInt8(kind == 0 ? rnd() % 256 : (kind == 1 ? 255 - rnd() % 12 : (rnd() % 9 == 0 ? 0 : 255))) }
+                for win in [5, 7, 11, 15] {
+                    let half = win / 2
+                    let got = det.thresholdForTest(lum, w: w, h: h, win: win, c: 7)
+                    for y in 0..<h {
+                        for x in 0..<w {
+                            var want: UInt8 = 0
+                            if y >= half && y < h - half && x >= 8 {
+                                var sum = 0
+                                for yy in y - half...y + half { for xx in x - half...min(w - 1, x + half) { sum += Int(lum[yy * w + xx]) } }
+                                want = (Int(lum[y * w + x]) + 7) * win * win < sum ? 1 : 0
+                            }
+                            if got[y * w + x] != want { return XCTFail("\(w)×\(h) 種類 \(kind) 窓 \(win) の (\(x), \(y))") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // カメラの YUV の明るさの面が、1 点ずつの rgb() の最大と同じ（奇数の切り出しも）
+    func testYuvFillMaxSameAsRgb() {
+        let w = 70, h = 30
+        var seed: UInt64 = 3
+        func rnd() -> UInt8 { seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407; return UInt8(truncatingIfNeeded: seed >> 40) }
+        let yp = (0..<w * h).map { _ in rnd() }, uvp = (0..<w * h / 2).map { _ in rnd() }
+        yp.withUnsafeBufferPointer { yb in
+            uvp.withUnsafeBufferPointer { ub in
+                let img = YUVImage(y: yb.baseAddress!, yRow: w, uv: ub.baseAddress!, uvRow: w, width: w, height: h)
+                for r in [Region(x: 0, y: 0, w: w, h: h), Region(x: 3, y: 5, w: 41, h: 17), Region(x: 8, y: 1, w: 33, h: 20)] {
+                    let vs = r.w + 9
+                    var out = [UInt8](repeating: 1, count: vs * r.h)
+                    out.withUnsafeMutableBufferPointer { img.fillMax($0.baseAddress!, vs: vs, region: r) }
+                    for y in 0..<r.h {
+                        for x in 0..<vs {
+                            let c = x < r.w ? img.rgb(r.x + x, r.y + y) : (0, 0, 0)
+                            XCTAssertEqual(Int(out[y * vs + x]), max(c.0, max(c.1, c.2)), "(\(x), \(y))")
+                        }
+                    }
+                }
+            }
+        }
     }
 
     func testCodes() {

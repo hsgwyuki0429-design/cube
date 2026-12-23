@@ -1,0 +1,30 @@
+name: arm bench (tmp)
+on:
+  pull_request:
+    paths: [".github/workflows/detect-arm-tmp.yml"]
+permissions:
+  contents: read
+jobs:
+  arm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/w && cd /tmp/w
+          gh release download slowmo-1 -R ${{ github.repository }} -p 'IMG_5667*'
+          ls -la
+          ffmpeg -v error -noautorotate -i "$(ls IMG_5667* | head -1)" -vf "select='between(n,900,1499)',scale=1280:720:out_range=full,format=nv12" -fps_mode passthrough -f rawvideo a.nv12 || true
+          ls -la a.nv12
+          cp -r $GITHUB_WORKSPACE/native/detect new
+          git -C $GITHUB_WORKSPACE worktree add /tmp/w/main origin/main
+          cp -r main/native/detect base && cp new/Sources/cubedetect-bench/main.swift base/Sources/cubedetect-bench/
+          for d in base new; do docker run --rm -v /tmp/w:/tmp/w -w /tmp/w/$d swift:6.0-noble swift build -c release --product cubedetect-bench 2>&1 | tail -2; done
+          for i in 1 2 3; do for d in base new; do echo $d; docker run --rm -v /tmp/w:/tmp/w -w /tmp/w swift:6.0-noble $d/.build/release/cubedetect-bench nv12 a.nv12 1280 720 $d.txt; done; done
+          cmp base.txt new.txt && echo SAME
+          docker run --rm -v /tmp/w:/tmp/w -w /tmp/w/new swift:6.0-noble swift test 2>&1 | grep -E "Test Case|Executed|error"
