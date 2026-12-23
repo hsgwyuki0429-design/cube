@@ -34,7 +34,7 @@ import { markPhase } from "./crashGuard";
 import { PerfLog, summarizePerf } from "./perfLog";
 import { parseSolveLoad } from "./solveLoad";
 import { LiveRest } from "./liveRest";
-import { FitTrail, type LiveFit, fitOf } from "../track/shape/liveFit";
+import { FitShow, FitTrail, type LiveFit } from "../track/shape/liveFit";
 import { decodeLat } from "../track/shape/latticeWire";
 import { beginFits } from "./fitTapes";
 
@@ -285,9 +285,10 @@ class Controller {
     reads?.setPoll(this.fitOn ? FIT_POLL_MS : undefined);
     this.vision?.setLiveFit(this.fitOn && !reads);
     if (!reads || !this.fitOn) return;
+    const show = new FitShow();
     this.fitOff = reads.subscribe((d) => {
       if (this.liveRest.resting) return;
-      this.fits.push(decodeLat(d, reads.offsetMs()).map(fitOf).filter((f) => f !== null));
+      this.fits.push(decodeLat(d, reads.offsetMs()).map((f) => show.of(f)).filter((f) => f !== null));
       this.onFits?.();
     });
   }
