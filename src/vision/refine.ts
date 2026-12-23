@@ -46,6 +46,11 @@ const CURVE_FACING = 0.5;
 // timeByCurves のタイムの終わり: 最後の手の層の回転を答えの回し終わりの後これだけ（ms）見る・進みがこれ以上なら回り切った
 const LAST_CURVE_MS = 300;
 const LAST_CURVE_DONE = 0.8;
+// 同じくタイムの始まり: 最初の手の回し始めがフレームから決まらなかったとき、その手の層の回転を答えの回し始めの前これだけ（ms）見る（firstCurveStart）
+const FIRST_CURVE_MS = 300;
+const FIRST_CURVE_FROM = 0.15; // 見え始めの進みがこれ以下（1/4 回しで 13°）なら、回し始めから見えている
+const FIRST_CURVE_GAP_MS = 25; // 点の間がこれより空いたら、続きの回転と見ない
+const FIRST_CURVE_STILL_MS = 40; // 回転の前に、どの層も回っていない（マーカー 4 枚以上）フレームがこの間続いていること
 
 export interface RefineInput {
   state: number[]; // 解析範囲の始まりの状態（スクランブル後）
@@ -1340,6 +1345,7 @@ export class Refiner {
       if (last && !last.inferred && gapEnd === null && hit(last.start, last.end)) this.confirmEdges.end = !edgeTiming(last, "end", timingOf).sure;
     }
     this.curveLastEnd = null;
+    this.curveFirstStart = null;
     const res: RefineResult = {
       moves: merged,
       solved,
@@ -1370,6 +1376,12 @@ export class Refiner {
       res.end = this.curveLastEnd;
       merged[merged.length - 1].end = this.curveLastEnd;
     }
+    // 最初の手の回し始めが決まらなかったのが、その手の層の回転から決まった（インスペクション中の離れた手・推定・範囲の前からの手・打ち消し合って消えた手には使わない）
+    if (this.curveFirstStart !== null && res.start !== null && this.curveFirstStart < res.start && !first.exact && !lead0 && !beforeWindow && !rawStart && !rawStartUnsure) {
+      res.start = merged[0].start = this.curveFirstStart;
+      merged[0].exact = true;
+      res.startUncertain = false;
+    }
     return res;
   }
 
@@ -1387,12 +1399,14 @@ export class Refiner {
   curveTimed = 0;
   layerOrdered = 0;
   private curveLastEnd: number | null = null;
+  private curveFirstStart: number | null = null;
   // RefineInput.curveTiming: 層の進み（測り直す前の材料）の始めと終わりで手の時刻を直す。タイムの端（最初と最後の手）は変えない
   private timeByCurves(moves: RefinedMove[], start: CubeState | number[]): void {
     const facing = new Map<number, number>();
-    const mo = buildMotion(this.motionFrames(), moves, start, { ...this.motionOptions(), fill: false, answerRedo: null, facing, lastPad: LAST_CURVE_MS }, this.latticeReader!.cam);
+    const mo = buildMotion(this.motionFrames(), moves, start, { ...this.motionOptions(), fill: false, answerRedo: null, facing, lastPad: LAST_CURVE_MS, firstPad: FIRST_CURVE_MS }, this.latticeReader!.cam);
     // タイムの終わり: 最後の手の層の回転を、答えの回し終わりの後 LAST_CURVE_MS まで見て、1/4 の倍数近くまで回り切ったのが答えより後なら
     // そこを回し終わりにする（遅らせるだけ。手の時刻の早すぎる「確定」をなくす: 15.65 秒の実機で最後の B' が 86ms 早かった）
+    this.curveFirstStart = moves.length && !moves[0].inferred ? firstCurveStart(mo.curves.find((x) => x.i === 0)?.pts, moves[0].start, this.motionFrames()) : null;
     this.curveLastEnd = null;
     const li = moves.length - 1;
     if (li > 0 && !moves[li].inferred) {
@@ -1424,6 +1438,22 @@ export class Refiner {
     const a = this.motionArgs;
     return a && this.latticeReader ? buildMotion(this.motionFrames(), a.moves, a.start, this.motionOptions(), this.latticeReader.cam) : null;
   }
+}
+
+// 最初の手の回し始めを、当てはめが見た層の回転から（決まらなければ null）: 答えの回し始めまで途切れずに続く回転をさかのぼり、ほぼ 0° から見えていて、
+// その前にどの層も止まっていたときだけ
+export function firstCurveStart(pts: number[][] | undefined, start: number, frames: { t: number; turn?: unknown; markers?: unknown[] }[]): number | null {
+  if (!pts || pts.length < 3) return null;
+  // pts[0] は進み 0 に延ばした点（cleanCurve）なので、見えた最初の点は pts[1]
+  let k = pts.findIndex((p) => p[0] >= start);
+  if (k < 0) k = pts.length - 1;
+  if (k < 2 || Math.abs(pts[k][0] - start) > FIRST_CURVE_GAP_MS) return null;
+  while (k > 1 && pts[k][0] - pts[k - 1][0] <= FIRST_CURVE_GAP_MS) k--;
+  const [t, u] = pts[k];
+  if (k !== 1 || u > FIRST_CURVE_FROM) return null;
+  const before = frames.filter((f) => f.t < t - 0.06 && f.t >= t - FIRST_CURVE_STILL_MS); // 点の時刻は 0.1ms に丸めてある
+  if (before.length < 5 || before.some((f) => f.turn || (f.markers?.length ?? 0) < 4)) return null;
+  return (before[before.length - 1].t + t) / 2; // 止まっていた最後のフレームと、回り始めたフレームの間
 }
 
 // 画素を写す（飛ばしたフレームを取っておく。古いものの入れ物を使い回す）
