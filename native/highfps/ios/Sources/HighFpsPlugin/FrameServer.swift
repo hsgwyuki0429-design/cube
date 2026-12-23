@@ -203,6 +203,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         if FakeCamera.wanted {
             chosen = (1280, 720, 60)
             fov = 70
+            lensInfo = ["zoom": 1.0]
             FrameServer.shared.resetServed()
             fake.start(on: queue) { [weak self] buf, t in self?.got(buf, t) }
             return

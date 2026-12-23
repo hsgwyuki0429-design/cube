@@ -158,12 +158,12 @@ jobs:
           assert r["preview"], "映像の場所が見つからない"
           assert any(x.get("shown", 0) > 5 for x in r["rows"]), "映した枚数が増えていない"
           PY
+      # 画面の写真を小さくして文字（base64）で出す。ログから戻して目で見る
       - name: 画面の写真
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: preview-selftest
-          path: |
-            preview-*.png
-            preview-selftest.json
-          if-no-files-found: ignore
+        run: |
+          for x in a b; do
+            test -f preview-$x.png || continue
+            sips -Z 700 -s format jpeg -s formatOptions 60 preview-$x.png --out preview-$x.jpg > /dev/null
+            echo "PREVIEW-$x $(base64 -i preview-$x.jpg | tr -d '\n')"
+          done
