@@ -50,6 +50,8 @@ class MainViewController: CAPBridgeViewController {
         if (c.store.get().camera !== "on") void c.startCamera();
         for (let i = 0; i < 60 && !c.preview; i++) await sleep(500);
         await sleep(4000);
+        c.camera.video.style.opacity = "0"; // 下に敷いた JS の映像を隠す: 写真に出るのは直接映した方だけ
+        await sleep(1000);
         const el = document.querySelector(".native-cam");
         const r = el?.getBoundingClientRect();
         const st = c.store.get();
