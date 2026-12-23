@@ -1,8 +1,7 @@
-// 「録画を書き出す」（設定画面。開発用）: 直近のソルブの録画（精密解析に渡した、圧縮したままの映像）を MP4 にまとめ、録画の設定・
-// 間引いたフレームの数・タイマーの開始と停止（Solve.edges）・精密解析の入力と結果をメタデータとして入れて、共有シート（できなければ保存）に渡す。
+// 開発用の「書き出す」（src/ui/bundleExport.ts）の部品: 直近のソルブの録画（精密解析に渡した、圧縮したままの映像）の MP4 に入れるメタデータ
+// （録画の設定・間引いたフレームの数・タイマーの開始と停止（Solve.edges）・精密解析の入力と結果）と、共有シート（できなければ保存）に渡す所。
 // 手元では tests/debug/realVideo.debug.test.ts に REAL_VIDEO=書き出したファイル で通す（圧縮し直さずに読み、始まりの状態・ソルブの範囲・
 // 解析の設定は書き出しから取る）。映像は端末の外に勝手に送らない: 書き出すのは利用者がボタンを押したときだけ
-// 止めた後の画面の開発用の「書き出す」（src/ui/bundleExport.ts）も同じメタデータを使い、ライブの記録と要約を足す
 import { liveDelayMs, nativeLiveMode } from "../native/nativeReads";
 import { STICKERS } from "../aruco/design";
 import { type SolveRecording, controller } from "../app/controller";
@@ -10,7 +9,6 @@ import { settingsStore } from "../app/settings";
 import { timerStore } from "../app/timer";
 import { lastPlays } from "../app/clipLog";
 import { BUILD } from "../app/version";
-import { muxRecording } from "../vision/mp4Mux";
 
 export const RECORDING_EXPORT_VERSION = 1;
 
@@ -75,22 +73,4 @@ export async function shareOrSave(file: File | File[], saved: string): Promise<v
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
   controller.toast(saved);
-}
-
-export async function exportRecording(): Promise<void> {
-  const cap = controller.lastRecording;
-  if (!cap) {
-    controller.toast("書き出す録画がありません（タイマーで計ったソルブの録画を、次のソルブを始めるまで残します）");
-    return;
-  }
-  let muxed: ReturnType<typeof muxRecording>;
-  try {
-    muxed = muxRecording(cap.recording, recordingMeta(cap));
-  } catch (e) {
-    controller.toast(`録画を書き出せませんでした（${(e as Error).message}）`);
-    return;
-  }
-  const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
-  const file = new File(muxed.parts as BlobPart[], `cubevision-rec-${stamp}.mp4`, { type: "video/mp4" });
-  await shareOrSave(file, `録画を保存しました（${muxed.frames} フレーム・${(file.size / 1e6).toFixed(1)}MB）`);
 }

@@ -37,7 +37,7 @@ export function DevExport() {
   const ready = mine && !!cap.bundle;
   const label = !mine ? (t.analysis === "pending" ? "解析中" : "録画なし") : !settled ? "解析中" : !ready ? "準備中" : "書き出す";
   const lines = ready ? summaryLines(summaryOf(cap!)) : [];
-  // 精密解析を Swift で全部読んだとき（設定の「Swift で全部読む」）: 何枚読めたか
+  // 精密解析を Swift で全部読んだとき: 何枚読めたか
   const nr = ready ? cap!.nativeReads?.stats : null;
   if (nr) lines.unshift(`Swift で読んだ ${nr.read} 枚（${nr.readFps} 枚/秒・読めず ${nr.dropped}/${nr.offered}）・検出 ${nr.detectMs.mean ?? "?"}ms・当てはめ ${nr.fitMs.mean ?? "?"}ms・最大の遅れ ${nr.maxLagMs}ms`);
   // ライブの読み方ごとに比べる: ライブの 1 枚の時間と、計測中の Swift の読みの抜け・遅れ

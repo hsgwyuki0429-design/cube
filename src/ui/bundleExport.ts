@@ -1,5 +1,5 @@
-// 開発用の「書き出す」（止めた後の画面: src/ui/DevExport.tsx。?debug か設定の「開発用の書き出し」がオンのとき）: 直近のソルブの録画（今の
-// 「録画を書き出す」と同じ MP4・同じメタデータ）に、そのソルブを通し直せる範囲のライブの記録（今の「ライブの記録を書き出す」と同じ形を gzip して
+// 開発用の「書き出す」（止めた後の画面: src/ui/DevExport.tsx。?debug か設定の「開発用の書き出し」がオンのとき）: 直近のソルブの録画
+// （MP4。メタデータは src/ui/recordingExport.ts）に、そのソルブを通し直せる範囲のライブの記録（src/ui/liveLogExport.ts を gzip して
 // 別の uuid ボックス: src/vision/mp4Mux.ts の LIVE_LOG_UUID）と、最後のソルブの様子の要約（src/app/solveSummary.ts。メタデータの summary）を
 // 入れた 1 つのファイルにする。ファイル名はソルブの日時・タイム・配置（cubevision-20261128-153012-12.34s-quad.mp4。1 個は -std）。
 // 材料（ライブの記録・要約）は精密解析が終わったとき（controller.onCaptureSettled）に作っておく: 押したらすぐ共有シートに渡す（iPhone は

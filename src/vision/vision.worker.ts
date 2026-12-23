@@ -34,7 +34,7 @@ let cv: CV | null = null;
 let config: PipelineConfig = { ...DEFAULT_PIPELINE };
 let ctx: OffscreenCanvasRenderingContext2D | null = null;
 let engine: TrackerEngine | null = null;
-// ライブの記録（src/track/liveLog.ts。設定画面の「ライブの記録を書き出す」）: 追跡に渡した読みと結果の要点を直近 120 秒だけ残す
+// ライブの記録（src/track/liveLog.ts。開発用の「書き出す」に入る）: 追跡に渡した読みと結果の要点を直近 120 秒だけ残す
 const liveLog = new LiveLog();
 // 1 秒ごとの処理の様子（src/app/perfLog.ts）: この Worker が処理していた時間・枚数の累計
 const perf = { busyMs: 0, frames: 0, grabMs: 0, recMs: 0, natGot: 0, natMs: 0, natMax: 0 };

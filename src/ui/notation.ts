@@ -7,7 +7,7 @@ import type { DecodedMove } from "../track/types";
 // デモの合成カメラは自分の方を向いていないので、映像と同じカメラ視点にする
 export const viewOrient = (o: number, s: Pick<Settings, "viewpoint">) => (s.viewpoint === "user" && !controller.store.get().demo ? rotateOrientation(o, "y", 2) : o);
 
-export function moveLabel(m: DecodedMove, s: Pick<Settings, "viewpoint" | "notation">): string {
-  return s.notation === "relative" ? MOVE_NAMES[relativeMove(m.move, viewOrient(m.orient, s))] : MOVE_NAMES[m.move];
+export function moveLabel(m: DecodedMove, s: Pick<Settings, "viewpoint">): string {
+  return MOVE_NAMES[relativeMove(m.move, viewOrient(m.orient, s))];
 }
 

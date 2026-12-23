@@ -5,8 +5,6 @@
 //   E2E_VIEW=corner E2E_TPS=3 npm run e2e
 //   E2E_NOHELPER=1（認識の補助の Worker を使わない）
 //   E2E_QUERY='&refinepool=0'（URL に足す。&refinepool=0 はタイマーの精密解析で検出を別の Worker に分けない）
-//   E2E_MODE=timer E2E_EXPORT=フォルダ E2E_EXPORT_CHECK=1（「録画を書き出す」を押して保存し、手元の realVideo で解析し直してアプリの結果と比べる。
-//   E2E_EXPORT_STATS=rows.jsonl で読める量の物差しも足す）
 //   E2E_MODE=timer E2E_FAKECAM=動画.y4m E2E_SCRAMBLE='R2 B2 …'（デモの合成カメラの代わりに、偽のカメラ（Chromium の
 //   --use-file-for-fake-video-capture）で 60fps の合成動画を流す: tests/debug/fakeCamVideo.debug.test.ts。E2E_CORES=4 で Chromium を CPU 4 つに絞る。
 //   E2E_PERF=rows.jsonl で 1 秒ごとの処理の様子を足す。ソルブ中の重さの配り方は E2E_QUERY='&solveload=pause' など）
@@ -15,10 +13,9 @@
 //   +2・DNF・削除が今と同じに動くか）
 //   E2E_MODE=timer E2E_NEXT=1（止めた後、精密解析の間にライブが休み始めたら「次のソルブ」を押し、合成キューブで案内どおりに崩す。
 //   休みが「次のソルブ」で解け、案内が最後まで進んでインスペクションになれば OK: src/app/liveRest.ts。デモの合成カメラのときだけ）
-//   E2E_MODE=timer E2E_LIVELOG=フォルダ（「ライブの記録を書き出す」を押して保存する。手元の tests/debug/liveLog.debug.test.ts で通し直す）
 //   E2E_MODE=timer E2E_BUNDLE=フォルダ（設定の「開発用の書き出し」をオンにして始め、止めた後の画面の「書き出す」で録画・ライブの記録・要約を
 //   1 つにしたファイルを保存する: src/ui/bundleExport.ts。中身と組の印を確かめ、止めた後の画面の画像も残す。E2E_EXPORT_CHECK=1 なら、そのファイル
-//   だけで realVideo（アプリの結果と同じか）と liveLog（実機と同じか・3D の一致）を通す）
+//   だけで realVideo（アプリの結果と同じか。E2E_EXPORT_STATS=rows.jsonl で読める量の物差しも足す）と liveLog（実機と同じか・3D の一致）を通す）
 //   E2E_MODE=timer E2E_VFRAME_FAIL=5（カメラの映像からの new VideoFrame を最初の 5 回 InvalidStateError で失敗させる: 実機の iPhone で、映像が
 //   届く前の 1 回の失敗でずっと bitmap に戻っていた件。src/vision/frameGate.ts）。タイマーでは、VideoFrame を頼んだのにフレームの渡し方が
 //   vframe でなければ NG（書き出しを保存したときは、書き出しの framePath も見る）
@@ -557,9 +554,8 @@ try {
       console.log(`  ${await turnStats(page)}`);
       console.log(`  edges: start ${((r.startT - r.truthStart) / 1000).toFixed(3)}s stop ${((r.startT + (live?.timeMs ?? 0) - r.truthEnd) / 1000).toFixed(3)}s inspection ${((r.truthStart - r.inspectionStart) / 1000).toFixed(2)}s analysis ${r.result?.analysis}`);
       for (const l of logs.filter((l) => l.includes("[start]") || l.includes("[stop]"))) console.log(`  ${l}`);
-      // E2E_EXPORT=フォルダ: 設定画面の「録画を書き出す」を押して、書き出した録画を保存する。E2E_EXPORT_CHECK=1 なら手元の
+      // E2E_BUNDLE=フォルダ: 止めた後の画面の開発用の「書き出す」（録画・ライブの記録・要約を 1 つに）。E2E_EXPORT_CHECK=1 なら手元の
       // realVideo（tests/debug/realVideo.debug.test.ts）で精密解析し直し、アプリの結果と同じかを確かめる（違えば NG）
-      // E2E_BUNDLE=フォルダ: 止めた後の画面の開発用の「書き出す」（録画・ライブの記録・要約を 1 つに）
       if (process.env.E2E_BUNDLE) {
         const dir = process.env.E2E_BUNDLE;
         mkdirSync(dir, { recursive: true });
@@ -600,7 +596,7 @@ try {
                 resolve(c);
               });
             });
-          const c1 = await run("tests/debug/realVideo.debug.test.ts", { REAL_VIDEO: file, REAL_EXPECT_SAME: "1" }, /書き出した録画|アプリの結果|^  (手順|stopCut|start|end|method|solved|inferred|手の時刻)/);
+          const c1 = await run("tests/debug/realVideo.debug.test.ts", { REAL_VIDEO: file, REAL_EXPECT_SAME: "1", ...(process.env.E2E_EXPORT_STATS ? { REAL_STATS_OUT: process.env.E2E_EXPORT_STATS, REAL_STATS_LABEL: "合成（E2E）", REAL_NAME: `seed${seed}` } : {}) }, /書き出した録画|アプリの結果|読める量|^  (手順|stopCut|start|end|method|solved|inferred|手の時刻)/);
           console.log(`  bundle check realVideo: ${c1 === 0 ? "OK" : `NG（終了コード ${c1}）`}`);
           const outFile = `${dir}/seed${seed}-livelog.jsonl`;
           const { rmSync } = await import("node:fs");
@@ -613,54 +609,6 @@ try {
           const lOk = c2 === 0 && same > 0 && differ === 0 && m3 !== undefined;
           console.log(`  bundle check liveLog: ${lOk ? "OK" : "NG"}（実機と同じ ${same}・違う ${differ}・3D の一致 ${m3 ?? "-"}%）`);
           if (c1 !== 0 || !lOk) failures++;
-        }
-      }
-      if (process.env.E2E_LIVELOG) {
-        const dir = process.env.E2E_LIVELOG;
-        mkdirSync(dir, { recursive: true });
-        await page.evaluate(() => window.__cubevision.store.set({ screen: "settings" }));
-        await page.getByRole("button", { name: "開発・試し用" }).click();
-        const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 30000 }), page.getByRole("button", { name: "ライブの記録を書き出す" }).click()]);
-        const file = `${dir}/seed${seed}-${dl.suggestedFilename()}`;
-        await dl.saveAs(file);
-        console.log(`  live log: ${file}`);
-        await page.evaluate(() => window.__cubevision.store.set({ screen: "play" }));
-      }
-      if (process.env.E2E_EXPORT) {
-        const dir = process.env.E2E_EXPORT;
-        mkdirSync(dir, { recursive: true });
-        await page.evaluate(() => window.__cubevision.store.set({ screen: "settings" }));
-        await page.getByRole("button", { name: "開発・試し用" }).click();
-        const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 30000 }), page.getByRole("button", { name: "録画を書き出す" }).click()]);
-        const file = `${dir}/seed${seed}-${dl.suggestedFilename()}`;
-        await dl.saveAs(file);
-        console.log(`  export: ${file}`);
-        {
-          const { readFileSync } = await import("node:fs");
-          const { readRecordingMeta } = await import("../src/vision/mp4Mux.ts");
-          const fp = readRecordingMeta(new Uint8Array(readFileSync(file)))?.framePath;
-          console.log(`  書き出しの framePath: ${JSON.stringify(fp)}`);
-          if (!fp || pathNg(fp)) {
-            console.log("  書き出しの framePath: NG");
-            failures++;
-          }
-        }
-        if (process.env.E2E_EXPORT_CHECK) {
-          const env = { ...process.env, REAL_VIDEO: file, REAL_EXPECT_SAME: "1", ...(process.env.E2E_EXPORT_STATS ? { REAL_STATS_OUT: process.env.E2E_EXPORT_STATS, REAL_STATS_LABEL: "合成（E2E）", REAL_NAME: `seed${seed}` } : {}) };
-          const code = await new Promise((resolve) => {
-            const p = spawn("npx", ["vitest", "run", "-c", "vitest.debug.config.ts", "tests/debug/realVideo.debug.test.ts", "--silent=false"], { env, stdio: ["ignore", "pipe", "pipe"] });
-            let text = "";
-            p.stdout.on("data", (d) => (text += d));
-            p.stderr.on("data", (d) => (text += d));
-            p.on("close", (c) => {
-              for (const l of text.split("\n").filter((l) => /書き出した録画|時刻は録画|本体の復号|アプリの結果|読める量|^  (手順|stopCut|start|end|method|solved|inferred|手の時刻)/.test(l))) console.log(`  ${l.trim()}`);
-              resolve(c);
-            });
-          });
-          if (code !== 0) {
-            console.log(`  export check: NG（終了コード ${code}）`);
-            failures++;
-          } else console.log("  export check: OK");
         }
       }
       if (!ok || process.env.E2E_TRACK) {
