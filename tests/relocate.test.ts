@@ -24,6 +24,9 @@ function observe(state: CubeState, slots = [2, 0, 1], o = 0, t = 0): Observation
   };
 }
 
+// 残りの 3 面（下・左・背面）が見える姿勢
+const opposite = Array.from({ length: 24 }, (_, o) => o).find((o) => [2, 0, 1].every((s) => ![2, 0, 1].some((q) => VIEW[o * 54 + s * 9 + 4] === VIEW[q * 9 + 4])))!;
+
 describe("案内の道筋から戻る所を探す", () => {
   it("道筋の途中・半回転の途中の状態を見つける", () => {
     const f = new PathFinder(path);
@@ -72,6 +75,19 @@ describe("TrackerEngine の path（スクランブル中）", () => {
     expect(statesEqual(Uint8Array.from(u.state), truth)).toBe(true);
     expect(u.guessed).toBeUndefined();
   });
+  it("途中で違う手を回し、そのまま見えない間に進んでいても、いまの状態に戻る", () => {
+    // 3 手目の F' を、逆向き・違う面・飛ばした・余計な手つき、にする
+    for (const wrong of ["F", "B'", "", "F' D"]) {
+      const truth = applyMoves(start, [...moves.slice(0, 2), ...(wrong ? parseMoves(wrong) : []), ...moves.slice(3, 14)]);
+      const { e } = run({ path }, truth);
+      // 3 面だけでは同じに見える道がいくつかありうるので、残りの面も見せる
+      let v = e.snapshot();
+      for (let t = 7500; t <= 9500; t += 100) v = e.observe(observe(truth, [2, 0, 1], opposite, t));
+      expect(statesEqual(Uint8Array.from(v.state), truth)).toBe(true);
+      expect(v.guessed).toBeUndefined();
+      expect(v.base).not.toBeNull(); // 案内（src/app/timer.ts）はこれを見て、いまの状態から作り直す
+    }
+  });
   it("案内と関係ない状態なら見えているマスで上書きし、推測の印を付ける", () => {
     const truth = applyMoves(start, parseMoves("B D2 L' F2 U' R2 B' L2 F D R' B2 U L"));
     const { u, e } = run({ path }, truth);
@@ -79,8 +95,7 @@ describe("TrackerEngine の path（スクランブル中）", () => {
     expect(u.guessed).toBe(true);
     // 残りの面も見せたら、本当の状態になり、印が消える
     let v = u;
-    const back = Array.from({ length: 24 }, (_, o) => o).find((o) => [2, 0, 1].every((s) => ![2, 0, 1].some((q) => VIEW[o * 54 + s * 9 + 4] === VIEW[q * 9 + 4])))!;
-    for (let t = 7500; t <= 10000; t += 100) v = e.observe(observe(truth, [2, 0, 1], back, t));
+    for (let t = 7500; t <= 10000; t += 100) v = e.observe(observe(truth, [2, 0, 1], opposite, t));
     expect(statesEqual(Uint8Array.from(v.state), truth)).toBe(true);
     expect(v.guessed).toBeUndefined();
   });

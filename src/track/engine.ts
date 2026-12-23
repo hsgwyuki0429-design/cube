@@ -78,6 +78,8 @@ const RECOVER_MS = 2500;
 const RECOVER_GAP_MS = 100;
 const RECOVER_BONUS = 0.3;
 // スクランブル中に見失ったところからの復帰（path）: 合わない見え方がこれだけ続いたら、道筋の近く・見えているマスでの上書きを試す
+// 案内の道筋から外れている間は、手順が手がかりにならないので候補を多く残す（道筋の上では増やさない: 熱と電池）
+const OFF_PATH_BEAM = 96;
 const PATH_NEAR_MS = 450;
 const PATH_SNAP_MS = 650;
 const INJECT_COST = 0.5; // 作り変えた仮説を足すときの上乗せ（観測をよく説明する分 SNAP_GAIN より小さいので、足した時点では一番になる）
@@ -351,6 +353,7 @@ export class TrackerEngine {
       this.path = options.path ? new PathFinder(options.path) : null;
       this.pathBad = null;
       this.pathLost = null;
+      this.setBeam(null);
     }
     if (options.personal && this.decoder.options.priorWeight > 0) this.decoder.prior = movePrior(options.personal);
     if (options.piecesMix !== undefined) this.mix = options.piecesMix ? { windowMs: 300, margin: 4, ...(options.piecesMix === true ? {} : options.piecesMix) } : null;
@@ -625,12 +628,20 @@ export class TrackerEngine {
     return true;
   }
 
+  // 残す候補の数（null = 設定のまま）
+  private beamBase: number | null = null;
+  private setBeam(n: number | null): void {
+    this.beamBase ??= this.decoder.options.beamWidth;
+    this.decoder.options.beamWidth = Math.max(n ?? 0, this.beamBase);
+  }
+
   // スクランブル中に見失ったところからの復帰。1 回の読み違いでは動かさない: 合わない観測が 2 つ続いてから
   private relocate(obs: Observation, path: PathFinder): void {
     const best = this.decoder.best();
+    const on = path.follow(best.state);
+    this.setBeam(on ? null : OFF_PATH_BEAM);
     if (best.obsCost < SNAP_COST) {
       this.pathBad = null;
-      const on = path.follow(best.state);
       if (this.pathLost !== null && (on || this.seenSince(this.pathLost))) this.pathLost = null;
       return;
     }
@@ -640,6 +651,14 @@ export class TrackerEngine {
     const lasted = obs.t - this.pathBad.t;
     let found: Located[] = path.find(obs, orients).slice(0, 4);
     const onPath = found.length > 0;
+    // 案内と違う手を 1 回回して、そのまま進んでいた。候補がいくつもあれば、全部の面を見直すまでは決まっていない
+    let slips = 0;
+    if (!found.length) {
+      const slip = path.findSlip(obs, orients);
+      slips = slip.length;
+      found = slip.slice(0, 4);
+      if (slips === 1) path.addSlip(slip[0].moves);
+    }
     if (!found.length && lasted >= PATH_NEAR_MS) found = path.findNear(obs, orients);
     if (!found.length && (lasted >= PATH_SNAP_MS || this.pathLost !== null)) {
       const r = snapToObservation(best.state, best.orient, obs);
@@ -647,7 +666,8 @@ export class TrackerEngine {
         found = [{ ...r, done: path.done }];
         this.pathLost ??= obs.t;
       }
-    } else if (found.length) this.pathLost = null;
+    } else if (slips > 1) this.pathLost ??= obs.t;
+    else if (found.length) this.pathLost = null;
     if (!found.length) return;
     const at = this.decoder.bestMoves().length;
     // 同じくらい合う所がいくつもあれば、最後にいた所に近いものを先に（後の観測で決まる）

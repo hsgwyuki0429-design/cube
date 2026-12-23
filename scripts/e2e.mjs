@@ -13,6 +13,7 @@
 //   +2・DNF・削除が今と同じに動くか）
 //   E2E_MODE=timer E2E_NEXT=1（止めた後、精密解析の間にライブが休み始めたら「次のソルブ」を押し、合成キューブで案内どおりに崩す。
 //   休みが「次のソルブ」で解け、案内が最後まで進んでインスペクションになれば OK: src/app/liveRest.ts。デモの合成カメラのときだけ）
+//   E2E_MODE=timer E2E_NEXT=1 E2E_WRONG=1（次のスクランブルの途中で違う手を回し、そのまま進んだ後の案内で着くか）
 //   E2E_MODE=timer E2E_BUNDLE=フォルダ（設定の「開発用の書き出し」をオンにして始め、止めた後の画面の「書き出す」で録画・ライブの記録・要約を
 //   1 つにしたファイルを保存する: src/ui/bundleExport.ts。中身と組の印を確かめ、止めた後の画面の画像も残す。E2E_EXPORT_CHECK=1 なら、そのファイル
 //   だけで realVideo（アプリの結果と同じか。E2E_EXPORT_STATS=rows.jsonl で読める量の物差しも足す）と liveLog（実機と同じか・3D の一致）を通す）
@@ -469,12 +470,28 @@ try {
         await page.evaluate(() => window.__cubevisionNewScramble());
         const t1 = Date.now();
         let turns = 0;
+        let slipped = false;
         while (Date.now() - t1 < 90000) {
           const st = await page.evaluate(() => window.__cubevisionTimer.get().phase);
           if (st === "inspection") break;
           const m = await page.evaluate(() => (window.__cubevisionTimer.get().recomputing ? null : window.__cubevisionNextGuideMove()));
           if (m === null || m === undefined) {
             await page.waitForTimeout(200);
+            continue;
+          }
+          // E2E_WRONG=1: 5 手目を違う手にして、気づかずに速く 5 手進む（その後の案内どおりに回して、スクランブルの状態に着くか）
+          if (process.env.E2E_WRONG && !slipped && turns >= 4) {
+            slipped = true;
+            const g = await page.evaluate(() => { const t = window.__cubevisionTimer.get(); return { guide: t.guide, done: t.guideDone }; });
+            const next = g.guide.slice(g.done, g.done + 6);
+            next[0] = Math.floor(next[0] / 3) * 3 + (((next[0] % 3) + 1) % 3);
+            for (const mv of next) {
+              await page.evaluate((x) => window.__cubevision.synthetic.move(x, 120), mv);
+              await page.waitForTimeout(150);
+            }
+            turns += next.length;
+            await page.waitForTimeout(4000);
+            console.log(`  違う手の後: ${await page.evaluate(() => { const t = window.__cubevisionTimer.get(); return JSON.stringify({ done: t.guideDone, fix: t.guideFix, guide: t.guide.length, lost: t.guideLost, scramble: t.scramble.length }); })}`);
             continue;
           }
           const before = await page.evaluate(() => { const t = window.__cubevisionTimer.get(); return `${t.guideDone}:${t.guideHalf}:${t.guideFix?.join(",")}`; });
