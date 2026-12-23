@@ -87,6 +87,26 @@ export const setNativeLiveMode = (mode: NativeLiveMode): void => {
   }
 };
 
+const DELAY_KEY = "cv-livedelay";
+/** 計測中のライブの 3D を遅らせて流す長さ（ms。?livedelay=・設定「ライブの 3D の遅れ」。既定 0 = 遅らせない: src/ui/liveDelay.ts） */
+export const liveDelayMs = (): number => {
+  const of = (v: string | null): number => Math.min(2000, Math.max(0, Number(v) || 0));
+  const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("livedelay");
+  if (q !== null) return of(q);
+  try {
+    return of(localStorage.getItem(DELAY_KEY));
+  } catch {
+    return 0;
+  }
+};
+export const setLiveDelayMs = (ms: number): void => {
+  try {
+    localStorage.setItem(DELAY_KEY, String(ms));
+  } catch {
+    /* 覚えられなくても次に URL で */
+  }
+};
+
 /** ライブに入れる Swift の読みの間隔（ms。?nativelivegap=。既定 15 = 60 枚/秒ほど: src/track/shape/nativeLive.ts） */
 export const nativeLiveGap = (): number => {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("nativelivegap");
