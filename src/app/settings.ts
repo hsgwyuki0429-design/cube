@@ -25,6 +25,8 @@ export interface Settings {
   compareLines: boolean; // 「動画と比べる」の動画に、当てはめたキューブの線を重ねる（src/ui/ClipVideo.tsx）
   captureAdvice: boolean; // 撮り方の案内（近づける・明るく・真ん中に…）を出す（src/app/captureAdvice.ts）
   accent: string; // アクセントの色（src/ui/accent.ts の ACCENTS）
+  paper: string; // 背景の色（はじめは白）・文字と線の色（はじめは黒）: src/ui/accent.ts の BASES
+  ink: string;
   devExport: boolean; // 開発用の書き出し: 止めた後の画面に「書き出す」と最後のソルブの様子を出す（?debug でも出る: src/ui/DevExport.tsx）
   autoSend: AutoSend; // 解析が終わったソルブの書き出しを自動で送る: しない・おかしいソルブだけ・全部（ネイティブ版で鍵があるときだけ: src/ui/autoSend.ts）
 }
@@ -54,6 +56,8 @@ export const DEFAULT_SETTINGS: Settings = {
   devExport: false,
   autoSend: "odd",
   accent: "yellow",
+  paper: "white",
+  ink: "black",
 };
 
 const KEY = "cubevision.settings.v1";

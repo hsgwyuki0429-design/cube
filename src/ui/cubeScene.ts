@@ -74,7 +74,7 @@ export class CubeScene {
   private turn: Turn | null = null;
   private queue: { move: number; dur: number; instant?: boolean }[] = [];
   private paleMats: Record<"solved" | "rest", MeshBasicMaterial[]>; // ペアを目立たせている間の、ほかのピースの色
-  private bodyMat: Record<"plain" | "pale", Material>;
+  private bodyMat: { plain: Material; pale: MeshBasicMaterial };
   private boxes: Mesh[] = []; // PIECES と同じ順
   private mask: PieceMask | null = null;
   // 手を回し始めたとき（instant: 回さずに塗り替えた）
@@ -110,11 +110,13 @@ export class CubeScene {
     this.mats.push(new MeshBasicMaterial({ color: 0x26262a }));
     // F2L のペアを目立たせる: ペアはふつうの色と黒い本体のまま、ほかは色を白っぽく・本体も明るい灰色にする（入れ終えた所は少し濃く残す）。
     // 前はほかを暗くしていて、ペアの黒い本体と暗くした色が混ざり、キューブ全体も見えにくかった
-    this.paleMats = { solved: FACE_COLORS.map((c) => pale(c, 0.45)), rest: FACE_COLORS.map((c) => pale(c, 0.85)) };
+    // 地が暗いときは、白っぽい方が目立ってしまうので暗い灰色に寄せる（setDark）
+    this.paleMats = { solved: FACE_COLORS.map(() => new MeshBasicMaterial()), rest: FACE_COLORS.map(() => new MeshBasicMaterial()) };
     this.bodyMat = {
       plain: new MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.42, metalness: 0, envMapIntensity: 0.6 }),
-      pale: new MeshBasicMaterial({ color: 0xb9b9be }),
+      pale: new MeshBasicMaterial(),
     };
+    this.setDark(false);
     const boxGeo = new RoundedBoxGeometry(0.985, 0.985, 0.985, 4, 0.11);
     const stickerGeo = roundedSquare(0.86, 0.14);
     this.scene.add(this.root);
@@ -271,6 +273,17 @@ export class CubeScene {
     this.canvas.remove();
   }
 
+  // 目立たせていないピースの色を、地の明るさに合わせる
+  setDark(dark: boolean): void {
+    const to = dark ? "#3a3a40" : "#ececee";
+    FACE_COLORS.forEach((c, i) => {
+      this.paleMats.solved[i].color.copy(toward(c, to, 0.45));
+      this.paleMats.rest[i].color.copy(toward(c, to, 0.85));
+    });
+    this.bodyMat.pale.color.set(dark ? 0x77777e : 0xb9b9be);
+    this.dirty = true;
+  }
+
   private paint(): void {
     PIECES.forEach((ids, p) => {
       const look = this.mask?.(ids.map((i) => this.state[i])) ?? "pair";
@@ -349,10 +362,9 @@ const PIECES: number[][] = (() => {
   return [...by.values()];
 })();
 
-// 白っぽくした色（k = 1 で明るい灰色。見た目の濃さどおりに sRGB で混ぜる）
-function pale(color: string, k: number): MeshBasicMaterial {
-  const c = new Color(color).convertLinearToSRGB().lerp(new Color("#ececee").convertLinearToSRGB(), k);
-  return new MeshBasicMaterial({ color: c.convertSRGBToLinear() });
+// 灰色に寄せた色（k = 1 でその灰色。見た目の濃さどおりに sRGB で混ぜる）
+function toward(color: string, gray: string, k: number): Color {
+  return new Color(color).convertLinearToSRGB().lerp(new Color(gray).convertLinearToSRGB(), k).convertSRGBToLinear();
 }
 
 // 行優先 3×3 の回転行列 → 四元数

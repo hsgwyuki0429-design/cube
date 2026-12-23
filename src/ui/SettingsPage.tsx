@@ -1,6 +1,6 @@
 // 設定: ふだん使う好みだけを最初の画面に出し、使い方と開発・試し用は 1 段奥の画面に分ける（見た目は src/split.css の「設定」）
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { ACCENTS } from "./accent";
+import { ACCENTS, BASES, pickBase } from "./accent";
 import { controller } from "../app/controller";
 import { settingsStore, updateSettings } from "../app/settings";
 import { connectPad, disconnectPad, padStore } from "../app/ganTimer";
@@ -62,6 +62,20 @@ function AccentPicker() {
     <div class="set-colors" role="group" aria-label="アクセントの色">
       {ACCENTS.map(([id, label, color]) => (
         <button key={id} style={{ background: color }} aria-label={label} title={label} aria-pressed={accent === id} onClick={() => updateSettings({ accent: id })} />
+      ))}
+    </div>
+  );
+}
+
+// 背景の色・文字と線の色: 読めない組み合わせになるときは、もう片方も入れ替わる（pickBase）
+function BasePicker({ k, label }: { k: "paper" | "ink"; label: string }) {
+  const paper = useStore(settingsStore, (s) => s.paper);
+  const ink = useStore(settingsStore, (s) => s.ink);
+  const now = { paper, ink };
+  return (
+    <div class="set-colors base" role="group" aria-label={label}>
+      {BASES.map(([id, name, color]) => (
+        <button key={id} style={{ background: color }} aria-label={name} title={name} aria-pressed={now[k] === id} onClick={() => updateSettings(pickBase(now, k, id))} />
       ))}
     </div>
   );
@@ -142,6 +156,12 @@ export function SettingsPage() {
         </Field>
         <Field label="アクセントの色" desc="次に回す手・自己ベストなどの色" group>
           <AccentPicker />
+        </Field>
+        <Field label="背景の色" desc="はじめは白" group>
+          <BasePicker k="paper" label="背景の色" />
+        </Field>
+        <Field label="文字と線の色" desc="はじめは黒。背景と両方が明るい色・暗い色になるときは、読めるようにもう片方も変わります" group>
+          <BasePicker k="ink" label="文字と線の色" />
         </Field>
       </Card>
 

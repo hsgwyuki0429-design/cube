@@ -50,7 +50,8 @@ import { viewAngle } from "../cube/viewAngle";
 import { type ShowPart, type SolveShow, shownTimes, solveShow } from "../cube/solveShow";
 import { type ReplayApi, SolveCube, SolveLine } from "./SolveCube";
 import { replayMoves } from "./replayMoves";
-import { type ResultInk, drawTrack } from "./resultDraw";
+import { baseColors } from "./accent";
+import { drawTrack } from "./resultDraw";
 import { shareSolve } from "./shareCard";
 import { PenaltyRow, bestGain } from "./solveUi";
 import { type Size, watchSize } from "./stopDraw";
@@ -62,8 +63,6 @@ const GAP_MIN_MS = 150; // フェーズの間をブロックにする長さ
 
 const sec = (ms: number) => (Math.max(0, ms) / 1000).toFixed(2);
 
-// タイムラインの絵の色（白い地に黒: src/split.css）
-const INK: ResultInk = { line: "#000", fill: "#000" };
 const SPEEDS = [
   { slow: 1, label: "1×" },
   { slow: 2, label: "½" },
@@ -361,18 +360,19 @@ function ResultBody({
   };
   useEffect(() => () => cancelAnimationFrame(raf.current), []);
 
-  // TPS の曲線（大きさが変わったときだけ描く）
+  // TPS の曲線（大きさ・文字の色が変わったときだけ描く）
+  const ink = useStore(settingsStore, (s) => baseColors(s, s.accent).ink);
   useEffect(() => {
     const c = track.current;
     if (!c) return;
     const draw = () => {
-      drawTrack(c, trackSize.current, { tps, from: d.from, to: d.to, ink: INK });
+      drawTrack(c, trackSize.current, { tps, from: d.from, to: d.to, ink: { line: ink, fill: ink } });
       setTrackW(trackSize.current.w);
       show(tRef.current);
     };
     draw();
     return watchSize(c, trackSize.current, draw);
-  }, [r.id]);
+  }, [r.id, ink]);
 
   // 再生している間はライブの認識を休ませる（止めたら・画面を離れたら解く）。データの画面から開いた記録では休ませない
   useEffect(() => {

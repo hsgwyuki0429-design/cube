@@ -6,6 +6,9 @@ import { Quaternion, Vector3 } from "three";
 import { type CubeState, ORIENTATIONS, applyMove } from "../cube/model";
 import { EASY_STEP, type Pace } from "../cube/easyView";
 import { BODY_STEP, type SolveShow, beat, showAt } from "../cube/solveShow";
+import { settingsStore } from "../app/settings";
+import { useStore } from "../app/store";
+import { baseColors } from "./accent";
 import { CubeScene, type PieceMask, approach, matToQuat } from "./cubeScene";
 import { aimTurn, dragAim, isAimed, noAim } from "./viewAim";
 
@@ -45,9 +48,12 @@ export function SolveCube(props: SolveCubeProps) {
   const host = useRef<HTMLDivElement>(null);
   const p = useRef(props);
   p.current = props;
+  const sceneRef = useRef<CubeScene | null>(null);
+  const dark = useStore(settingsStore, (s) => baseColors(s, s.accent).dark);
 
   useEffect(() => {
     const scene = new CubeScene({ flat: true, fit: FIT });
+    sceneRef.current = scene;
     scene.setEyeAt(EYE_LAT, EYE_LON);
     host.current!.appendChild(scene.canvas);
     const ro = new ResizeObserver(() => {
@@ -214,6 +220,8 @@ export function SolveCube(props: SolveCubeProps) {
       scene.dispose();
     };
   }, [props.show]);
+
+  useEffect(() => sceneRef.current?.setDark(dark), [dark]);
 
   return <div class="cube3d live-cube solve-cube" ref={host} />;
 }
