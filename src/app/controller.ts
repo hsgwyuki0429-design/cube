@@ -123,6 +123,7 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 // （RefineInput.thin。既定も入力に書く: 書き出しの解き直しが、この既定より前の書き出しと見分けられるように）
 // ?deepms=30: 2 回目（深い解き直し）の探す所を 30 秒で打ち切り、橋渡し・見えなかった手を足して完成させる（RefineInput.deepMs。比べるとき。
 // 既定は上限なし: どの上限でも実機 001936 の完成を失った。docs/history.md の「2 回目に時間の上限」）
+// ?bridgeenough=0: 1 回目の橋渡しが少ない手で完成までつながっても 2 回目に入る（RefineInput.bridgeEnough = false。前の通り。比べるとき）
 // ?confirmcheck=0: bridge と 2 回目の答えの確定の手を推定にする確かめをしない（RefineInput.confirmCheck = off。前の通り。比べるとき）。
 // 既定の all も入力に書く（書き出しの解き直しが、この設定より前の書き出しと見分けられるように: realVideo）
 // ?meetlost=0: 1 回目の meet の後ろ向きが観測と合わない所の前後を推定にする確かめをしない（RefineInput.meetLost = off。前の通り。比べるとき）。
@@ -139,7 +140,7 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 // ?curvetiming=0: 手の時刻を当てはめが見た層の回り方で直さない（RefineInput.curveTiming）
 // ?sameapart=0: 高い fps でも、同じ面に同じ向きで続けた 2 手をまとめる（RefineInput.sameApart。前の通り）
 // ?latquads=1: ID の読めない四角もキューブ当てはめに渡す（RefineInput.latticeQuads。Swift の読みも）
-function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways" | "lattice" | "seenApart" | "slotCheck" | "rich" | "layerRedo" | "latticeQuads" | "sameApart"> {
+function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways" | "lattice" | "seenApart" | "slotCheck" | "rich" | "layerRedo" | "latticeQuads" | "sameApart" | "bridgeEnough"> {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   const v = q?.get("refinepool") ?? null;
   const p = q?.get("pieces");
@@ -148,6 +149,7 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
     ...(p === "1" || p === "and" ? { pieces: "and" as const } : p === "v1" ? { pieces: "v1" as const } : {}),
     thin: q?.get("thin") === "1" ? true : q?.get("thin") === "0" ? false : ("light" as const),
     ...(/^\d+(\.\d+)?$/.test(q?.get("deepms") ?? "") ? { deepMs: Number(q!.get("deepms")) * 1000 } : {}),
+    ...(q?.get("bridgeenough") === "0" ? { bridgeEnough: false as const } : {}),
     confirmCheck: q?.get("confirmcheck") === "0" ? "off" : "all",
     meetLost: q?.get("meetlost") === "0" ? "off" : { ms: 1000, run: 1 }, // refine.ts の MEET_LOST と同じ（本体のバンドルに refine.ts を入れない）
     firstDeepAlways: /^\d+$/.test(q?.get("deepalways") ?? "") ? Number(q!.get("deepalways")) : 0, // 0 は refine.ts の FIRST_DEEP_ALWAYS と同じ

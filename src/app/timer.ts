@@ -3,7 +3,7 @@
 // 時間は「最初の手の回し始め」から「最後の手の回し終わり」まで（フレームの記録から、誤差はフレーム間隔の半分程度）。
 // 止めた瞬間はリアルタイムの追跡からの速報値を出し、計測中に録画しておいた全フレームを別の Worker で
 // 1枚ずつ解析し直して、数秒〜数十秒後に時間と手順を確定する（リアルタイムでは処理が追いつかないフレームも使う）。
-import { tiltStore } from "./phoneTilt";
+import { fitLog, tiltStore } from "./phoneTilt";
 import { cfopSplits } from "../cube/stages";
 import { type WideGroup, countMoves } from "../cube/wideMoves";
 import { type CubeState, MOVE_NAMES, applyMoves, invertMoves, isSolved, moveFace, movesToString, parseMoves, relativeMove, rotateOrientation, solvedState, statesEqual } from "../cube/model";
@@ -363,8 +363,9 @@ function finish(u: TrackUpdate | null, how: StopReason, lookT?: number, pad?: Pa
     ...(analyze ? { analysis: "pending" as const, provisionalMs: timeMs } : {}),
     stickers: STICKERS.arucoDesign,
     view: selfView() ? "user" : "camera",
-    ...(tiltStore.get().down !== null ? { phoneDown: Math.round(tiltStore.get().down!) } : {}),
+    ...(tiltStore.get().down !== null ? { phoneDown: Math.round(tiltStore.get().down!), phoneFit: { ...fitLog } } : {}),
   };
+  fitLog.ms = 0;
   const solves = [solve, ...s.solves];
   saveSolves(solves);
   controller.beep(1320, 0.2);

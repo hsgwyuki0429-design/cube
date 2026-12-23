@@ -316,6 +316,31 @@
 .angle-fit:not(.out) ~ .capture-advice {
   display: none;
 }
+/* 今の角度 → 目標。押すと合わせる画面を出す・閉じる */
+.angle-chip {
+  position: absolute;
+  z-index: 3;
+  right: 0;
+  top: 0;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 0;
+  background: var(--pl-ink);
+  color: var(--pl-paper);
+  font: 900 12px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+/* 指で押せる大きさに */
+.angle-chip::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 -16px -12px;
+}
+.angle-chip ~ .capture-advice {
+  top: 32px;
+}
 .angle-fit .fill {
   position: absolute;
   inset: 0;
@@ -365,7 +390,7 @@
 .angle-fit.out {
   animation: angle-out 0.7s ease-in forwards;
 }
-.angle-fit.out p {
+.angle-fit.fit p {
   background: var(--stage-accent);
   color: var(--pl-on-accent);
 }

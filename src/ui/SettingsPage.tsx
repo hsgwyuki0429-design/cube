@@ -143,6 +143,9 @@ export function SettingsPage() {
         <Field label="撮り方の案内" desc="小さい・暗い・端に寄っているときに、直し方を 1 行で出します">
           <Toggle k="captureAdvice" />
         </Field>
+        <Field label="角度の画面を自動で出す" desc="回す前にスマホの角度がずれていると出ます。映像の右上の「角度」を押せば、いつでも出せます">
+          <Toggle k="angleFit" />
+        </Field>
       </Card>
 
       <Card title="タイマー">
