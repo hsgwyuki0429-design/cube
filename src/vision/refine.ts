@@ -24,7 +24,7 @@ import type { DecodeInfo } from "./videoDecoder";
 import { DEFAULT_MOTION, type MotionOptions, type MotionTrack, buildMotion } from "../track/shape/latticeMotion";
 import { DEFAULT_REDO } from "../track/shape/layerRedo";
 import type { MarkerObs } from "../track/shape/fit";
-import { type LatticeOut, LatticeTracker } from "../track/shape/lattice";
+import { type LatticeOut, LatticeTracker, SWIFT_LATTICE } from "../track/shape/lattice";
 import { LatticeReader } from "../track/shape/latticeRead";
 import { decodeLat, encodeLat } from "../track/shape/latticeWire";
 import { DEFAULT_PIPELINE, type DetectedFace, type FrameResult, type PipelineConfig, frameReading, processFrame } from "./pipeline";
@@ -704,7 +704,7 @@ export class Refiner {
     // ID の読めない四角（RefineInput.latticeQuads のときだけ。検出の設定に unread を足している）
     const quads = unreadOf(this.memory).map((u) => ({ side: u.side, corners: u.corners }));
     const t1 = performance.now();
-    this.simTracker ??= new LatticeTracker({ f: focal, cx: img.width / 2, cy: img.height / 2 });
+    this.simTracker ??= new LatticeTracker({ f: focal, cx: img.width / 2, cy: img.height / 2 }, SWIFT_LATTICE);
     const out = this.simTracker.step(t, markers, []);
     // 2 つ目の当てはめ（四角あり）: Swift の NativeReader と同じく、四角なしの当てはめと同じ焦点距離で
     if (this.input.latticeQuads) this.simMotion ??= new LatticeTracker(this.simTracker.cam);

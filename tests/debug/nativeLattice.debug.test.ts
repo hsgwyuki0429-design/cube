@@ -13,7 +13,7 @@ import { it } from "vitest";
 import type { Camera, MarkerObs, QuadObs } from "../../src/track/shape/fit";
 import { expRot, mulRR } from "../../src/track/shape/fit";
 import { ORIENTATIONS, apply, faceletAt } from "../../src/cube/model";
-import { type LatticeOut, LatticeTracker, SLOTS } from "../../src/track/shape/lattice";
+import { type LatticeOut, LatticeTracker, SLOTS, SWIFT_LATTICE } from "../../src/track/shape/lattice";
 import { encodeLat } from "../../src/track/shape/latticeWire";
 
 interface Frame {
@@ -28,7 +28,7 @@ const encode = encodeLat;
 
 function run(frames: Frame[]): LatticeOut[] {
   const cam = { ...frames[0].cam };
-  const tr = new LatticeTracker(cam);
+  const tr = new LatticeTracker(cam, SWIFT_LATTICE); // Swift の既定と同じ設定で
   return frames.map((fr) => {
     cam.f = fr.cam.f; // 本体（LatticeReader）は 30 フレームに 1 回焦点距離を変える
     cam.cx = fr.cam.cx;

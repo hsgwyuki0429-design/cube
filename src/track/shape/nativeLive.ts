@@ -5,7 +5,7 @@
 // 8 本の多数決（?nativelive=team。src/track/liveTeam.ts）では all で全部のフレームを読みにし、間引きで残らない分に extra を付ける
 import { shiftsOf } from "../../vision/arucoFrame";
 import type { FrameResult } from "../../vision/pipeline";
-import { LatticeTracker } from "./lattice";
+import { LatticeTracker, SWIFT_LATTICE } from "./lattice";
 import { LatticeReader } from "./latticeRead";
 import type { LatFrame } from "./latticeWire";
 
@@ -47,7 +47,7 @@ export class NativeLive {
       this.reader.cam.f = f.cam.f;
       let lo = f.out;
       if (this.refit) {
-        if (!this.tracker || this.tracker.cam.f !== f.cam.f || this.tracker.cam.cx !== f.cam.cx || this.tracker.cam.cy !== f.cam.cy) this.tracker = new LatticeTracker({ ...f.cam });
+        if (!this.tracker || this.tracker.cam.f !== f.cam.f || this.tracker.cam.cx !== f.cam.cx || this.tracker.cam.cy !== f.cam.cy) this.tracker = new LatticeTracker({ ...f.cam }, SWIFT_LATTICE);
         lo = this.tracker.step(f.t, f.markers, []);
       }
       const m = this.reader.use(f.t, { faces: [], quads: [] }, f.markers, lo);

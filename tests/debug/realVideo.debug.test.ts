@@ -97,7 +97,7 @@ import { ARUCO_OBSERVER, type FrameReading, LIVE_OBSERVER } from "../../src/trac
 import { DEFAULT_OFFLINE, OfflineForward, type OfflineOptions, reversedObservations } from "../../src/track/offline";
 import { idFunnel, liveStats, markersOf, orderedSlotJump, shiftsOf, turnGateProbe } from "../../src/vision/arucoFrame";
 import { LatticeReader } from "../../src/track/shape/latticeRead";
-import { LatticeTracker } from "../../src/track/shape/lattice";
+import { LatticeTracker, SWIFT_LATTICE } from "../../src/track/shape/lattice";
 import { slotsPlausible } from "../../src/track/slotCheck";
 import { DEFAULT_MARKER_FIRST } from "../../src/aruco/markerFirst";
 import { MarkerFirstTap } from "./lib/markerFirstTap";
@@ -657,6 +657,17 @@ it("実際のプレイ動画", async () => {
   const readsMeta = (exp as any)?.nativeReads as { offsetMs: number } | undefined;
   const nativeQ = process.env.REAL_NATIVE_READS === "1" ? decodeLat(loadNativeReads(file) ?? new Float64Array(0), readsMeta?.offsetMs ?? 0) : null;
   if (nativeQ && !nativeQ.length) throw new Error("Swift の読みが入っていません（?nativeread=1 で撮った書き出しか）");
+  // REAL_NATIVE_REFIT=1: Swift が検出したマーカーで、キューブ当てはめを JS でやり直す（Swift の当てはめの設定 SWIFT_LATTICE に
+  // REAL_LATOPTS='{"holdBody":0}' などを重ねる。前の版で撮った書き出しを、今の Swift の当てはめで読んだらどうなるか）。
+  // 3D 用の 2 つ目の当てはめ（四角あり）は書き出しのまま
+  if (nativeQ && process.env.REAL_NATIVE_REFIT === "1") {
+    let tr: LatticeTracker | null = null;
+    for (const fr of nativeQ) {
+      if (!tr) tr = new LatticeTracker({ ...fr.cam }, { ...SWIFT_LATTICE, ...JSON.parse(process.env.REAL_LATOPTS ?? "{}") });
+      else Object.assign(tr.cam, fr.cam); // Swift も焦点距離を途中で変える（当てはめは続ける）
+      fr.out = tr.step(fr.t, fr.markers, []);
+    }
+  }
   let nativeK = 0;
   let nativeInspect = -Infinity;
   const feedNative = (until: number, thin: (t: number) => boolean) => {

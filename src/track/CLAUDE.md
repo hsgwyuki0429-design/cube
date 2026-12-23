@@ -44,7 +44,7 @@
 - ID の読めない四角も渡した当てはめをもう 1 つ回し、見えた通りの 3D だけに使う（`RefineInput.latticeQuads`・`LatticeReader.stepMotion`。読みと手順は変えない）。Swift の読みでは既定、録画を JS で読むときは `?latquads=1` だけ。
   このときの決め直しは、当てはめが層を回しているフレームも区間に入れる（`turnFrames`）。2 つ目は Swift が回して送る（`readStart` の `quads`・`LatFrame.motion`）→「ID の読めない四角を当てはめに」
 - 2 層回し・中層回しは当てはめが見た動きと答えの向きで 1 手の組にする（`src/cube/wideMoves.ts`・`MotionTrack.wide` → `Solve.motion.wide`。表示・手数・TPS は組で、状態と手の列はそのまま）
-- 当てはめの改善は Swift（`native/detect` の `Lattice.swift`）に入れ、`lattice.ts` は今の形のままにする（`docs/native.md` の「Swift で読む」）
+- 当てはめの改善は Swift（`native/detect` の `Lattice.swift`）に入れ、`lattice.ts` は今の形のままにする（`docs/native.md` の「Swift で読む」）。Swift の既定が JS と違う所は、JS では既定オフの設定にして `SWIFT_LATTICE` に書く（今は `holdBody` →「カメラを向いた面の手を体の回転と見ない」）
 
 ## 手の時刻とタイムの端
 
