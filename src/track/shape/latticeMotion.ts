@@ -87,6 +87,7 @@ export interface MotionOptions {
   redo: RedoOptions | null;
   pad?: number; // 答えの手の時刻の前後これだけ（ms）の回っているフレームを、その手の進みにする（既定 30）
   lastPad?: number; // 最後の手だけ、回し終わりの後をこれだけ（ms）見る（既定 pad と同じ。Refiner.timeByCurves がタイムの終わりを直すのに使う）
+  firstPad?: number; // 最初の手だけ、回し始めの前をこれだけ（ms）見る（既定 pad と同じ。同じくタイムの始まりに）
   // 渡すと、層の進みを見た手ごとに、その手の面の外向きの法線がカメラを向いた度合い（デコーダのカメラフレームの z の平均。1 = 真正面）を入れる
   facing?: Map<number, number>;
   // 調べ用（tests/debug/layerMiss.debug.test.ts の LM_WHY）: 使ったフレーム（案B の決め直しの後）と、フレームごとの格子 ↔ キューブ固定の向き
@@ -263,7 +264,7 @@ export function buildMotion(given: LatticeFrame[], moves: { move: number; start:
     if (!fr.turn) continue;
     for (let i = Math.max(0, k - 1); i < Math.min(moves.length, k + 2); i++) {
       const m = moves[i];
-      if (fr.t < m.start - (o.pad ?? 30) || fr.t > m.end + (i === moves.length - 1 ? (o.lastPad ?? o.pad ?? 30) : (o.pad ?? 30))) continue;
+      if (fr.t < m.start - (i === 0 ? (o.firstPad ?? o.pad ?? 30) : (o.pad ?? 30)) || fr.t > m.end + (i === moves.length - 1 ? (o.lastPad ?? o.pad ?? 30) : (o.pad ?? 30))) continue;
       const n2 = apply(L, NORMAL[moveFace(m.move)]);
       const ax = n2.findIndex((v) => v !== 0);
       const sign = n2[ax];
