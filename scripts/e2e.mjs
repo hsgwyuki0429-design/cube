@@ -165,8 +165,9 @@ try {
           },
         });
       }, Number(process.env.E2E_VFRAME_FAIL));
+    // E2E_SETTINGS='{"paper":"navy","ink":"white"}': 設定を変えて始める
     // E2E_READINGS=1: 設定の「読み取りを表示」をオンにして始める（src/ui/CameraView.tsx）。E2E_BUNDLE: 「開発用の書き出し」をオンに。
-    if (process.env.E2E_READINGS || process.env.E2E_BUNDLE)
+    if (process.env.E2E_READINGS || process.env.E2E_BUNDLE || process.env.E2E_SETTINGS)
       await page.addInitScript((on) => {
         const k = "cubevision.settings.v1";
         let cur = {};
@@ -174,7 +175,7 @@ try {
           cur = JSON.parse(localStorage.getItem(k) ?? "{}");
         } catch {}
         localStorage.setItem(k, JSON.stringify({ ...cur, ...on }));
-      }, { ...(process.env.E2E_READINGS ? { showReadings: true } : {}), ...(process.env.E2E_BUNDLE ? { devExport: true } : {}) });
+      }, { ...(process.env.E2E_READINGS ? { showReadings: true } : {}), ...(process.env.E2E_BUNDLE ? { devExport: true } : {}), ...JSON.parse(process.env.E2E_SETTINGS ?? "{}") });
     // E2E_PB=1: 遅い記録を 1 つ入れて始める（今回のソルブが自己ベストになる: リザルト画面の札と演出を撮るため）
     if (process.env.E2E_PB)
       await page.addInitScript(() => {
