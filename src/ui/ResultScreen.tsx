@@ -18,7 +18,7 @@ import { controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
 import { type Solve, effectiveTime, formatTime } from "../app/storage";
 import { useStore } from "../app/store";
-import { newScramble } from "../app/timer";
+import { newScramble, noteBestDown } from "../app/timer";
 import { easyEyes, easyPace, easyPath, evenPace, type Pace } from "../cube/easyView";
 import { statesOf } from "../cube/stages";
 import { crossLook, f2lLook, f2lPlan } from "../cube/f2l";
@@ -44,6 +44,7 @@ import { Band } from "./Band";
 import { CompareVideo, type VideoApi } from "./CompareVideo";
 import { DevExport } from "./DevExport";
 import { FACE_COLORS } from "./cubeScene";
+import { bestDownOf } from "../app/angleTarget";
 import { setAngleAdvice } from "../app/captureGuide";
 import { viewAngle } from "../cube/viewAngle";
 import { type ShowPart, type SolveShow, shownTimes, solveShow } from "../cube/solveShow";
@@ -772,7 +773,10 @@ function PhoneAngle({ r, d, saved }: { r: Solve; d: ResultData; saved: boolean }
   const a = useMemo(() => (r.view ? viewAngle(showOf(r, d, r.view === "user"), r.view === "user") : null), [r.id, r.moves, r.view]);
   // 次のソルブの前に、カメラの映像の上にも 1 行で出す
   useEffect(() => {
-    if (a && !saved) setAngleAdvice(a.move);
+    if (!a || saved) return;
+    // 傾きが分かるときは、次のソルブの前に合わせる画面（src/ui/AngleFit.tsx）の目標に。分からないときは文 1 行
+    if (r.phoneDown === undefined) setAngleAdvice(a.move);
+    else if (r.bestDown === undefined) noteBestDown(r.id, bestDownOf(r.phoneDown, a));
   }, [a, saved]);
   if (!a) return null;
   const pct = (x: number) => `${Math.round(x * 100)}%`;

@@ -10,6 +10,7 @@
 |---|---|
 | Capacitor の設定 | `capacitor.config.json`（`webDir: dist`） |
 | iOS のプロジェクト | `ios/App`（`npx cap add ios` で作ったもの。カメラ・写真の許可の文は `ios/App/App/Info.plist`） |
+| スマホの傾き | `native/highfps` の `TiltPlugin.swift`（CoreMotion の重力。許可はいらない。`src/app/phoneTilt.ts`） |
 | 高い fps のカメラ | `native/highfps`（Swift の Capacitor プラグイン。SPM。`record({ fps })` で撮る画面を出し、止めたら写真に保存して `.mov` のパスを返す・`formats()`） |
 | JS の入口 | `src/native/highFps.ts`（`isNative()`・`recordHighFps()`）→「動画を解析」の「240fps で撮る」「120fps で撮る」・設定の「撮って解析する」（ネイティブ版だけ出る） |
 | .ipa を作る | `.github/workflows/ios.yml`（GitHub の macOS で署名なしで作る。main に入るとリリース `ios-latest` の `CubeVision-番号.ipa` を差し替える） |

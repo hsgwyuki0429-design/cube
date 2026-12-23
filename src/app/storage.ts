@@ -50,6 +50,8 @@ export interface Solve {
   // ライブが読んだマス: タイマーの開始〜停止の間に、ライブのフレームの見え方でマーカーを直接読めたマスの合計と、処理したフレームの数
   // （src/app/liveReads.ts。止めた後の結果カード。2026-11-28 より前の記録にはない）
   liveReads?: { cells: number; frames: number };
+  phoneDown?: number; // 回し始める前のスマホの傾き: カメラが見下ろす角度（度。src/app/phoneTilt.ts。センサーがあるときだけ）
+  bestDown?: number; // この回し方で 2 面がいちばん長く見える、カメラが見下ろす角度（度。src/app/angleTarget.ts。次のソルブの目標に使う）
   settleMs?: number; // 止めてから精密解析で確定（一部推定・速報値も）するまで（ms。止めた後の結果カード）
 }
 

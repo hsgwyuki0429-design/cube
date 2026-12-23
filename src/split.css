@@ -285,6 +285,71 @@
   font-weight: 900;
   padding: 4px 10px;
 }
+/* 新しいソルブの前に、スマホの角度を合わせる（src/ui/AngleFit.tsx）: 黄色 = 今・白い枠 = 目標 */
+.angle-fit {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+.angle-fit:not(.out) ~ .capture-advice {
+  display: none;
+}
+.angle-fit svg {
+  height: 100%;
+  max-width: 100%;
+  overflow: visible;
+}
+.angle-fit path {
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.angle-fit .now {
+  fill: var(--stage-accent);
+  stroke: #000;
+  stroke-width: 3px;
+}
+.angle-fit .goal {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 7px;
+}
+.angle-fit p {
+  position: absolute;
+  left: 0;
+  top: 0;
+  margin: 0;
+  padding: 6px 12px;
+  background: var(--pl-ink);
+  color: var(--pl-paper);
+  font-size: 16px;
+  font-weight: 900;
+}
+.angle-fit.out {
+  animation: angle-out 0.7s ease-in forwards;
+}
+.angle-fit.out p {
+  background: var(--stage-accent);
+  color: #000;
+}
+@keyframes angle-out {
+  40% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .angle-fit.out {
+    animation: none;
+  }
+}
 /* 映像の下の端に重ねる黒い行: 成績・戻し方 */
 .pl-line {
   position: absolute;
