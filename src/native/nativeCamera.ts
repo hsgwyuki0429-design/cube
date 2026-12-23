@@ -6,7 +6,7 @@
 // 向き: フレームはいつもセンサーの向き（横）。端末の持ち方に合わせて 90° ずつ回して描く（deviceTurn。横持ちにすると映像も横長になる）
 // 時刻: フレームを描いたときの performance.now と、そのフレームの撮影時刻（ホストの時計の秒）の組を残す（clock）。手元でネイティブの録画をアプリの
 // 時間軸に合わせるのに使う（描くまでの遅れの分だけずれる: いちばん小さい差がいちばん近い）
-import { HighFps, type NativeRecording, fetchFrame, isNative, pickFrameBase } from "./highFps";
+import { HighFps, type NativeLens, type NativeRecording, fetchFrame, isNative, pickFrameBase } from "./highFps";
 
 export interface ClockSample {
   /** 撮影時刻（ホストの時計の秒） */
@@ -20,6 +20,8 @@ export interface NativeStream {
   /** フレームの受け口（cvframe://localhost か 127.0.0.1 の HTTP）。Swift の読みも同じ所から（/reads） */
   base: string;
   fps: number;
+  /** レンズと倍率（書き出しに残す） */
+  lens?: NativeLens;
   stop(): void;
   /** 今、フレームを時計回りに何回（× 90°）回して描いているか（縦持ちは 1） */
   turn(): number;
@@ -99,13 +101,14 @@ const pullFps = (): number => {
 export const turnOf = (orientation: number): number => (((1 - Math.round(orientation / 90)) % 4) + 4) % 4;
 const deviceTurn = (): number => turnOf(typeof window.orientation === "number" ? window.orientation : (screen.orientation?.angle ?? 0));
 
-export async function startNativeStream(): Promise<NativeStream> {
+/** zoom: 倍率（設定の「カメラの倍率」。0.5・1・2） */
+export async function startNativeStream(zoom = 1): Promise<NativeStream> {
   // カメラを持つ前に受け口を確かめる。どれもだめなら投げて、呼んだ側が WebView のカメラに戻る（controller.startCamera）
   const pick = await pickFrameBase();
   const base = pick.base;
   if (!base) throw new Error(`フレームの受け口がありません: ${pick.tries.map((t) => `${t.base} ${t.error ?? t.status}`).join("・")}`);
   const lock = camLockDenom();
-  const cam = await HighFps.camStart({ fps: nativeCamFps(), ...(lock > 0 ? { lockShutter: 1 / lock, lockFocus: true, lockWb: true } : {}) });
+  const cam = await HighFps.camStart({ fps: nativeCamFps(), zoom, ...(lock > 0 ? { lockShutter: 1 / lock, lockFocus: true, lockWb: true } : {}) });
   const canvas = document.createElement("canvas");
   let turn = -1;
   // 持ち方が変わったら、映像の縦横も入れ替える
@@ -180,6 +183,7 @@ export async function startNativeStream(): Promise<NativeStream> {
     base,
     turn: () => turn,
     fps: cam.fps,
+    lens: cam.lens,
     stop() {
       running = false;
       stream.getTracks().forEach((t) => t.stop());

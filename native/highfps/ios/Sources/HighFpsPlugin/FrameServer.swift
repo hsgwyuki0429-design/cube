@@ -9,6 +9,7 @@
 import AVFoundation
 import Foundation
 import QuartzCore
+import simd
 import WebKit
 
 public final class FrameServer: NSObject, WKURLSchemeHandler {
@@ -179,18 +180,27 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var firstPts = -1.0
     private var lastPts = 0.0
     private(set) var chosen: (width: Int32, height: Int32, fps: Double) = (0, 0, 0)
-    /// 形式の横（バッファの長い辺）の画角（度）。Swift で読むときの焦点距離に使う
+    /// 撮れている映像の横（バッファの長い辺）の画角（度。ズームとゆがみの補正の後）。Swift で読むときの焦点距離に使う
     private(set) var fov: Double = 0
+    /// 使っているレンズと倍率の詳しい値（camStart の答え・書き出しのメタデータ camera.lens に入る）
+    private(set) var lensInfo: [String: Any] = [:]
+    /// iPhone が 1 枚ごとに付ける焦点距離と光軸の位置（画素。fx・cx・cy）。0.5・2 倍のときだけ受け取る（queue の中で書く）
+    private var intrinsic: (fx: Double, cx: Double, cy: Double)?
+    private var wantIntrinsic = false
+    var intrinsics: (fx: Double, cx: Double, cy: Double)? { queue.sync { intrinsic } }
     private var device: AVCaptureDevice?
     /// カメラの固定（lock）で決めた値。書き出しのメタデータに入る（recStop・stop の lock）
     private(set) var lockInfo: [String: Any] = [:]
     /// 撮ったフレームごとに呼ぶ（カメラの queue の上で。重い処理は別の queue に回すこと: DetectBench.swift）
     var frameHook: ((CVPixelBuffer, Double) -> Void)?
 
-    func start(fps wantFps: Double, minWidth: Int32) throws {
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
-            throw NSError(domain: "camera", code: 1, userInfo: [NSLocalizedDescriptionKey: "背面カメラがありません"])
+    /// zoom: 倍率。1 未満は超広角のレンズ（0.5 倍）、1 以上は広角のレンズをその倍率まで切り出す（2 倍）
+    func start(fps wantFps: Double, minWidth: Int32, zoom: Double = 1) throws {
+        let ultra = zoom < 1
+        guard let device = AVCaptureDevice.default(ultra ? .builtInUltraWideCamera : .builtInWideAngleCamera, for: .video, position: .back) else {
+            throw NSError(domain: "camera", code: 1, userInfo: [NSLocalizedDescriptionKey: ultra ? "0.5 倍のカメラがありません" : "背面カメラがありません"])
         }
+        let crop = ultra ? 1 : zoom
         func maxFps(_ f: AVCaptureDevice.Format) -> Double { f.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0 }
         func dims(_ f: AVCaptureDevice.Format) -> CMVideoDimensions { CMVideoFormatDescriptionGetDimensions(f.formatDescription) }
         let wide = device.formats.filter { dims($0).width >= minWidth }
@@ -223,17 +233,37 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
         session.addOutput(output)
         try device.lockForConfiguration()
+        // 超広角の端の曲がりは iPhone に直させる（既定でオン。使える端末だけ）
+        if device.isGeometricDistortionCorrectionSupported { device.isGeometricDistortionCorrectionEnabled = true }
         device.activeFormat = format
         let d = CMTime(value: 1000, timescale: CMTimeScale(fps * 1000))
         device.activeVideoMinFrameDuration = d
         device.activeVideoMaxFrameDuration = d
         if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+        // 倍率は形式を決めた後に（形式を変えると 1 に戻る）
+        let factor = max(device.minAvailableVideoZoomFactor, min(device.maxAvailableVideoZoomFactor, CGFloat(crop)))
+        device.videoZoomFactor = factor
         device.unlockForConfiguration()
         if let c = output.connection(with: .video), c.isVideoStabilizationSupported { c.preferredVideoStabilizationMode = .off }
+        if zoom != 1, let c = output.connection(with: .video), c.isCameraIntrinsicMatrixDeliverySupported {
+            c.isCameraIntrinsicMatrixDeliveryEnabled = true
+            wantIntrinsic = true
+        }
         session.commitConfiguration()
         let dm = dims(format)
         chosen = (dm.width, dm.height, fps)
-        fov = Double(format.videoFieldOfView)
+        // 超広角はゆがみの補正（既定でオン）で画角が変わる
+        let corrected = device.isGeometricDistortionCorrectionEnabled
+        let base = Double(corrected ? format.geometricDistortionCorrectedVideoFieldOfView : format.videoFieldOfView)
+        fov = 2 * atan(tan(base * .pi / 360) / Double(factor)) * 180 / .pi
+        var lens: [String: Any] = [
+            "zoom": ultra ? zoom : Double(factor), "lens": ultra ? "ultraWide" : "wide", "fov": fov, "formatFov": Double(format.videoFieldOfView),
+            "correctedFov": Double(format.geometricDistortionCorrectedVideoFieldOfView), "corrected": corrected,
+            // この倍率を超えると、画素を引き伸ばすだけになる（形式ごと）
+            "upscaleAt": Double(format.videoZoomFactorUpscaleThreshold), "binned": format.isVideoBinned,
+        ]
+        if #available(iOS 16.0, *) { lens["nativeZooms"] = format.secondaryNativeResolutionZoomFactors.map { Double($0) } }
+        lensInfo = lens
         FrameServer.shared.resetServed()
         session.startRunning()
     }
@@ -336,7 +366,9 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             if let d = self.device {
                 r["shutter"] = CMTimeGetSeconds(d.exposureDuration)
                 r["iso"] = Double(d.iso)
+                r["lensPosition"] = Double(d.lensPosition)
             }
+            if let k = self.intrinsic { r["intrinsics"] = ["fx": k.fx, "cx": k.cx, "cy": k.cy] }
             if !self.lockInfo.isEmpty { r["lock"] = self.lockInfo }
             guard self.recStarted, let u = self.recUrl else { return completion(r) }
             i.markAsFinished()
@@ -371,6 +403,11 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         if firstPts < 0 { firstPts = t }
         lastPts = t
         seq += 1
+        if wantIntrinsic, let data = CMGetAttachment(sample, key: kCMSampleBufferAttachmentKey_CameraIntrinsicMatrix, attachmentModeOut: nil) as? Data,
+           data.count >= MemoryLayout<matrix_float3x3>.size {
+            let k = data.withUnsafeBytes { $0.loadUnaligned(as: matrix_float3x3.self) }
+            intrinsic = (Double(k.columns.0.x), Double(k.columns.2.x), Double(k.columns.2.y))
+        }
         if let w = writer, let i = input {
             if !recStarted {
                 w.startWriting()

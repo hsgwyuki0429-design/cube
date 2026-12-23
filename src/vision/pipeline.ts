@@ -10,11 +10,13 @@ import type { CV, PixelSource } from "./image";
 import type { FrameReading } from "../track/observer";
 import type { SightFace } from "../track/sight";
 import type { TurnSnapshot } from "../track/types";
+import { setLensFocal } from "./pose";
 
 export interface PipelineConfig {
   // ステッカーの符号の種類（src/aruco/codes.ts）。unique54: 3×3 の 54 種類（マスごとに違う）、aruco12: 3×3 の 12 種類、
   // aruco: 最初に印刷した 4×4 の 54 種類
   stickers: "unique54" | "aruco12" | "aruco";
+  lensFocal?: number; // レンズの焦点距離 ÷ 画像の長辺（0.5・2 倍のときだけ。なければスマホの広角の仮定: src/vision/pose.ts）
   arucoThorough?: boolean; // 精密解析（縮めない・マーカーを追わない・既定では二値化の窓を細かく試し、読めなかったマスを読み直す）
   // 二値化の窓を細かく試す（src/aruco/detect.ts の THOROUGH_PARAMS。省略時は arucoThorough と同じ）
   arucoFineWindows?: boolean;
@@ -108,6 +110,7 @@ export interface FrameResult {
 // memory: フレームの間で引き継ぐもの（キューブの傾き・ID なし追跡・直前のマーカーの範囲）の入れ物。同じ映像には同じものを渡す
 // detected: 別の Worker で検出しておいたマーカー（精密解析の並列化。省略時はここで検出する）
 export function processFrame(cv: CV, img: PixelSource, t: number, config: PipelineConfig, memory: object, detected?: Marker[]): FrameResult {
+  setLensFocal(config.lensFocal);
   return processAruco(cv, img, t, memory, stickerScheme(config.stickers), !!config.arucoThorough, {
     reread: config.arucoReread,
     focus: config.focus,

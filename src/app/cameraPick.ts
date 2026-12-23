@@ -6,6 +6,12 @@ import { type Settings, facingOf } from "./settings";
 
 type Facing = Settings["facingMode"];
 
+/** 広角 1 倍ではないレンズの、焦点距離 ÷ 映像の長辺（JS の認識に渡す）。1 倍・分からないときは undefined（今までの仮定のまま） */
+export function lensFocalOf(info: { label?: string; lens?: { zoom: number; fov: number } } | null): number | undefined {
+  if (info?.lens) return info.lens.zoom === 1 || !(info.lens.fov > 1) ? undefined : 0.5 / Math.tan((info.lens.fov * Math.PI) / 360);
+  return /超広角|ultra ?wide/i.test(info?.label ?? "") ? 0.4 : undefined; // WebView のカメラは画角を教えない
+}
+
 /** これから開くカメラの向き。まだ分からなければ null */
 export function requestedFacing(s: Pick<Settings, "cameraId" | "facingMode" | "cameraFacing">, cameras: { id: string; label: string }[]): Facing | null {
   if (!s.cameraId) return s.facingMode;

@@ -6,6 +6,7 @@ export interface CameraInfo {
   label: string;
   deviceId?: string;
   facingMode?: string;
+  lens?: { zoom: number; fov: number }; // ネイティブのカメラのレンズと倍率（src/native/highFps.ts の NativeLens。書き出しに残すだけ）
 }
 
 export interface CameraRequest {
