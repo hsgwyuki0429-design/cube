@@ -285,37 +285,51 @@
   font-weight: 900;
   padding: 4px 10px;
 }
-/* 新しいソルブの前に、スマホの角度を合わせる（src/ui/AngleFit.tsx）: 黄色 = 今・白い枠 = 目標 */
+/* 新しいソルブの前に、スマホの角度を合わせる（src/ui/AngleFit.tsx）: 黄色の高さ = 今・真ん中の線 = 目標・数字 = あと何度 */
 .angle-fit {
   position: absolute;
   z-index: 1;
   inset: 0;
-  display: grid;
-  place-items: center;
-  background: rgba(0, 0, 0, 0.8);
+  overflow: hidden;
   pointer-events: none;
 }
 .angle-fit:not(.out) ~ .capture-advice {
   display: none;
 }
-.angle-fit svg {
-  height: 100%;
-  max-width: 100%;
-  overflow: visible;
+.angle-fit .fill {
+  position: absolute;
+  inset: 0;
+  background: var(--stage-accent);
+  opacity: 0.88;
+  transform-origin: bottom;
 }
-.angle-fit path {
-  stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
+.angle-fit i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(50% - 6px);
+  height: 12px;
+  border: solid #fff;
+  border-width: 3px 0;
+  background: #000;
 }
-.angle-fit .now {
-  fill: var(--stage-accent);
-  stroke: #000;
-  stroke-width: 3px;
+.angle-fit b {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 25%;
+  transform: translateY(-50%);
+  color: #000;
+  font-family: var(--pl-num);
+  font-size: 88px;
+  font-weight: 400;
+  line-height: 1;
+  text-align: center;
+  -webkit-text-stroke: 10px #fff;
+  paint-order: stroke fill;
 }
-.angle-fit .goal {
-  fill: none;
-  stroke: #fff;
-  stroke-width: 7px;
+.angle-fit b.low {
+  top: 72%;
 }
 .angle-fit p {
   position: absolute;
@@ -336,13 +350,11 @@
   color: #000;
 }
 @keyframes angle-out {
-  40% {
+  50% {
     opacity: 1;
-    transform: scale(1.06);
   }
   to {
     opacity: 0;
-    transform: scale(1.25);
   }
 }
 @media (prefers-reduced-motion: reduce) {

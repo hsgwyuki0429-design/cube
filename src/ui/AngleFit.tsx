@@ -1,5 +1,5 @@
-// 新しいソルブの前に、スマホの角度を合わせる画面（映像の枠の上）。黄色いキューブ = 今のスマホの角度からの見え方、白い枠 = 目標の角度からの見え方
-// （src/app/angleTarget.ts）。重なるとはまって消える。合っていなくても、スクランブルを回し始めれば消える
+// 新しいソルブの前に、スマホの角度を合わせる画面（映像の枠の上）。黄色の高さ = 今のスマホの角度、真ん中の線 = 目標の角度
+// （src/app/angleTarget.ts）、数字 = あと何度。線に合うと全体が光って消える。キューブの絵は、実物と紛らわしいので使わない。合っていなくても、スクランブルを回し始めれば消える
 import { useEffect, useRef, useState } from "preact/hooks";
 import { FIT_DEG, SHOW_DEG, targetDown } from "../app/angleTarget";
 import { controller } from "../app/controller";
@@ -8,8 +8,8 @@ import { settingsStore } from "../app/settings";
 import { useStore } from "../app/store";
 import { timerStore } from "../app/timer";
 
-const FIT_MS = 250; // 合ったまま続いたら、はまる
-const OUT_MS = 700; // はまってから消えるまで
+const FIT_MS = 250; // 合ったまま続いたら、決まり
+const OUT_MS = 700; // 決まってから消えるまで
 
 export function AngleFit() {
   const ready = useStore(timerStore, (t) => t.phase === "idle" || t.phase === "preparing" || (t.phase === "scrambling" && t.guideDone === 0 && !t.guideHalf && !t.guideFix?.length));
@@ -47,45 +47,28 @@ function Fit() {
   const out = open === "out";
   return (
     <div class={`angle-fit${out ? " out" : ""}`} role="status">
-      <FitCube target={target} out={out} />
+      <Level target={target} out={out} />
+      <i aria-hidden="true" />
+      <b class={down > target || out ? "low" : ""}>{out ? 0 : Math.abs(down - target)}</b>
       <p>{out ? "ぴったり" : down > target ? "スマホを低く" : "スマホを高く"}</p>
     </div>
   );
 }
 
-const TOP = [[-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1]];
-const FRONT = [[-1, 1, 1], [1, 1, 1], [1, -1, 1], [-1, -1, 1]];
-const EYE = 7; // カメラの遠さ（キューブの半分の辺を 1 として）
-function facePath(face: number[][], deg: number): string {
-  const a = (deg * Math.PI) / 180;
-  return `M${face
-    .map(([x, y, z]) => {
-      const k = EYE / (EYE - (y * Math.sin(a) + z * Math.cos(a)));
-      return `${(x * k).toFixed(3)} ${(-(y * Math.cos(a) - z * Math.sin(a)) * k).toFixed(3)}`;
-    })
-    .join("L")}Z`;
-}
-const cubePath = (deg: number) => facePath(TOP, deg) + facePath(FRONT, deg);
-
-// 傾きは 1 秒に 30 回届く。画面はその間をなめらかにつないで描く（部品は作り直さない）
-function FitCube({ target, out }: { target: number; out: boolean }) {
-  const path = useRef<SVGPathElement>(null);
+// 黄色の高さ: 目標で真ん中の線、目標より 45° 高ければ枠の上の端まで。傾きは 1 秒に 30 回届き、画面はその間をなめらかにつないで描く
+function Level({ target, out }: { target: number; out: boolean }) {
+  const fill = useRef<HTMLDivElement>(null);
   const shown = useRef<number | null>(null);
   useEffect(() => {
     let id = 0;
     const draw = () => {
-      const goal = out ? target : Math.max(0, Math.min(90, tiltStore.get().down ?? target));
+      const goal = out ? 1 : Math.max(0, Math.min(1, 0.5 + ((tiltStore.get().down ?? target) - target) / 90));
       shown.current = shown.current === null ? goal : shown.current + (goal - shown.current) * 0.25;
-      path.current?.setAttribute("d", cubePath(shown.current));
+      if (fill.current) fill.current.style.transform = `scaleY(${shown.current.toFixed(4)})`;
       id = requestAnimationFrame(draw);
     };
     draw();
     return () => cancelAnimationFrame(id);
   }, [target, out]);
-  return (
-    <svg viewBox="-2.3 -2.1 4.6 4.6" aria-hidden="true">
-      <path ref={path} class="now" />
-      <path class="goal" d={cubePath(target)} />
-    </svg>
-  );
+  return <div ref={fill} class="fill" aria-hidden="true" />;
 }
