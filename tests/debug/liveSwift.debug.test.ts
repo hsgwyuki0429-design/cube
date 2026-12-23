@@ -20,7 +20,7 @@ import { StartDetector } from "../../src/app/startDetect";
 import { MOVE_NAMES, NORMAL, ORIENTATIONS, VIEW, apply, applyMove, faceOfNormal, inverseMove, statesEqual } from "../../src/cube/model";
 import { stickerIds } from "../../src/cube/stickers";
 import { TrackerEngine } from "../../src/track/engine";
-import type { FrameReading } from "../../src/track/observer";
+import { ARUCO_OBSERVER, type FrameReading } from "../../src/track/observer";
 import type { OfflineForward } from "../../src/track/offline";
 import { LatticeTracker, SWIFT_LATTICE } from "../../src/track/shape/lattice";
 import { type LatFrame, decodeLat, encodeLat } from "../../src/track/shape/latticeWire";
@@ -648,7 +648,8 @@ function forwardRunner(lat: LatFrame[], start: Uint8Array, v: Variant, s0: numbe
     lattice: "only",
     native: true,
     latticeQuads: false,
-    engine: v.prior ? {} : { decoder: { priorWeight: 0 } },
+    // 観測の設定は本体（controller の observerOptions）と同じマーカー用
+    engine: { observer: ARUCO_OBSERVER, ...(v.prior ? {} : { decoder: { priorWeight: 0 } }) },
   };
   const refiner = new Refiner(null as never, input);
   const fwd = (refiner as unknown as { forward: OfflineForward }).forward.fwd;
