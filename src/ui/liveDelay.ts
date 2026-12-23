@@ -49,7 +49,7 @@ export function pathTo(a: Uint8Array, b: Uint8Array): number[] | null {
   return null;
 }
 
-/** 3D に出したもの（書き出しに入れて、手元で正解と比べる）。moves = 回して見せた手・state = その状態に飛んだ */
+/** 3D に出したもの（書き出しに入れて、手元で正解と比べる）。moves = 回して見せた手（t = 回し始めた時刻）・state = その状態に飛んだ */
 export interface ShownLog {
   delayMs: number;
   from: number;
