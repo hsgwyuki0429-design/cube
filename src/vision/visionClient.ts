@@ -8,7 +8,7 @@ import type { PipelineConfig } from "./pipeline";
 import type { FrameMessage, FromWorker, LiveRead, StreamPartial, ToWorker, VideoRefineOptions } from "./protocol";
 import type { Recording } from "./recorder";
 import type { LiveStop } from "../track/stopCut";
-import type { RefineInput, RefineResult } from "./refine";
+import type { ForwardShow, RefineInput, RefineResult } from "./refine";
 import type { MotionTrack } from "../track/shape/latticeMotion";
 import type { VideoFileInfo } from "./videoFile";
 import type { WorkerPerf } from "../app/perfLog";
@@ -375,6 +375,8 @@ export class VisionClient {
 export class RefineClient {
   // 解析の段階（止めた後の解析で、落ちたときにどこで落ちたかを残す: src/app/crashGuard.ts）
   onPhase: ((phase: "flush" | "decode" | "timing") => void) | null = null;
+  // 前向きの途中の状態（RefineInput.forwardShow）
+  onForward: ((id: number, show: ForwardShow) => void) | null = null;
   private worker: Worker | null = null;
   private ready: Promise<boolean> | null = null;
   private idleTimer = 0;
@@ -401,6 +403,7 @@ export class RefineClient {
         else if (m.type === "refine-progress") this.jobs.get(m.id)?.progress?.(Math.min(1, m.done / Math.max(1, m.total)));
         else if (m.type === "refine-phase") this.onPhase?.(m.phase);
         else if (m.type === "stream-partial") this.partialListeners.get(m.id)?.(m.partial);
+        else if (m.type === "stream-forward") this.onForward?.(m.id, m.show);
         else if (m.type === "video-info") this.infoListeners.get(m.id)?.(m.info, m.analyzedFrames);
         else if (m.type === "refine-quick") this.jobs.get(m.id)?.quick?.(m.result);
         else if (m.type === "refine-result") {

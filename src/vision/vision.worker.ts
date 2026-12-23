@@ -95,6 +95,13 @@ interface Stream {
   recTimes: number[];
 }
 
+// 前向きの途中の状態を、計測中のライブの 3D へ（RefineInput.forwardShow）
+function postForward(id: number, s: Stream): void {
+  if (s.fullFrom === Infinity || s.end) return;
+  const show = s.refiner.takeForward();
+  if (show) post({ type: "stream-forward", id, show });
+}
+
 // Swift が読んだフレームを追跡に入れる（RefineInput.native。録画のフレームの streamFrame と同じ決まりで間引く・遅れを知らせる）
 function pumpNative(id: number, s: Stream, all = false): void {
   const q = s.native;
@@ -114,6 +121,7 @@ function pumpNative(id: number, s: Stream, all = false): void {
     s.nativeUsed++;
   }
   q.splice(0, n);
+  if (n) postForward(id, s);
   perf.busyMs += performance.now() - t0;
   if (s.end && performance.now() - s.end.posted > 200) {
     s.end.posted = performance.now();
@@ -275,6 +283,7 @@ async function streamFrame(id: number, s: Stream, img: PixelSource, t: number): 
     if (par) await par.feeder.push(f.img, f.t);
     else s.refiner.push(f.img, f.t);
   }
+  postForward(id, s);
   const spent = performance.now() - t0;
   perf.busyMs += spent;
   if (mixing) {

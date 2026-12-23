@@ -10,14 +10,15 @@ import { analyzeState, type StateProblem } from "../cube/pattern";
 import type { EngineOptions, TrackUpdate } from "../track/engine";
 import { type CameraInfo, CameraSource, cameraErrorMessage, listCameras } from "../vision/camera";
 import { type NativeStream, discardNative, nativeRecStart, nativeRecStop, startNativeStream, useNativeCamera } from "../native/nativeCamera";
-import { type NativeReads, ReadsCollector, jsRecOn, latticeQuadsOn, nativeLiveGap, nativeLiveMode, nativeLiveOn, nativeReadOn, startNativeReads } from "../native/nativeReads";
+import { type NativeReads, ReadsCollector, jsRecOn, latticeQuadsOn, nativeLiveGap, nativeLiveMode, nativeLiveOn, nativeLiveTeam, nativeReadOn, startNativeReads } from "../native/nativeReads";
 import { type NativeReadStats, isNative } from "../native/highFps";
 import { nativeCameraNote, requestedFacing } from "./cameraPick";
 import { type Lab, NAMED_COLORS } from "../vision/color";
 import type { PipelineConfig } from "../vision/pipeline";
 import type { FrameMessage, LiveRead, StreamPartial } from "../vision/protocol";
 import type { LiveStop } from "../track/stopCut";
-import type { RefineInput, RefineResult } from "../vision/refine";
+import type { ForwardShow, RefineInput, RefineResult } from "../vision/refine";
+import type { ShownLog } from "../ui/liveDelay";
 import type { MotionTrack } from "../track/shape/latticeMotion";
 import { FrameRecorder, type RecorderInfo, type Recording } from "../vision/recorder";
 import type { VideoFileInfo } from "../vision/videoFile";
@@ -193,6 +194,8 @@ const LIVE_GRID = typeof location !== "undefined" && new URLSearchParams(locatio
 const LIVE_JUMP_OLD = typeof location !== "undefined" && new URLSearchParams(location.search).get("livejump") === "1";
 const UNSLOTTED = typeof location !== "undefined" && new URLSearchParams(location.search).get("unslotted") === "1";
 
+// 前向きの途中を 3D に出すとき、Swift の読みを解析の Worker へ渡す間隔（ふだんは 250ms ごと）
+const FORWARD_FEED_MS = 40;
 // 当てはめを映像に重ねて描く間、Swift の読みを問い合わせる間隔（ms）。ふだんの 50ms だと、映っているフレームの当てはめが届くのが遅れて線がずれる
 const FIT_POLL_MS = 16;
 
@@ -250,7 +253,7 @@ class Controller {
     this.watchFits(reads);
     this.vision?.setTrackingOptions(this.liveEngineOptions());
     const gap = nativeLiveGap();
-    const all = nativeLiveMode() === "team";
+    const all = nativeLiveTeam();
     this.liveReadsOff = reads.subscribe((d) => {
       if (!this.liveRest.resting) this.vision?.submitNative(d, reads.offsetMs(), gap, all);
     });
@@ -306,6 +309,10 @@ class Controller {
   private readonly videoRefiner = new RefineClient();
   private capture = new FaceCapture();
   private frameListeners = new Set<(m: FrameMessage) => void>();
+  /** 計測中に遅らせて流した 3D の記録（直近のソルブ。書き出しに入れる） */
+  liveShown: ShownLog | null = null;
+  /** 精密解析の前向きの途中（?nativelive=blend）。state = 解析の始まりの状態 */
+  onForward: ((show: ForwardShow, state: number[]) => void) | null = null;
   private trackListeners = new Set<(u: TrackUpdate) => void>();
   latestFrame: FrameMessage | null = null;
   synthetic: import("../synthetic/syntheticCube").SyntheticCube | null = null;
@@ -370,6 +377,9 @@ class Controller {
       this.perf.addMs("msgMs", performance.now() - a);
     });
     this.vision.onShow = (track) => this.store.set({ track });
+    this.refiner.onForward = (id, show) => {
+      if (this.session?.id === id && this.session.input) this.onForward?.(show, this.session.input.state);
+    };
     const perf = this.perf;
     this.vision.onStat = (k) => perf.count(k);
     this.vision.videoFrames = SOLVE_LOAD.vframe;
@@ -484,7 +494,7 @@ class Controller {
       ...(LIVE_PIECES ? { pieces: this.piecesLive && (LIVE_RESYNC || LIVE_ROT_OFF) ? { ...(LIVE_RESYNC ? { resyncN: 3 } : {}), ...(LIVE_ROT_OFF ? { rotBits: 0 } : {}) } : this.piecesLive } : {}),
       ...(LIVE_PIECES && LIVE_MIX ? { piecesMix: true } : {}),
       // 8 本の多数決（?nativelive=team）: Swift の読みでライブを回しているときだけ
-      liveTeam: !!this.liveReads && nativeLiveMode() === "team",
+      liveTeam: !!this.liveReads && nativeLiveTeam(),
     };
   }
 
@@ -803,6 +813,7 @@ class Controller {
       pipeline: this.pipelineConfig(),
       ...(opts.timed ? {} : { keepPatchesMs: 3000 }),
       ...refinePool(),
+      ...(opts.timed && nativeLiveMode() === "blend" ? { forwardShow: true } : {}),
     };
     // ?livefeed=1・2: ソルブ中は精密解析がライブの読みを使う（RefineInput.liveFeed。タイマーの解析だけ）。キューブ当てはめは頭の分しか読めないので使わない。
     // ?livefeed=3（share）はライブのマーカーで当てはめを続ける
@@ -824,6 +835,8 @@ class Controller {
     if (id === null || this.session !== session) return abandon();
     session.id = id;
     session.timer = window.setInterval(() => this.feedAnalysis(session), 250);
+    // 前向きの途中を 3D に出すときは、Swift の読みだけ細かく渡す
+    if (session.input.forwardShow && session.reads) session.readTimer = window.setInterval(() => this.solvingNow && this.feedReads(session), FORWARD_FEED_MS);
     if (SOLVE_LOAD.lazy) this.refiner.setLazy(id);
     return true;
   }
@@ -854,7 +867,11 @@ class Controller {
       if (first && session.solvingFrom !== undefined) this.refiner.solving(session.id, session.solvingFrom);
       if (session.live?.length) this.refiner.feedLive(session.id, session.live.splice(0));
     }
-    // Swift の読み（解析の Worker が始まってから。それまでは取っておく）
+    this.feedReads(session);
+  }
+
+  // Swift の読み（解析の Worker が始まってから。それまでは取っておく）
+  private feedReads(session: AnalysisSession): void {
     if (session.started && session.reads && session.collector) {
       const d = session.collector.take();
       if (d) this.refiner.feedNative(session.id, d, session.reads.offsetMs());
@@ -884,6 +901,7 @@ class Controller {
     const session = this.session;
     if (!session || !session.timed || !session.input) return null;
     clearInterval(session.timer);
+    clearInterval(session.readTimer);
     this.session = null;
     this.store.set({ analysis: null });
     // ライブは録画の残りを圧縮し終えるのを待つ間から休む（精密解析を先に終わらせる。「次のソルブ」を押していたら休まない）
@@ -1027,6 +1045,7 @@ class Controller {
     if (!session) return;
     markPhase(null);
     clearInterval(session.timer);
+    clearInterval(session.readTimer);
     if (session.id >= 0) this.refiner.cancelStream(session.id);
     if (session.nativeRec) void nativeRecStop().then((r) => r?.path && discardNative(r.path));
     this.dropReads(session);
@@ -1195,6 +1214,7 @@ interface AnalysisSession {
   keep: number;
   timed: boolean;
   timer: number;
+  readTimer?: number; // Swift の読みだけを細かく渡す（RefineInput.forwardShow）
   started: boolean;
   from: number;
   input: RefineInput;

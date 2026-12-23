@@ -65,10 +65,11 @@ export const setJsRecOn = (on: boolean): void => {
 const LIVE_KEY = "cv-nativelive";
 /**
  * ライブの読み方（設定の「ライブの読み方」。端末に覚える）: off = 今までの JS（既定）・thin = Swift の読みを間引いて（?nativelive=1）・
- * team = Swift の読みを全部使い、8 本の追跡の多数決で決める（?nativelive=team。src/track/liveTeam.ts）
+ * team = Swift の読みを全部使い、8 本の追跡の多数決で決める（?nativelive=team。src/track/liveTeam.ts）・
+ * blend = 精密解析の前向きの途中の状態を出し、見失ったときだけ 8 本の多数決（?nativelive=blend。src/ui/liveBlend.ts）
  */
-export type NativeLiveMode = "off" | "thin" | "team";
-const liveModeOf = (v: string | null): NativeLiveMode => (v === "team" ? "team" : v === "1" ? "thin" : "off");
+export type NativeLiveMode = "off" | "thin" | "team" | "blend";
+const liveModeOf = (v: string | null): NativeLiveMode => (v === "team" || v === "blend" ? v : v === "1" ? "thin" : "off");
 export const nativeLiveMode = (): NativeLiveMode => {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("nativelive");
   if (q !== null) return liveModeOf(q);
@@ -79,24 +80,29 @@ export const nativeLiveMode = (): NativeLiveMode => {
   }
 };
 export const nativeLiveOn = (): boolean => nativeLiveMode() !== "off";
+/** 8 本の多数決を動かすか */
+export const nativeLiveTeam = (): boolean => nativeLiveMode() === "team" || nativeLiveMode() === "blend";
 export const setNativeLiveMode = (mode: NativeLiveMode): void => {
   try {
-    localStorage.setItem(LIVE_KEY, mode === "team" ? "team" : mode === "thin" ? "1" : "0");
+    localStorage.setItem(LIVE_KEY, mode === "team" || mode === "blend" ? mode : mode === "thin" ? "1" : "0");
   } catch {
     /* 覚えられなくても次に URL で */
   }
 };
 
 const DELAY_KEY = "cv-livedelay";
-/** 計測中のライブの 3D を遅らせて流す長さ（ms。?livedelay=・設定「ライブの 3D の遅れ」。既定 0 = 遅らせない: src/ui/liveDelay.ts） */
+/** 計測中のライブの 3D を遅らせて流す長さ（ms。?livedelay=・設定「ライブの 3D の遅れ」。既定 0 = 遅らせない: src/ui/liveDelay.ts）。
+ * 選んでいなければ、精密解析の途中を出すとき（blend）だけ 300 */
 export const liveDelayMs = (): number => {
   const of = (v: string | null): number => Math.min(2000, Math.max(0, Number(v) || 0));
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("livedelay");
   if (q !== null) return of(q);
+  const unset = nativeLiveMode() === "blend" ? 300 : 0;
   try {
-    return of(localStorage.getItem(DELAY_KEY));
+    const v = localStorage.getItem(DELAY_KEY);
+    return v === null ? unset : of(v);
   } catch {
-    return 0;
+    return unset;
   }
 };
 export const setLiveDelayMs = (ms: number): void => {
