@@ -20,6 +20,7 @@ import { StartCard } from "./playParts";
 import { moveLabel } from "./notation";
 import { ScanPanel } from "./ScanPanel";
 import { openSolve, useTicker } from "./solveUi";
+import { AngleFit } from "./AngleFit";
 import { ADVICE_TEXT } from "../app/captureAdvice";
 import { StoppedScreen } from "./StoppedScreen";
 import { adviceStore } from "../app/captureGuide";
@@ -274,6 +275,7 @@ export function PlayScreen() {
       <div class="pl-halves" aria-hidden={stopped ? "true" : undefined}>
         <div class="pl-cam">
           <CameraView crop={!scanning} />
+          {!stopped && <AngleFit />}
           {!stopped && <CaptureAdvice />}
           {!stopped && !scanning && <CamLine />}
         </div>
