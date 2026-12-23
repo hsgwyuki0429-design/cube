@@ -1,5 +1,5 @@
-// 「ライブの記録を書き出す」（設定画面）: 認識の Worker が残しているライブの記録（src/track/liveLog.ts）に、端末・カメラ・直前のソルブを
-// 添えて 1 つのファイルにし、共有シート（できなければ保存）に渡す。手元では tests/debug/liveLog.debug.test.ts で同じ追跡を通し直す。
+// 書き出すライブの記録の形（src/ui/bundleExport.ts が使う）: 認識の Worker が残しているライブの記録（src/track/liveLog.ts）に、端末・カメラ・
+// 直前のソルブを添える。手元では tests/debug/liveLog.debug.test.ts で同じ追跡を通し直す。
 // 映像は入れない（読み取ったマーカーの ID・色・位置だけ）
 import { STICKERS } from "../aruco/design";
 import { controller } from "../app/controller";
@@ -61,39 +61,4 @@ export function liveLogData(log: unknown, timer?: { phase: string; startT: numbe
     stickers: STICKERS.arucoDesign,
     log,
   };
-}
-
-export async function exportLiveLog(): Promise<void> {
-  const vision = controller.vision;
-  if (!vision) {
-    controller.toast("カメラを開始してから書き出してください");
-    return;
-  }
-  const log = (await vision.liveLog()) as { segments?: { readings: unknown[] }[] } | null;
-  const frames = log?.segments?.reduce((n, s) => n + s.readings.length, 0) ?? 0;
-  if (!log || !frames) {
-    controller.toast("書き出すライブの記録がありません（キューブを追跡している間の記録を残します）");
-    return;
-  }
-  const data = liveLogData(log);
-  const text = JSON.stringify(data);
-  const gz = await gzip(text);
-  const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
-  const name = `cubevision-live-${stamp}.json${gz ? ".gz" : ""}`;
-  const file = new File([gz ?? text], name, { type: gz ? "application/gzip" : "application/json" });
-  try {
-    if (navigator.canShare?.({ files: [file] })) {
-      await navigator.share({ files: [file] });
-      return;
-    }
-  } catch (e) {
-    if ((e as Error).name === "AbortError") return;
-  }
-  const url = URL.createObjectURL(file);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-  controller.toast(`ライブの記録を保存しました（${frames} フレーム）`);
 }

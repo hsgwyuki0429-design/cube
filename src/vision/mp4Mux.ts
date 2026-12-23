@@ -1,4 +1,4 @@
-// 録画（WebCodecs で圧縮したまま: src/vision/recorder.ts の Recording）を、圧縮し直さずに MP4 にまとめる。開発用の「録画を書き出す」
+// 録画（WebCodecs で圧縮したまま: src/vision/recorder.ts の Recording）を、圧縮し直さずに MP4 にまとめる。開発用の「書き出す」
 // （src/ui/recordingExport.ts）で使い、手元で ffmpeg・realVideo にそのまま通す。DOM もカメラも知らない（Node のテストでも動く）。
 // - H.264（Annex B: キーフレームに SPS・PPS）は avcC を作り、各フレームを長さ付きの NAL に直す（中身はそのまま）。AVCC で出ていれば
 //   （decoderConfig.description）そのまま。VP8・VP9 は vpcC

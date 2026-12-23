@@ -35,7 +35,6 @@ interface HighFpsPlugin {
   frameServer(): Promise<{ port: number; error?: string }>;
   readStart(options: { threads?: number; maxInflight?: number; focal?: number; quads?: boolean }): Promise<{ focal: number; fov: number; focalByFov?: number; intrinsics?: { fx: number; cx: number; cy: number }; width: number; height: number; fps: number }>;
   readStop(): Promise<NativeReadStats | Record<string, never>>;
-  detectBench(options: { fps: number; seconds: number; mode: "live" | "full"; record?: boolean; minWidth?: number }): Promise<DetectBenchResult>;
 }
 
 /** 使っているレンズと倍率（FrameServer.swift の lensInfo）。fov: 撮れている映像の画角・upscaleAt: これを超える倍率は引き伸ばすだけ・
@@ -50,22 +49,6 @@ export interface NativeLens {
   upscaleAt: number;
   binned: boolean;
   nativeZooms?: number[];
-}
-
-/** Swift のマーカーの検出（native/detect）を撮ったフレームに通した結果（DetectBench.swift）。ms は 1 枚（画素を開く〜検出）、stage は段ごとの平均 */
-export interface DetectBenchResult {
-  processed: number;
-  offered: number;
-  skipped: number;
-  readFps: number;
-  ms: { mean: number; p50: number; p90: number; p99: number; max: number };
-  stage: Record<"open" | "luma" | "thresh" | "runs" | "comp" | "cand", number>;
-  markers: number;
-  fullRate: number;
-  shrinkRate: number;
-  area: number;
-  thermal: string;
-  camera: { width: number; height: number; fps: number; captured: number; dropped: number; seconds: number };
 }
 
 /** 全部 Swift で読んだ様子（NativeReader.swift の finish）。ms は 1 枚の検出・当てはめ */

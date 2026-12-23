@@ -22,9 +22,7 @@
   （記録の `Solve.moves` の時刻は精密解析の回し始めからで、`timer.startT` からではない）。`LIVE_LOG_PIECES`（`off`・`'{}'`）で推定のあり・なし。直前のソルブの解析がなければ
   `liveLogTruth` で正解の代わりを作り `LIVE_LOG_TRUTH` に。古い読みは、追跡が落ち着いていた時点（`TrackerEngine.checkpoint`）まで進めて捨てる（版 2。版 1 は `LIVE_LOG_FROM=inspect`）
 - 読める量: `REAL_STATS_OUT=rows.jsonl` → `RS_ROWS=`（書き出しをそのままなら `RS_FILES=`）で `recordingStats`。場面ごとの fps は `FPS_REC=` で `fpsPhases`
-- E2E: `E2E_MODE=timer E2E_BUNDLE=フォルダ E2E_EXPORT_CHECK=1`（録画だけは `E2E_EXPORT=フォルダ`、ライブの記録だけは `E2E_LIVELOG=フォルダ`）
-
-設定の「開発・試し用」の「録画を書き出す」「ライブの記録を書き出す」で別々にも出せる。
+- E2E: `E2E_MODE=timer E2E_BUNDLE=フォルダ E2E_EXPORT_CHECK=1`
 
 アプリから `cube-videos` に送られたソルブを軽く見分ける: `node scripts/real/triage.mjs 見終わった一覧.tsv`（要約だけ読む。解き直しはしない）。1 日 2 回、プロジェクトの
 スレッドが新しく届いた分をこれで見て、悪いものの原因を調べて直す（一覧はプロジェクトのファイル `solve-check/seen.tsv`）
