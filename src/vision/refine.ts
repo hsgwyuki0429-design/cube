@@ -26,7 +26,7 @@ import { DEFAULT_REDO } from "../track/shape/layerRedo";
 import type { MarkerObs } from "../track/shape/fit";
 import { type LatticeOut, LatticeTracker, SWIFT_LATTICE } from "../track/shape/lattice";
 import { LatticeReader } from "../track/shape/latticeRead";
-import { type LiveFit, fitFrom } from "../track/shape/liveFit";
+import { FitShow, type LiveFit } from "../track/shape/liveFit";
 import { decodeLat, encodeLat } from "../track/shape/latticeWire";
 import { DEFAULT_PIPELINE, type DetectedFace, type FrameResult, type PipelineConfig, frameReading, processFrame } from "./pipeline";
 import { type FaceLayer, cellH, reconstructFaces } from "../aruco/cube";
@@ -615,11 +615,12 @@ export class Refiner {
   // 精密に処理したフレームの結果（調査用: tests/debug/realVideo.debug.test.ts。録画に重ねる線: src/vision/fitFeed.ts）
   onFrame?: (t: number, r: FrameResult) => void;
   frameSize: [number, number] = [0, 0]; // onFrame のフレームの大きさ（画素）
-  // いま通したフレームに当てはめたキューブ（録画に重ねる線。onFrame の中で読む）。2 つ目の当てはめ（四角あり）があればそちら
+  // いま通したフレームに当てはめたキューブ（録画に重ねる線。onFrame の中で 1 回だけ読む）。2 つ目の当てはめ（四角あり）があればそちら
+  private readonly fitShow = new FitShow();
   fitNow(t: number): LiveFit | null {
     const l = this.latticeReader;
     const out = l?.lastMotion ?? l?.last;
-    return l && out ? fitFrom(t, l.cam, out) : null;
+    return l && out ? this.fitShow.step(t, l.cam, out, l.lastMarkers) : null;
   }
 
   // 次に検出するフレームの切り出し（別の Worker で検出するとき。最後に処理し終えたフレームのマーカーの範囲から）

@@ -9,6 +9,7 @@ import { useStore } from "../app/store";
 import { timerStore } from "../app/timer";
 
 const FIT_MS = 250; // 合ったまま続いたら、決まり
+const FAR_MS = 300; // 離れたまま続いたら、出す
 const OUT_MS = 700; // 決まってから消えるまで
 
 export function AngleFit() {
@@ -28,22 +29,17 @@ export function AngleFit() {
 function Fit() {
   const target = useStore(timerStore, (t) => targetDown(t.solves));
   const down = useStore(tiltStore, (t) => (t.down === null ? null : Math.round(t.down)));
-  const [open, setOpen] = useState<"wait" | "open" | "out" | "done">("wait");
-  const near = down !== null && Math.abs(down - target) <= FIT_DEG;
+  const [open, setOpen] = useState<"closed" | "open" | "out">("closed");
+  const off = down === null ? 0 : Math.abs(down - target);
+  const near = off <= FIT_DEG;
+  const far = off > SHOW_DEG;
+  // 離れたまま続いたら出し、合ったまま続いたら決まって消える。はじめに合っていても・一度合わせた後でも、動かして離れればまた出す
   useEffect(() => {
-    if (open === "wait" && down !== null) setOpen(Math.abs(down - target) > SHOW_DEG ? "open" : "done");
-  }, [open, down, target]);
-  useEffect(() => {
-    if (open !== "open" || !near) return;
-    const t = window.setTimeout(() => setOpen("out"), FIT_MS);
+    if (open === "closed" ? !far : open === "open" ? !near : false) return;
+    const t = window.setTimeout(() => setOpen(open === "closed" ? "open" : open === "open" ? "out" : "closed"), open === "out" ? OUT_MS : open === "open" ? FIT_MS : FAR_MS);
     return () => window.clearTimeout(t);
-  }, [open, near]);
-  useEffect(() => {
-    if (open !== "out") return;
-    const t = window.setTimeout(() => setOpen("done"), OUT_MS);
-    return () => window.clearTimeout(t);
-  }, [open]);
-  if (down === null || (open !== "open" && open !== "out")) return null;
+  }, [open, near, far]);
+  if (down === null || open === "closed") return null;
   const out = open === "out";
   return (
     <div class={`angle-fit${out ? " out" : ""}`} role="status">

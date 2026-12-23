@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MarkerObs, Pose } from "../src/track/shape/fit";
 import { type LatticeTurn, SLOTS, SlotProj, markerKind, projectSlots } from "../src/track/shape/lattice";
-import { FitTrail, type LiveFit, LiveFitter } from "../src/track/shape/liveFit";
+import { FitTrail, type LiveFit, LiveFitter, TurnKeeper } from "../src/track/shape/liveFit";
 import { expRot, mulRR } from "../src/track/shape/fit";
 import { fitBlocks } from "../src/ui/fitShow";
 
@@ -63,5 +63,48 @@ describe("映像に重ねるキューブの線", () => {
     expect(tr.at(200)).toBeNull();
     tr.push([fit(null, 1000)]);
     expect(tr.at(20)).toBeNull();
+  });
+});
+
+describe("回している途中で当てはめから層の回転が消えたとき", () => {
+  const D = Math.PI / 180;
+  const turn = (deg: number): LatticeTurn => ({ axis: 1, layer: 1, angle: deg * D });
+  const same = () => 0; // どちらの形でもマーカーに合う
+  // 10ms ごとに 1° ずつ、45° まで回した後
+  const upTo45 = () => {
+    const k = new TurnKeeper();
+    for (let i = 1; i <= 45; i++) k.step(fit(turn(i), i * 10), same);
+    return k;
+  };
+
+  it("層を同じ速さで回し続け、1/4 回転で止める", () => {
+    const k = upTo45();
+    expect(k.step(fit(null, 460), same)!.turn!.angle / D).toBeCloseTo(46, 3);
+    expect(k.step(fit(null, 650), same)!.turn!.angle / D).toBeCloseTo(65, 3);
+    expect(k.step(fit(null, 1200), same)!.turn!.angle / D).toBeCloseTo(90, 3);
+  });
+
+  it("途中で 1 コマだけ戻っても、そこまでの速さで続ける", () => {
+    const k = upTo45();
+    k.step(fit(null, 460), same);
+    k.step(fit(turn(47), 470), same);
+    expect(k.step(fit(null, 500), same)!.turn!.angle / D).toBeCloseTo(50, 3);
+  });
+
+  it("キューブごと回ったことにされたら、残りは動かさず層の回りとして描く", () => {
+    const k = upTo45();
+    const a = 46 * D;
+    const R = mulRR(POSE.R, [Math.cos(a), 0, Math.sin(a), 0, 1, 0, -Math.sin(a), 0, Math.cos(a)]);
+    const got = k.step({ ...fit(null, 460), pose: { R, t: POSE.t } }, same)!;
+    expect(got.turn!.angle / D).toBeCloseTo(46, 3);
+    got.pose.R.forEach((x, i) => expect(x).toBeCloseTo(POSE.R[i], 6));
+  });
+
+  it("読めたマーカーがまっすぐの形によく合えば残さない。1 コマだけの見間違いも残さない", () => {
+    expect(upTo45().step(fit(null, 460), (f) => (f.turn ? 3 : 0))!.turn).toBeNull();
+    const k = new TurnKeeper();
+    k.step(fit(null, 0), same);
+    k.step(fit(turn(40), 4), same);
+    expect(k.step(fit(null, 8), same)!.turn).toBeNull();
   });
 });

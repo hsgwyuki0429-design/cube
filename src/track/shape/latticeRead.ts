@@ -53,6 +53,7 @@ export class LatticeReader {
   readonly tracker: LatticeTracker;
   readonly stats: LatticeReadStats = { frames: 0, added: 0, newFaces: 0, rotated: 0, conflicts: 0, skipped: 0 };
   last: LatticeOut | null = null;
+  lastMarkers: MarkerObs[] = [];
   readonly log: LatticeFrame[] = []; // 見えた通りの 3D 再生の材料（latticeMotion.ts）
   // ID の読めない四角も渡した当てはめ（RefineInput.latticeQuads）: 見えた通りの 3D の材料だけに使う（読みは四角なしの tracker のまま）
   private motion: LatticeTracker | null = null;
@@ -100,6 +101,7 @@ export class LatticeReader {
   // 当てはめ済みの結果（out: Swift のキューブ当てはめ native/detect の Lattice.swift が JS と同じ答えで出したもの）を使う。markers: 当てはめに渡したマーカー
   use(t: number, r: FrameResult, markers: MarkerObs[], out: LatticeOut): FrameResult {
     this.last = out;
+    this.lastMarkers = markers;
     this.stats.frames++;
     if (!out.sight || !out.pose) return r;
     {

@@ -1,7 +1,8 @@
 // 画面の骨組み: 浮いたすりガラスの下のバー（広い画面・横持ちでは左に縦に並べる）で プレイ / データ / 設定 を切り替える。
 // 解析の画面（スロー動画から記録・動画を解析・ArUco）はバーから外した（2026-11）。開発用に #aruco・aruco.html・store の screen: "analyze"
 // からは開ける（scripts/video-e2e.mjs）。プレイと解析は他の画面に移っても残す（計測・解析を続け、結果も消えない）
-import { accentColor } from "./accent";
+import { Capacitor, SystemBars, SystemBarsStyle } from "@capacitor/core";
+import { accentColor, baseColors } from "./accent";
 import { useEffect } from "preact/hooks";
 import { compareStore } from "../app/clips";
 import { controller, type Screen } from "../app/controller";
@@ -35,11 +36,19 @@ export function App() {
   const comparing = useStore(compareStore, (s) => s.on);
   const focus = (useNavHidden() && screen === "play") || (comparing && (screen === "play" || screen === "solve"));
   const accent = useStore(settingsStore, (s) => s.accent);
+  const paper = useStore(settingsStore, (s) => s.paper);
+  const ink = useStore(settingsStore, (s) => s.ink);
+  const c = baseColors({ paper, ink }, accent);
+  // iPhone の上の時計・電池も、地の色の上で読める色に
+  useEffect(() => {
+    if (Capacitor.isNativePlatform()) SystemBars.setStyle({ style: c.dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light }).catch(() => undefined);
+  }, [c.dark]);
   return (
     <div
       class={`shell${focus ? " focus" : ""}${comparing ? " comparing" : ""}`}
       data-screen={screen}
-      style={{ "--stage-accent": accentColor(accent) }}
+      data-dark={c.dark || undefined}
+      style={{ "--stage-accent": accentColor(accent), "--pl-paper": c.paper, "--pl-ink": c.ink, "--pl-on-accent": c.onAccent }}
     >
       <nav class="appnav" aria-label="画面" aria-hidden={focus || undefined}>
         {NAV.map(({ id, label, icon: Icon }) => (

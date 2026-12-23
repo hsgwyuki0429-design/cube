@@ -34,7 +34,7 @@ import { markPhase } from "./crashGuard";
 import { PerfLog, summarizePerf } from "./perfLog";
 import { parseSolveLoad } from "./solveLoad";
 import { LiveRest } from "./liveRest";
-import { FitTrail, type LiveFit, fitOf } from "../track/shape/liveFit";
+import { FitShow, FitTrail, type LiveFit } from "../track/shape/liveFit";
 import { decodeLat } from "../track/shape/latticeWire";
 import { beginFits } from "./fitTapes";
 
@@ -198,6 +198,8 @@ const UNSLOTTED = typeof location !== "undefined" && new URLSearchParams(locatio
 const FORWARD_FEED_MS = 40;
 // 当てはめを映像に重ねて描く間、Swift の読みを問い合わせる間隔（ms）。ふだんの 50ms だと、映っているフレームの当てはめが届くのが遅れて線がずれる
 const FIT_POLL_MS = 16;
+// Swift の読みからライブの結果がこれだけ出なければ、カメラのフレームを読む形に戻す
+const LIVE_READ_STALL_MS = 1000;
 
 class Controller {
   readonly store = createStore<AppState>({
@@ -228,6 +230,7 @@ class Controller {
   /** ライブも Swift の読みで回す（?nativelive=1・設定。ネイティブのカメラの間ずっと読む。精密解析も同じ読みを使う） */
   private liveReads: NativeReads | null = null;
   private liveReadsOff: (() => void) | null = null;
+  private liveReadAt = 0; // ライブの Worker が Swift の読みを最後に返した時刻
   private stopNative(): void {
     this.liveReadsOff?.();
     this.liveReadsOff = null;
@@ -254,6 +257,7 @@ class Controller {
     this.vision?.setTrackingOptions(this.liveEngineOptions());
     const gap = nativeLiveGap();
     const all = nativeLiveTeam();
+    this.liveReadAt = performance.now();
     this.liveReadsOff = reads.subscribe((d) => {
       if (!this.liveRest.resting) this.vision?.submitNative(d, reads.offsetMs(), gap, all);
     });
@@ -281,9 +285,10 @@ class Controller {
     reads?.setPoll(this.fitOn ? FIT_POLL_MS : undefined);
     this.vision?.setLiveFit(this.fitOn && !reads);
     if (!reads || !this.fitOn) return;
+    const show = new FitShow();
     this.fitOff = reads.subscribe((d) => {
       if (this.liveRest.resting) return;
-      this.fits.push(decodeLat(d, reads.offsetMs()).map(fitOf).filter((f) => f !== null));
+      this.fits.push(decodeLat(d, reads.offsetMs()).map((f) => show.of(f)).filter((f) => f !== null));
       this.onFits?.();
     });
   }
@@ -402,8 +407,10 @@ class Controller {
       // 録画の圧縮が詰まっている間は、認識の補助の Worker を休ませる（CPU を圧縮に回す。録画を間引くと精密解析が悪くなる）
       const resting = this.liveRest.resting;
       if (this.vision) this.vision.useHelper = !this.recorder.congested(t) && !this.helperRest() && !resting;
-      // ライブも Swift の読みで回すときは、カメラのフレームはライブの Worker に渡さない（startLiveReads）
-      if (this.liveReads) {
+      // ライブも Swift の読みで回すときは、カメラのフレームはライブの Worker に渡さない（startLiveReads）。
+      // Swift の読みからライブの結果が出ていない間は、今まで通りカメラのフレームを読む
+      if (resting) this.liveReadAt = a;
+      if (this.liveReads && a - this.liveReadAt < LIVE_READ_STALL_MS) {
         /* Swift の読みが行く */
       } else if (!resting) this.vision?.submit(this.camera.video, t);
       else perf.count("rest");
@@ -1097,6 +1104,7 @@ class Controller {
   readonly poseLog: { t: number; q: number[] }[] = [];
   private onFrame(m: FrameMessage): void {
     this.latestFrame = m;
+    if (m.native) this.liveReadAt = performance.now();
     // ソルブ中は精密解析がライブの読みを使う（?livefeed=1）: 回し始めから頭の分の後の読みをためる（feedAnalysis で渡す）
     const ses = this.session;
     if (ses?.live && !m.dropped && ses.solvingFrom !== undefined && m.t >= ses.solvingFrom + LIVE_FEED_HEAD_MS - 100) {
