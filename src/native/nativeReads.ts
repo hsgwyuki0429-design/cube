@@ -138,8 +138,27 @@ export interface NativeReads {
 const POLL_MS = 50;
 const FLUSH_WAIT_MS = 60;
 const OFFSET_SPAN_MS = 5000;
+// 時刻のずれは、描いたフレームの時刻の組がこれだけの長さにわたってそろってから決める（描き始めは遅れが大きい）
+const CLOCK_READY_MS = 500;
+const CLOCK_WAIT_MS = 5000;
+
+// 撮影時刻をアプリの時間軸に直せるようになるまで待つ。カメラを始めた直後はまだ 1 枚も描いていない。直せないまま読みを渡すと、
+// 時刻が端末の起動からの長さ（はるか先）になり、その後の読みが全部「もう済んだ時刻」になる
+async function clockReady(ns: NativeStream): Promise<boolean> {
+  const t0 = performance.now();
+  for (;;) {
+    const c = ns.clock();
+    if (c.length > 1 && c[c.length - 1].at - c[0].at >= CLOCK_READY_MS) return true;
+    if (performance.now() - t0 > CLOCK_WAIT_MS) return false;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
 
 export async function startNativeReads(ns: NativeStream): Promise<NativeReads | null> {
+  if (!(await clockReady(ns))) {
+    console.warn("Swift の読みを始められませんでした: カメラの映像が届いていません");
+    return null;
+  }
   let info: NativeReads["info"];
   try {
     info = await HighFps.readStart(latticeQuadsOn(true) ? { quads: true } : {});

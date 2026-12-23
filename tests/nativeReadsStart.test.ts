@@ -1,0 +1,47 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ClockSample, NativeStream } from "../src/native/nativeCamera";
+import { LatticeTracker } from "../src/track/shape/lattice";
+import { decodeLat, encodeLat } from "../src/track/shape/latticeWire";
+import { NativeLive } from "../src/track/shape/nativeLive";
+
+vi.mock("../src/native/highFps", () => ({
+  isNative: () => true,
+  HighFps: { readStart: async () => ({ focal: 1000, fov: 70, width: 720, height: 1280, fps: 240 }), readStop: async () => ({}) },
+}));
+
+// カメラを始めた直後: Swift の読みは、最初の 1 枚を描く（時刻の組ができる）より先に届くことがある
+describe("startNativeReads", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("1 枚も描かないうちに読みが届いても、ライブの読みが止まらない", async () => {
+    const { startNativeReads } = await import("../src/native/nativeReads");
+    const BOOT = 5e8; // 撮影時刻は端末の起動からの長さ
+    const cam = { f: 1000, cx: 360, cy: 640 };
+    const tr = new LatticeTracker(cam);
+    const t0 = performance.now();
+    let sent = t0;
+    vi.stubGlobal("fetch", async () => {
+      const now = performance.now();
+      const ts: number[] = [];
+      for (; sent < now; sent += 1000 / 240) ts.push(BOOT + sent);
+      if (!ts.length) return new Response(null, { status: 204 });
+      const d = encodeLat(ts.map((t) => ({ t, cam, markers: [], quads: [] })), ts.map((t) => tr.step(t, [], [])));
+      return new Response(d.buffer as ArrayBuffer, { headers: { "X-Seq": String(Math.round(now)) } });
+    });
+    // 描き始めは 200ms 後。初めの 1 枚だけ 80ms 遅れ、その後は 10ms 遅れ
+    const clock = (): ClockSample[] => {
+      const out: ClockSample[] = [];
+      for (let at = t0 + 200; at <= performance.now(); at += 16) out.push({ at, pts: (BOOT + at - (out.length ? 10 : 80)) / 1000 });
+      return out;
+    };
+    const reads = (await startNativeReads({ base: "", turn: () => 1, clock } as unknown as NativeStream))!;
+    const live = new NativeLive(15);
+    const got: number[] = [];
+    reads.subscribe((d) => got.push(...live.read(decodeLat(d, reads.offsetMs())).map((f) => f.t)));
+    await new Promise((r) => setTimeout(r, 600));
+    await reads.stop();
+    expect(reads.offsetMs() + BOOT).toBeCloseTo(10, 0);
+    expect(got.length).toBeGreaterThan(20);
+    expect(Math.max(...got)).toBeLessThan(performance.now() + 20);
+  });
+});
