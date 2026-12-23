@@ -1,7 +1,7 @@
 // キューブ当てはめ（src/track/shape/lattice.ts の LatticeTracker を Swift に移したもの）。毎フレーム、3×3×3 の格子（54 マス）を画像に写し、
 // 読めたマーカーと ID の読めない四角が全部いちばんよく合う傾き・場所・回っている層の角度を探す。出すものも JS と同じ（姿勢・層・読み・回し終わり）。
-// **JS と全く同じ答えにすること**（変えたら両方。tests/debug/nativeLattice.debug.test.ts → swift test --filter Lattice）。そのため計算の順番・
-// 式の形は JS のまま。Math.hypot・Math.round・Math.max は JS と同じ値になる形で書く（JSMath）
+// 同じ設定なら JS と 1 ビットまで同じ答えにする（tests/debug/nativeLattice.debug.test.ts → swift test --filter Lattice）。そのため足し算・掛け算の
+// 順番は JS のままにし、軽くするのは、使わない計算を飛ばす・同じ計算を使い回す所だけ。Math.hypot・Math.round・Math.max は JS と同じ値になる形で書く（JSMath）
 import Foundation
 
 public struct LatticeCamera {
@@ -57,18 +57,16 @@ enum JSMath {
         if z > m { m = z }
         if m == .infinity { return .infinity }
         if m == 0 { return 0 }
-        var sum = 0.0, comp = 0.0
-        for v in [x, y, z] {
-            let n = v / m
-            let s = n * n - comp
-            let p = sum + s
-            comp = (p - sum) - s
-            sum = p
-        }
+        // カハンの和を 3 つ分ひらいたもの（1 つ目の足しは誤差 0）
+        let a1 = x / m, b1 = y / m, c1 = z / m
+        let s1 = a1 * a1, s2 = b1 * b1
+        let p2 = s1 + s2
+        let s3 = c1 * c1 - ((p2 - s1) - s2)
+        let sum = p2 + s3
         return sum.squareRoot() * m
     }
 
-    static func hypot(_ vs: [Double]) -> Double {
+    static func hypot<C: Collection>(_ vs: C) -> Double where C.Element == Double {
         if vs.isEmpty { return 0 }
         var m = 0.0
         var nan = false
@@ -248,9 +246,17 @@ final class LatticeGeo {
     let c = UnsafeMutablePointer<Double>.allocate(capacity: 54 * 3)
     let n = UnsafeMutablePointer<Double>.allocate(capacity: 54 * 3)
     let corners = UnsafeMutablePointer<Double>.allocate(capacity: 54 * 4 * 4 * 3) // ((s*4 + r)*4 + k)*3 + i
-    let kind = UnsafeMutablePointer<Int>.allocate(capacity: 54)
     let pos = UnsafeMutablePointer<Int>.allocate(capacity: 54 * 3)
+    let kind = UnsafeMutablePointer<Int>.allocate(capacity: 54)
+    // マスの番号の一覧（小さい順）: 0 = 全部・1 + 軸 * 3 + (層 + 1) = その層のマス
+    let list = UnsafeMutablePointer<UnsafeMutableBufferPointer<Int>>.allocate(capacity: 10)
     private init() {
+        for set in 0..<10 {
+            let slots = (0..<54).filter { set == 0 || SLOTS[$0].pos[(set - 1) / 3] == (set - 1) % 3 - 1 }
+            let b = UnsafeMutableBufferPointer<Int>.allocate(capacity: slots.count)
+            _ = b.initialize(from: slots)
+            list[set] = b
+        }
         for s in 0..<54 {
             let sl = SLOTS[s]
             kind[s] = sl.kind
@@ -264,44 +270,63 @@ final class LatticeGeo {
     }
 }
 
-/// マスを画像に写したもの（54 マス × 真ん中と四隅の 5 点）
-final class SlotProj {
-    let ok = UnsafeMutablePointer<UInt8>.allocate(capacity: 54) // 0 = 見えない・1 = 見える
-    let free = UnsafeMutablePointer<UInt8>.allocate(capacity: 54)
-    let p = UnsafeMutablePointer<Double>.allocate(capacity: 54 * 10) // 真ん中 u,v・四隅 u,v
-    init() {
-        ok.initialize(repeating: 0, count: 54)
-        free.initialize(repeating: 0, count: 54)
-        p.initialize(repeating: 0, count: 54 * 10)
-    }
-    deinit {
-        ok.deallocate()
-        free.deallocate()
-        p.deallocate()
-    }
-}
+/// 姿勢（LatticePose と同じ値。計算の間、配列を作らないための形）
+struct Rigid {
+    var r0, r1, r2, r3, r4, r5, r6, r7, r8: Double
+    var t0, t1, t2: Double
 
-/// 当てはめの作業場（フレームごとに配列を作り直さない）
-final class LatticeWork {
-    let proj = SlotProj() // matchLattice が自分で写すとき
-    let scan = SlotProj() // scanTurn
-    var cand: [(key: Double, i: Int, m: LatticeMatch)] = []
-    var usedObs: [Bool] = []
-    var usedSlot = [Bool](repeating: false, count: 54)
-    let Af = UnsafeMutablePointer<Double>.allocate(capacity: 49)
-    let b = UnsafeMutablePointer<Double>.allocate(capacity: 7)
-    let ju = UnsafeMutablePointer<Double>.allocate(capacity: 7)
-    let jv = UnsafeMutablePointer<Double>.allocate(capacity: 7)
-    init() {
-        cand.reserveCapacity(256)
-        ju.initialize(repeating: 0, count: 7)
-        jv.initialize(repeating: 0, count: 7)
+    init(_ p: LatticePose) {
+        (r0, r1, r2) = (p.R[0], p.R[1], p.R[2])
+        (r3, r4, r5) = (p.R[3], p.R[4], p.R[5])
+        (r6, r7, r8) = (p.R[6], p.R[7], p.R[8])
+        (t0, t1, t2) = (p.t[0], p.t[1], p.t[2])
     }
-    deinit {
-        Af.deallocate()
-        b.deallocate()
-        ju.deallocate()
-        jv.deallocate()
+
+    var pose: LatticePose { LatticePose(R: [r0, r1, r2, r3, r4, r5, r6, r7, r8], t: [t0, t1, t2]) }
+
+    /// orthonormal(mulRR(expRot(w), R)) と t + v（配列の版と同じ順番の計算）
+    mutating func move(_ w0: Double, _ w1: Double, _ w2: Double, _ v0: Double, _ v1: Double, _ v2: Double) {
+        let e0, e1, e2, e3, e4, e5, e6, e7, e8: Double
+        let th = JSMath.hypot3(w0, w1, w2)
+        if th < 1e-12 {
+            (e0, e1, e2) = (1, -w2, w1)
+            (e3, e4, e5) = (w2, 1, -w0)
+            (e6, e7, e8) = (-w1, w0, 1)
+        } else {
+            let x = w0 / th, y = w1 / th, z = w2 / th
+            let c = FdLibm.cos(th)
+            let s = FdLibm.sin(th)
+            let v = 1 - c
+            e0 = c + x * x * v
+            e1 = x * y * v - z * s
+            e2 = x * z * v + y * s
+            e3 = y * x * v + z * s
+            e4 = c + y * y * v
+            e5 = y * z * v - x * s
+            e6 = z * x * v - y * s
+            e7 = z * y * v + x * s
+            e8 = c + z * z * v
+        }
+        let a0 = e0 * r0 + e1 * r3 + e2 * r6
+        let a1 = e3 * r0 + e4 * r3 + e5 * r6
+        let a2 = e6 * r0 + e7 * r3 + e8 * r6
+        let b0 = e0 * r1 + e1 * r4 + e2 * r7
+        let b1 = e3 * r1 + e4 * r4 + e5 * r7
+        let b2 = e6 * r1 + e7 * r4 + e8 * r7
+        let na = JSMath.hypot3(a0, a1, a2)
+        let x0 = a0 / na, x1 = a1 / na, x2 = a2 / na
+        let d = x0 * b0 + x1 * b1 + x2 * b2
+        let q0 = b0 - d * x0, q1 = b1 - d * x1, q2 = b2 - d * x2
+        let ny = JSMath.hypot3(q0, q1, q2)
+        let y0 = q0 / ny, y1 = q1 / ny, y2 = q2 / ny
+        (r0, r3, r6) = (x0, x1, x2)
+        (r1, r4, r7) = (y0, y1, y2)
+        r2 = x1 * y2 - x2 * y1
+        r5 = x2 * y0 - x0 * y2
+        r8 = x0 * y1 - x1 * y0
+        t0 += v0
+        t1 += v1
+        t2 += v2
     }
 }
 
@@ -322,63 +347,99 @@ final class LatticeWork {
     }
 }
 
-/// which: 0 = 全部・1 = 回っている層のマスだけ・2 = 回っていない層のマスだけ
-func projectSlots(_ cam: LatticeCamera, _ pose: LatticePose, _ turn: LatticeTurn?, _ P: SlotProj, _ which: Int = 0) {
-    let g = LatticeGeo.shared
-    let R = pose.R, t = pose.t
-    let r0 = R[0], r1 = R[1], r2 = R[2], r3 = R[3], r4 = R[4], r5 = R[5], r6 = R[6], r7 = R[7], r8 = R[8]
-    let t0 = t[0], t1 = t[1], t2 = t[2]
-    let f = cam.f, cx = cam.cx, cy = cam.cy
-    let axis = turn?.axis ?? -1
-    let layer = turn?.layer ?? 0
-    let cs = turn != nil ? FdLibm.cos(turn!.angle) : 1
-    let sn = turn != nil ? FdLibm.sin(turn!.angle) : 0
-    let out = P.p
-    for s in 0..<54 {
-        let free = axis >= 0 && g.pos[s * 3 + axis] == layer
-        if (which == 1 && !free) || (which == 2 && free) { continue }
-        P.free[s] = free ? 1 : 0
-        var c0 = g.c[s * 3], c1 = g.c[s * 3 + 1], c2 = g.c[s * 3 + 2]
-        var n0_ = g.n[s * 3], n1_ = g.n[s * 3 + 1], n2_ = g.n[s * 3 + 2]
-        if free {
-            rot3(axis, cs, sn, &c0, &c1, &c2)
-            rot3(axis, cs, sn, &n0_, &n1_, &n2_)
-        }
-        let p0 = r0 * c0 + r1 * c1 + r2 * c2 + t0
-        let p1 = r3 * c0 + r4 * c1 + r5 * c2 + t1
-        let p2 = r6 * c0 + r7 * c1 + r8 * c2 + t2
-        let n0 = r0 * n0_ + r1 * n1_ + r2 * n2_
-        let n1 = r3 * n0_ + r4 * n1_ + r5 * n2_
-        let n2 = r6 * n0_ + r7 * n1_ + r8 * n2_
-        P.ok[s] = 0
-        if -(n0 * p0 + n1 * p1 + n2 * p2) / JSMath.hypot3(p0, p1, p2) < 0.05 { continue }
-        let o = s * 10
-        // projectPt と同じ計算
-        var x0 = c0, x1 = c1, x2 = c2
-        var ok = true
-        var k = -1
-        while ok && k < 4 {
-            if k >= 0 {
-                let b = ((s * 4) * 4 + k) * 3
-                x0 = g.corners[b]
-                x1 = g.corners[b + 1]
-                x2 = g.corners[b + 2]
-                if free { rot3(axis, cs, sn, &x0, &x1, &x2) }
+/// マスを画像に写したもの（54 マス × 真ん中と四隅の 5 点）。四隅は、マーカーの近くのマスで使うときに初めて写す
+final class SlotProj {
+    let ok = UnsafeMutablePointer<UInt8>.allocate(capacity: 54) // 0 = 見えない・1 = 見える（四隅はまだ）・2 = 四隅も写した
+    let free = UnsafeMutablePointer<UInt8>.allocate(capacity: 54)
+    let p = UnsafeMutablePointer<Double>.allocate(capacity: 54 * 10) // 真ん中 u,v・四隅 u,v
+    // 最後の project で写したうちの見えるマスの番号（小さい順）: seen[種類 * 54 …]（種類 3 = 全部）
+    let seen = UnsafeMutablePointer<Int>.allocate(capacity: 4 * 54)
+    let seenN = UnsafeMutablePointer<Int>.allocate(capacity: 4)
+    private var g = Rigid(LatticePose(R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0]))
+    private var f = 0.0, cx = 0.0, cy = 0.0
+    private var axis = -1, cs = 1.0, sn = 0.0
+    init() {
+        ok.initialize(repeating: 0, count: 54)
+        free.initialize(repeating: 0, count: 54)
+        p.initialize(repeating: 0, count: 54 * 10)
+        seenN.initialize(repeating: 0, count: 4)
+    }
+    deinit {
+        ok.deallocate()
+        free.deallocate()
+        p.deallocate()
+        seen.deallocate()
+        seenN.deallocate()
+    }
+
+    /// layerOnly: 回っている層のマスだけ写す。cs・sn: 層の角度の cos・sin
+    func project(_ cam: LatticeCamera, _ pose: Rigid, _ axis: Int, _ layer: Int, _ cs: Double, _ sn: Double, layerOnly: Bool = false) {
+        let geo = LatticeGeo.shared
+        g = pose
+        f = cam.f
+        cx = cam.cx
+        cy = cam.cy
+        self.axis = axis
+        self.cs = cs
+        self.sn = sn
+        let f = cam.f, cx = cam.cx, cy = cam.cy
+        // どのマスの点も格子の真ん中から 2.44 より近い。奥行きがそれより十分あれば、カメラに近すぎる（z < 0.5）点はない
+        let far = pose.t2 > 3.2
+        let count = seenN
+        count.update(repeating: 0, count: 4)
+        for s in geo.list[layerOnly ? 2 + axis * 3 + layer : 0] {
+            let free = axis >= 0 && geo.pos[s * 3 + axis] == layer
+            self.free[s] = free ? 1 : 0
+            ok[s] = 0
+            var c0 = geo.c[s * 3], c1 = geo.c[s * 3 + 1], c2 = geo.c[s * 3 + 2]
+            var m0 = geo.n[s * 3], m1 = geo.n[s * 3 + 1], m2 = geo.n[s * 3 + 2]
+            if free {
+                rot3(axis, cs, sn, &c0, &c1, &c2)
+                rot3(axis, cs, sn, &m0, &m1, &m2)
             }
-            let q0 = r0 * x0 + r1 * x1 + r2 * x2
-            let q1 = r3 * x0 + r4 * x1 + r5 * x2
-            let q2 = r6 * x0 + r7 * x1 + r8 * x2
-            let z = q2 + t2
-            if z < 0.5 {
-                ok = false
-                break
-            }
-            let j = o + 2 + 2 * k
-            out[j] = cx + (f * (q0 + t0)) / z
-            out[j + 1] = cy + (f * (q1 + t1)) / z
-            k += 1
+            let q0 = pose.r0 * c0 + pose.r1 * c1 + pose.r2 * c2
+            let q1 = pose.r3 * c0 + pose.r4 * c1 + pose.r5 * c2
+            let q2 = pose.r6 * c0 + pose.r7 * c1 + pose.r8 * c2
+            let p0 = q0 + pose.t0, p1 = q1 + pose.t1, p2 = q2 + pose.t2
+            let n0 = pose.r0 * m0 + pose.r1 * m1 + pose.r2 * m2
+            let n1 = pose.r3 * m0 + pose.r4 * m1 + pose.r5 * m2
+            let n2 = pose.r6 * m0 + pose.r7 * m1 + pose.r8 * m2
+            let dot = n0 * p0 + n1 * p1 + n2 * p2
+            // 向き −dot / |p| が 0.05 より小さいマスは見えない。割り算と平方根は重いので、2 乗どうしで比べて際どいときだけ元の式で決める
+            if dot > 0 && dot < .infinity { continue }
+            let d2 = dot * dot, lim = 0.0025 * (p0 * p0 + p1 * p1 + p2 * p2)
+            if d2 < lim * (1 - 1e-9) { continue }
+            if !(d2 > lim * (1 + 1e-9)), -dot / JSMath.hypot3(p0, p1, p2) < 0.05 { continue }
+            if p2 < 0.5 { continue }
+            let uv = (f * SIMD2(p0, p1)) / p2
+            p[s * 10] = cx + uv.x
+            p[s * 10 + 1] = cy + uv.y
+            if far { ok[s] = 1 } else if corners(s) { ok[s] = 2 } else { continue }
+            let kind = geo.kind[s]
+            seen[kind * 54 + count[kind]] = s
+            count[kind] += 1
+            seen[3 * 54 + count[3]] = s
+            count[3] += 1
         }
-        if ok { P.ok[s] = 1 }
+    }
+
+    /// マスの四隅を写す（どれかがカメラに近すぎれば false）
+    @inline(__always) func corners(_ s: Int) -> Bool {
+        let q = LatticeGeo.shared.corners + s * 48
+        let o = p + s * 10 + 2
+        let free = self.free[s] != 0
+        for k in 0..<4 {
+            var x0 = q[k * 3], x1 = q[k * 3 + 1], x2 = q[k * 3 + 2]
+            if free { rot3(axis, cs, sn, &x0, &x1, &x2) }
+            let q0 = g.r0 * x0 + g.r1 * x1 + g.r2 * x2
+            let q1 = g.r3 * x0 + g.r4 * x1 + g.r5 * x2
+            let z = g.r6 * x0 + g.r7 * x1 + g.r8 * x2 + g.t2
+            if z < 0.5 { return false }
+            let uv = (f * SIMD2(q0 + g.t0, q1 + g.t1)) / z
+            o[2 * k] = cx + uv.x
+            o[2 * k + 1] = cy + uv.y
+        }
+        return true
     }
 }
 
@@ -386,83 +447,41 @@ struct LatticeMatch {
     var obs: Int
     var slot: Int
     var rot: Int
-    var d2: Double
-    var tol: Double
+    var key: Double // ずれ² / 許すずれ²
     var free: Bool
+
+    // ずれの小さい順。同じなら観測・マスの番号の順（JS の安定な sort と同じ並び）
+    @inline(__always) func before(_ b: LatticeMatch) -> Bool {
+        key < b.key || (key == b.key && (obs < b.obs || (obs == b.obs && slot < b.slot)))
+    }
 }
 
-@inline(__always) private func sq(_ x: Double) -> Double { x * x }
-
-/// 姿勢と回っている層から、観測をマスに当てる（同じマスには 1 つだけ。ずれの小さい順に決める）。P を渡せばそれを写したものとして使う
-func matchLattice(_ cam: LatticeCamera, _ pose: LatticePose, _ turn: LatticeTurn?, _ markers: [LatticeMarker], _ quads: [LatticeQuad], _ o: FitOptions, _ w: LatticeWork, _ wide: Double = 1, _ P0: SlotProj? = nil) -> [LatticeMatch] {
-    let P: SlotProj
-    if let q = P0 { P = q } else {
-        P = w.proj
-        projectSlots(cam, pose, turn, P)
+/// 当てた候補の並び（使い回す）
+final class MatchList {
+    private(set) var p = UnsafeMutablePointer<LatticeMatch>.allocate(capacity: 256)
+    private var cap = 256
+    var n = 0
+    deinit { p.deallocate() }
+    func reserve(_ c: Int) {
+        if c <= cap { return }
+        p.deallocate()
+        cap = c * 2
+        p = UnsafeMutablePointer<LatticeMatch>.allocate(capacity: cap)
+        n = 0
     }
-    let g = LatticeGeo.shared
-    let pp = P.p
-    w.cand.removeAll(keepingCapacity: true)
-    for i in 0..<markers.count {
-        let m = markers[i]
-        let kind = markerKind(m.id)
-        let tol = JSMath.max(o.tolMin, o.tol * m.side) * wide
-        let tol2 = tol * tol
-        m.corners.withUnsafeBufferPointer { mc in
-            let mx = (mc[0] + mc[4]) / 2
-            let my = (mc[1] + mc[5]) / 2
-            let lim = sq(m.side * 1.5 + tol)
-            for s in 0..<54 {
-                if P.ok[s] == 0 || g.kind[s] != kind { continue }
-                let b = s * 10
-                if sq(pp[b] - mx) + sq(pp[b + 1] - my) > lim { continue }
-                var bd = Double.infinity
-                var br = 0
-                for r in 0..<4 {
-                    var d = 0.0
-                    for k in 0..<4 {
-                        let j = b + 2 + 2 * ((k + r) & 3)
-                        d += sq(pp[j] - mc[2 * k]) + sq(pp[j + 1] - mc[2 * k + 1])
-                    }
-                    if d < bd {
-                        bd = d
-                        br = r
-                    }
-                }
-                bd /= 4
-                if bd < tol2 {
-                    w.cand.append((bd / tol2, w.cand.count, LatticeMatch(obs: i, slot: s, rot: br, d2: bd, tol: tol, free: P.free[s] != 0)))
-                }
+    /// 数十個なので挿入で並べる
+    func sort() {
+        let p = self.p
+        for i in Swift.stride(from: 1, to: n, by: 1) {
+            let x = p[i]
+            var j = i
+            while j > 0 && x.before(p[j - 1]) {
+                p[j] = p[j - 1]
+                j -= 1
             }
+            p[j] = x
         }
     }
-    for i in 0..<quads.count {
-        let q = quads[i]
-        let tol = JSMath.max(o.tolMin, o.tol * q.side) * wide
-        let tol2 = tol * tol
-        let qx = (q.corners[0] + q.corners[2] + q.corners[4] + q.corners[6]) / 4
-        let qy = (q.corners[1] + q.corners[3] + q.corners[5] + q.corners[7]) / 4
-        for s in 0..<54 {
-            if P.ok[s] == 0 { continue }
-            let d = sq(pp[s * 10] - qx) + sq(pp[s * 10 + 1] - qy)
-            if d < tol2 { w.cand.append((d / tol2, w.cand.count, LatticeMatch(obs: markers.count + i, slot: s, rot: 0, d2: d, tol: tol, free: P.free[s] != 0))) }
-        }
-    }
-    // JS の sort は安定: 同じ値は元の順
-    w.cand.sort { $0.key < $1.key || ($0.key == $1.key && $0.i < $1.i) }
-    let nObs = markers.count + quads.count
-    if w.usedObs.count < nObs { w.usedObs = [Bool](repeating: false, count: nObs) }
-    for k in 0..<nObs { w.usedObs[k] = false }
-    for k in 0..<54 { w.usedSlot[k] = false }
-    var out: [LatticeMatch] = []
-    out.reserveCapacity(min(nObs, 54))
-    for c in w.cand {
-        if w.usedObs[c.m.obs] || w.usedSlot[c.m.slot] { continue }
-        w.usedObs[c.m.obs] = true
-        w.usedSlot[c.m.slot] = true
-        out.append(c.m)
-    }
-    return out
 }
 
 struct LatticeCost {
@@ -474,120 +493,376 @@ struct LatticeCost {
     var bodyHits: Int
 }
 
-func latticeCost(_ cam: LatticeCamera, _ pose: LatticePose, _ turn: LatticeTurn?, _ markers: [LatticeMarker], _ quads: [LatticeQuad], _ o: FitOptions, _ w: LatticeWork, _ P: SlotProj? = nil) -> LatticeCost {
-    let matches = matchLattice(cam, pose, turn, markers, quads, o, w, 1, P)
-    var cost = Double(markers.count)
-    var inliers = 0, quadHits = 0, freeHits = 0
-    for m in matches {
-        let r = m.d2 / (m.tol * m.tol)
-        if m.obs < markers.count {
-            cost += r - 1
-            inliers += 1
-        } else {
-            cost -= o.quadWeight * (1 - r)
-            quadHits += 1
-        }
-        if m.free { freeHits += 1 }
+@inline(__always) private func sq(_ x: Double) -> Double { x * x }
+
+/// 当てはめの作業場（フレームごとに配列を作り直さない）と、そのフレームの観測
+final class LatticeWork {
+    let proj = SlotProj()
+    let base = SlotProj() // 探し始めの姿勢で、どの層も回っていないとき
+    let scan = SlotProj()
+    let cand = MatchList()
+    let hits = MatchList() // 決まった組
+    private let baseCand = MatchList() // base の候補（並べた後）
+    private let still = MatchList() // baseCand のうち、回っている層でないマスのもの
+    // 観測: マーカー nm 個・四角 nq 個。obs[i * 12]: 真ん中 x,y・辺・許すずれ・四隅
+    private(set) var nm = 0
+    private(set) var nq = 0
+    private(set) var obs = UnsafeMutablePointer<Double>.allocate(capacity: 64 * 12)
+    private var kind = UnsafeMutablePointer<Int>.allocate(capacity: 64)
+    private var usedObs = UnsafeMutablePointer<Int>.allocate(capacity: 64) // 使った回の番号 stamp と同じなら使った
+    private let usedSlot = UnsafeMutablePointer<Int>.allocate(capacity: 54)
+    private var stamp = 0
+    private var cap = 64
+    private var o = FitOptions()
+    let M = UnsafeMutablePointer<Double>.allocate(capacity: 7 * 8)
+    let d = UnsafeMutablePointer<Double>.allocate(capacity: 7)
+    init() {
+        usedObs.initialize(repeating: 0, count: 64)
+        usedSlot.initialize(repeating: 0, count: 54)
+        M.initialize(repeating: 0, count: 56)
+        d.initialize(repeating: 0, count: 7)
     }
-    return LatticeCost(cost: cost, matches: matches, inliers: inliers, quadHits: quadHits, freeHits: freeHits, bodyHits: matches.count - freeHits)
+    deinit {
+        obs.deallocate()
+        kind.deallocate()
+        usedObs.deallocate()
+        usedSlot.deallocate()
+        M.deallocate()
+        d.deallocate()
+    }
+
+    /// このフレームの観測を入れる（ほかの計算の前に 1 回）
+    func load(_ markers: [LatticeMarker], _ quads: [LatticeQuad], _ o: FitOptions) {
+        self.o = o
+        nm = markers.count
+        nq = quads.count
+        let n = nm + nq
+        if n > cap {
+            obs.deallocate()
+            kind.deallocate()
+            usedObs.deallocate()
+            cap = n * 2
+            obs = UnsafeMutablePointer<Double>.allocate(capacity: cap * 12)
+            kind = UnsafeMutablePointer<Int>.allocate(capacity: cap)
+            usedObs = UnsafeMutablePointer<Int>.allocate(capacity: cap)
+            usedObs.initialize(repeating: 0, count: cap)
+        }
+        for l in [cand, hits, baseCand, still] { l.reserve(n * 54) }
+        for i in 0..<n {
+            let c = i < nm ? markers[i].corners : quads[i - nm].corners
+            let side = i < nm ? markers[i].side : quads[i - nm].side
+            let v = obs + i * 12
+            if i < nm {
+                v[0] = (c[0] + c[4]) / 2
+                v[1] = (c[1] + c[5]) / 2
+                kind[i] = markerKind(markers[i].id)
+            } else {
+                v[0] = (c[0] + c[2] + c[4] + c[6]) / 4
+                v[1] = (c[1] + c[3] + c[5] + c[7]) / 4
+                kind[i] = 3
+            }
+            v[2] = side
+            v[3] = JSMath.max(o.tolMin, o.tol * side)
+            for k in 0..<8 { v[4 + k] = c[k] }
+        }
+    }
+
+    // P の見えるマスに合いそうな観測を out に並べる（ずれの小さい順）
+    private func collect(_ P: SlotProj, _ wide: Double, _ out: MatchList) {
+        let seenN = P.seenN
+        let pp = P.p, ok = P.ok, free = P.free, res = out.p
+        var n = 0
+        for i in 0..<nm {
+            let v = obs + i * 12
+            let mx = v[0], my = v[1], mc = v + 4
+            let tol = v[3] * wide
+            let tol2 = tol * tol
+            let lim = sq(v[2] * 1.5 + tol)
+            let list = P.seen + kind[i] * 54
+            for q in 0..<seenN[kind[i]] {
+                let s = list[q]
+                let b = pp + s * 10
+                if sq(b[0] - mx) + sq(b[1] - my) > lim { continue }
+                if ok[s] == 1 {
+                    _ = P.corners(s)
+                    ok[s] = 2
+                }
+                // 四隅のずれ² の合計がいちばん小さい向き。許すずれ（4 tol²）か今までの最小に届いた向きは途中でやめる
+                var bd = tol2 * 4
+                var br = -1
+                for r in 0..<4 {
+                    var d = 0.0
+                    for k in 0..<4 {
+                        let j = 2 + 2 * ((k &+ r) & 3)
+                        d += sq(b[j] - mc[2 * k]) + sq(b[j + 1] - mc[2 * k + 1])
+                        if d >= bd { break }
+                    }
+                    if d < bd {
+                        bd = d
+                        br = r
+                    }
+                }
+                if br >= 0 {
+                    res[n] = LatticeMatch(obs: i, slot: s, rot: br, key: bd / 4 / tol2, free: free[s] != 0)
+                    n += 1
+                }
+            }
+        }
+        let list = P.seen + 3 * 54
+        for i in nm..<(nm + nq) {
+            let v = obs + i * 12
+            let tol = v[3] * wide
+            let tol2 = tol * tol
+            for q in 0..<seenN[3] {
+                let s = list[q]
+                let d = sq(pp[s * 10] - v[0]) + sq(pp[s * 10 + 1] - v[1])
+                if d < tol2 {
+                    res[n] = LatticeMatch(obs: i, slot: s, rot: 0, key: d / tol2, free: free[s] != 0)
+                    n += 1
+                }
+            }
+        }
+        out.n = n
+        out.sort()
+    }
+
+    // 同じマス・同じ観測は 1 回だけ使う
+    @inline(__always) private func take(_ m: LatticeMatch) -> Bool {
+        if usedObs[m.obs] == stamp || usedSlot[m.slot] == stamp { return false }
+        usedObs[m.obs] = stamp
+        usedSlot[m.slot] = stamp
+        return true
+    }
+
+    /// 写したマスに観測を当てる（hits に、ずれの小さい順）
+    func match(_ P: SlotProj, _ wide: Double) {
+        collect(P, wide, cand)
+        stamp += 1
+        var n = 0
+        for i in 0..<cand.n where take(cand.p[i]) {
+            hits.p[n] = cand.p[i]
+            n += 1
+        }
+        hits.n = n
+    }
+
+    @inline(__always) private func add(_ m: LatticeMatch, _ cost: inout Double) {
+        if m.obs < nm { cost += m.key - 1 } else { cost -= o.quadWeight * (1 - m.key) }
+    }
+
+    func cost(_ cam: LatticeCamera, _ pose: Rigid, _ turn: LatticeTurn?) -> LatticeCost {
+        proj.project(cam, pose, turn)
+        match(proj, 1)
+        var c = LatticeCost(cost: Double(nm), matches: Array(UnsafeBufferPointer(start: hits.p, count: hits.n)), inliers: 0, quadHits: 0, freeHits: 0, bodyHits: 0)
+        for m in c.matches {
+            add(m, &c.cost)
+            if m.obs < nm { c.inliers += 1 } else { c.quadHits += 1 }
+            if m.free { c.freeHits += 1 }
+        }
+        c.bodyHits = c.matches.count - c.freeHits
+        return c
+    }
+
+    /// 探し始めの姿勢（scanTurn の前に、姿勢ごとに 1 回）。回っていないマスの候補は、どの層のどの角度でも同じなので使い回す
+    func prepareScan(_ cam: LatticeCamera, _ pose: Rigid) {
+        base.project(cam, pose, nil)
+        collect(base, 1, baseCand)
+    }
+
+    /// 層の角度を around ± span で step ごとに試し、いちばん合う角度
+    func scanTurn(_ cam: LatticeCamera, _ pose: Rigid, _ axis: Int, _ layer: Int, _ around: Double, _ span: Double, _ step: Double) -> Double {
+        let geo = LatticeGeo.shared
+        var ns = 0
+        for i in 0..<baseCand.n where geo.pos[baseCand.p[i].slot * 3 + axis] != layer {
+            still.p[ns] = baseCand.p[i]
+            ns += 1
+        }
+        let S = still.p, F = cand.p
+        var best = around
+        var bc = Double.infinity
+        var a = around - span
+        while a <= around + span + 1e-9 {
+            scan.project(cam, pose, axis, layer, FdLibm.cos(a), FdLibm.sin(a), layerOnly: true)
+            collect(scan, 1, cand)
+            // 2 つの並びを合わせながら決める
+            stamp += 1
+            var c = Double(nm)
+            var i = 0, j = 0
+            let nf = cand.n
+            while i < ns || j < nf {
+                let m: LatticeMatch
+                if j >= nf || (i < ns && S[i].before(F[j])) {
+                    m = S[i]
+                    i += 1
+                } else {
+                    m = F[j]
+                    j += 1
+                }
+                if take(m) { add(m, &c) }
+            }
+            if c < bc - 1e-9 || (abs(c - bc) < 1e-9 && abs(a - around) < abs(best - around)) {
+                bc = c
+                best = a
+            }
+            a += step
+        }
+        return best
+    }
+}
+
+extension SlotProj {
+    func project(_ cam: LatticeCamera, _ pose: Rigid, _ turn: LatticeTurn?) {
+        if let tr = turn { project(cam, pose, tr.axis, tr.layer, FdLibm.cos(tr.angle), FdLibm.sin(tr.angle)) } else { project(cam, pose, -1, 0, 1, 0) }
+    }
 }
 
 private let WIDEN: [Double] = [3, 2, 1.5]
 
 /// 姿勢と層の角度を合わせる（当てるマスを毎回決め直すガウス・ニュートン）
-func refineLattice(_ cam: LatticeCamera, _ pose0: LatticePose, _ turn0: LatticeTurn?, _ markers: [LatticeMarker], _ quads: [LatticeQuad], _ o: FitOptions, _ w: LatticeWork) -> (pose: LatticePose, turn: LatticeTurn?) {
-    let g = LatticeGeo.shared
-    var pose = pose0
+func refineLattice(_ cam: LatticeCamera, _ pose0: Rigid, _ turn0: LatticeTurn?, _ o: FitOptions, _ w: LatticeWork) -> (pose: Rigid, turn: LatticeTurn?) {
+    let geo = LatticeGeo.shared
+    var g = pose0
     var turn = turn0
-    let np = 6 + (turn != nil ? 1 : 0)
-    let Af = w.Af, b = w.b, ju = w.ju, jv = w.jv
+    let np = turn != nil ? 7 : 6
     let f = cam.f, cx = cam.cx, cy = cam.cy
-    var it = 0
-    while it < o.iterations {
-        defer { it += 1 }
-        let wide = it < WIDEN.count ? WIDEN[it] : 1
-        let matches = matchLattice(cam, pose, turn, markers, quads, o, w, wide)
-        if matches.isEmpty { break }
-        Af.update(repeating: 0, count: np * np)
-        b.update(repeating: 0, count: np)
-        let R = pose.R, t = pose.t
-        let r0 = R[0], r1 = R[1], r2 = R[2], r3 = R[3], r4 = R[4], r5 = R[5], r6 = R[6], r7 = R[7], r8 = R[8]
-        let t0 = t[0], t1 = t[1], t2 = t[2]
-        let axis = turn?.axis ?? -1
+    let axis = turn?.axis ?? -1
+    let e0: Double = axis == 0 ? 1 : 0
+    let e1: Double = axis == 1 ? 1 : 0
+    let e2: Double = axis == 2 ? 1 : 0
+    let M = w.M, d = w.d
+    for it in 0..<o.iterations {
+        let wide = it < 3 ? WIDEN[it] : 1
         let cs = turn != nil ? FdLibm.cos(turn!.angle) : 1
         let sn = turn != nil ? FdLibm.sin(turn!.angle) : 0
-        let e0: Double = axis == 0 ? 1 : 0
-        let e1: Double = axis == 1 ? 1 : 0
-        let e2: Double = axis == 2 ? 1 : 0
-        @inline(__always) func addPoint(_ X0: Double, _ X1: Double, _ X2: Double, _ free: Bool, _ u: Double, _ v: Double, _ wt: Double) {
-            var x0 = X0, x1 = X1, x2 = X2
-            if free && axis >= 0 { rot3(axis, cs, sn, &x0, &x1, &x2) }
-            let a0 = r0 * x0 + r1 * x1 + r2 * x2
-            let a1 = r3 * x0 + r4 * x1 + r5 * x2
-            let a2 = r6 * x0 + r7 * x1 + r8 * x2
-            let pc0 = a0 + t0
-            let pc1 = a1 + t1
-            let z = a2 + t2
-            if z < 0.5 { return }
-            let pu = cx + (f * pc0) / z
-            let pv = cy + (f * pc1) / z
-            let du0 = f / z
-            let du1 = 0.0
-            let du2 = (-f * pc0) / (z * z)
-            let dv0 = 0.0
-            let dv1 = f / z
-            let dv2 = (-f * pc1) / (z * z)
-            @inline(__always) func col(_ i: Int, _ c0: Double, _ c1: Double, _ c2: Double) {
-                ju[i] = du0 * c0 + du1 * c1 + du2 * c2
-                jv[i] = dv0 * c0 + dv1 * c1 + dv2 * c2
-            }
-            col(0, 0, -a2, a1)
-            col(1, a2, 0, -a0)
-            col(2, -a1, a0, 0)
-            col(3, 1, 0, 0)
-            col(4, 0, 1, 0)
-            col(5, 0, 0, 1)
-            if axis >= 0 {
-                if free {
+        w.proj.project(cam, g, axis, turn?.layer ?? 0, cs, sn)
+        w.match(w.proj, wide)
+        if w.hits.n == 0 { break }
+        // 正規方程式（上の三角だけ）。点の左右・上下のずれ ru・rv の、傾き 3・場所 3・層の角度 1 についての傾き ju・jv のうち、
+        // いつも 0 の所（ju[4]・jv[3]）は掛けずに飛ばす
+        var b0 = 0.0, b1 = 0.0, b2 = 0.0, b3 = 0.0, b4 = 0.0, b5 = 0.0, b6 = 0.0
+        var a00 = 0.0, a01 = 0.0, a02 = 0.0, a03 = 0.0, a04 = 0.0, a05 = 0.0, a06 = 0.0
+        var a11 = 0.0, a12 = 0.0, a13 = 0.0, a14 = 0.0, a15 = 0.0, a16 = 0.0
+        var a22 = 0.0, a23 = 0.0, a24 = 0.0, a25 = 0.0, a26 = 0.0
+        var a33 = 0.0, a35 = 0.0, a36 = 0.0, a44 = 0.0, a45 = 0.0, a46 = 0.0, a55 = 0.0, a56 = 0.0, a66 = 0.0
+        for i in 0..<w.hits.n {
+            let m = w.hits.p[i]
+            let ob = w.obs + m.obs * 12
+            let isMarker = m.obs < w.nm
+            let X = isMarker ? geo.corners + (m.slot * 4 + m.rot) * 12 : geo.c + m.slot * 3
+            let uv = isMarker ? ob + 4 : ob
+            let wt = isMarker ? 1 : 4 * o.quadWeight
+            for k in 0..<(isMarker ? 4 : 1) {
+                var x0 = X[k * 3], x1 = X[k * 3 + 1], x2 = X[k * 3 + 2]
+                if m.free { rot3(axis, cs, sn, &x0, &x1, &x2) }
+                let p0 = g.r0 * x0 + g.r1 * x1 + g.r2 * x2
+                let p1 = g.r3 * x0 + g.r4 * x1 + g.r5 * x2
+                let p2 = g.r6 * x0 + g.r7 * x1 + g.r8 * x2
+                let pc0 = p0 + g.t0
+                let pc1 = p1 + g.t1
+                let z = p2 + g.t2
+                if z < 0.5 { continue }
+                let q = (f * SIMD2(pc0, pc1)) / z
+                let ru = uv[2 * k] - (cx + q.x)
+                let rv = uv[2 * k + 1] - (cy + q.y)
+                let s = f / z
+                let w = (-f * SIMD2(pc0, pc1)) / (z * z)
+                let u5 = w.x, v5 = w.y
+                let u0 = u5 * p1, v0 = v5 * p1 - s * p2
+                let u1 = s * p2 - u5 * p0, v1 = -(v5 * p0)
+                let u2 = -(s * p1), v2 = s * p0
+                b0 += wt * (u0 * ru + v0 * rv)
+                b1 += wt * (u1 * ru + v1 * rv)
+                b2 += wt * (u2 * ru + v2 * rv)
+                b3 += wt * (s * ru)
+                b4 += wt * (s * rv)
+                b5 += wt * (u5 * ru + v5 * rv)
+                a00 += wt * (u0 * u0 + v0 * v0)
+                a01 += wt * (u0 * u1 + v0 * v1)
+                a02 += wt * (u0 * u2 + v0 * v2)
+                a03 += wt * (u0 * s)
+                a04 += wt * (v0 * s)
+                a05 += wt * (u0 * u5 + v0 * v5)
+                a11 += wt * (u1 * u1 + v1 * v1)
+                a12 += wt * (u1 * u2 + v1 * v2)
+                a13 += wt * (u1 * s)
+                a14 += wt * (v1 * s)
+                a15 += wt * (u1 * u5 + v1 * v5)
+                a22 += wt * (u2 * u2 + v2 * v2)
+                a23 += wt * (u2 * s)
+                a24 += wt * (v2 * s)
+                a25 += wt * (u2 * u5 + v2 * v5)
+                a33 += wt * (s * s)
+                a35 += wt * (s * u5)
+                a44 += wt * (s * s)
+                a45 += wt * (s * v5)
+                a55 += wt * (u5 * u5 + v5 * v5)
+                if m.free {
                     let k0 = e1 * x2 - e2 * x1
                     let k1 = e2 * x0 - e0 * x2
                     let k2 = e0 * x1 - e1 * x0
-                    col(6, r0 * k0 + r1 * k1 + r2 * k2, r3 * k0 + r4 * k1 + r5 * k2, r6 * k0 + r7 * k1 + r8 * k2)
-                } else { col(6, 0, 0, 0) }
-            }
-            let ru = u - pu
-            let rv = v - pv
-            for i in 0..<np {
-                b[i] += wt * (ju[i] * ru + jv[i] * rv)
-                for j in i..<np { Af[i * np + j] += wt * (ju[i] * ju[j] + jv[i] * jv[j]) }
-            }
-        }
-        for m in matches {
-            if m.obs < markers.count {
-                let mk = markers[m.obs]
-                for k in 0..<4 {
-                    let p = ((m.slot * 4 + m.rot) * 4 + k) * 3
-                    addPoint(g.corners[p], g.corners[p + 1], g.corners[p + 2], m.free, mk.corners[2 * k], mk.corners[2 * k + 1], 1)
+                    let c0 = g.r0 * k0 + g.r1 * k1 + g.r2 * k2
+                    let c1 = g.r3 * k0 + g.r4 * k1 + g.r5 * k2
+                    let c2 = g.r6 * k0 + g.r7 * k1 + g.r8 * k2
+                    let u6 = s * c0 + u5 * c2, v6 = s * c1 + v5 * c2
+                    b6 += wt * (u6 * ru + v6 * rv)
+                    a06 += wt * (u0 * u6 + v0 * v6)
+                    a16 += wt * (u1 * u6 + v1 * v6)
+                    a26 += wt * (u2 * u6 + v2 * v6)
+                    a36 += wt * (s * u6)
+                    a46 += wt * (s * v6)
+                    a56 += wt * (u5 * u6 + v5 * v6)
+                    a66 += wt * (u6 * u6 + v6 * v6)
                 }
-            } else {
-                let q = quads[m.obs - markers.count]
-                let p = m.slot * 3
-                addPoint(g.c[p], g.c[p + 1], g.c[p + 2], m.free, (q.corners[0] + q.corners[2] + q.corners[4] + q.corners[6]) / 4, (q.corners[1] + q.corners[3] + q.corners[5] + q.corners[7]) / 4, 4 * o.quadWeight)
             }
         }
-        var A = [[Double]](repeating: [Double](repeating: 0, count: np), count: np)
-        var bb = [Double](repeating: 0, count: np)
-        for i in 0..<np {
-            bb[i] = b[i]
-            for j in 0..<np { A[i][j] = i <= j ? Af[i * np + j] : Af[j * np + i] }
+        @inline(__always) func row(_ i: Int, _ x0: Double, _ x1: Double, _ x2: Double, _ x3: Double, _ x4: Double, _ x5: Double, _ x6: Double, _ b: Double) {
+            let r = M + i * 8
+            r[0] = x0
+            r[1] = x1
+            r[2] = x2
+            r[3] = x3
+            r[4] = x4
+            r[5] = x5
+            r[6] = x6
+            r[np] = b
+            r[i] = r[i] * 1.0001 + 1e-6
         }
-        for i in 0..<np { A[i][i] = A[i][i] * 1.0001 + 1e-6 }
-        guard let d = solveLin(A, bb) else { break }
-        pose = LatticePose(R: orthonormal(mulRR(expRot([d[0], d[1], d[2]]), pose.R)), t: [pose.t[0] + d[3], pose.t[1] + d[4], pose.t[2] + d[5]])
+        row(0, a00, a01, a02, a03, a04, a05, a06, b0)
+        row(1, a01, a11, a12, a13, a14, a15, a16, b1)
+        row(2, a02, a12, a22, a23, a24, a25, a26, b2)
+        row(3, a03, a13, a23, a33, 0, a35, a36, b3)
+        row(4, a04, a14, a24, 0, a44, a45, a46, b4)
+        row(5, a05, a15, a25, a35, a45, a55, a56, b5)
+        if np == 7 { row(6, a06, a16, a26, a36, a46, a56, a66, b6) }
+        if !solveFlat(M, np, d) { break }
+        g.move(d[0], d[1], d[2], d[3], d[4], d[5])
         if turn != nil { turn!.angle += d[6] }
-        if JSMath.hypot(d) < 1e-4 && wide == 1 { break }
+        if wide == 1 && JSMath.hypot(UnsafeBufferPointer(start: d, count: np)) < 1e-4 { break }
     }
-    return (pose, turn)
+    return (g, turn)
+}
+
+/// 連立方程式（n × n と右辺を 1 行 8 個ずつ並べた M。書きつぶす）。解けなければ false
+private func solveFlat(_ M: UnsafeMutablePointer<Double>, _ n: Int, _ out: UnsafeMutablePointer<Double>) -> Bool {
+    // 行を入れ替える代わりに行の番号を入れ替える（値は同じ）
+    var row = SIMD8<Int>(0, 8, 16, 24, 32, 40, 48, 56)
+    for c in 0..<n {
+        var p = c
+        for r in Swift.stride(from: c + 1, to: n, by: 1) where abs(M[row[r] + c]) > abs(M[row[p] + c]) { p = r }
+        if abs(M[row[p] + c]) < 1e-12 { return false }
+        let rp = row[p]
+        row[p] = row[c]
+        row[c] = rp
+        let R = M + rp
+        for r in 0..<n where r != c {
+            let Q = M + row[r]
+            let k = Q[c] / R[c]
+            // 消した列（c まで）はもう読まない
+            for j in (c + 1)...n { Q[j] -= k * R[j] }
+        }
+    }
+    for i in 0..<n { out[i] = M[row[i] + n] / M[row[i] + i] }
+    return true
 }
 
 func solveLin(_ A: [[Double]], _ b: [Double]) -> [Double]? {
@@ -674,25 +949,6 @@ private func planePose(_ cam: LatticeCamera, _ X: [[Double]], _ uv: [Double]) ->
     let R = mulRR(Rp, Bt)
     let Rc = mulRV(R, c)
     return LatticePose(R: R, t: [tp[0] - Rc[0], tp[1] - Rc[1], tp[2] - Rc[2]])
-}
-
-private func scanTurn(_ cam: LatticeCamera, _ pose: LatticePose, _ axis: Int, _ layer: Int, _ around: Double, _ span: Double, _ step: Double, _ markers: [LatticeMarker], _ quads: [LatticeQuad], _ o: FitOptions, _ w: LatticeWork) -> Double {
-    var best = around
-    var bc = Double.infinity
-    let P = w.scan
-    projectSlots(cam, pose, LatticeTurn(axis: axis, layer: layer, angle: 0), P, 2)
-    var a = around - span
-    while a <= around + span + 1e-9 {
-        let turn = LatticeTurn(axis: axis, layer: layer, angle: a)
-        projectSlots(cam, pose, turn, P, 1)
-        let c = latticeCost(cam, pose, turn, markers, quads, o, w, P).cost
-        if c < bc - 1e-9 || (abs(c - bc) < 1e-9 && abs(a - around) < abs(best - around)) {
-            bc = c
-            best = a
-        }
-        a += step
-    }
-    return best
 }
 
 /// 姿勢 → いちばん近い 24 通りの向きの番号（カメラから見たマスは CAMERA_SLOTS[番号]）
@@ -806,7 +1062,7 @@ public final class LatticeTracker {
             var same = false
             if let tr = turn, tr.axis == a, tr.layer == layer { same = true }
             let ht = LatticeTurn(axis: a, layer: layer, angle: phi)
-            let cost = latticeCost(self.cam, hp, ht, markers, quads, o.fit, self.work)
+            let cost = work.cost(cam, Rigid(hp), ht)
             if cost.freeHits == 0 { continue }
             return (hp, ht, cost, same)
         }
@@ -818,6 +1074,7 @@ public final class LatticeTracker {
         var out = LatticeOut(t: t)
         let prevT = lastT
         lastT = t
+        work.load(markers, quads, o.fit)
         if pose == nil || t - lastSeen > o.lostMs {
             turn = nil
             prev = nil
@@ -836,16 +1093,18 @@ public final class LatticeTracker {
         }
         struct C { var pose: LatticePose; var turn: LatticeTurn?; var cost: LatticeCost; var score: Double }
         var cands: [C] = []
+        let from = Rigid(pose0)
+        work.prepareScan(cam, from)
         let add = { (turn: LatticeTurn?, span: Double, fresh: Bool) in
             var t0 = turn
             if let tr = turn, span > 0 {
-                t0 = LatticeTurn(axis: tr.axis, layer: tr.layer, angle: scanTurn(self.cam, pose0, tr.axis, tr.layer, tr.angle, span, o.scanStep, markers, quads, o.fit, self.work))
+                t0 = LatticeTurn(axis: tr.axis, layer: tr.layer, angle: self.work.scanTurn(self.cam, from, tr.axis, tr.layer, tr.angle, span, o.scanStep))
             }
-            let r = refineLattice(self.cam, pose0, t0, markers, quads, o.fit, self.work)
-            let cost = latticeCost(self.cam, r.pose, r.turn, markers, quads, o.fit, self.work)
+            let r = refineLattice(self.cam, from, t0, o.fit, self.work)
+            let cost = self.work.cost(self.cam, r.pose, r.turn)
             if r.turn != nil && (cost.freeHits == 0 || cost.bodyHits == 0) { return }
             let score = cost.cost + (r.turn != nil ? o.freePenalty + (fresh ? o.startPenalty : 0) : 0)
-            cands.append(C(pose: r.pose, turn: r.turn, cost: cost, score: score))
+            cands.append(C(pose: r.pose.pose, turn: r.turn, cost: cost, score: score))
         }
         add(nil, 0, false)
         if let tr = turn { add(LatticeTurn(axis: tr.axis, layer: tr.layer, angle: tr.angle), QUARTER / 2, false) }
@@ -935,9 +1194,9 @@ public final class LatticeTracker {
         var best: (pose: LatticePose, cost: LatticeCost)?
         for m in markers {
             for p0 in posesFromMarker(cam, m) {
-                let r = refineLattice(cam, p0, nil, markers, quads, o.fit, work)
-                let cost = latticeCost(cam, r.pose, nil, markers, quads, o.fit, work)
-                if best == nil || cost.cost < best!.cost.cost { best = (r.pose, cost) }
+                let r = refineLattice(cam, Rigid(p0), nil, o.fit, work)
+                let cost = work.cost(cam, r.pose, nil)
+                if best == nil || cost.cost < best!.cost.cost { best = (r.pose.pose, cost) }
             }
             if let b = best, b.cost.inliers == markers.count { break }
         }
