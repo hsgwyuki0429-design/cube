@@ -33,6 +33,8 @@ import { turnMs } from "./turnTiming";
 
 // 面 U R F D L B の色（明るい標準配色。スピードキューブのステッカーに近い色）
 export const FACE_COLORS = ["#f4f5f0", "#e3263a", "#13b255", "#ffd42a", "#ff7a12", "#1f5fe0"];
+// 状態の色の番号にこれを入れたステッカーは黒で描く（読めていないマス: src/ui/ReadCube.tsx）
+export const UNREAD = 6;
 
 // 見る目線: 定点のときは少し上（緯度）・少し右（経度）から（3 面が見える）。カメラの向きに合わせるときは真正面から（カメラと同じ）
 const EYE_LAT = (26 * Math.PI) / 180;

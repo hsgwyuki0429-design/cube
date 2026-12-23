@@ -77,18 +77,18 @@ describe("回している途中で当てはめから層の回転が消えたと�
     return k;
   };
 
-  it("層を同じ速さで回し続け、1/4 回転で止める", () => {
+  it("層を半分の速さで回し続け、1/4 回転で止める。読めない間が何秒続いても途切れない", () => {
     const k = upTo45();
-    expect(k.step(fit(null, 460), same)!.turn!.angle / D).toBeCloseTo(46, 3);
-    expect(k.step(fit(null, 650), same)!.turn!.angle / D).toBeCloseTo(65, 3);
-    expect(k.step(fit(null, 1200), same)!.turn!.angle / D).toBeCloseTo(90, 3);
+    expect(k.step(fit(null, 460), same)!.turn!.angle / D).toBeCloseTo(45.5, 3);
+    expect(k.step(fit(null, 650), same)!.turn!.angle / D).toBeCloseTo(55, 3);
+    expect(k.step(fit(null, 5000), same)!.turn!.angle / D).toBeCloseTo(90, 3);
   });
 
   it("途中で 1 コマだけ戻っても、そこまでの速さで続ける", () => {
     const k = upTo45();
     k.step(fit(null, 460), same);
     k.step(fit(turn(47), 470), same);
-    expect(k.step(fit(null, 500), same)!.turn!.angle / D).toBeCloseTo(50, 3);
+    expect(k.step(fit(null, 490), same)!.turn!.angle / D).toBeCloseTo(48, 3);
   });
 
   it("キューブごと回ったことにされたら、残りは動かさず層の回りとして描く", () => {
