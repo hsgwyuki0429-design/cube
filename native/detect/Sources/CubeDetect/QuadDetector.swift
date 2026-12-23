@@ -78,7 +78,8 @@ public final class QuadDetector {
     private var vs = 0
     private var stride = 0
     private var v: [UInt8] = []
-    private var col: [Int32] = []
+    private var sums: [UInt16] = []
+    private var dark: [UInt8] = []
     private var words: [UInt32] = []
     private var reg = Region(x: 0, y: 0, w: 0, h: 0)
     // ラン・成分
@@ -118,6 +119,13 @@ public final class QuadDetector {
 
     /// region: 画像のこの部分だけで検出する。角の座標は画像全体の座標で返す
     public func detect(_ img: PixelImage, region: Region? = nil) -> [Marker] {
+        // 画素を読む所を画像の種類ごとのコードにする（PixelImage のままだと 1 点ごとに呼び先を引く）
+        if let yuv = img as? YUVImage { return run(yuv, region: region) }
+        if let packed = img as? PackedImage { return run(packed, region: region) }
+        return run(img, region: region)
+    }
+
+    private func run<Img: PixelImage>(_ img: Img, region: Region?) -> [Marker] {
         let r = region ?? Region(x: 0, y: 0, w: img.width, h: img.height)
         stats = QuadStats()
         if r.w < 24 || r.h < 24 { return [] }
@@ -157,7 +165,7 @@ public final class QuadDetector {
     }
 
     // 符号は読めないが、マーカーらしい（5×5 の点で、縁が暗く中に明るい点が少しある）四角か（JS の looksLikeMarker と同じ）
-    private func looksLikeMarker(_ img: PixelImage, _ q: [Pt]) -> Bool {
+    private func looksLikeMarker<Img: PixelImage>(_ img: Img, _ q: [Pt]) -> Bool {
         guard let H = squareToQuad(q) else { return false }
         let W = img.width
         let Hh = img.height
@@ -191,53 +199,116 @@ public final class QuadDetector {
         return border <= 4 && inBright >= 1 && inBright <= 8
     }
 
-    // ---- 二値化（src/aruco/quadDetect.ts の JsThresholder と同じ）----
+    // ---- 二値化（src/aruco/quadDetect.ts の JsThresholder と同じ答え）----
     private func layout(_ w: Int, _ h: Int) {
         vs = ((w + 15) >> 3) << 3
         stride = ((w + 39) >> 5) << 2
         if v.count < vs * h { v = [UInt8](repeating: 0, count: vs * h) }
-        if col.count < w + 32 { col = [Int32](repeating: 0, count: w + 32) }
         let n = (stride >> 2) * h
         if words.count < n { words = [UInt32](repeating: 0, count: n) }
     }
 
+    /// 試験用: 明るさの面 lum（幅 w）を窓 win で二値化した 0/1（1 = 暗い）
+    func thresholdForTest(_ lum: [UInt8], w: Int, h: Int, win: Int, c: Int) -> [UInt8] {
+        layout(w, h)
+        reg = Region(x: 0, y: 0, w: w, h: h)
+        for y in 0..<h { for x in 0..<vs { v[y * vs + x] = x < w ? lum[y * w + x] : 0 } }
+        threshold(win, c)
+        let sw = stride >> 2
+        var out = [UInt8](repeating: 0, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w where words[y * sw + (x >> 5)] & (UInt32(1) << UInt32(x & 31)) != 0 { out[y * w + x] = 1 }
+        }
+        return out
+    }
+
+    // 窓の合計は最大 15×15×255 = 57,375 で 16 ビットに収まる。どのループも前の画素の答えを使わない形にして、コンパイラに 8〜16 画素ずつの
+    // 計算（NEON・SSE）にさせる。横の合計を 1 画素ずつ足し引きする書き方（JS の形）だと 1 画素ずつにしかならない
     private func threshold(_ win: Int, _ c: Int) {
         let w = reg.w, h = reg.h, vs = self.vs
         let sw = stride >> 2
         let half = win >> 1
-        let area = Int32(win * win)
-        let C = Int32(c)
+        let area = UInt16(win * win)
+        let C = UInt16(c)
+        // 1 行ぶんの作業場所（右の余りは 0 のまま）: 縦の合計・横 2/4/8 個の合計・暗いか
+        let n = w + 48
+        if sums.count < n * 4 { sums = [UInt16](repeating: 0, count: n * 4) }
+        if dark.count < n { dark = [UInt8](repeating: 0, count: n) }
         v.withUnsafeBufferPointer { vb in
-            col.withUnsafeMutableBufferPointer { cb in
-                words.withUnsafeMutableBufferPointer { wb in
-                    let v = vb.baseAddress!, col = cb.baseAddress!, words = wb.baseAddress!
-                    words.update(repeating: 0, count: sw * h)
-                    col.update(repeating: 0, count: cb.count)
-                    if h < win { return }
-                    for y in 0..<(win - 1) {
-                        let o = v + y * vs
-                        for x in 0..<w { col[x] &+= Int32(o[x]) }
-                    }
-                    for y in half..<(h - half) {
-                        let a = v + (y + half) * vs
-                        for x in 0..<w { col[x] &+= Int32(a[x]) }
-                        if y > half {
-                            let b = v + (y - half - 1) * vs
-                            for x in 0..<w { col[x] &-= Int32(b[x]) }
+            sums.withUnsafeMutableBufferPointer { cb in
+                dark.withUnsafeMutableBufferPointer { db in
+                    words.withUnsafeMutableBufferPointer { wb in
+                        let v = vb.baseAddress!, words = wb.baseAddress!, dark = db.baseAddress!
+                        let col = cb.baseAddress!, s2 = col + n, s4 = s2 + n, s8 = s4 + n
+                        words.update(repeating: 0, count: sw * h)
+                        col.update(repeating: 0, count: n)
+                        dark.update(repeating: 0, count: n)
+                        if h < win { return }
+                        for y in 0..<(win - 1) {
+                            let o = v + y * vs
+                            for x in 0..<w { col[x] &+= UInt16(o[x]) }
                         }
-                        let vo = v + y * vs
-                        let wo = words + y * sw
-                        var sum: Int32 = 0
-                        for k in 0..<win { sum &+= col[8 - half + k] }
-                        var x = 8
-                        while x < w {
-                            if (Int32(vo[x]) &+ C) &* area < sum { wo[x >> 5] |= UInt32(1) &<< UInt32(x & 31) }
-                            sum &+= col[x &- half &+ win] &- col[x &- half]
-                            x &+= 1
+                        for y in half..<(h - half) {
+                            let a = v + (y + half) * vs
+                            if y > half {
+                                let b = v + (y - half - 1) * vs
+                                for x in 0..<w { col[x] = col[x] &+ UInt16(a[x]) &- UInt16(b[x]) }
+                            } else {
+                                for x in 0..<w { col[x] &+= UInt16(a[x]) }
+                            }
+                            rowSums(col, s2, s4, s8, w, win)
+                            // s8[x] = 画素 x + half のまわりの窓の合計
+                            let vo = v + y * vs + half
+                            let dk = dark + half
+                            for x in 0..<max(0, w - half) { dk[x] = (UInt16(vo[x]) &+ C) &* area < s8[x] ? 1 : 0 }
+                            // 左の 8 画素は読まない
+                            UnsafeMutableRawPointer(dark).storeBytes(of: 0, as: UInt64.self)
+                            packBits(dark, words + y * sw, (w + 31) >> 5)
                         }
                     }
                 }
             }
+        }
+    }
+
+    // out[x] = col[x] 〜 col[x + win − 1] の合計（2 個・4 個・8 個の合計を作って組み合わせる。途中であふれても 16 ビットの引き算で戻る）
+    @inline(__always)
+    private func rowSums(_ col: UnsafePointer<UInt16>, _ s2: UnsafeMutablePointer<UInt16>, _ s4: UnsafeMutablePointer<UInt16>, _ out: UnsafeMutablePointer<UInt16>, _ n: Int, _ win: Int) {
+        // 添字の足し算（あふれの確かめが入る）をループの中に置くと 1 画素ずつになるので、ずらした先頭を先に作る
+        switch win {
+        case 5:
+            let c1 = col + 1, c2 = col + 2, c3 = col + 3, c4 = col + 4
+            for x in 0..<n { out[x] = col[x] &+ c1[x] &+ c2[x] &+ c3[x] &+ c4[x] }
+        case 11:
+            let c1 = col + 1, c10 = col + 10, d2 = s2 + 2, d8 = s2 + 8, e4 = s4 + 4
+            for x in 0..<(n + 10) { s2[x] = col[x] &+ c1[x] }
+            for x in 0..<(n + 8) { s4[x] = s2[x] &+ d2[x] }
+            for x in 0..<n { out[x] = s4[x] &+ e4[x] &+ d8[x] &+ c10[x] }
+        case 15:
+            let c1 = col + 1, c14 = col + 14, d2 = s2 + 2, d12 = s2 + 12, e4 = s4 + 4, e8 = s4 + 8
+            for x in 0..<(n + 14) { s2[x] = col[x] &+ c1[x] }
+            for x in 0..<(n + 12) { s4[x] = s2[x] &+ d2[x] }
+            for x in 0..<n { out[x] = s4[x] &+ e4[x] &+ e8[x] &+ d12[x] &+ c14[x] }
+        default:
+            for x in 0..<n { out[x] = col[x] }
+            for k in 1..<win {
+                let ck = col + k
+                for x in 0..<n { out[x] &+= ck[x] }
+            }
+        }
+    }
+
+    // 0/1 のバイト 32 個 → 1 語（下の桁が左の画素）。8 バイトずつ、掛け算 1 回で上の 8 桁に集める
+    @inline(__always)
+    private func packBits(_ dark: UnsafePointer<UInt8>, _ out: UnsafeMutablePointer<UInt32>, _ count: Int) {
+        let p = UnsafeRawPointer(dark)
+        for j in 0..<count {
+            var b: UInt32 = 0
+            for k in 0..<4 {
+                let x = p.loadUnaligned(fromByteOffset: j * 32 + k * 8, as: UInt64.self)
+                b |= UInt32(truncatingIfNeeded: (x &* 0x0102_0408_1020_4080) >> 56) &<< UInt32(k * 8)
+            }
+            out[j] = b
         }
     }
 
@@ -249,7 +320,7 @@ public final class QuadDetector {
     }
 
     // 窓 1 つ分: 二値化 → ラン → 連結成分 → 四隅 → 符号
-    private func pass(_ img: PixelImage, _ r: Region, _ win: Int, _ found: inout [Int: [Found]], _ order: inout [Int]) {
+    private func pass<Img: PixelImage>(_ img: Img, _ r: Region, _ win: Int, _ found: inout [Int: [Found]], _ order: inout [Int]) {
         let w = r.w, h = r.h
         var t0 = nowMs()
         threshold(win, options.c)
@@ -260,35 +331,45 @@ public final class QuadDetector {
         var nRuns = 0
         let lastWord = (w - 1) >> 5
         let lastMask: UInt32 = w & 31 != 0 ? (UInt32(1) << UInt32(w & 31)) &- 1 : UInt32.max
-        // ビット列 → ラン
+        // ビット列 → ラン。1 行のランは多くて (w + 1) / 2 個なので、行の前に場所を確かめておき、行の中では配列の確かめをしない
         for y in 0..<h {
             rowStart[y] = Int32(nRuns)
-            let o = y * sw
-            var prev: UInt32 = 0
-            var start = -1
-            for j in 0...lastWord {
-                let bits = j == lastWord ? words[o + j] & lastMask : words[o + j]
-                var t = bits ^ ((bits &<< 1) | prev)
-                prev = bits >> 31
-                while t != 0 {
-                    let x = j * 32 + t.trailingZeroBitCount
-                    t &= t &- 1
-                    if start < 0 { start = x } else {
-                        if nRuns >= runX0.count { grow(nRuns) }
-                        runX0[nRuns] = Int32(start)
-                        runX1[nRuns] = Int32(x - 1)
-                        runY[nRuns] = Int32(y)
-                        nRuns += 1
-                        start = -1
+            if nRuns + w / 2 + 1 > runX0.count { grow(nRuns + w / 2 + 1) }
+            nRuns = words.withUnsafeBufferPointer { wb in
+                runX0.withUnsafeMutableBufferPointer { x0b in
+                    runX1.withUnsafeMutableBufferPointer { x1b in
+                        runY.withUnsafeMutableBufferPointer { yb in
+                            let row = wb.baseAddress! + y * sw
+                            let X0 = x0b.baseAddress!, X1 = x1b.baseAddress!, Y = yb.baseAddress!
+                            var n = nRuns
+                            var prev: UInt32 = 0
+                            var start = -1
+                            for j in 0...lastWord {
+                                let bits = j == lastWord ? row[j] & lastMask : row[j]
+                                var t = bits ^ ((bits &<< 1) | prev)
+                                prev = bits >> 31
+                                while t != 0 {
+                                    let x = j * 32 + t.trailingZeroBitCount
+                                    t &= t &- 1
+                                    if start < 0 { start = x } else {
+                                        X0[n] = Int32(start)
+                                        X1[n] = Int32(x - 1)
+                                        Y[n] = Int32(y)
+                                        n += 1
+                                        start = -1
+                                    }
+                                }
+                            }
+                            if start >= 0 {
+                                X0[n] = Int32(start)
+                                X1[n] = Int32(w - 1)
+                                Y[n] = Int32(y)
+                                n += 1
+                            }
+                            return n
+                        }
                     }
                 }
-            }
-            if start >= 0 {
-                if nRuns >= runX0.count { grow(nRuns) }
-                runX0[nRuns] = Int32(start)
-                runX1[nRuns] = Int32(w - 1)
-                runY[nRuns] = Int32(y)
-                nRuns += 1
             }
         }
         rowStart[h] = Int32(nRuns)
@@ -342,26 +423,35 @@ public final class QuadDetector {
                         }
                     }
                     // 成分ごとの大きさと、ランのつながり
-                    for i in 0..<nRuns {
-                        let root = Int(find(Int32(i)))
-                        let s = root * 5
-                        let x0 = X0[i], x1 = X1[i]
-                        next[i] = -1
-                        if root == i {
-                            stat[s] = x1 - x0 + 1
-                            stat[s + 1] = x0
-                            stat[s + 2] = x1
-                            stat[s + 3] = runY[i]
-                            stat[s + 4] = runY[i]
-                            tail[root] = Int32(i)
-                            continue
+                    runY.withUnsafeBufferPointer { yb in
+                        stat.withUnsafeMutableBufferPointer { sb in
+                            next.withUnsafeMutableBufferPointer { nb in
+                                tail.withUnsafeMutableBufferPointer { tb in
+                                    let Y = yb.baseAddress!, next = nb.baseAddress!, tail = tb.baseAddress!
+                                    for i in 0..<nRuns {
+                                        let root = Int(find(Int32(i)))
+                                        let s = sb.baseAddress! + root * 5
+                                        let x0 = X0[i], x1 = X1[i]
+                                        next[i] = -1
+                                        if root == i {
+                                            s[0] = x1 - x0 + 1
+                                            s[1] = x0
+                                            s[2] = x1
+                                            s[3] = Y[i]
+                                            s[4] = Y[i]
+                                            tail[root] = Int32(i)
+                                            continue
+                                        }
+                                        s[0] += x1 - x0 + 1
+                                        if x0 < s[1] { s[1] = x0 }
+                                        if x1 > s[2] { s[2] = x1 }
+                                        s[4] = Y[i]
+                                        next[Int(tail[root])] = Int32(i)
+                                        tail[root] = Int32(i)
+                                    }
+                                }
+                            }
                         }
-                        stat[s] += x1 - x0 + 1
-                        if x0 < stat[s + 1] { stat[s + 1] = x0 }
-                        if x1 > stat[s + 2] { stat[s + 2] = x1 }
-                        stat[s + 4] = runY[i]
-                        next[Int(tail[root])] = Int32(i)
-                        tail[root] = Int32(i)
                     }
                 }
             }
@@ -466,34 +556,9 @@ public final class QuadDetector {
             rx = [Int32](repeating: 0, count: rows * 2 + 8)
             ys = [Int32](repeating: 0, count: rows * 2 + 8)
         }
-        var y: Int32 = -1
-        var n = 0
-        var i = root
-        while i >= 0 {
-            if runY[i] != y {
-                y = runY[i]
-                ys[n] = y
-                lx[n] = runX0[i]
-                rx[n] = runX1[i]
-                n += 1
-            } else {
-                if runX0[i] < lx[n - 1] { lx[n - 1] = runX0[i] }
-                if runX1[i] > rx[n - 1] { rx[n - 1] = runX1[i] }
-            }
-            i = Int(next[i])
-        }
+        let n = rowEnds(root)
         if n < 3 { return nil }
-        var m = 0
-        func push(_ px: Double, _ py: Double, _ base: Int) {
-            while m - base >= 2 && (hx[m - 1] - hx[m - 2]) * (py - hy[m - 2]) - (hy[m - 1] - hy[m - 2]) * (px - hx[m - 2]) >= 0 { m -= 1 }
-            hx[m] = px
-            hy[m] = py
-            m += 1
-        }
-        for k in 0..<n { push(Double(lx[k]), Double(ys[k]), 0) }
-        let base = m - 1
-        for k in Swift.stride(from: n - 1, through: 0, by: -1) { push(Double(rx[k]), Double(ys[k]), base) }
-        if m > 1 && hx[m - 1] == hx[0] && hy[m - 1] == hy[0] { m -= 1 }
+        let m = hull(n)
         if m < 4 { return nil }
         var idx = Array(0..<m)
         while idx.count > 4 {
@@ -514,8 +579,72 @@ public final class QuadDetector {
         return quadArea(q) < 0 ? [q[0], q[3], q[2], q[1]] : q
     }
 
+    // 成分の行ごとの左端・右端（ys・lx・rx）。行の数を返す
+    private func rowEnds(_ root: Int) -> Int {
+        runX0.withUnsafeBufferPointer { x0b in
+            runX1.withUnsafeBufferPointer { x1b in
+                runY.withUnsafeBufferPointer { yb in
+                    next.withUnsafeBufferPointer { nb in
+                        lx.withUnsafeMutableBufferPointer { lb in
+                            rx.withUnsafeMutableBufferPointer { rb in
+                                ys.withUnsafeMutableBufferPointer { ysb in
+                                    let X0 = x0b.baseAddress!, X1 = x1b.baseAddress!, Y = yb.baseAddress!, next = nb.baseAddress!
+                                    let l = lb.baseAddress!, r = rb.baseAddress!, ys = ysb.baseAddress!
+                                    var y: Int32 = -1
+                                    var n = 0
+                                    var i = root
+                                    while i >= 0 {
+                                        if Y[i] != y {
+                                            y = Y[i]
+                                            ys[n] = y
+                                            l[n] = X0[i]
+                                            r[n] = X1[i]
+                                            n += 1
+                                        } else {
+                                            if X0[i] < l[n - 1] { l[n - 1] = X0[i] }
+                                            if X1[i] > r[n - 1] { r[n - 1] = X1[i] }
+                                        }
+                                        i = Int(next[i])
+                                    }
+                                    return n
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 行ごとの両端の点の凸包（hx・hy）。頂点の数を返す
+    private func hull(_ n: Int) -> Int {
+        lx.withUnsafeBufferPointer { l in
+            rx.withUnsafeBufferPointer { r in
+                ys.withUnsafeBufferPointer { ys in
+                    hx.withUnsafeMutableBufferPointer { hxb in
+                        hy.withUnsafeMutableBufferPointer { hyb in
+                            let hx = hxb.baseAddress!, hy = hyb.baseAddress!
+                            var m = 0
+                            @inline(__always) func push(_ px: Double, _ py: Double, _ base: Int) {
+                                while m - base >= 2 && (hx[m - 1] - hx[m - 2]) * (py - hy[m - 2]) - (hy[m - 1] - hy[m - 2]) * (px - hx[m - 2]) >= 0 { m -= 1 }
+                                hx[m] = px
+                                hy[m] = py
+                                m += 1
+                            }
+                            for k in 0..<n { push(Double(l[k]), Double(ys[k]), 0) }
+                            let base = m - 1
+                            for k in Swift.stride(from: n - 1, through: 0, by: -1) { push(Double(r[k]), Double(ys[k]), base) }
+                            if m > 1 && hx[m - 1] == hx[0] && hy[m - 1] == hy[0] { m -= 1 }
+                            return m
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // 5×5 のマスの中心付近を読み、枠が黒く、中の 3×3 が辞書のどれかに一致すれば ID と回転
-    private func decode(_ img: PixelImage, _ q: [Pt]) -> (id: Int, rot: Int, bad: Int)? {
+    private func decode<Img: PixelImage>(_ img: Img, _ q: [Pt]) -> (id: Int, rot: Int, bad: Int)? {
         guard let H = squareToQuad(q) else { return nil }
         let W = img.width, Hh = img.height
         var val = [Float](repeating: 0, count: 25)
@@ -735,7 +864,7 @@ public final class QuadDetector {
         return cur
     }
 
-    private func describe(_ img: PixelImage, _ id: Int, _ c0: [Double]) -> Marker {
+    private func describe<Img: PixelImage>(_ img: Img, _ id: Int, _ c0: [Double]) -> Marker {
         let c = c0.map { jsRound($0 * 10) / 10 }
         var side = 0.0
         for i in 0..<4 { side += hypot(c[((i + 1) % 4) * 2] - c[i * 2], c[((i + 1) % 4) * 2 + 1] - c[i * 2 + 1]) / 4 }
@@ -745,7 +874,7 @@ public final class QuadDetector {
     }
 
     // マスの中心付近（3×3 点）を読み、明るいマスの色・明るいマス − 黒いマスの差・明暗が符号どおりの割合
-    private func measure(_ img: PixelImage, _ pts: [Pt], _ bits: [UInt8]) -> (rgb: [Int], gray: Int, max: Int, fit: Double) {
+    private func measure<Img: PixelImage>(_ img: Img, _ pts: [Pt], _ bits: [UInt8]) -> (rgb: [Int], gray: Int, max: Int, fit: Double) {
         guard let H = squareToQuad(pts) else { return ([0, 0, 0], 0, 0, 0) }
         let W = img.width, Hh = img.height
         var sv = [Int](repeating: 0, count: 225)

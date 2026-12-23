@@ -142,11 +142,12 @@ GitHub のリリースにそのまま上げる（`src/native/upload.ts`・`nativ
 ## Swift で読む（2026-12-19。試し。実機ではまだ確かめていない → history の「Swift で読む」）
 
 240fps を全部読むには、読む所（検出）を Swift に移して 1 回だけ読み、ライブと精密解析で共有する（`?livefeed` の形）。1 フレーム 4ms 以下が目安。
-- `native/detect`（Swift のパッケージ `CubeDetect`）: `src/aruco/quadDetect.ts` をそのまま移したもの（同じ手順・同じ値）。画像は RGBA・BGRA（`PackedImage`）と
+- `native/detect`（Swift のパッケージ `CubeDetect`）: `src/aruco/quadDetect.ts` を移したもの（同じ手順・同じ値）。画像は RGBA・BGRA（`PackedImage`）と
   カメラの YUV 4:2:0（`YUVImage`。BT.709 のフルレンジ。max(R, G, B) は 2×2 画素ごとに色の足し分の最大を Y に足す）。ライブと同じ切り出し（直前のマーカーの
   周り・大きければ縦横半分: `LiveDetector`）
 - JS と同じか: `NDET_OUT=フォルダ npx vitest run -c vitest.debug.config.ts tests/debug/nativeDetect.debug.test.ts`（合成の場面・`NDET_REAL=` で実機の書き出しの
-  フレーム）→ `cd native/detect && CUBEDETECT_FIXTURES=フォルダ swift test`・`swift run -c release cubedetect-bench フォルダ`（1 枚の時間と段ごと）。CI は
+  フレーム）→ `cd native/detect && CUBEDETECT_FIXTURES=フォルダ swift test`・`swift run -c release cubedetect-bench フォルダ`（1 枚の時間と段ごと）。速さを変えるときは
+  実物の動画で前の版と時間・答えを比べる（`cubedetect-bench nv12`。使い方は `main.swift` の先頭）。CI は
   `.github/workflows/detect.yml`（Linux）。手元に Swift がなければ `docker run -v $PWD/native/detect:/src -w /src swift:6.0-noble swift test`
 - 実機で測る: 設定の「Swift の検出を測る」（`src/ui/DetectBenchPanel.tsx` → `HighFps.detectBench` → `DetectBench.swift`）。ネイティブのカメラのフレームを
   別の queue で 1 枚ずつ検出し（前の 1 枚を読み終えていなければ読まない）、読めた枚数/秒・1 枚の時間・段ごと・熱を 4 通り × 8 秒（240fps・周りだけ／録画あり／毎回全体、

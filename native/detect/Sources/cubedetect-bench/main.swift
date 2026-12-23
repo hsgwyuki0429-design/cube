@@ -1,4 +1,6 @@
 // 照合用の画像で、JS と同じに読めたかと 1 枚の時間を出す: swift run -c release cubedetect-bench フォルダ [繰り返し]
+// 実物の動画: swift run -c release cubedetect-bench nv12 a.nv12 1280 720 [答えの書き出し先]（アプリの読みと同じ LiveDetector・縮めない・四角あり。書き出しは検出を変える前と後で cmp する。
+//   材料は ffmpeg -noautorotate -i 240fps の書き出し -vf scale=out_range=full,format=nv12 -fps_mode passthrough -f rawvideo a.nv12）
 // キューブ当てはめ: swift run -c release cubedetect-bench lattice フォルダ（tests/debug/nativeLattice.debug.test.ts の書き出し）
 import CubeDetect
 import Foundation
@@ -31,6 +33,39 @@ if args[1] == "lattice" {
         }
         print(String(format: "%@: %d フレーム・JS と同じ %d・1 フレーム %.3fms", file, frames.count, sameN, best))
     }
+    exit(0)
+}
+if args[1] == "nv12" {
+    let w = Int(args[3])!, h = Int(args[4])!
+    let data = try Data(contentsOf: URL(fileURLWithPath: args[2]), options: .alwaysMapped)
+    var opt = QuadOptions()
+    opt.unread = true
+    let det = LiveDetector(options: opt, shrinkSide: .infinity)
+    var times: [Double] = [], stage = [Double](repeating: 0, count: 5), markers = 0, text = ""
+    data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+        let size = w * h * 3 / 2
+        for k in 0..<raw.count / size {
+            let p = raw.baseAddress!.assumingMemoryBound(to: UInt8.self) + k * size
+            // 読み込みの待ちを時間に入れない
+            var touch = 0
+            for i in stride(from: 0, to: size, by: 4096) { touch &+= Int(p[i]) }
+            let t0 = DispatchTime.now().uptimeNanoseconds
+            let found = det.detect(YUVImage(y: p, yRow: w, uv: p + w * h, uvRow: w, width: w, height: h))
+            times.append(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6)
+            let s = det.lastStats
+            for (j, v) in [s.msLuma, s.msThresh, s.msRuns, s.msComp, s.msCand].enumerated() { stage[j] += v }
+            markers += found.count
+            if touch < 0 || args.count > 5 {
+                for m in found { text += "\(k) \(m.id) \(m.corners) \(m.side) \(m.angle) \(m.rgb) \(m.contrastGray) \(m.contrastMax) \(m.fit)\n" }
+                for q in det.unread { text += "\(k) - \(q.corners) \(q.side)\n" }
+            }
+        }
+    }
+    if args.count > 5 { try text.write(toFile: args[5], atomically: true, encoding: .utf8) }
+    let n = Double(times.count)
+    times.sort()
+    print(String(format: "%d フレーム・マーカー %.2f 個: 1 枚 平均 %.2fms・中央 %.2fms・90%% %.2fms", times.count, Double(markers) / n, times.reduce(0, +) / n, times[times.count / 2], times[times.count * 9 / 10]))
+    print("段ごと（1 枚の平均 ms）: " + zip(["明るさ", "二値化", "ラン", "連結成分", "候補"], stage).map { String(format: "\($0) %.2f", $1 / n) }.joined(separator: "・"))
     exit(0)
 }
 let fixtures = try loadFixtures(args[1])

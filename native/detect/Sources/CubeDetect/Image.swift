@@ -104,28 +104,34 @@ public struct YUVImage: PixelImage {
     }
 
     public func fillMax(_ dst: UnsafeMutablePointer<UInt8>, vs: Int, region r: Region) {
-        // 切り出しの左端が奇数でも、色は画素 x の (x >> 1) を使う
-        var add = [Int16](repeating: 0, count: (r.w + 2) / 2 + 1)
-        for row in 0..<r.h {
-            let yy = r.y + row
-            let o = dst + row * vs
-            let ys = y + yy * yRow
-            if row == 0 || yy & 1 == 0 {
-                let us = uv + (yy >> 1) * uvRow
-                let c0 = r.x >> 1
-                let c1 = (r.x + r.w - 1) >> 1
-                for c in c0...c1 {
-                    let d = YUVImage.offsets(Int(us[c * 2]), Int(us[c * 2 + 1]))
-                    add[c - c0] = Int16(max(d.r, max(d.g, d.b)))
+        // 切り出しの左端が奇数でも、色は画素 x の (x >> 1) を使う。足し分は 2 行に 1 回、画素ごとに並べておき、行のループはコンパイラに
+        // 16 画素ずつの計算（NEON・SSE）にさせる
+        let c0 = r.x >> 1
+        let nc = ((r.x + r.w - 1) >> 1) - c0 + 1
+        let skip = r.x & 1
+        withUnsafeTemporaryAllocation(of: Int16.self, capacity: nc * 2) { ab in
+            let add = ab.baseAddress!
+            for row in 0..<r.h {
+                let yy = r.y + row
+                let o = dst + row * vs
+                if row == 0 || yy & 1 == 0 {
+                    let us = uv + (yy >> 1) * uvRow + c0 * 2
+                    for c in 0..<nc {
+                        let u = Int32(us[c * 2]) &- 128, v = Int32(us[c * 2 + 1]) &- 128
+                        let R = (1613 &* v) &>> 10, G = (-192 &* u &- 479 &* v) &>> 10, B = (1900 &* u) &>> 10
+                        let m = Int16(truncatingIfNeeded: max(R, max(G, B)))
+                        add[c * 2] = m
+                        add[c * 2 + 1] = m
+                    }
                 }
+                let ys = y + yy * yRow + r.x
+                let ad = add + skip
+                for x in 0..<r.w {
+                    let v = Int16(ys[x]) &+ ad[x]
+                    o[x] = UInt8(truncatingIfNeeded: min(255, max(0, v)))
+                }
+                if vs > r.w { (o + r.w).update(repeating: 0, count: vs - r.w) }
             }
-            let c0 = r.x >> 1
-            for x in 0..<r.w {
-                let px = r.x + x
-                let v = Int(ys[px]) + Int(add[(px >> 1) - c0])
-                o[x] = UInt8(v < 0 ? 0 : (v > 255 ? 255 : v))
-            }
-            if vs > r.w { (o + r.w).update(repeating: 0, count: vs - r.w) }
         }
     }
 
