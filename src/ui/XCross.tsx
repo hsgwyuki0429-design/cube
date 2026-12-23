@@ -61,5 +61,5 @@ export function XCrossCube({ x, start, face, onStep }: { x: XCross; start: CubeS
     const mask = (colors: number[]) => (colors.length === 2 && colors.includes(face) ? "pair" : (pair?.(colors) ?? "rest"));
     return () => mask;
   }, [x]);
-  return <SolveCube show={x.show} start={start} moves={x.moves} from={0} to={x.to} pace={pace} path={path} look={look} api={(a) => a.playFrom(0)} onStep={onStep} onTurn={() => controller.turnSound()} />;
+  return <SolveCube show={x.show} start={start} moves={x.moves} from={0} to={x.to} pace={pace} path={path} look={look} api={(a) => a.playFrom(0)} onStep={onStep} onTurn={(ms) => controller.turnSound(ms)} />;
 }

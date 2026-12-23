@@ -47,7 +47,7 @@ export default defineConfig(({ mode }) => ({
         ],
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,svg,png,woff2}"],
+        globPatterns: ["**/*.{js,css,html,svg,png,woff2,wav}"],
         // いちばん大きいのは OpenCV.js の SIMD 版（約 4MB）。ArUco の画面の解析 Worker も同じファイルを読む
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
       },

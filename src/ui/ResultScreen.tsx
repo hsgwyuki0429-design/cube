@@ -565,7 +565,7 @@ function ResultBody({
             camera={cmp || !selfView}
             api={onApi}
             onStep={setStep}
-            onTurn={() => controller.turnSound()}
+            onTurn={(ms) => controller.turnSound(ms)}
             onAim={setAimed}
             onPlaying={(p) => {
               setPlaying(p);
