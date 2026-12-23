@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import type { MarkerObs, Pose } from "../src/track/shape/fit";
+import { type LatticeTurn, SLOTS, SlotProj, markerKind, projectSlots } from "../src/track/shape/lattice";
+import { FitTrail, type LiveFit, LiveFitter } from "../src/track/shape/liveFit";
+import { expRot, mulRR } from "../src/track/shape/fit";
+import { fitBlocks } from "../src/ui/fitShow";
+
+const W = 1280;
+const H = 720;
+const CAM = { f: 0.85 * W, cx: W / 2, cy: H / 2 };
+// 上・右・手前が見える向き（画像は y 下・z 奥）
+const POSE: Pose = { R: mulRR(expRot([0.6, 0, 0]), mulRR(expRot([0, 0.7, 0]), [1, 0, 0, 0, -1, 0, 0, 0, -1])), t: [0.4, -0.2, 11] };
+const fit = (turn: LatticeTurn | null, t = 0): LiveFit => ({ t, width: W, height: H, f: CAM.f, pose: POSE, turn, held: false });
+
+// 見えているマスのマーカーを、そのまま読めたことにする
+function markers(turn: LatticeTurn | null): MarkerObs[] {
+  const P = new SlotProj();
+  projectSlots(CAM, POSE, turn, P);
+  const next = [0, 0, 0];
+  const ids = [0, 1, 2].map((k) => Array.from({ length: 54 }, (_, id) => id).filter((id) => markerKind(id) === k));
+  return SLOTS.flatMap((sl, s) => {
+    if (!P.ok[s]) return [];
+    const c = Array.from(P.p.subarray(s * 10 + 2, s * 10 + 10));
+    return [{ id: ids[sl.kind][next[sl.kind]++], corners: c, side: Math.hypot(c[2] - c[0], c[3] - c[1]) }];
+  });
+}
+const outlinePts = (f: LiveFit) => fitBlocks(f).flatMap((b) => b.faces.flatMap((x) => x.outline));
+
+describe("映像に重ねるキューブの線", () => {
+  it("回っていなければ 1 つの塊で、見えている 3 面とマスの境目 4 本ずつ", () => {
+    const b = fitBlocks(fit(null));
+    expect(b).toHaveLength(1);
+    expect(b[0].faces).toHaveLength(3);
+    for (const f of b[0].faces) expect(f.grid).toHaveLength(4);
+  });
+
+  it("層が回ると、その層だけ別の塊になって回る", () => {
+    const b = fitBlocks(fit({ axis: 1, layer: 1, angle: 0.5 }));
+    expect(b.map((x) => x.turning)).toEqual([false, true]); // カメラは上から見ている: 奥の残り → 手前の U
+    const still = fitBlocks(fit({ axis: 1, layer: 1, angle: 0 }));
+    expect(b[0]).toEqual(still[0]);
+    expect(b[1]).not.toEqual(still[1]);
+    expect(fitBlocks(fit({ axis: 1, layer: 0, angle: 0.5 })).filter((x) => x.turning)).toHaveLength(1);
+  });
+
+  it("ライブのマーカーから当てはめた線が、本当のキューブの線と重なる（回っている層も）", () => {
+    const f = new LiveFitter();
+    for (let k = 0; k <= 4; k++) {
+      const turn = k ? { axis: 1, layer: 1, angle: 0.15 * k } : null;
+      const got = f.step(k * 33, W, H, markers(turn), []);
+      expect(got).not.toBeNull();
+      expect(fitBlocks(got!).filter((b) => b.turning)).toHaveLength(k ? 1 : 0);
+      const pts = outlinePts(got!);
+      for (const [x, y] of outlinePts(fit(turn))) expect(Math.min(...pts.map((p) => Math.hypot(p[0] - x, p[1] - y)))).toBeLessThan(1);
+    }
+  });
+
+  it("映っているフレームの撮影時刻にいちばん近い当てはめを出し、離れていれば出さない", () => {
+    const tr = new FitTrail();
+    tr.push([fit(null, 0), fit(null, 10), fit(null, 20)]);
+    expect(tr.at(12)?.t).toBe(10);
+    expect(tr.at(90)?.t).toBe(20);
+    expect(tr.at(200)).toBeNull();
+    tr.push([fit(null, 1000)]);
+    expect(tr.at(20)).toBeNull();
+  });
+});

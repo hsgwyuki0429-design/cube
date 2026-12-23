@@ -23,6 +23,8 @@ export type ToWorker =
   // 主の Worker へ: 補助の Worker の認識結果（seq の順に追跡に入れる）・補助が処理しなかったフレーム
   | { type: "foreign"; id: number; seq: number; t: number; width: number; height: number; result: RecognizedFrame; procMs: number }
   | { type: "foreign-skip"; seq: number }
+  // 当てはめたキューブを映像に重ねて描く（FrameMessage.fit を付ける）か
+  | { type: "live-fit"; on: boolean }
   | { type: "track-start"; state: number[]; refs: Lab[]; options: Partial<EngineOptions>; orients?: number[] }
   | { type: "track-options"; options: Partial<EngineOptions> }
   | { type: "track-reset"; state: number[]; orients?: number[] }
@@ -108,6 +110,7 @@ export interface FrameMessage {
   dropped?: boolean; // スロットがありえないとして追跡に何も見えなかったとして渡したフレーム（src/track/slotCheck.ts）
   // キューブの周りと画面全体の明るさ（撮り方の案内: src/app/captureAdvice.ts。主の Worker が 250ms に 1 回ほど）
   light?: { cube: number; frame: number };
+  fit?: import("../track/shape/liveFit").LiveFit | null; // このフレームに当てはめたキューブ（live-fit がオンのときだけ）
   markers?: LiveMarker[]; // このフレームで検出したマーカー（精密解析がライブの読みを使うとき、キューブ当てはめに渡す: RefineInput.liveFeed の share）
 }
 
