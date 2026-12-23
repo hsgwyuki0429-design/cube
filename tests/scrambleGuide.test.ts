@@ -1,6 +1,6 @@
 // スクランブルの案内（src/app/scrambleGuide.ts）: 案内は作り直さず、進み具合・半回転の途中・ずれたときの戻す手を求める
 import { describe, expect, it } from "vitest";
-import { ScrambleGuide, undoMoves } from "../src/app/scrambleGuide";
+import { ScrambleGuide, undoMoves, undoToGuide } from "../src/app/scrambleGuide";
 import { MOVE_NAMES, applyMoves, parseMoves, solvedState } from "../src/cube/model";
 
 const names = (ms: number[] | null) => (ms ? ms.map((m) => MOVE_NAMES[m]).join(" ") : null);
@@ -41,5 +41,19 @@ describe("スクランブルの案内", () => {
     expect(names(undoMoves(parseMoves("D B2 L' F U'")))).toBe("U F' L B2 D'");
     expect(names(undoMoves(parseMoves("U U")))).toBe("U2");
     expect(names(undoMoves(parseMoves("U U'")))).toBe("");
+  });
+
+  it("違う手の後も回し続けたら、読めた手で道筋に戻る。読めた手に抜けがあれば戻す手を出さない", () => {
+    const moves = parseMoves("R U2 F' L D2 B R' U F2 L'");
+    const g = new ScrambleGuide(solvedState(), moves);
+    // 3 手目の F' を F と間違え、そのまま 4 手進んだ
+    const extra = parseMoves("F L D2 B R'");
+    const state = applyMoves(solvedState(), [...moves.slice(0, 2), ...extra]);
+    expect(g.locate(state, 2).fix).toBeNull();
+    expect(names(undoToGuide(g, state, extra, 2)!)).toBe("R B' D2 L' F'");
+    expect(undoToGuide(g, state, extra.filter((_, i) => i !== 2), 2)).toBeNull();
+    // 半回転の途中（U2 の U）で外れた
+    const e2 = parseMoves("B L D F R");
+    expect(undoToGuide(g, applyMoves(solvedState(), [...parseMoves("R U"), ...e2]), e2, 1)).not.toBeNull();
   });
 });

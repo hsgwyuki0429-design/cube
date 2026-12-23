@@ -85,6 +85,13 @@ export class ScrambleGuide {
   }
 }
 
+// extra を逆にたどって、本当に案内の道筋に戻るときだけその手順（空・戻らないなら null: 読めた手に抜けや間違いがある）
+export function undoToGuide(guide: ScrambleGuide, state: CubeState, extra: number[], hint: number): number[] | null {
+  const undo = undoMoves(extra);
+  if (!undo.length) return null;
+  return guide.locate(undo.reduce<CubeState>((s, m) => step(s, m), state), hint).fix?.length === 0 ? undo : null;
+}
+
 // 案内の道筋から外れた後に回った手 extra（追跡で読めた手）を逆にたどって戻す手順（近くに戻り道が見つからないとき）
 export function undoMoves(extra: number[]): number[] {
   const out: number[] = [];

@@ -13,7 +13,7 @@ import { StartDetector } from "./startDetect";
 import { StopDetector } from "./stopDetect";
 import { PadState, onPadEvent, padConnected } from "./ganTimer";
 import { markPhase } from "./crashGuard";
-import { ScrambleGuide, undoMoves } from "./scrambleGuide";
+import { ScrambleGuide, undoToGuide } from "./scrambleGuide";
 import type { TrackUpdate } from "../track/engine";
 import type { FrameMessage } from "../vision/protocol";
 import { mergeQuickRepeats } from "../track/merge";
@@ -195,7 +195,9 @@ function onTrack(u: TrackUpdate): void {
       return;
     }
     const snapped = !!u.base && u.base.at >= onPathMoves;
-    if (fix === null && (snapped || u.moves.length <= onPathMoves)) {
+    // 読めた手をたどっても道筋に戻らないとき（手の抜け・読み違い）も作り直す（間違った戻し方を出さない）
+    if (fix === null && !snapped) fix = undoToGuide(guide, state, u.moves.slice(onPathMoves).map((m) => m.move), s.guideDone);
+    if (fix === null) {
       const key = `${u.base?.n ?? 0}:${u.moves.length}`;
       if (replanKey !== key && target) {
         replanKey = key;
@@ -209,7 +211,6 @@ function onTrack(u: TrackUpdate): void {
       }
       return;
     }
-    if (fix === null) fix = undoMoves(u.moves.slice(onPathMoves).map((m) => m.move));
     timerStore.set({ guideDone: pos.done, guideHalf: pos.half, guideFix: fix, guideLost: false });
     return;
   }
