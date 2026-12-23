@@ -38,12 +38,17 @@ export const QUEUE_KEEP = 5; // 待たせておく本数（1 本 20MB ほど。�
 
 export class SendQueue {
   private running = false;
-  constructor(
-    private store: SendStore,
-    private send: (item: SendItem) => Promise<void>,
-    private quiet: () => boolean, // いま送り始めてよいか（計測中・スクランブル中はだめ）
-    private changed: (waiting: number, error?: string) => void = () => {},
-  ) {}
+  private store: SendStore;
+  private send: (item: SendItem) => Promise<void>;
+  private quiet: () => boolean; // いま送り始めてよいか（計測中・スクランブル中はだめ）
+  private changed: (waiting: number, error?: string) => void;
+  // 引数に private を付ける書き方は使わない（scripts/real/triage.mjs が Node で型を消すだけで読む）
+  constructor(store: SendStore, send: (item: SendItem) => Promise<void>, quiet: () => boolean, changed: (waiting: number, error?: string) => void = () => {}) {
+    this.store = store;
+    this.send = send;
+    this.quiet = quiet;
+    this.changed = changed;
+  }
 
   async add(item: SendItem): Promise<void> {
     await this.store.put(item);
