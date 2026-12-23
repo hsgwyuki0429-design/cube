@@ -100,6 +100,9 @@ export interface RefineInput {
   // false: 1 回目がつながらなかったとき、2 回目の前に 1 回目の橋渡し・前向きを補う所まで進める（前の順番。比べるため）。省けば、2 回目を
   // 先にして、2 回目が推定なしでつながれば 1 回目の続きは省く（答えは同じ: どちらにしても 2 回目を使う）
   defer?: boolean;
+  // 1 回目が橋渡しで完成までつながり、橋渡しで足した手（推定）がこれ以下なら、2 回目の深い解き直しをしない（BRIDGE_ENOUGH）。
+  // 1 回目の meet 以外の答えは確かめ（confirmCheck の all）で手が全部推定になるので、2 回目でも確定の手は増えない。false で前の通り
+  bridgeEnough?: number | false;
   // 1 回目の meet 以外の答え（1 回目の bridge・2 回目の答え）の確定の手を確かめる（docs/history.md の「確かめを試す: 1 回目の meet 以外の答えの
   // 確定の手を推定にする」）。all（省いたとき）: その答えの確定の手を全部推定にする（時刻・手順・端の確かさは変えない）・fine: 1 回目の前向きの
   // 最良と同じ状態を通らない区間の確定の手だけ（比べる用）・off: 確かめない（前の通り。URL の ?confirmcheck=0）
@@ -422,6 +425,8 @@ const DEEP_AFTER_REJECT_MS = 30000;
 // （2 回目の前向きだけで Node 50〜57 秒）。30 秒なら失うのはその 1 本で、2 回目に入る 17 本の止めた後の最大 113 → 58 秒（docs/history.md の
 // 「2 回目に時間の上限」）。比べるときは URL の ?deepms=30（controller.ts）
 const DEEP_MS = Number.POSITIVE_INFINITY;
+// RefineInput.bridgeEnough の既定（1 回目の橋渡しで足した手の数の上限）
+export const BRIDGE_ENOUGH = 8;
 
 // 精密解析の読みに、同じ時刻のライブの読みで足りないマスを足す（RefineInput.liveFeed の lagMs）。同じスロットの面は ID が食い違わなければ
 // 空いたマスを、精密解析にないスロットの面は ID がほかの面と重ならなければ面ごと。どちらにもない ID だけ足す。
@@ -985,7 +990,16 @@ export class Refiner {
     }
     const joinT = (r: OfflineResult) => (r.method === "meet" || r.method === "bridge") && r.meetAt >= 0 ? (this.engine.observationLog.filter((o) => o.faces.length)[r.meetAt]?.t ?? null) : null;
     this.passes = { first: off.resume ? "deferred" : off.method, firstJoinT: joinT(off), ...(richRetry ? { richRetry } : {}) };
-    if (deepOn && target && off.method !== "meet" && off.method !== "backward") {
+    // 1 回目の橋渡しで完成までつながり、足した手が少なければ 2 回目に入らない（RefineInput.bridgeEnough）
+    const enough = this.input.bridgeEnough === false ? -1 : (this.input.bridgeEnough ?? BRIDGE_ENOUGH);
+    if (deepOn && target && enough >= 0 && off.resume && off.method !== "meet" && off.method !== "backward") {
+      const r = off.resume();
+      this.passes.first = r.method;
+      this.passes.firstJoinT = joinT(r);
+      off = r;
+      if (r.reachedEnd && r.method === "bridge" && r.moves.filter((m) => m.inferred).length <= enough) this.passes.deep = "skipped";
+    }
+    if (deepOn && target && off.method !== "meet" && off.method !== "backward" && this.passes.deep !== "skipped") {
       if (onQuick) onQuick(this.finish(off, stage, null, target, tick, undefined, true));
       const base = this.offlineOptions();
       const verdict = this.startVerdict as StartVerdict | null; // 1 回目の解き直しの中で書き換わる
