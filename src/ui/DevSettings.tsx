@@ -102,14 +102,11 @@ function NativeCards() {
         </Field>
       </Card>
       <UploadCard />
-      <Card title="撮る・測る">
-        <Field label="動画で試す" desc="撮って解析: 240・120fps で撮ってそのまま解析（写真にも保存）。測るモード: 同じ動画を設定ごとに比べます" group>
+      <Card title="撮って解析">
+        <Field label="動画で試す" desc="240・120fps で撮って、そのまま解析します（写真にも保存）" group>
           <div class="btn-row">
             <button class="btn" onClick={() => controller.store.set({ screen: "analyze", analyzeTab: "free-video" })}>
               撮って解析する
-            </button>
-            <button class="btn" onClick={() => controller.store.set({ screen: "analyze", analyzeTab: "bench" })}>
-              測るモード
             </button>
           </div>
         </Field>

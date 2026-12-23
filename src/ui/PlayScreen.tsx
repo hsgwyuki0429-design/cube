@@ -91,7 +91,7 @@ function BandSide() {
 // ライブで回した手（確かになった手だけ）。最後の 4 手を、いちばん新しい手を大きく
 function LiveMoves({ from }: { from: number }) {
   const track = useStore(controller.store, (s) => s.track);
-  const settings = useStore(settingsStore, (s) => ({ notation: s.notation, viewpoint: s.viewpoint }));
+  const settings = useStore(settingsStore, (s) => ({ viewpoint: s.viewpoint }));
   const moves = simplifyMoves(mergeQuickRepeats((track?.moves ?? []).slice(from, Math.max(from, track?.confirmed ?? 0)))).slice(-4);
   return (
     <div class="pl-moves live">
@@ -209,7 +209,6 @@ function Celebrate() {
 function CubeInset() {
   const cube = useStore(controller.store, (s) => s.cube);
   const track = useStore(controller.store, (s) => s.track);
-  const settings = useStore(settingsStore, (s) => ({ view: s.cube3dView }));
   const mirror = useStore(controller.store, (s) => s.mirror);
   const demo = useStore(controller.store, (s) => s.demo);
   const doneId = useStore(timerStore, (t) => (t.phase === "done" ? (t.result?.id ?? null) : null));
@@ -224,14 +223,13 @@ function CubeInset() {
   // 層が動いたのをフレームで見た手だけ回して見せる（見ていない手は回さずに塗り替える: src/ui/liveShow.ts）
   const moveSeen = seenMoves(track?.moves ?? [], track?.timings);
   const shownOrient = track?.view?.orient ?? track?.orient ?? 0; // 表示だけの作り変えの間は、その状態の姿勢
-  const follow = settings.view !== "fixed";
-  const orient = !follow || !track ? null : shownOrient;
+  const orient = track ? shownOrient : null;
   // 完成の演出: タイマーが止まったとき
   const party = doneId;
   return (
     <div class={`cube-inset${party ? " party" : ""}`}>
       {party && <Celebrate key={party} />}
-      <LiveCube3D epoch={cube.epoch} setupMoves={cube.setupMoves} moves={moves} moveSeen={moveSeen} orient={orient} follow={follow} mirror={mirror && !demo} base={track?.base ?? null} seen={track?.view ?? null} agreed={track?.agreed} delayMs={delayMs} track={track} />
+      <LiveCube3D epoch={cube.epoch} setupMoves={cube.setupMoves} moves={moves} moveSeen={moveSeen} orient={orient} mirror={mirror && !demo} base={track?.base ?? null} seen={track?.view ?? null} agreed={track?.agreed} delayMs={delayMs} track={track} />
     </div>
   );
 }

@@ -11,9 +11,7 @@ export interface Settings {
   cameraZoom: CameraZoom; // 背面カメラの倍率（ネイティブ版だけ。0.5 = 超広角のレンズ・2 = 広角を切り出す: src/native/nativeCamera.ts）
   resolution: 720 | 1080;
   mirror: boolean; // プレビューを鏡像表示（インカメラ向け）
-  notation: "relative" | "absolute"; // 持ち方基準 / 色（センター）基準
   viewpoint: "user" | "camera"; // 持ち方基準の表記を、自分から見た向きにするか、カメラから見た向きにするか
-  cube3dView: "camera" | "user" | "fixed"; // 3D: カメラの映像と同じ傾きで追従 / 自分から見た傾きで追従 / 固定
   debug: boolean;
   inspection: boolean;
   sound: boolean;
@@ -42,9 +40,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cameraZoom: 1,
   resolution: 720,
   mirror: true,
-  notation: "relative",
   viewpoint: "user",
-  cube3dView: "camera",
   debug: false,
   inspection: true,
   sound: true,
@@ -81,8 +77,6 @@ function load(): Settings {
       // 旧版（高速回転対応前）の認識設定は新しい既定値に置き換える
       if (saved.stableMs === undefined) delete saved.maxMovesPerStep;
       delete saved.stableFrames;
-      // 旧版の「3D をキューブの向きに合わせる」
-      if (saved.follow === false && saved.cube3dView === undefined) saved.cube3dView = "fixed";
       delete saved.follow;
       // 普通の色のステッカー（色を読む認識）はなくした。ArUco マーカーの認識は長辺 1280 以上で読む
       if (saved.stickers === "color") delete saved.stickers;
@@ -91,8 +85,8 @@ function load(): Settings {
       for (const k of ["scheme", "detection", "handMask", "maxColorDistance", "stickers", "stickerDesign"]) delete saved[k];
       // 性能に関わる値は画面で選ばせず、いつも最適な値で動かす（以前に変えて保存された値も使わない）
       for (const k of FIXED) delete saved[k];
-      // 3D の向きは「追従 / 固定」の 2 つにした
-      if (saved.cube3dView === "user") saved.cube3dView = "camera";
+      // 3D はいつもカメラと同じ向き・手順はいつも持ち方基準の表記にした（2026-12-23 に設定から消した）
+      for (const k of ["cube3dView", "notation"]) delete saved[k];
       // ステッカーの配置は 1 個だけにした（4 個の配置は 2026-12-11 に消した）
       delete saved.stickerLayout;
       // 見た目はブルータリズムだけにした（ターミナル風・雑誌は 2026-12-22 に消した）。「見た目に合わせる」と、雑誌のための赤もなくした

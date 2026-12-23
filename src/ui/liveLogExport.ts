@@ -44,7 +44,7 @@ export function liveLogData(log: unknown, timer?: { phase: string; startT: numbe
     device: { ua: navigator.userAgent, cores: navigator.hardwareConcurrency ?? 0, dpr: window.devicePixelRatio, screen: [screen.width, screen.height] },
     camera: st.cameraInfo,
     stats: st.stats,
-    settings: { viewpoint: s.viewpoint, notation: s.notation, workWidth: s.workWidth, cameraFps: s.cameraFps, resolution: s.resolution },
+    settings: { viewpoint: s.viewpoint, workWidth: s.workWidth, cameraFps: s.cameraFps, resolution: s.resolution },
     helperFrames: controller.vision?.helperFrames,
     timer: timer ?? { phase: t.phase, startT: t.startT, startIndex: t.startIndex, scramble: t.scramble },
     // 直前のソルブ（精密解析の手順と時刻: 本当の動きとして比べる）
