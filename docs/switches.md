@@ -38,6 +38,7 @@ URL の `?名前=値`。ネイティブ版は URL を付けられないので、
 | `?livejump=1` | 面の割り当ての入れ替わりを撮った順に見る |
 | `?stopone=0` | 1 面だけの揃いは 400ms 待ってから止める |
 | `?stopsettle=0` | 止めた瞬間のタイムを、揃いが落ち着いたフレームに合わせる |
+| `?turnrec=0` | 録画に足すフレームの向き（iPhone の縦持ちなど）を別の Worker で直す。0 はメインスレッドの canvas に描く |
 | `?solveload=default`（ほかに `pause`・`duty50`・`helperoff`・`lazy`） | フレームを `VideoFrame` のまま渡す |
 
 ## 既定がオフのままの試し

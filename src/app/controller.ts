@@ -174,6 +174,9 @@ const LIVE_FEED = LIVE_FEED_Q === "1" || LIVE_FEED_Q === "2" || LIVE_FEED_Q === 
 const LIVE_FEED_HEAD_MS = 1500;
 const LIVE_FEED_LAG_MS = 1500;
 
+// 録画に足すフレームの向きを Worker で直すか（?turnrec=0 で、メインスレッドの canvas に描く前の形）
+const TURN_AWAY = typeof location === "undefined" || new URLSearchParams(location.search).get("turnrec") !== "0";
+
 // ?solveload=…: ソルブ中の重さの配り方（src/app/solveLoad.ts）
 export const SOLVE_LOAD = parseSolveLoad(typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("solveload") ?? ""));
 
@@ -418,7 +421,8 @@ class Controller {
     this.vision.onStat = (k) => perf.count(k);
     this.vision.videoFrames = SOLVE_LOAD.vframe;
     this.recorder.videoFrames = SOLVE_LOAD.vframe;
-    this.recorder.turned = () => (this.vision?.frameTurn ?? 0) !== 0;
+    this.recorder.turn = () => this.vision?.frameTurn ?? 0;
+    this.recorder.turnAway = TURN_AWAY;
     perf.rests = this.liveRest.spans;
     this.recorder.onQueue = (n) => perf.queue(n);
     perf.workers = async () => {
@@ -1220,6 +1224,8 @@ class Controller {
       liveTurn: this.vision?.frameTurn ?? 0,
       liveTurnChanges: this.vision?.turnChanges ?? 0,
       recorderTurned: this.recorder.turnedFrames,
+      recorderTurnedAway: this.recorder.turnedAway,
+      recorderTurnNote: this.recorder.turner.note,
     };
   }
 

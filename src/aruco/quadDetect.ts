@@ -106,30 +106,32 @@ export class QuadDetector {
     const v = T.layout(w, h);
     const vs = T.vs;
     // 明るさ max(R, G, B)（行の余りは 0）
-    const src = img.data;
-    // 1 画素を 1 回で読めるとき（リトルエンディアン: R が下位のバイト）
-    const px = src.byteOffset % 4 === 0 ? new Uint32Array(src.buffer, src.byteOffset, src.byteLength >> 2) : null;
-    for (let y = 0; y < h; y++) {
-      let o = y * vs;
-      if (px) {
-        let i = (r.y + y) * img.width + r.x;
-        for (let x = 0; x < w; x++, i++, o++) {
-          const p = px[i];
-          const R = p & 255;
-          const G = (p >>> 8) & 255;
-          const B = (p >>> 16) & 255;
-          v[o] = R > G ? (R > B ? R : B) : G > B ? G : B;
+    if (!T.luma(img, r)) {
+      // 1 画素を 1 回で読めるとき（リトルエンディアン: R が下位のバイト）
+      const src = img.data;
+      const px = src.byteOffset % 4 === 0 ? new Uint32Array(src.buffer, src.byteOffset, src.byteLength >> 2) : null;
+      for (let y = 0; y < h; y++) {
+        let o = y * vs;
+        if (px) {
+          let i = (r.y + y) * img.width + r.x;
+          for (let x = 0; x < w; x++, i++, o++) {
+            const p = px[i];
+            const R = p & 255;
+            const G = (p >>> 8) & 255;
+            const B = (p >>> 16) & 255;
+            v[o] = R > G ? (R > B ? R : B) : G > B ? G : B;
+          }
+        } else {
+          let i = ((r.y + y) * img.width + r.x) * 4;
+          for (let x = 0; x < w; x++, i += 4, o++) {
+            const R = src[i];
+            const G = src[i + 1];
+            const B = src[i + 2];
+            v[o] = R > G ? (R > B ? R : B) : G > B ? G : B;
+          }
         }
-      } else {
-        let i = ((r.y + y) * img.width + r.x) * 4;
-        for (let x = 0; x < w; x++, i += 4, o++) {
-          const R = src[i];
-          const G = src[i + 1];
-          const B = src[i + 2];
-          v[o] = R > G ? (R > B ? R : B) : G > B ? G : B;
-        }
+        v.fill(0, o, (y + 1) * vs);
       }
-      v.fill(0, o, (y + 1) * vs);
     }
     if (this.rowStart.length < h + 1) this.rowStart = new Int32Array(h + 1);
     this.vbuf = v as Uint8Array<ArrayBuffer>;
@@ -943,6 +945,7 @@ export interface Thresholder {
   vs: number;
   stride: number;
   layout(w: number, h: number): Uint8Array; // 明るさを書く入れ物（vs × h）
+  luma(img: ImageLike, r: Region): boolean; // 画像の r の明るさ max(R, G, B) を入れ物に書く（行の余りは 0）。できなければ false（呼ぶ側で書く）
   run(win: number, c: number): Uint32Array; // ビット列（stride / 4 × h 語）
 }
 
@@ -967,6 +970,9 @@ class JsThresholder implements Thresholder {
     const n = (this.stride >> 2) * h;
     if (this.words.length < n) this.words = new Uint32Array(n);
     return this.v;
+  }
+  luma(): boolean {
+    return false;
   }
   run(win: number, c: number): Uint32Array {
     const { w, h, vs, v, col, words } = this;
@@ -1002,27 +1008,46 @@ class WasmThresholder implements Thresholder {
   private vOff = 0;
   private maskOff = 0;
   private readonly mem: WebAssembly.Memory;
-  private readonly fn: (v: number, vs: number, w: number, h: number, win: number, c: number, col: number, mask: number, stride: number) => void;
+  private readonly fn: (v: number, vs: number, w: number, h: number, win: number, c: number, col: number, mask: number, stride: number, sum4: number) => void;
+  private readonly lumaRow: (src: number, v: number, n: number) => void;
+  private sumOff = 0;
+  private rowOff = 0;
   constructor(module: WebAssembly.Module) {
     const inst = new WebAssembly.Instance(module, {});
     this.mem = inst.exports.mem as WebAssembly.Memory;
     this.fn = inst.exports.thresh as never;
+    this.lumaRow = inst.exports.luma as never;
   }
   layout(w: number, h: number): Uint8Array {
     this.w = w;
     this.h = h;
     this.vs = ((w + 15) >> 3) << 3;
     this.stride = ((w + 39) >> 5) << 2;
-    const colBytes = (w + 32) * 2;
-    this.vOff = (COL_OFF + colBytes + 63) & ~63;
+    const colBytes = (w + 48) * 2;
+    this.sumOff = (COL_OFF + colBytes + 63) & ~63;
+    this.vOff = (this.sumOff + colBytes + 63) & ~63;
     this.maskOff = (this.vOff + this.vs * h + 63) & ~63;
-    const need = this.maskOff + this.stride * h + 64;
+    this.rowOff = (this.maskOff + this.stride * h + 63) & ~63; // 画像の 1 行（RGBA）を写す所
+    const need = this.rowOff + w * 4 + 64;
     const have = this.mem.buffer.byteLength;
     if (need > have) this.mem.grow(Math.ceil((need - have) / 65536));
     return new Uint8Array(this.mem.buffer, this.vOff, this.vs * h);
   }
+  luma(img: ImageLike, r: Region): boolean {
+    const { data, width } = img;
+    const mem = new Uint8Array(this.mem.buffer);
+    const n = r.w * 4;
+    for (let y = 0; y < r.h; y++) {
+      const i = ((r.y + y) * width + r.x) * 4;
+      mem.set(data.subarray(i, i + n), this.rowOff);
+      const o = this.vOff + y * this.vs;
+      this.lumaRow(this.rowOff, o, r.w); // 16 画素ずつ書くので、右の余りは後から 0 に
+      mem.fill(0, o + r.w, o + this.vs);
+    }
+    return true;
+  }
   run(win: number, c: number): Uint32Array {
-    this.fn(this.vOff, this.vs, this.w, this.h, win, c, COL_OFF, this.maskOff, this.stride);
+    this.fn(this.vOff, this.vs, this.w, this.h, win, c, COL_OFF, this.maskOff, this.stride, this.sumOff);
     return new Uint32Array(this.mem.buffer, this.maskOff, (this.stride >> 2) * this.h);
   }
 }

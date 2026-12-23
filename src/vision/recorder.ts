@@ -1,6 +1,7 @@
 // タイマー計測中のカメラ映像を、WebCodecs で圧縮してメモリに残す（全フレーム・正確なタイムスタンプつき）。
 // ソルブの後でこれを1フレームずつ解析し直し、手順と時刻を正確に出す（リアルタイムでは処理が追いつかないフレームも含めて）。
 import { FrameGate } from "./frameGate";
+import { TurnClient } from "./turnClient";
 
 export interface RecordedChunk {
   type: "key" | "delta";
@@ -58,6 +59,7 @@ const DROP_RATE = 0.03;
 const DROP_MIN_FRAMES = 120; // これより短い録画では決めない
 const RAISE_AFTER = 30;
 const CONGESTED_MS = 2000;
+const MAX_TURNING = 3; // 向きを直す Worker に渡してあるフレームの数の上限（カメラのフレームを抱えすぎない）
 // 録画を残す量の上限（バイト）。タイマーの録画は 150 秒まで残す（5Mbps × 150 秒 ≒ 94MB）。iPhone はメモリが足りないとタブごと
 // 落ちるので、それより高い画質にしたときもこのくらいまでにする（古い方から捨てる。解析はソルブ中から少しずつ渡しているので、
 // 捨てた所が要るのは 100 秒を超えるソルブで解析をやり直したときだけ）
@@ -112,10 +114,13 @@ export class FrameRecorder {
   set videoFrames(on: boolean) {
     this.frameGate.enabled = on;
   }
-  // VideoFrame の絵が映像と向きが違う（ライブの Worker が回して描いている: src/vision/frameTurn.ts）。そのときは canvas に描く
-  // （VideoFrame のまま圧縮すると、回った絵が映像の大きさで録られる）
-  turned: () => boolean = () => false;
-  turnedFrames = 0; // 向きが違って canvas に描いたフレームの数（調査用）
+  // VideoFrame の絵が映像と向きが違う（ライブの Worker が回して描いている: src/vision/frameTurn.ts）ときの、時計回りの 90° の数。
+  // VideoFrame のまま圧縮すると回った絵が映像の大きさで録られるので、別の Worker で回してから圧縮する（turnClient.ts。使えなければ canvas に描く）
+  turn: () => number = () => 0;
+  turnedFrames = 0; // 向きが違ったフレームの数（調査用）
+  turnedAway = 0; // そのうち Worker で回した数（調査用）
+  readonly turner = new TurnClient();
+  turnAway = true; // Worker で回すか（?turnrec=0 で前の通り）
   get videoFrameNote(): string | null {
     return this.frameGate.note; // VideoFrame をやめた理由（調査用）
   }
@@ -195,6 +200,11 @@ export class FrameRecorder {
     this.dropped = 0;
     this.lastKey = -Infinity;
     this.added = [];
+    this.turner.onFrame = (f) => this.encodeFrame(f);
+    this.turner.onFail = () => {
+      this.added = []; // 渡してあったフレームは録画に入らない（finish で待たない）
+    };
+    if (this.turnAway && this.turn()) this.turner.usable(); // 起こしておく
     return true;
   }
 
@@ -225,19 +235,35 @@ export class FrameRecorder {
   // カメラの1フレームを足す（t: ms、performance.now() の時間軸）
   add(video: HTMLVideoElement, t: number): void {
     if (!this.recording || !this.encoder || !this.ctx || this.encoder.state !== "configured") return;
-    this.onQueue?.(this.encoder.encodeQueueSize);
-    if (this.encoder.encodeQueueSize > 6) {
+    const waiting = this.encoder.encodeQueueSize + this.turner.pending;
+    this.onQueue?.(waiting);
+    // Worker で回している分が残っている間は、向きが合っていても（turn 0）同じ道を通す（順番が入れ替わらないように）
+    const turn = this.frameGate.enabled ? this.turn() : 0;
+    const away = this.turnAway && (turn !== 0 || this.turner.pending > 0) && this.turner.usable();
+    if (waiting > 6 || (away && this.turner.pending >= MAX_TURNING)) {
       this.dropped++; // 圧縮が追いつかない端末では間引く
       this.lastDrop = t;
       return;
     }
-    if (this.encoder.encodeQueueSize > 3) this.lastDrop = t; // 詰まり始めた
+    if (waiting > 3) this.lastDrop = t; // 詰まり始めた
     // vframe（既定）: 大きさが同じなら、カメラのフレームをそのまま圧縮に渡す（canvas に描かない）。映像のフレームがまだない（一時的）なら
     // このフレームは足さずに次を待つ（canvas に描いても古い・空の絵になる）。映像があるのに続けて作れなければ canvas に描くやり方に戻す
     let frame: VideoFrame | null = null;
-    const turned = this.frameGate.enabled && this.turned();
-    if (turned) this.turnedFrames++;
-    if (this.frameGate.enabled && !turned && video.videoWidth === this.width && video.videoHeight === this.height) {
+    if (turn) this.turnedFrames++;
+    if (away) {
+      const made = this.frameGate.make(video, Math.round(t * 1000));
+      if (made.kind === "wait") return;
+      if (made.kind === "frame") {
+        const us = made.frame.timestamp;
+        if (this.turner.send(made.frame, turn, this.width, this.height)) {
+          this.frameGate.sent();
+          this.remember(us);
+          if (turn) this.turnedAway++;
+          return;
+        }
+      }
+    }
+    if (this.frameGate.enabled && !turn && video.videoWidth === this.width && video.videoHeight === this.height) {
       const made = this.frameGate.make(video, Math.round(t * 1000));
       if (made.kind === "wait") return;
       if (made.kind === "frame") frame = made.frame;
@@ -246,14 +272,25 @@ export class FrameRecorder {
       this.ctx.drawImage(video, 0, 0, this.width, this.height);
       frame = new VideoFrame(this.canvas!, { timestamp: Math.round(t * 1000) });
     }
-    const keyFrame = t - this.lastKey > 1000;
-    if (keyFrame) this.lastKey = t;
-    this.encoder.encode(frame, { keyFrame });
+    this.remember(frame.timestamp);
+    this.encodeFrame(frame);
     this.frameGate.sent();
-    this.added.push(frame.timestamp);
+  }
+
+  private remember(us: number): void {
+    this.added.push(us);
     if (this.added.length > 16) this.added.shift();
+  }
+
+  private encodeFrame(frame: VideoFrame): void {
+    if (this.recording && this.encoder?.state === "configured") {
+      const t = frame.timestamp / 1000;
+      const keyFrame = t - this.lastKey > 1000;
+      if (keyFrame) this.lastKey = t;
+      this.encoder.encode(frame, { keyFrame });
+      this.frames++;
+    }
     frame.close();
-    this.frames++;
   }
 
   // untilMs: 解析に使うのはこの時刻まで。そこまでに圧縮に回したフレームが出てきたら、残りの圧縮（flush）を待たずに返す
@@ -269,6 +306,8 @@ export class FrameRecorder {
         await new Promise((r) => setTimeout(r, 10));
       }
     }
+    for (let i = 0; i < 50 && this.turner.pending; i++) await new Promise((r) => setTimeout(r, 10)); // 回している分が届くまで（0.5 秒まで）
+    if (this.encoder?.state !== "configured") return;
     try {
       // flush が返ってこない端末があっても先へ進む（それまでの分で解析する。待ち続けると結果がいつまでも出ない）
       await Promise.race([this.encoder.flush(), new Promise((r) => setTimeout(r, 4000))]);
@@ -321,6 +360,7 @@ export class FrameRecorder {
   stop(): void {
     if (this.recording) this.judge();
     this.recording = false;
+    this.turner.forget();
     try {
       if (this.encoder && this.encoder.state !== "closed") this.encoder.close();
     } catch {

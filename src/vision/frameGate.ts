@@ -107,8 +107,10 @@ export interface FramePath {
   recorderWaits: number;
   recorderWaitNote: string | null;
   // VideoFrame を映像の向きに合わせて回した（src/vision/frameTurn.ts）: ライブの今の回転（時計回りの 90° の数）・変えた回数、
-  // 向きが違って録画を canvas で描いたフレームの数（2026-12-05 より前の書き出しにはない）
+  // 録画で向きが違ったフレームの数（2026-12-05 より前の書き出しにはない）
   liveTurn?: number;
   liveTurnChanges?: number;
   recorderTurned?: number;
+  recorderTurnedAway?: number; // そのうち Worker で回した数（turnClient.ts）
+  recorderTurnNote?: string | null; // Worker で回すのをやめた理由
 }

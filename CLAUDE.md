@@ -39,8 +39,8 @@
 （ID = facelet 番号で、向きも決めて貼る）を 1 枚に大きく 1 個（`standard`・`src/aruco/design.ts`）だけ。印刷用は `docs/stickers/cubevision_unique54_designs.pdf` の 2 ページ目
 （`node scripts/aruco-stickers.mjs designs`）。4 個の配置は消した。4 個で撮った材料は消す前の版 `c0d7c79` の worktree で測る。
 
-読み取りは JS（60fps）と Swift（240fps。`native/detect`）の 2 つがある。読み取り（検出・キューブ当てはめ）の改善は Swift だけに入れる。JS の読み取りは今の形のまま、
-Web 版と、Swift の読みが使えないときの予備。2 つを同じ結果にそろえる必要はない（`docs/native.md` の「Swift で読む」）。
+読み取りは JS（60fps）と Swift（240fps。`native/detect`）の 2 つがある。読み取り（検出・キューブ当てはめ）の答えが変わる改善は Swift だけに入れる。JS の読み取りは、
+Web 版と、Swift の読みが使えないときの予備で、答えを変えない高速化だけ入れてよい。2 つを同じ結果にそろえる必要はない（`docs/native.md` の「Swift で読む」）。
 
 ピース方式の解き直し（`src/track/pieces`）はお蔵入りで、再開しない（同じ表をライブの状態の推定が使うので、コードは残す）。
 古い方式の部品を消すのは、スマートキューブの正解で比べてから。
