@@ -35,7 +35,7 @@ import { parseSolveLoad } from "./solveLoad";
 import { LiveRest } from "./liveRest";
 import { FitTrail, type LiveFit, fitOf } from "../track/shape/liveFit";
 import { decodeLat } from "../track/shape/latticeWire";
-import { beginShow } from "./stopShow";
+import { beginFits } from "./fitTapes";
 
 // 画面: プレイ・データ（グラフと履歴）・1 回の記録（リザルト画面と同じ）・解析（スロー動画・ArUco の画面）・設定（使い方も）
 export type Screen = "play" | "data" | "solve" | "analyze" | "settings";
@@ -300,6 +300,7 @@ class Controller {
   readonly recorder = new FrameRecorder(); // タイマー計測中の録画（ソルブ後の精密解析用）
   readonly perf = new PerfLog(); // 1 秒ごとの処理の様子（調査用: 書き出しに入れる）
   lastRecording: SolveRecording | null = null; // 直近のソルブの録画（開発用の書き出し）
+  onRecording?: (cap: SolveRecording) => void; // 止めたソルブの録画がそろった（解析はまだ続いている: src/app/clips.ts）
   onCaptureSettled?: (cap: SolveRecording) => void; // 直近のソルブの解析が終わった（結果か失敗が入った: src/app/devCapture.ts）
   readonly refiner = new RefineClient();
   // 動画ファイルの解析（ソルブ中から進める解析と別の Worker。並べて動かしても追跡を止めない）
@@ -817,9 +818,9 @@ class Controller {
       if (session.reads) session.input.native = true;
       else this.toast("Swift の読みを始められませんでした。60fps の録画で解析します", 6000);
     }
-    // 止めた後の画面に見せる知らせ（src/app/stopShow.ts。タイマーの解析だけ）
-    const show = opts.timed ? beginShow() : undefined;
-    if (show) session.input.show = show;
+    // 録画に重ねる線の知らせ（src/app/fitTapes.ts。タイマーの解析だけ）
+    const fitsTo = opts.timed ? beginFits() : undefined;
+    if (fitsTo) session.input.fitsTo = fitsTo;
     const id = await this.refiner.startStream((p) => this.onAnalysisPartial(session, p));
     if (id === null || this.session !== session) return abandon();
     session.id = id;
@@ -956,6 +957,7 @@ class Controller {
         ...(session.reads ? { nativeReads: { info: session.reads.info, stats: readStats, client: session.reads.stats(), offsetMs: session.reads.offsetMs(), data: session.collector?.all ?? [], arrived: session.collector?.arrived ?? [], ...(session.ownReads ? {} : { shared: true }) } } : {}),
       };
       this.lastRecording = cap;
+      this.onRecording?.(cap);
       cap.settled = motionDone;
       const endAt = performance.now();
       result.then(
