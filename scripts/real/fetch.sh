@@ -5,21 +5,28 @@
 #   scripts/real/fetch.sh [タグ ...]        既定のタグ: real-2026-12
 #   REAL=/home/user/real（既定）の下に タグ/ファイル と タグ/SHA256SUMS
 #
-# リポジトリは公開なので gh api でアセットの一覧を取り、browser_download_url を curl で取る（認証なし）。
+#   REPO=hsgwyuki0429-design/cube-videos  アプリから送った書き出し（2026-12-23 から。非公開。その前の分は既定の cube の uploads）
+#
+# gh api でアセットの一覧を取り、公開のリポジトリは browser_download_url を curl で（認証なし）、非公開は gh api で取る。
 # 材料はリポジトリに入れない（docs/history.md の「実機の材料 real-2026-12」）。
 set -euo pipefail
 REAL=${REAL:-/home/user/real}
 REPO=${REPO:-hsgwyuki0429-design/cube}
 TAGS=("$@"); [ ${#TAGS[@]} -eq 0 ] && TAGS=(real-2026-12)
+PRIVATE=$(gh api "repos/$REPO" --jq .private)
 for tag in "${TAGS[@]}"; do
   d=$REAL/$tag; mkdir -p "$d"
-  gh api "repos/$REPO/releases/tags/$tag" --jq '.assets[] | "\(.size)\t\(.name)\t\(.browser_download_url)"' > "$d/.assets.tsv"
-  while IFS=$'\t' read -r size name url; do
+  gh api "repos/$REPO/releases/tags/$tag" --jq '.assets[] | "\(.size)\t\(.name)\t\(.browser_download_url)\t\(.id)"' > "$d/.assets.tsv"
+  while IFS=$'\t' read -r size name url id; do
     f=$d/$name
     if [ -f "$f" ] && [ "$(stat -c %s "$f")" = "$size" ]; then echo "あり: $name"; continue; fi
     echo "取る: $name ($size バイト)"
     for i in 1 2 3 4; do
-      curl -fsSL --retry 3 -C - -o "$f.part" "$url" && break
+      if [ "$PRIVATE" = true ]; then
+        gh api -H "Accept: application/octet-stream" "repos/$REPO/releases/assets/$id" > "$f.part" && break
+      else
+        curl -fsSL --retry 3 -C - -o "$f.part" "$url" && break
+      fi
       echo "やり直し $i"; sleep $((i * 5))
     done
     [ "$(stat -c %s "$f.part")" = "$size" ] || { echo "大きさが違う: $name"; exit 1; }

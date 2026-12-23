@@ -16,7 +16,8 @@ const Upload = registerPlugin<UploadPlugin>("Upload");
 
 const TOKEN_KEY = "github-token";
 const TARGET_KEY = "cv-upload-target";
-export const DEFAULT_TARGET = { repo: "hsgwyuki0429-design/cube", tag: "uploads" };
+export const DEFAULT_TARGET = { repo: "hsgwyuki0429-design/cube-videos", tag: "uploads" }; // 動画用の非公開のリポジトリ
+const OLD_REPO = "hsgwyuki0429-design/cube"; // 2026-12-23 までの送り先（公開）。端末に残っていたら新しい方に替える
 
 export interface UploadTarget {
   repo: string;
@@ -28,7 +29,7 @@ export const uploadAvailable = () => isNative();
 export function uploadTarget(): UploadTarget {
   try {
     const j = JSON.parse(localStorage.getItem(TARGET_KEY) ?? "null");
-    if (j && typeof j.repo === "string" && typeof j.tag === "string") return j;
+    if (j && typeof j.repo === "string" && typeof j.tag === "string") return j.repo === OLD_REPO ? { ...j, repo: DEFAULT_TARGET.repo } : j;
   } catch {}
   return { ...DEFAULT_TARGET };
 }

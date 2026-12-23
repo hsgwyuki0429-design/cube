@@ -124,9 +124,9 @@ GitHub のリリースにそのまま上げる（`src/native/upload.ts`・`nativ
 
 鍵の作り方（佑樹さん。一度だけ）:
 1. GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token
-2. Repository access: **Only select repositories → cube**。Permissions → Repository permissions → **Contents: Read and write**（ほかは触らない）。期限は 90 日など
+2. Repository access: **Only select repositories → cube-videos**（動画用の非公開のリポジトリ。README 入りで作る: 空だとリリースを作れない）。Permissions → Repository permissions → **Contents: Read and write**（ほかは触らない）。期限は 90 日など
 3. アプリの 設定 →「開発・試し用」→「送り先」の「鍵（トークン）」に貼って「鍵を入れる」（端末のキーチェーンに入る）
-4. 「リリースのタグ」は既定 `uploads`。撮る日ごとに変えると手元で `scripts/real/fetch.sh <タグ>` で取りやすい（なければ作る。pre-release）
+4. 「リリースのタグ」は既定 `uploads`。撮る日ごとに変えると手元で `REPO=hsgwyuki0429-design/cube-videos scripts/real/fetch.sh <タグ>` で取りやすい（なければ作る。pre-release）
 
 しくみ: リリースを探して（なければ作って）、ファイルを `uploads.github.com` にそのまま POST する。API も上げるのも Swift の URLSession（WebView の CORS を通らない）。
 240fps の録画は一時ファイルのまま送り、MP4（JS の Blob）は 3MB ずつ一時ファイルに書いてから送る。同じ名前がもう上がっていれば送らない。
