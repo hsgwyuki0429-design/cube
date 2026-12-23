@@ -1,7 +1,7 @@
 // 録画のフレームを canvas を通さずに RGBA にする変換（src/vision/framePixels.ts）: RGB → YUV（BT.709・BT.601、限られた範囲・全範囲）
 // → RGBA で元の色に戻ること。I420・NV12・BGRA、行の詰め物（stride）があっても
 import { describe, expect, it } from "vitest";
-import { planesToRgba, yuvFloat } from "../src/vision/framePixels";
+import { planesToRgba, yuvFast, yuvFloat, yuvSimd } from "../src/vision/framePixels";
 
 const COLORS: [number, number, number][] = [
   [255, 0, 0],
@@ -109,6 +109,36 @@ describe("planesToRgba の速い版", () => {
         const ref = yuvFloat(src, planes, format, w, h, "bt709", true);
         expect(Buffer.from(fast).equals(Buffer.from(ref))).toBe(true);
       });
+
+  it("WASM の版は yuvFast と同じ画素（U・V の全部の組・いろいろな Y・幅が 16 の倍数でない・高さが奇数）", () => {
+    for (const nv12 of [true, false])
+      for (const [w, h] of [
+        [512, 512],
+        [530, 511],
+        [16, 3],
+      ]) {
+        const cw = w / 2;
+        const ch = Math.ceil(h / 2);
+        const ys = w + 2;
+        const cs = nv12 ? w + 4 : cw + 4;
+        const at = 5; // 先頭のずれ
+        const src = new Uint8Array(at + ys * h + cs * ch * 2);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) src[at + y * ys + x] = (x * 37 + y * 101 + ((x * y) >> 3)) & 255;
+        const uo = at + ys * h;
+        const vo = nv12 ? uo + 1 : uo + cs * ch;
+        const step = nv12 ? 2 : 1;
+        for (let y = 0; y < ch; y++)
+          for (let x = 0; x < cw; x++) {
+            src[uo + y * cs + x * step] = x & 255;
+            src[vo + y * cs + x * step] = y & 255;
+          }
+        const planes = [{ offset: at, stride: ys }, { offset: uo, stride: cs }, ...(nv12 ? [] : [{ offset: vo, stride: cs }])];
+        const a = yuvSimd(src, planes, nv12, w, h, new Uint8ClampedArray(w * h * 4));
+        if (!a) return; // SIMD のない環境
+        const b = yuvFast(src, planes, nv12, w, h, new Uint8ClampedArray(w * h * 4));
+        expect(Buffer.from(a).equals(Buffer.from(b))).toBe(true);
+      }
+  });
 
   it("足す数の表: 全部の Y・U・V で浮動小数の式と同じ", () => {
     const kr = 0.2126;

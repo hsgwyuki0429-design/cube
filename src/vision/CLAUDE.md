@@ -32,7 +32,7 @@
   描けない・映像が届いているのに 30 回続けて作れない・渡せない（`MAX_FAILS`）ときだけ（`frameGate.ts`。ライブと録画で同じ）。映像のフレームがまだない（`readyState` < `HAVE_CURRENT_DATA`・
   InvalidStateError）ときはそのフレームだけ渡さずに次を待つ（1 回の失敗で戻さない）
 - iPhone では VideoFrame の端末の向きの回転が落ちて描かれることがある。本体が 400ms ごとと映像の大きさが変わったときに video 要素を 24×24 に縮めた絵を添え、ライブの Worker が自分で描いた絵と
-  4 通りの回転で比べて回して描く（`frameTurn.ts`。2 回続いたら切り替え）。回して描いている間の録画は canvas に描く（`Recorder.turned`）
+  4 通りの回転で比べて回して描く（`frameTurn.ts`。2 回続いたら切り替え）。回して描いている間の録画のフレームは別の Worker で回す（`turnClient.ts`。使えなければメインスレッドの canvas。`?turnrec=0`）
 - 止めた後は精密解析が終わるまでライブの認識を止める（`src/app/liveRest.ts`。時間では切らない・間引かない）。「次のソルブ」でタイマーの場面が done から離れたら休みを解く（精密解析は続ける）
 - 書き出しに入れるもの: 1 秒ごとの処理の様子（`src/app/perfLog.ts`）・フレームの渡し方（`framePath`）・休みの区間と終わった理由（`rests`）
 
@@ -49,8 +49,8 @@
   次からも同じ設定で解析する。端が決まらなければその端だけリアルタイムの時刻で「確定（一部推定）」（`Solve.analysis = "partial"`）。「速報値」（failed）は完成に届かなかったときだけ
 - 止めた後の解き直しを時間で打ち切らない（完成を失う →「止めた後の解き直し全体を時間で打ち切る・タイムを先に出す」）
 - 3D の材料の測り直し（`fillCurve`）は時間がかかるので、タイマーでは手順とタイムを先に返し、`refine-motion` で後から届けて記録に差し替える（`Refiner.deferMotion`・`fullMotion`）
-- メモリ: 復号したフレームは `VideoFrame.copyTo` で YUV のまま取り出す（canvas の getImageData を繰り返すと iPhone で落ちた）。BT.709・全範囲は整数の表で RGBA にする（`yuvFast`:
-  浮動小数の式と同じ画素）。橋渡しの表は直近の観測分だけ持つ。解析が終わったら解析の Worker を閉じる
+- メモリ: 復号したフレームは `VideoFrame.copyTo` で YUV のまま取り出す（canvas の getImageData を繰り返すと iPhone で落ちた）。BT.709・全範囲は整数で RGBA にする（WASM SIMD の `yuvSimd`、
+  なければ `yuvFast`。どちらも浮動小数の式と同じ画素）。橋渡しの表は直近の観測分だけ持つ。解析が終わったら解析の Worker を閉じる
 - 動画ファイルの解析（`src/ui/VideoAnalysis.tsx`・`controller.analyzeVideo`）: スロー撮影（120・240fps）の動画を同じ `Refiner` に通す。120fps を超える分は間引く。誤ったタイムは記録に足さない
 - 止めた後の画面への知らせ（`showFeed.ts`）: 精密解析がどのみち出しているもの（`Refiner.onFrame`・`onSearch`）だけを Worker の中でまとめて 1 秒 10 回まで、BroadcastChannel
   （`RefineInput.show`・`src/app/stopShow.ts`）で送る。`visionClient.ts` の受け口は増やさない。知らせを足しても精密解析の結果・時間は変えない（`realVideo` の `REAL_SHOW=1`）

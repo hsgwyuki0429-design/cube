@@ -1,6 +1,6 @@
 # マーカーの認識（`src/aruco`・`src/vision/arucoFrame.ts`）
 
-JS の読み取り。改善は Swift（`native/detect`）に入れ、ここは今の形のまま予備にする（`docs/native.md` の「Swift で読む」）。
+JS の読み取り。答えが変わる改善は Swift（`native/detect`）に入れ、ここは Web 版と予備で、答えを変えない高速化だけ入れる（`docs/native.md` の「Swift で読む」）。
 
 1 フレームは `processFrame`（`src/vision/pipeline.ts`）→ `processAruco`: 検出 → 面の組み立て → 格子で読む → 色で補う → ID なし追跡 → 回転途中の形。
 どの段を使うかはライブと精密解析で違う（`src/vision/CLAUDE.md` の表）。精密解析の既定は検出だけで、面はキューブ当てはめが作る（`src/track/CLAUDE.md`）。

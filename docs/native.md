@@ -53,7 +53,7 @@
 方針: カメラの全フレームを Swift が 1 回だけ読み（検出 → キューブ当てはめ）、ライブも精密解析も同じ読みを使う。JS に残るのは探索（解き直し）・ライブの追跡・画面。
 経緯と数字は history の「Swift で読む」「全部 Swift の 240fps で読む」。精密解析は既定でオン（実機の 1 本で確認）、ライブは既定でオフ。
 
-- 改善は Swift だけに入れる（2026-12-22 に決定）。Swift は 240fps・JS は 60fps なので、同じ仕組みにそろえなくてよい。JS（`src/aruco/quadDetect.ts`・`src/track/shape/lattice.ts`）は今の形のまま、
+- 答えが変わる改善は Swift だけに入れる（2026-12-22 に決定）。Swift は 240fps・JS は 60fps なので、同じ仕組みにそろえなくてよい。JS（`src/aruco/quadDetect.ts`・`src/track/shape/lattice.ts`）は、答えを変えない高速化だけ入れてよい（2026-12-23）。
   Web 版と、Swift の読みが使えないときの予備
 - `NativeReader.swift` が 1 フレームごとに読み、`cvframe://localhost/reads` で渡す（受け側は `src/native/nativeReads.ts`、書き方は `src/track/shape/latticeWire.ts`）
 - 精密解析（ネイティブのカメラのタイマーの既定。外すのは `?nativeread=0`）: 録画は読まず、この読みだけで解く（Worker の `stream-native` → `Refiner.fromNative`）。読みを始められない・録画はあるのに
