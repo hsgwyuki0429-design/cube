@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 import { turnOf } from "../src/native/nativeCamera";
 import { STICKERS as DESIGN } from "../src/aruco/design";
 import { type Pose, facingCos, projectPt } from "../src/track/shape/fit";
-import { LatticeTracker } from "../src/track/shape/lattice";
+import { LatticeTracker, latticeCost } from "../src/track/shape/lattice";
 import { decodeLat, encodeLat, turnLat } from "../src/track/shape/latticeWire";
-import { NativeLive } from "../src/track/shape/nativeLive";
+import { NativeLive, asBody } from "../src/track/shape/nativeLive";
 import { EXPECT_ROT } from "../src/track/pieces/model";
 import { sightFrame } from "../src/track/sight";
 import { solvedShape, stickerCorners, stickerNormal, turnSlice } from "../src/track/shape/model";
@@ -91,6 +91,50 @@ describe("ネイティブのカメラの向き", () => {
       }
     }
     expect(ids).toBeGreaterThan(100);
+  });
+  it("カメラを向いた面だけが写っていて層が回っているフレームは、体が回ったと見直して全部のマスを読む", () => {
+    let seen = 0;
+    const cam = camOf(0);
+    const pose: Pose = { R: eul(2.5, 0.5, 0.15), t: [0.4, -0.7, 15] };
+    for (let axis = 0; axis < 3; axis++)
+      for (const layer of [-1, 1]) {
+        const turn = { axis, layer, angle: 0.7 };
+        // その層の面の 9 枚を、層だけ 0.7 rad 回した所に置く（写るかどうかは問わない）
+        const [u, v] = [(axis + 1) % 3, (axis + 2) % 3];
+        const spin = (X: readonly number[]): [number, number, number] => {
+          const Y = [...X] as [number, number, number];
+          Y[u] = Math.cos(0.7) * X[u] - Math.sin(0.7) * X[v];
+          Y[v] = Math.sin(0.7) * X[u] + Math.cos(0.7) * X[v];
+          return Y;
+        };
+        const mark = (id: number, on: boolean) => {
+          const c = stickerCorners(solvedShape(), id).flatMap((p) => projectPt(cam, pose, on ? spin(p) : p)!);
+          return { id, side: Math.hypot(c[2] - c[0], c[3] - c[1]), corners: c };
+        };
+        const facing = (id: number) => {
+          const X = stickerCorners(solvedShape(), id);
+          const mid = X.reduce((a, p) => [a[0] + p[0] / 4, a[1] + p[1] / 4, a[2] + p[2] / 4], [0, 0, 0]) as [number, number, number];
+          return facingCos(pose, mid, stickerNormal(solvedShape(), id));
+        };
+        const ids = Array.from({ length: 54 }, (_, id) => id);
+        const normal = (id: number) => stickerNormal(solvedShape(), id);
+        const face = ids.filter((id) => Math.round(normal(id)[axis]) === layer);
+        if (face.some((id) => facing(id) < 0.25)) continue;
+        const markers = face.map((id) => mark(id, true));
+        expect(latticeCost(cam, pose, turn, markers, []).inliers).toBe(9);
+        const base = new LatticeTracker({ ...cam }).step(0, markers, []);
+        const f = { t: 0, cam, markers, quads: [], out: { ...base, pose, turn, sight: new Int16Array(54).fill(-1) } };
+        const got = asBody(f);
+        expect(got.turn).toBeNull();
+        expect(Array.from(got.sight!).filter((x) => x >= 0).sort((a, b) => a - b)).toEqual(face);
+        // ほかの層のマーカーも写っていれば（2 枚以上）、当てはめの答えのまま
+        const rest = ids.filter((id) => Math.round(normal(id)[axis]) === 0 && facing(id) > 0.25 && Math.max(...stickerCorners(solvedShape(), id).map((p) => p[axis] * layer)) < 0.5).slice(0, 3);
+        expect(rest.length).toBe(3);
+        const g = { ...f, markers: [...markers, ...rest.map((id) => mark(id, false))] };
+        expect(asBody(g)).toBe(g.out);
+        seen++;
+      }
+    expect(seen).toBeGreaterThan(0);
   });
   it("4 回回すと元に戻る（回し終わりのカメラから見た軸も）", () => {
     const a = shoot(0);

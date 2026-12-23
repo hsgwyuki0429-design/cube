@@ -7,6 +7,7 @@
 //   LS_APPREF=1: 正解のない書き出しは、アプリの精密解析の答えで代わりに比べる（参考だけ。正解には使わない）
 // 物差し: 5ms ごとに、そのとき 3D に出ている状態が、300ms 前〜いまの本当の状態のどれかと同じか（liveReplay と同じ決まり。最初の手の回し始め〜最後の手の
 //   回し終わり + 1 秒）。遅らせる案（先 N ms）は、N ms 前の状態を、いままでの読みで決めて出す。許す遅れは同じ 300ms なので、遅らせた分も中に入る
+// LS_REFIT=swift: 今の Swift の当てはめでやり直してから比べる
 // LS_SEEDS=5: 読みの 3% を乱数で落として N 回通し、平均と幅を見る。LS_DROP=0.3 で落とす割合（外れは 1 回起きると長く続き、読みが少し違うだけで 1 本の数字が何十ポイントも動く）
 // 追いつき: 1 フレームの時間（Node）× LS_K（既定 2.5。iPhone の JS の遅さの見込み）を撮った時刻に積んだときの遅れ。物差しの一致には入れていない
 import { spawn, spawnSync } from "node:child_process";
@@ -20,7 +21,7 @@ import { stickerIds } from "../../src/cube/stickers";
 import { TrackerEngine } from "../../src/track/engine";
 import type { FrameReading } from "../../src/track/observer";
 import type { OfflineForward } from "../../src/track/offline";
-import { LatticeTracker } from "../../src/track/shape/lattice";
+import { LatticeTracker, SWIFT_LATTICE } from "../../src/track/shape/lattice";
 import { type LatFrame, decodeLat, encodeLat } from "../../src/track/shape/latticeWire";
 import { NativeLive, type NativeLiveFrame } from "../../src/track/shape/nativeLive";
 import type { LayerHint, LiveStateOptions } from "../../src/track/liveState";
@@ -217,6 +218,14 @@ it("比べる", () => {
       if (!ref) throw new Error("正解が要る");
       start = Uint8Array.from(ref.startState!);
       range = [ref.moves[0].start, ref.moves[ref.moves.length - 1].end];
+    }
+    // LS_REFIT=swift: 今の Swift の当てはめ（SWIFT_LATTICE）で全フレームをやり直す（材料は撮ったときの版の当てはめ）
+    if (process.env.LS_REFIT) {
+      let tr: LatticeTracker | null = null;
+      for (const f of lat) {
+        if (!tr || tr.cam.f !== f.cam.f || tr.cam.cx !== f.cam.cx) tr = new LatticeTracker({ ...f.cam }, process.env.LS_REFIT === "swift" ? SWIFT_LATTICE : {});
+        f.out = structuredClone(tr.step(f.t, f.markers, []));
+      }
     }
     const [s0, s1] = [range[0], range[1] + 1000];
     const inRange = (t: number) => t >= s0 - LEAD_MS && t <= s1;

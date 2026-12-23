@@ -5,7 +5,8 @@
 // 8 本の多数決（?nativelive=team。src/track/liveTeam.ts）では all で全部のフレームを読みにし、間引きで残らない分に extra を付ける
 import { shiftsOf } from "../../vision/arucoFrame";
 import type { FrameResult } from "../../vision/pipeline";
-import { LatticeTracker, SWIFT_LATTICE } from "./lattice";
+import { orthonormal } from "./fit";
+import { type LatticeOut, LatticeTracker, SWIFT_LATTICE, cameraSlots, latticeCost } from "./lattice";
 import { LatticeReader } from "./latticeRead";
 import type { LatFrame } from "./latticeWire";
 
@@ -17,6 +18,31 @@ export interface NativeLiveFrame {
   markers: LatFrame["markers"];
   turning: boolean; // 当てはめが層の回転を見ている
   extra?: true; // 間引きで残らないフレーム（all のときだけ）。多数決にだけ使い、画面・開始と停止の判定には渡さない
+}
+
+// 見えているマーカーが（1 枚を除いて）全部、回っている層にあるフレーム: カメラを向いた面だけが写っていて、体が回ったか層が回ったかは
+// そのフレームだけでは分からない。Swift の当てはめ（holdBody）は層が回ったと見て、回っている途中のマスを読まない。ライブに要るのは
+// どのマスが隣り合っているかだけ（面の置き方は推定がマーカーから決める）なので、体が回ったと見直して、そのマスを全部読む
+const BODY_MIN = 4;
+export function asBody(f: LatFrame): LatticeOut {
+  const { out, markers } = f;
+  const { pose, turn } = out;
+  if (!pose || !turn || markers.length < BODY_MIN) return out;
+  const c = Math.cos(turn.angle);
+  const s = Math.sin(turn.angle);
+  const [a, b] = turn.axis === 0 ? [1, 2] : turn.axis === 1 ? [2, 0] : [0, 1];
+  const R = [...pose.R];
+  for (let i = 0; i < 9; i += 3) {
+    R[i + a] = c * pose.R[i + a] + s * pose.R[i + b];
+    R[i + b] = c * pose.R[i + b] - s * pose.R[i + a];
+  }
+  const body = { R: orthonormal(R), t: pose.t };
+  const cost = latticeCost(f.cam, body, null, markers, []);
+  if (cost.inliers < Math.max(BODY_MIN - 1, markers.length - 1)) return out;
+  const slots = cameraSlots(body);
+  const sight = new Int16Array(54).fill(-1);
+  for (const m of cost.matches) sight[slots[m.slot]] = markers[m.obs].id;
+  return { ...out, pose: body, turn: null, turnStart: Number.NaN, inliers: cost.inliers, outliers: markers.length - cost.inliers, freeHits: 0, sight };
 }
 
 export class NativeLive {
@@ -37,7 +63,8 @@ export class NativeLive {
   read(frames: LatFrame[], all = false): NativeLiveFrame[] {
     const out: NativeLiveFrame[] = [];
     for (const f of frames) {
-      const turning = !!f.out.turn;
+      const given = asBody(f);
+      const turning = !!given.turn;
       const extra = f.t - this.lastT < this.gapMs || (this.skipTurn && turning);
       if (extra && !all) continue;
       if (!extra) this.lastT = f.t;
@@ -45,7 +72,7 @@ export class NativeLive {
       const height = Math.round(f.cam.cy * 2);
       if (!this.reader || this.reader.cam.cx * 2 !== width || this.reader.cam.cy * 2 !== height) this.reader = new LatticeReader(width, height);
       this.reader.cam.f = f.cam.f;
-      let lo = f.out;
+      let lo = given;
       if (this.refit) {
         if (!this.tracker || this.tracker.cam.f !== f.cam.f || this.tracker.cam.cx !== f.cam.cx || this.tracker.cam.cy !== f.cam.cy) this.tracker = new LatticeTracker({ ...f.cam }, SWIFT_LATTICE);
         lo = this.tracker.step(f.t, f.markers, []);

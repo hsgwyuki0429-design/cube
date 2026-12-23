@@ -158,6 +158,7 @@ GitHub のリリースにそのまま上げる（`src/native/upload.ts`・`nativ
   ライブの Worker にはカメラのフレームを渡さず、Swift の読みを 15ms 以上あけて間引いて当てはめた面を読みにする（`src/track/shape/nativeLive.ts`。今の追跡が
   60 枚/秒前後に合わせてあるため。`?nativelivegap=`。当てはめが層の回転を見ているフレームは使わない）。精密解析も Swift で読むなら同じ読みを使う（Swift が読むのは 1 回）。画素を読まないので撮り方の案内の
   明るさは出ない。`team` は、始まるまでは同じで、計測中は間引いた残りのフレームも使い、8 本の追跡の多数決で 3D を決める（`src/track/liveTeam.ts`）。
+  当てはめが層の回転と見ても、写っているのがほぼその層だけなら、ライブでは体が回ったと見直して読む（`nativeLive.ts` の `asBody`）。
   書き出しの `perf` の `nat`・`natMs`・`natMax`（ライブに届いた枚数・1 枚の時間）と `nativeReads.solve`（計測中の読みの枚数・抜け・届くまで）で、読み方ごとに比べる
 
 - **ソルブの動画を残す**（リザルト画面の「動画と比べる」: `src/app/clips.ts`）: 240fps の録画を Application Support/clips にハードリンクで残し（`keepFile`・`keptFile`・`pruneKept`。バックアップには入れない）、
