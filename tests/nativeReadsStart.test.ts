@@ -28,10 +28,10 @@ describe("startNativeReads", () => {
       const d = encodeLat(ts.map((t) => ({ t, cam, markers: [], quads: [] })), ts.map((t) => tr.step(t, [], [])));
       return new Response(d.buffer as ArrayBuffer, { headers: { "X-Seq": String(Math.round(now)) } });
     });
-    // 描き始めは 200ms 後。初めの 1 枚だけ 80ms 遅れ、その後は 10ms 遅れ
+    // 描き始めは 200ms 後。初めの 0.6 秒は 40ms 遅れ、その後は 10ms 遅れ（実機でも、始めてすぐに決めたずれは 32ms 大きかった）
     const clock = (): ClockSample[] => {
       const out: ClockSample[] = [];
-      for (let at = t0 + 200; at <= performance.now(); at += 16) out.push({ at, pts: (BOOT + at - (out.length ? 10 : 80)) / 1000 });
+      for (let at = t0 + 200; at <= performance.now(); at += 16) out.push({ at, pts: (BOOT + at - (at < t0 + 800 ? 40 : 10)) / 1000 });
       return out;
     };
     const reads = (await startNativeReads({ base: "", turn: () => 1, clock } as unknown as NativeStream))!;
