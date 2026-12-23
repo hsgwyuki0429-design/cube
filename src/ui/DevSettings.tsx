@@ -2,7 +2,7 @@
 import { useState } from "preact/hooks";
 import { controller } from "../app/controller";
 import { isNative } from "../native/highFps";
-import { camLockDenom, nativeCamOn, setCamLockDenom, setNativeCamOn } from "../native/nativeCamera";
+import { camLockDenom, nativeCamOn, nativeViewOn, setCamLockDenom, setNativeCamOn, setNativeViewOn } from "../native/nativeCamera";
 import { type NativeLiveMode, jsRecOn, liveDelayMs, nativeLiveMode, nativeReadOn, setJsRecOn, setLiveDelayMs, setNativeLiveMode, setNativeReadOn } from "../native/nativeReads";
 import { DetectBenchPanel } from "./DetectBenchPanel";
 import { exportLiveLog } from "./liveLogExport";
@@ -49,6 +49,7 @@ const restartCamera = () => {
 
 function NativeCards() {
   const [cam, setCam] = useState(nativeCamOn());
+  const [view, setView] = useState(nativeViewOn());
   const [lock, setLock] = useState(camLockDenom());
   const [read, setRead] = useState(nativeReadOn());
   const [rec, setRec] = useState(jsRecOn());
@@ -64,6 +65,15 @@ function NativeCards() {
               setNativeCamOn(on);
               setCam(on);
               restartCamera();
+            }}
+          />
+        </Field>
+        <Field label="映像を iPhone が直接映す" desc="プレイ画面の映像を、端末が忙しくても 60fps で映します。映像がおかしいときはオフに">
+          <Switch
+            on={view}
+            onChange={(on) => {
+              setNativeViewOn(on);
+              setView(on);
             }}
           />
         </Field>

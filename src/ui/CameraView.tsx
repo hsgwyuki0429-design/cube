@@ -10,6 +10,7 @@ import type { FrameMessage } from "../vision/protocol";
 import { polygonPath } from "./canvas";
 import { accentColor } from "./accent";
 import { drawFit } from "./fitShow";
+import { keepNativeView } from "./nativeView";
 import { CropFollower, panFor } from "./cubeCrop";
 
 const STALE_MS = 400; // これだけ結果が届かなければ図を消す
@@ -70,6 +71,7 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const backdrop = useRef<HTMLCanvasElement>(null);
+  const nativeHost = useRef<HTMLDivElement>(null);
   const hint = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLDivElement>(null);
   const follower = useRef(new CropFollower());
@@ -91,6 +93,13 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
     controller.camera.video.classList.toggle("mirror", mirrored && !app.demo);
     backdrop.current?.classList.toggle("mirror", mirrored && !app.demo);
   }, [mirrored, app.demo]);
+
+  // ネイティブのカメラ: 切り抜いて映す間は、映像を iPhone に直接映させる（下に JS の映像を敷いたまま。映せなければそれが見える）
+  useEffect(() => {
+    const el = nativeHost.current;
+    if (!el || !crop) return;
+    return keepNativeView(el);
+  }, [crop]);
 
   // 余白の絵（映像の縁を伸ばしてぼかしたもの）。1 秒 15 枚ほどで描き直す（粗い絵なので軽い）
   useEffect(() => {
@@ -324,6 +333,9 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
     <div class="camera" ref={host}>
       <div class="cam-view" ref={view}>
         <canvas class="backdrop" ref={backdrop} aria-hidden="true" />
+        <div class="native-cam" ref={nativeHost} aria-hidden="true">
+          <div />
+        </div>
         <canvas ref={canvas} />
       </div>
       <div class="hint" ref={hint} style={{ display: "none" }} />

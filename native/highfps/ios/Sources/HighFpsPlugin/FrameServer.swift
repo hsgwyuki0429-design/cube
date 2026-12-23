@@ -189,6 +189,9 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var wantIntrinsic = false
     var intrinsics: (fx: Double, cx: Double, cy: Double)? { queue.sync { intrinsic } }
     private var device: AVCaptureDevice?
+    #if targetEnvironment(simulator)
+    private let fake = FakeCamera()
+    #endif
     /// カメラの固定（lock）で決めた値。書き出しのメタデータに入る（recStop・stop の lock）
     private(set) var lockInfo: [String: Any] = [:]
     /// 撮ったフレームごとに呼ぶ（カメラの queue の上で。重い処理は別の queue に回すこと: DetectBench.swift）
@@ -196,6 +199,15 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     /// zoom: 倍率。1 未満は超広角のレンズ（0.5 倍）、1 以上は広角のレンズをその倍率まで切り出す（2 倍）
     func start(fps wantFps: Double, minWidth: Int32, zoom: Double = 1) throws {
+        #if targetEnvironment(simulator)
+        if FakeCamera.wanted {
+            chosen = (1280, 720, 60)
+            fov = 70
+            FrameServer.shared.resetServed()
+            fake.start(on: queue) { [weak self] buf, t in self?.got(buf, t) }
+            return
+        }
+        #endif
         let ultra = zoom < 1
         guard let device = AVCaptureDevice.default(ultra ? .builtInUltraWideCamera : .builtInWideAngleCamera, for: .video, position: .back) else {
             throw NSError(domain: "camera", code: 1, userInfo: [NSLocalizedDescriptionKey: ultra ? "0.5 倍のカメラがありません" : "背面カメラがありません"])
@@ -419,6 +431,9 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         recStop { rec in
             self.queue.async {
                 self.session.stopRunning()
+                #if targetEnvironment(simulator)
+                self.fake.stop()
+                #endif
                 FrameServer.shared.clear()
                 var r = rec
                 r["frames"] = self.seq
@@ -453,10 +468,14 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             recCaptured += 1
             if i.isReadyForMoreMediaData, i.append(sample) { written += 1 } else { notReady += 1 }
         }
-        if let buf = CMSampleBufferGetImageBuffer(sample) {
-            frameHook?(buf, t)
-            FrameServer.shared.publish(buf, seq: seq, pts: t)
-        }
+        if let buf = CMSampleBufferGetImageBuffer(sample) { got(buf, t, seq) }
+    }
+
+    private func got(_ buf: CVPixelBuffer, _ t: Double, _ n: Int? = nil) {
+        if n == nil { seq += 1 }
+        frameHook?(buf, t)
+        FrameServer.shared.publish(buf, seq: n ?? seq, pts: t)
+        CameraPreview.shared.offer(buf, t)
     }
 
     func captureOutput(_ output: AVCaptureOutput, didDrop sample: CMSampleBuffer, from connection: AVCaptureConnection) {

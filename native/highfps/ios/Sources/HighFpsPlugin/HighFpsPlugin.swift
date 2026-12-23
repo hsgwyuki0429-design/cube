@@ -19,6 +19,8 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "camStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "camStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "camPace", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "previewAttach", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "previewDetach", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "removeFile", returnType: CAPPluginReturnPromise),
@@ -37,7 +39,13 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
         let fps = call.getDouble("fps") ?? 240
         let minWidth = Int32(call.getInt("minWidth") ?? 1280)
         let zoom = call.getDouble("zoom") ?? 1
-        AVCaptureDevice.requestAccess(for: .video) { ok in
+        let ask = { (then: @escaping (Bool) -> Void) in
+            #if targetEnvironment(simulator)
+            if FakeCamera.wanted { return then(true) }
+            #endif
+            AVCaptureDevice.requestAccess(for: .video, completionHandler: then)
+        }
+        ask { ok in
             guard ok else { return call.reject("カメラの使用が許可されていません（設定 → CubeVision → カメラ）") }
             let old = self.camera
             self.camera = nil
@@ -105,6 +113,25 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
         c.setPace(call.getDouble("fps") ?? 240) { fps in
             if read { FrameServer.shared.reader?.rest(false) }
             call.resolve(["fps": fps, "thermal": NativeCamera.thermalName()])
+        }
+    }
+
+    /// カメラの映像を、ページの印（.native-cam。width × height）の中に直接映す（CameraPreview.swift）。印が見つからなければ ok: false
+    @objc func previewAttach(_ call: CAPPluginCall) {
+        let w = call.getDouble("width") ?? 0, h = call.getDouble("height") ?? 0
+        let turn = call.getInt("turn") ?? 1
+        let delay = (call.getDouble("delayMs") ?? 80) / 1000
+        DispatchQueue.main.async {
+            guard self.camera != nil, w > 1, h > 1, let web = self.bridge?.webView else { return call.resolve(["ok": false]) }
+            let ok = CameraPreview.shared.attach(in: web, width: w, height: h, turn: turn, delay: delay)
+            call.resolve(["ok": ok, "shown": CameraPreview.shared.shown, "thermal": NativeCamera.thermalName()])
+        }
+    }
+
+    @objc func previewDetach(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            CameraPreview.shared.detach()
+            call.resolve([:])
         }
     }
 

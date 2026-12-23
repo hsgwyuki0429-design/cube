@@ -86,7 +86,7 @@ jobs:
   # シミュレーターで、ページ（capacitor://localhost）の JS からフレームの受け口（cvframe://localhost・127.0.0.1 の HTTP）を実際に fetch できるか確かめる。
   # カメラはないので、ネイティブが小さな試しのフレームを 1 枚出す（MainViewController の -cvFrameSelfTest）。結果は Documents/frame-selftest.json
   simulator:
-    runs-on: macos-15
+    runs-on: macos-15-intel # arm の Mac（macos-15）は空かずに取り消しになることが続いた
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -137,3 +137,33 @@ jobs:
           loop = [x for x in r["results"] if x["url"].startswith("http://127.0.0.1") and x["url"].endswith("after=-1") and x.get("status") == 200]
           print("127.0.0.1:", "ok" if loop else "だめ", r.get("loopError"))
           PY
+      # 偽のカメラの絵を、カメラの映像の場所に iPhone が直接映すか（native/highfps の CameraPreview.swift・src/ui/nativeView.ts）
+      - name: 映像を直接映す
+        run: |
+          set -e
+          APP=build/Build/Products/Debug-iphonesimulator/App.app
+          BID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
+          xcrun simctl terminate booted "$BID" || true
+          xcrun simctl launch --stdout="$PWD/view-out.txt" --stderr="$PWD/view-err.txt" booted "$BID" -cvFakeCamera
+          DATA=$(xcrun simctl get_app_container booted "$BID" data)
+          for i in $(seq 1 60); do test -f "$DATA/Documents/preview-selftest.json" && break; sleep 2; done
+          xcrun simctl io booted screenshot preview-a.png
+          sleep 1
+          xcrun simctl io booted screenshot preview-b.png
+          cp "$DATA/Documents/preview-selftest.json" preview-selftest.json || { tail -n 60 "$DATA/Documents/frame-selftest.log" view-out.txt view-err.txt; exit 1; }
+          cat preview-selftest.json
+          python3 - <<'PY'
+          import json
+          r = json.load(open("preview-selftest.json"))
+          assert r["preview"], "映像の場所が見つからない"
+          assert any(x.get("shown", 0) > 5 for x in r["rows"]), "映した枚数が増えていない"
+          PY
+      - name: 画面の写真
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-selftest
+          path: |
+            preview-*.png
+            preview-selftest.json
+          if-no-files-found: ignore

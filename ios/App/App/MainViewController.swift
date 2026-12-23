@@ -19,10 +19,57 @@ class MainViewController: CAPBridgeViewController {
         super.capacitorDidLoad()
         let args = ProcessInfo.processInfo.arguments
         NSLog("CVVC capacitorDidLoad args=%@", args.joined(separator: " "))
+        if !selfTested, args.contains("-cvFakeCamera") {
+            selfTested = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.previewSelfTest(tries: 10) }
+        }
         if !selfTested, args.contains("-cvFrameSelfTest") {
             selfTested = true
             note("start \(args)")
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { self.frameSelfTest(tries: 10) }
+        }
+    }
+
+    // 偽のカメラ（FakeCamera.swift）で、映像を直接映す道を画面まで通す（起動の引数 -cvFakeCamera）。様子を Documents/preview-selftest.json に書き、
+    // 見た目はワークフローが画面を撮って確かめる
+    private func previewSelfTest(tries: Int) {
+        guard let web = webView, !web.isLoading || tries <= 0 else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.previewSelfTest(tries: tries - 1) }
+            return
+        }
+        let js = """
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const KEY = "cubevision.settings.v1";
+        const s = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+        const c = window.__cubevision;
+        if (s.facingMode !== "environment") {
+          localStorage.setItem(KEY, JSON.stringify({ ...s, facingMode: "environment", cameraId: "" }));
+          setTimeout(() => location.reload(), 50);
+          return JSON.stringify({ reload: true });
+        }
+        if (c.store.get().camera !== "on") void c.startCamera();
+        for (let i = 0; i < 60 && !c.preview; i++) await sleep(500);
+        await sleep(4000);
+        const el = document.querySelector(".native-cam");
+        const r = el?.getBoundingClientRect();
+        const st = c.store.get();
+        return JSON.stringify({ preview: c.preview, camera: st.camera, error: st.cameraError, label: st.cameraInfo?.label, dpr: devicePixelRatio, screen: [innerWidth, innerHeight],
+          rect: r ? [r.left, r.top, r.width, r.height] : null, clip: (() => { const b = document.querySelector(".pl-cam")?.getBoundingClientRect(); return b ? [b.left, b.top, b.width, b.height] : null; })(),
+          host: c.native?.hostNow(), rows: c.perf.rows.slice(-3) });
+        """
+        web.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { result in
+            var text = "{}"
+            switch result {
+            case let .success(v): text = (v as? String) ?? "{}"
+            case let .failure(e): self.note("preview js error \(e)")
+            }
+            self.note(text)
+            if text.contains("\"reload\"") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.previewSelfTest(tries: 10) }
+                return
+            }
+            let u = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("preview-selftest.json")
+            try? text.data(using: .utf8)?.write(to: u)
         }
     }
 

@@ -39,6 +39,9 @@ export interface PerfRow {
   nat?: number;
   natMs?: number;
   natMax?: number;
+  // iPhone がカメラの映像を直接映しているとき: 映した枚数（cam は JS に渡した枚数）・本体の熱（nominal・fair・serious・critical）
+  shown?: number;
+  heat?: string;
 }
 
 export interface WorkerPerf {
@@ -102,6 +105,11 @@ export class PerfLog {
   }
   addMs(key: "mainMs" | "msgMs" | "recMs", ms: number): void {
     this.c[key] += ms;
+  }
+  // iPhone が直接映した枚数の累計（src/ui/nativeView.ts が確かめるたびに）と熱
+  private view = { n: 0, base: -1, heat: "" };
+  nativeView(total: number, heat: string): void {
+    this.view = { n: total, base: this.view.base < 0 ? total : this.view.base, heat };
   }
   private lags: number[] = [];
   // 認識の結果を受けたとき: 今の映像の撮影時刻 − 結果のフレームの撮影時刻（画面の図が映像より遅れる分）
@@ -173,6 +181,11 @@ export class PerfLog {
       row.natMs = round2(d("live", (w) => w.natMs ?? 0) / nat);
       row.natMax = Math.round((ws.live?.natMax ?? 0) * 10) / 10;
     }
+    if (this.view.base >= 0) {
+      row.shown = this.view.n - this.view.base;
+      if (this.view.heat) row.heat = this.view.heat;
+      this.view.base = this.view.n;
+    }
     for (const [k, w] of Object.entries(ws)) if (w) this.prev.set(k, { w, at });
     this.rows.push(row);
     if (this.rows.length > KEEP_ROWS) this.rows.splice(0, this.rows.length - KEEP_ROWS);
@@ -199,7 +212,7 @@ export function summarizePerf(rows: PerfRow[]): string {
   };
   const f = (x: number, d = 1) => x.toFixed(d);
   return (
-    `${n} 秒: カメラ ${f(avg("cam"))}fps・画面 ${f(avg("raf"))}・メインの遅れ 最大 ${f(max("lag"), 0)}ms・メイン 送る+録画 ${f(avg("mainMs"), 0)}ms/秒（うち録画 ${f(avg("recMs"), 0)}）・結果の処理 ${f(avg("msgMs"), 0)}ms/秒` +
+    `${n} 秒: カメラ ${f(avg("cam"))}fps${rows.some((r) => r.shown) ? `（iPhone が直接 ${f(avg("shown"))}）` : ""}・画面 ${f(avg("raf"))}・メインの遅れ 最大 ${f(max("lag"), 0)}ms・メイン 送る+録画 ${f(avg("mainMs"), 0)}ms/秒（うち録画 ${f(avg("recMs"), 0)}）・結果の処理 ${f(avg("msgMs"), 0)}ms/秒` +
     ` | ライブ 送った ${f(avg("sent"))}+補助 ${f(avg("sentHelper"))}・送れない ${f(avg("full"))}・休み ${f(avg("rest"))}・認識 主 ${f(avg("live"))} 補助 ${f(avg("helper"))}・捨てた ${f(avg("skipped"))}・忙しさ 主 ${f(avg("liveBusy") * 100, 0)}% 補助 ${f(avg("helperBusy") * 100, 0)}%` +
     ` | 図の遅れ 中央 ${f(avg("drawLag50"), 0)}ms・90% ${f(avg("drawLag90"), 0)}ms` +
     ` | 録画 ${f(avg("rec"))}・間引き ${f(avg("recDropped"))}・待ち 最大 ${f(max("recQueue"), 0)}` +
