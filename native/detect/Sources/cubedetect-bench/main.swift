@@ -1,5 +1,5 @@
 // 照合用の画像で、JS と同じに読めたかと 1 枚の時間を出す: swift run -c release cubedetect-bench フォルダ [繰り返し]
-// 実物の動画: swift run -c release cubedetect-bench nv12 a.nv12 1280 720 [答えの書き出し先]（アプリの読みと同じ LiveDetector・縮めない・四角あり。書き出しは検出を変える前と後で cmp する。
+// 実物の動画: swift run -c release cubedetect-bench nv12 a.nv12 1280 720 [答えの書き出し先] [縦にした映像の焦点距離（書き出しの focal）]（アプリの読みと同じ: LiveDetector・縮めない・四角ありと、当てはめ 2 つ。書き出しは検出を変える前と後で cmp する。
 //   材料は ffmpeg -noautorotate -i 240fps の書き出し -vf scale=out_range=full,format=nv12 -fps_mode passthrough -f rawvideo a.nv12）
 // キューブ当てはめ: swift run -c release cubedetect-bench lattice フォルダ（tests/debug/nativeLattice.debug.test.ts の書き出し）
 import CubeDetect
@@ -42,6 +42,16 @@ if args[1] == "nv12" {
     opt.unread = true
     let det = LiveDetector(options: opt, shrinkSide: .infinity)
     var times: [Double] = [], stage = [Double](repeating: 0, count: 5), markers = 0, text = ""
+    var reads: [(m: [LatticeMarker], q: [LatticeQuad])] = []
+    // 縦にする（NativeReader と同じ）
+    let up = { (c: [Double]) -> [Double] in
+        var o = c
+        for k in 0..<4 {
+            o[2 * k] = Double(h - 1) - c[2 * k + 1]
+            o[2 * k + 1] = c[2 * k]
+        }
+        return o
+    }
     data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
         let size = w * h * 3 / 2
         for k in 0..<raw.count / size {
@@ -55,11 +65,32 @@ if args[1] == "nv12" {
             let s = det.lastStats
             for (j, v) in [s.msLuma, s.msThresh, s.msRuns, s.msComp, s.msCand].enumerated() { stage[j] += v }
             markers += found.count
+            reads.append((found.map { LatticeMarker(id: $0.id, corners: up($0.corners), side: $0.side) }, det.unread.map { LatticeQuad(corners: up($0.corners), side: $0.side) }))
             if touch < 0 || args.count > 5 {
                 for m in found { text += "\(k) \(m.id) \(m.corners) \(m.side) \(m.angle) \(m.rgb) \(m.contrastGray) \(m.contrastMax) \(m.fit)\n" }
                 for q in det.unread { text += "\(k) - \(q.corners) \(q.side)\n" }
             }
         }
+    }
+    // 当てはめ: 読みに使う方（四角なし）と 3D 用（四角あり・holdBody なし）。3 回通したいちばん速い回
+    let cam = LatticeCamera(f: args.count > 6 ? Double(args[6])!  : 903, cx: Double(h) / 2, cy: Double(w) / 2)
+    var motion = LatticeOptions()
+    motion.holdBody = 0
+    for (name, opt, quads) in [("読み", LatticeOptions(), false), ("3D（四角あり）", motion, true)] {
+        var best = Double.infinity, tracked = 0
+        for rep in 0..<3 {
+            let tr = LatticeTracker(cam: cam, options: opt)
+            var outs: [LatticeOut] = []
+            outs.reserveCapacity(reads.count)
+            let t0 = DispatchTime.now().uptimeNanoseconds
+            for (k, r) in reads.enumerated() { outs.append(tr.step(Double(k) * 1000 / 240, r.m, quads ? r.q : [])) }
+            best = min(best, Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6 / Double(reads.count))
+            if rep == 0 {
+                tracked = outs.filter { $0.status == .track }.count
+                if args.count > 5 { for (k, o) in outs.enumerated() { text += "\(k) \(name) \(encodeOut(o))\n" } }
+            }
+        }
+        print(String(format: "当てはめ・\(name): 1 枚 %.3fms・追えた %d/%d", best, tracked, reads.count))
     }
     if args.count > 5 { try text.write(toFile: args[5], atomically: true, encoding: .utf8) }
     let n = Double(times.count)
