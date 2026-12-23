@@ -123,6 +123,8 @@ export interface RefineInput {
   // （法線のカメラ向きの成分が CURVE_FACING より大きい）の手は回し始めもそこに直す。側面のマーカーが斜めにしか見えない面の手の時刻が
   // 数十〜数百 ms ずれていた。省けば高い fps のときだけ（Refiner.highFps）。false で直さない（?curvetiming=0）
   curveTiming?: boolean;
+  // 交わる層の手を挟んで同じ層を 2 回回したとき、後の手の回し始めを間の手の回し終わりより前にしない（keepLayerOrder）。省けば直す。false で前の通り
+  layerOrder?: boolean;
   // 2 回目の後ろ向きで評価してよい候補の数（src/track/offline.ts の backwardEvals。省けば DEEP_BACK_EVALS。Infinity で前の通り時間だけ）
   deepBackEvals?: number;
   // 2 回目の探す所（前向き・後ろ向き）の時間の上限（ms。省けば DEEP_MS。Infinity で上限なし）。過ぎたら橋渡し・前向きを補う所へ進む
@@ -307,6 +309,34 @@ export function isolatedLead(moves: readonly { start: number; end: number }[], i
   let lead = 0;
   for (let i = 0; i + 1 < moves.length && moves[i].end < inspectUntil; i++) if (moves[i + 1].start - moves[i].end >= gapMs) lead = i + 1;
   return lead;
+}
+
+// 同じ層を、交わる層の手を挟んで 2 回回したとき（R' U' R'）、後の手の回し始めを探すと、間の手の間は層が止まって見えないので前の手の
+// 回し始めまで遡ってしまう（版 116 の T パームで、2 つ目の R' が 1 つ目の R' と同じ時刻に始まり、3D の再生で R' R' U' の順に見えた）。
+// 後の手の回し始めが、同じ面の前の手の回し終わりより前なら、間にある交わる層の手の回し終わりまで（後の手の回し終わりを越えない）。
+// 最初の手（first より前）は動かさない（タイムの端）。直した手の数を返す
+export function keepLayerOrder(moves: { move: number; start: number; end: number; inferred?: boolean }[], first = 0): number {
+  let fixed = 0;
+  for (let i = Math.max(1, first + 1); i < moves.length; i++) {
+    const m = moves[i];
+    if (m.inferred) continue;
+    const face = moveFace(m.move);
+    let cross = -Infinity;
+    for (let j = i - 1; j >= first; j--) {
+      const p = moves[j];
+      if (p.inferred) continue;
+      const f = moveFace(p.move);
+      if (f === face) {
+        if (cross > -Infinity && m.start <= p.end && cross > m.start) {
+          m.start = Math.min(cross, m.end);
+          fixed++;
+        }
+        break;
+      }
+      if (f % 3 !== face % 3) cross = Math.max(cross, p.end);
+    }
+  }
+  return fixed;
 }
 
 // タイムの始まりの時刻をフレームから決められなかった最初の手は、回し始めの手がかり（t0）がインスペクション中の読みのもの（まとめた
@@ -1107,6 +1137,8 @@ export class Refiner {
     const sameMs = this.input.sameApart === "off" ? undefined : (this.input.sameApart ?? (this.highFps ? SAME_APART_MS : undefined));
     moves = simplifyMoves(moves, (a, b) => separateMotions(timed0(a), timed0(b), sameMs) || !!seen1?.(a, b));
     const timed = moves.map(timeOf);
+    // 交わる層の手を挟んだ同じ層の 2 手の時刻の順（keepLayerOrder。RefineInput.layerOrder）
+    this.layerOrdered = this.input.layerOrder === false ? 0 : keepLayerOrder(timed, isolatedLead(timed, this.inspectUntil));
     const seen2 = apartOpts ? seenApart(timed, startOf, obsLog, apartOpts) : null;
     // インスペクション中に離れて残った最初の手はタイムの端にしない: 手順には残す（状態がつながるように）が inferred にし、時刻は
     // タイムの始まり（次の手の回し始め）に寄せる
@@ -1316,6 +1348,7 @@ export class Refiner {
     return { motion: buildMotion(this.motionFrames(), moves, start, { ...this.motionOptions(), fill: false }, this.latticeReader.cam), motionPending: true };
   }
   curveTimed = 0;
+  layerOrdered = 0;
   private curveLastEnd: number | null = null;
   // RefineInput.curveTiming: 層の進み（測り直す前の材料）の始めと終わりで手の時刻を直す。タイムの端（最初と最後の手）は変えない
   private timeByCurves(moves: RefinedMove[], start: CubeState | number[]): void {
