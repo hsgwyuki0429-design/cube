@@ -24,10 +24,11 @@ const fitFrom = (t: number, cam: Camera, out: LatticeOut): LiveFit | null =>
 
 const HOLD_AFTER = 12; // これだけ（ms）続けて回っていた層だけ残す（1〜2 フレームの見間違いは残さない）
 const WORSE = 0.3; // 残した形の、マーカーとのずれの和（latticeCost）がこれより悪ければ残さない
-const HOLD_MS = 1500;
+const HOLD_MS = 8000; // ゆっくり回すと、マーカーが読めない間が何秒も続く（1.5 秒では途中で切れた）
 const SMALL = Math.PI / 60; // 1/4 回転の倍数からこれ以内なら、残しても消しても同じ形
 const NEAR = Math.PI / 12;
-const RATE_MS = 150; // 回る速さは直前のこの間から
+const RATE_MS = 600; // 回る速さは直前のこの間から
+const SLOWER = 0.5; // 見えない間は、その速さのこの割合で進める（回しながら遅くなる・止まることがある）
 const QUARTER = Math.PI / 2;
 const wrapQ = (a: number) => a - QUARTER * Math.round(a / QUARTER);
 
@@ -48,7 +49,7 @@ const transposed = (R: number[]) => [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R
 /**
  * 当てはめを順に渡すと、回している途中で層の回転が消えるのを埋めて返す（描くためだけ）。回っている層か残りの層のマーカーが 1 枚も読めなくなると
  * （45° 前後では回っている層の角が張り出して残りの層を隠し、指でも隠れる）、当てはめは「層は回っていない」と答え、線がまっすぐのキューブに跳ぶ:
- * - 傾きはそのまま: 層を直前の速さで回し続け、1/4 回転で止める（そこからは回っていないのと同じ形）
+ * - 傾きはそのまま: 層を直前の半分の速さで回し続け、1/4 回転で止める（そこからは回っていないのと同じ形）
  * - 傾きが層の軸のまわりに跳んだ（残りの層が読めず、キューブごと回ったと見た）: 回りを層の分として描く
  * 残した形が、読めたマーカーに合わなくなったらやめる
  */
@@ -101,7 +102,7 @@ export class TurnKeeper {
   private ahead(t: number): number {
     const [t0, a0] = this.trail[0];
     const [t1, a1] = this.trail[this.trail.length - 1];
-    const rate = t1 > t0 ? (a1 - a0) / (t1 - t0) : 0;
+    const rate = t1 > t0 ? (SLOWER * (a1 - a0)) / (t1 - t0) : 0;
     const to = QUARTER * (rate > 0 ? Math.ceil(a1 / QUARTER) : Math.floor(a1 / QUARTER));
     const a = a1 + rate * (t - t1);
     return rate > 0 ? Math.min(a, to) : Math.max(a, to);

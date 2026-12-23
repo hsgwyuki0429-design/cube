@@ -27,6 +27,8 @@ import type { CV, PixelSource } from "./image";
 import { loadOpenCv } from "./opencv";
 import { errorMessage } from "../lib/util";
 import { FitFeed } from "./fitFeed";
+import { ShowFeed, showFrames } from "./showFeed";
+import type { ShowFrames } from "./showProtocol";
 
 let cv: CV | null = null;
 let config: PipelineConfig = { ...DEFAULT_PIPELINE };
@@ -72,7 +74,8 @@ interface Stream {
   endAt: number | null;
   duty: number; // 処理していた時間の割合の上限（stream-duty）
   lazy: boolean; // 間引くフレームを画素にしない（stream-lazy）
-  fits: Fits | null; // 録画に重ねる線の知らせ（RefineInput.fitsTo）
+  show: Show | null; // 止めた後の画面に見せる知らせ（RefineInput.show）
+  fed: number[]; // 受け取ったフレーム（録画か、Swift の読み）の時刻（ms。知らせの「読み終えたフレーム」を数える。show のときだけ）
   // ソルブ中はライブの読みを使う（RefineInput.liveFeed）: この時刻からは録画を読まず、届いたライブの読み（live）を時刻の順に追跡に入れる
   // （Infinity = まだ回し始めていない・使わない）。録画の読みがこの時刻に届くまでは入れない（録画の読みと時刻が前後しないように）
   liveFrom: number;
@@ -199,21 +202,41 @@ function useShare(s: Stream, f: LiveRead, t: number, img: PixelSource | null = n
   s.liveT = Math.max(s.liveT, t);
 }
 
-// 録画に重ねる線の知らせ（src/vision/fitFeed.ts）。送り先は BroadcastChannel（本体のメッセージの受け口を増やさない）
-interface Fits {
-  feed: FitFeed;
+// 止めた後の画面に見せる知らせ（src/vision/showFeed.ts）と、録画に重ねる線の知らせ（src/vision/fitFeed.ts）。
+// 送り先は BroadcastChannel（本体のメッセージの受け口を増やさない）
+interface Show {
+  end: () => void; // 録画を読み終えて、結果が出た
+  flush: () => void; // 録画を読み終えた（線のたまっている分を送る）
   close: () => void;
 }
-function fitsFor(refiner: Refiner, input: RefineInput): Fits | null {
-  if (!input.fitsTo || typeof BroadcastChannel === "undefined") return null;
+function showFor(refiner: Refiner, input: RefineInput, frames: () => ShowFrames): Show | null {
+  if ((!input.show && !input.fitsTo) || typeof BroadcastChannel === "undefined") return null;
   try {
-    const bc = new BroadcastChannel(input.fitsTo.channel);
-    const feed = new FitFeed((m) => bc.postMessage(m), input.fitsTo.token);
-    refiner.onFrame = (t) => feed.push(t, refiner.fitNow(t));
-    return { feed, close: () => bc.close() };
+    const open: BroadcastChannel[] = [];
+    const to = (channel: string) => {
+      const bc = new BroadcastChannel(channel);
+      open.push(bc);
+      return bc;
+    };
+    const show = input.show && to(input.show.channel);
+    const fits = input.fitsTo && to(input.fitsTo.channel);
+    const feed = show && new ShowFeed((m) => show.postMessage(m), input.show!.token, frames);
+    const lines = fits && new FitFeed((m) => fits.postMessage(m), input.fitsTo!.token);
+    refiner.onFrame = (t, r) => {
+      feed?.frame(t, r, refiner.frameSize);
+      lines?.push(t, refiner.fitNow(t));
+    };
+    if (feed) refiner.onSearch = (stage, e) => feed.search(stage, e);
+    return { end: () => feed?.end(), flush: () => lines?.flush(), close: () => open.forEach((bc) => bc.close()) };
   } catch {
     return null;
   }
+}
+
+// 読み終えたフレーム: 解析の範囲（回し始めの少し前〜止めた時刻）のうち、処理か飛ばすかを決め終えたもの。Swift の読みで解析するときは
+// Swift が読んだフレーム、そうでなければ録画のフレーム
+function streamFrames(s: Stream): ShowFrames {
+  return showFrames(s.fed, s.fullFrom === Infinity ? -Infinity : s.fullFrom, s.end?.to ?? Infinity, s.lastSeen, s.native ? "swift" : "video");
 }
 const streams = new Map<number, Stream>();
 const pendingLazy = new Set<number>(); // 解析が始まる前に届いた stream-lazy
@@ -237,7 +260,7 @@ function releaseChunks(id: number, s: Stream): void {
   if (!n) return;
   s.decoder.push(s.held.splice(0, n)).catch((e) => {
     streams.delete(id);
-    s.fits?.close();
+    s.show?.close();
     post({ type: "refine-error", id, message: errorMessage(e) });
   });
 }
@@ -713,8 +736,11 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         const { recording, input, id } = msg;
         try {
           const refiner = newRefiner(input);
-          const total = recording.chunks.filter((c) => c.timestamp / 1000 >= input.from && c.timestamp / 1000 <= input.to).length;
-          const fits = fitsFor(refiner, input);
+          const times = recording.chunks.map((c) => c.timestamp / 1000);
+          let seenT = -Infinity;
+          const frames = () => showFrames(times, input.from, input.to, seenT, "video");
+          const { total } = frames();
+          const show = showFor(refiner, input, frames);
           const progress = progressPoster(id, () => total);
           // 止まっているフレームは飛ばす（ソルブ中から進める解析と同じ。やり直しの解析を待つ時間を短く）
           const still = new StillSkipper();
@@ -727,6 +753,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
             recording,
             (img, t) => {
               if (t < input.from || t > input.to) return;
+              seenT = t;
               progress();
               if (t < inspectUntil) {
                 if (t - lastInspect < INSPECT_EVERY_MS) return;
@@ -736,10 +763,11 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
             },
             (i) => (info = i),
           );
-          fits?.feed.flush();
+          show?.flush();
           post({ type: "refine-phase", id, phase: "decode" });
           const result = refiner.result(undefined, phasePoster(id));
-          fits?.close();
+          show?.end();
+          show?.close();
           if (info) result.decodeInfo = { ...(info as DecodeInfo), refined: refiner.frames, gated: refiner.gated };
           post({ type: "refine-result", id, result });
         } catch (e) {
@@ -753,8 +781,9 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           if (!msg.input) return;
           const refiner = newRefiner(msg.input);
           const par = parallelFeeder(refiner, msg.input.parallel === undefined ? 0 : poolFor(msg.input));
-          s = { refiner, decoder: null, fedUntil: 0, lastPartial: -Infinity, still: new StillSkipper(), fullFrom: msg.inspection ? Infinity : -Infinity, held: [], lastInspect: -Infinity, par, lastSeen: -Infinity, solvingAt: null, endAt: null, duty: 1, lazy: false, fits: null, liveFrom: Infinity, live: [], size: null, liveT: -Infinity, liveUsed: 0, liveLatest: -Infinity, liveWake: null, liveWaited: 0, native: msg.input.native ? [] : null, nativeLatest: -Infinity, nativeUsed: 0, nativeGot: 0, readTimes: [], recTimes: [] };
-          s.fits = fitsFor(refiner, msg.input);
+          s = { refiner, decoder: null, fedUntil: 0, lastPartial: -Infinity, still: new StillSkipper(), fullFrom: msg.inspection ? Infinity : -Infinity, held: [], lastInspect: -Infinity, par, lastSeen: -Infinity, solvingAt: null, endAt: null, duty: 1, lazy: false, show: null, fed: [], liveFrom: Infinity, live: [], size: null, liveT: -Infinity, liveUsed: 0, liveLatest: -Infinity, liveWake: null, liveWaited: 0, native: msg.input.native ? [] : null, nativeLatest: -Infinity, nativeUsed: 0, nativeGot: 0, readTimes: [], recTimes: [] };
+          const made = s;
+          s.show = showFor(refiner, msg.input, () => streamFrames(made));
           if (pendingLazy.delete(msg.id)) s.lazy = true;
           streams.set(msg.id, s);
         }
@@ -782,6 +811,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           };
         }
         st.fedUntil = Math.max(st.fedUntil, rec.chunks[rec.chunks.length - 1].timestamp / 1000);
+        if (st.show) for (const c of rec.chunks) st.fed.push(c.timestamp / 1000);
         st.held.push(...rec.chunks);
         releaseChunks(msg.id, st);
         return;
@@ -803,6 +833,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           if (f.t > Math.max(s.nativeLatest, s.lastSeen)) {
             s.native.push(f);
             s.readTimes.push(f.t);
+            if (s.show) s.fed.push(f.t);
           }
         s.nativeGot += frames.length;
         if (frames.length) s.nativeLatest = Math.max(s.nativeLatest, frames[frames.length - 1].t);
@@ -875,13 +906,14 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           const pool = par?.pool.size ?? 0;
           par?.pool.close();
           const t1 = performance.now();
-          s.fits?.feed.flush();
+          s.show?.flush();
           post({ type: "refine-phase", id: msg.id, phase: "decode" });
           const tr = performance.now();
           // 手順とタイムを先に返し、3D の材料のうち時間のかかる分は後から送る（refine-motion）
           s.refiner.deferMotion = true;
           const result = s.refiner.result(msg.target ? Uint8Array.from(msg.target) : null, phasePoster(msg.id), (quick) => post({ type: "refine-quick", id: msg.id, result: quick }));
           perf.busyMs += performance.now() - tr;
+          s.show?.end();
           if (s.native) result.decodeInfo = { decoded: 0, copied: 0, format: null, matrix: null, fullRange: null, refined: s.refiner.frames, gated: 0, native: { got: s.nativeGot, used: s.nativeUsed, latest: s.nativeLatest }, stream: { solvingAt: s.solvingAt, endAt: s.endAt, fullFrom: s.fullFrom } };
           else if (s.decoder) result.decodeInfo = { ...s.decoder.info(), refined: s.refiner.frames, gated: s.refiner.gated, stream: { solvingAt: s.solvingAt, endAt: s.endAt, fullFrom: s.fullFrom, ...(liveOn ? { liveFrom: s.liveFrom, liveUsed: s.liveUsed, liveMatched: s.refiner.liveMatched, liveMerged: s.refiner.liveMerged } : {}) } };
           // 調査用: 止めた時点の遅れ・残りの処理・解き直しの時間
@@ -902,7 +934,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           post({ type: "refine-error", id: msg.id, message: errorMessage(e) });
         } finally {
           s.decoder?.close();
-          s.fits?.close();
+          s.show?.close();
           doneReadMs += s.decoder?.readMs ?? 0;
           void s.par.then((p) => p?.pool.close());
           streams.delete(msg.id);
@@ -963,7 +995,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
       }
       case "stream-cancel": {
         streams.get(msg.id)?.decoder?.close();
-        streams.get(msg.id)?.fits?.close();
+        streams.get(msg.id)?.show?.close();
         void streams.get(msg.id)?.par.then((p) => p?.pool.close());
         streams.delete(msg.id);
         return;

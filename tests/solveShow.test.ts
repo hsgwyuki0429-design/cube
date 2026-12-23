@@ -50,6 +50,17 @@ describe("見せる動き", () => {
     expect(spreadTimes([500, 500, 500], [1, 1, 1], [100, 100, 100], 0, 2000)).toEqual([400, 500, 600]);
     expect(spreadTimes([500, 500, 900], [1, 1, 1], [100, 100, 100], 0, 2000)).toEqual([450, 550, 900]);
   });
+  it("動画と比べるときは、速い手順でも計測した時刻から離れない", () => {
+    // 1 手 70ms の T-perm が終わりまで続く
+    const alg = parseMoves(TPERM);
+    const moves = alg.map((m, i) => ({ move: absoluteMove(m, HOLD), s: 1000 + i * 70, t: 1070 + i * 70, orient: HOLD }));
+    const off = (tight: boolean) => {
+      const show = solveShow({ start: applyMoves(solvedState(), invertMoves(moves.map((m) => m.move))), moves, timeMs: 1000 + alg.length * 70, crossFace: 0, tight });
+      return Math.max(...show.steps.filter((x) => x.moves.length).map((x) => Math.abs(x.t1 - moves[x.moves[x.moves.length - 1]].t)));
+    };
+    expect(off(false)).toBeGreaterThan(150);
+    expect(off(true)).toBeLessThan(60);
+  });
   // 上から 25° 見下ろしたカメラで見た向き（tilt: 上の面を手前に倒す・yaw: 上から見て時計回りに回す（度））。16ms ごと
   const seen = (tilt: (t: number) => number, yaw: (t: number) => number = () => 0) => {
     const out: number[][] = [];
