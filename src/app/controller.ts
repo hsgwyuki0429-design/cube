@@ -12,7 +12,7 @@ import { type CameraInfo, CameraSource, cameraErrorMessage, listCameras } from "
 import { type NativeStream, discardNative, nativeRecStart, nativeRecStop, startNativeStream, useNativeCamera } from "../native/nativeCamera";
 import { type NativeReads, ReadsCollector, jsRecOn, latticeQuadsOn, nativeLiveGap, nativeLiveMode, nativeLiveOn, nativeReadOn, startNativeReads } from "../native/nativeReads";
 import { type NativeReadStats, isNative } from "../native/highFps";
-import { nativeCameraNote, requestedFacing } from "./cameraPick";
+import { lensFocalOf, nativeCameraNote, requestedFacing } from "./cameraPick";
 import { type Lab, NAMED_COLORS } from "../vision/color";
 import type { PipelineConfig } from "../vision/pipeline";
 import type { FrameMessage, LiveRead, StreamPartial } from "../vision/protocol";
@@ -449,7 +449,7 @@ class Controller {
   // 認識の設定（ステッカーの符号・マーカーの配置は STICKERS だけ: 1 枚に 1 個）。ライブも直前の
   // マーカーの周りだけで検出する（arucoRegion）。ライブ・精密解析・スキャン・開始と停止の判定はどれもこの設定の認識の結果を使う
   pipelineConfig(): Partial<PipelineConfig> {
-    return { ...stickerPipeline(), arucoRegion: true, arucoTrack: true };
+    return { ...stickerPipeline(), arucoRegion: true, arucoTrack: true, lensFocal: lensFocalOf(this.camera.info) };
   }
 
   // ライブの認識: 面の格子で追う（arucoGrid。src/vision/arucoFrame.ts の liveMarkers）。回転途中の形（arucoTurn）は使わない。
@@ -571,6 +571,7 @@ class Controller {
       const cameraNote = nativeCameraNote({ app: isNative(), facing, running: !!native, wanted: useNativeCamera(facing), readOn: nativeReadOn() });
       this.store.set({ camera: "on", cameraInfo: info, mirror: facing === "user", cameraNote });
       settingsStore.set({ viewpoint: facing === "user" ? "user" : "camera", cameraFacing: s.cameraId ? { id: s.cameraId, facing } : null });
+      this.vision?.setConfig(this.liveConfig()); // レンズの焦点距離
       this.refreshCameras();
       // 開いている間に倍率を選び直した
       if (native && settingsStore.get().cameraZoom !== zoom) return this.startCamera();

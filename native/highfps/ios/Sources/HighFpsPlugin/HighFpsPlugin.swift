@@ -112,17 +112,22 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// 全部 Swift で読む（NativeReader.swift）: 動いているカメラの全フレームを検出してキューブ当てはめに通し、cvframe://localhost/reads で出す。
-    /// threads: 検出を並べる数（既定 2）・maxInflight: 検出の途中に置けるフレーム（既定 6。超えたら読まずに数える）・focal: 焦点距離（画素。既定は画角から）・
+    /// threads: 検出を並べる数（既定 2）・maxInflight: 検出の途中に置けるフレーム（既定 6。超えたら読まずに数える）・focal: 焦点距離（画素。既定は画角から。0.5・2 倍では iPhone が 1 枚ごとに付ける値から）・
     /// quads: ID の読めない四角も当てはめに渡す（既定 false）
     @objc func readStart(_ call: CAPPluginCall) {
         guard let c = camera else { return call.reject("カメラが動いていません") }
         let w = Double(c.chosen.width)
         let fov = c.fov > 1 ? c.fov : 70
-        let focal = call.getDouble("focal") ?? (w / 2) / tan(fov * .pi / 360)
+        let byFov = (w / 2) / tan(fov * .pi / 360)
+        // iPhone の付ける値が画角からの値と大きく違えば、別の大きさの画像の値かもしれないので使わない
+        let given = c.intrinsics.map { $0.fx }.flatMap { $0 > byFov * 0.8 && $0 < byFov * 1.25 ? $0 : nil }
+        let focal = call.getDouble("focal") ?? given ?? byFov
         let r = NativeReader(focal: focal, threads: call.getInt("threads") ?? 2, maxInflight: call.getInt("maxInflight") ?? 6, quads: call.getBool("quads") ?? false)
         FrameServer.shared.reader = r
         c.frameHook = { buf, t in r.offer(buf, t) }
-        call.resolve(["focal": focal, "fov": fov, "width": c.chosen.height, "height": c.chosen.width, "fps": c.chosen.fps])
+        var out: [String: Any] = ["focal": focal, "fov": fov, "focalByFov": byFov, "width": c.chosen.height, "height": c.chosen.width, "fps": c.chosen.fps]
+        if let k = c.intrinsics { out["intrinsics"] = ["fx": k.fx, "cx": k.cx, "cy": k.cy] }
+        call.resolve(out)
     }
 
     /// 読むのをやめ、読みかけを読み終えてから様子を返す（読んだフレームは次の readStart まで /reads で受け取れる）

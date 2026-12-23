@@ -33,7 +33,7 @@ interface HighFpsPlugin {
   /** 残した録画のうち keep にないものを消す */
   pruneKept(options: { keep: string[] }): Promise<void>;
   frameServer(): Promise<{ port: number; error?: string }>;
-  readStart(options: { threads?: number; maxInflight?: number; focal?: number; quads?: boolean }): Promise<{ focal: number; fov: number; width: number; height: number; fps: number }>;
+  readStart(options: { threads?: number; maxInflight?: number; focal?: number; quads?: boolean }): Promise<{ focal: number; fov: number; focalByFov?: number; intrinsics?: { fx: number; cx: number; cy: number }; width: number; height: number; fps: number }>;
   readStop(): Promise<NativeReadStats | Record<string, never>>;
   detectBench(options: { fps: number; seconds: number; mode: "live" | "full"; record?: boolean; minWidth?: number }): Promise<DetectBenchResult>;
 }
@@ -45,6 +45,7 @@ export interface NativeLens {
   lens: "wide" | "ultraWide";
   fov: number;
   formatFov: number;
+  correctedFov: number; // ゆがみの補正の後の、形式の画角
   corrected: boolean;
   upscaleAt: number;
   binned: boolean;
@@ -103,6 +104,8 @@ export interface NativeRecording {
   lowPower?: boolean;
   shutter?: number;
   iso?: number;
+  lensPosition?: number; // ピントの位置（0 = いちばん近い）
+  intrinsics?: { fx: number; cx: number; cy: number }; // iPhone が付けた焦点距離と光軸（0.5・2 倍のとき）
 }
 
 export const HighFps = registerPlugin<HighFpsPlugin>("HighFps");

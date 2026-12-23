@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { STICKERS, designOf, stickerPipeline } from "../src/aruco/design";
 import type { CV } from "../src/vision/image";
 import { processFrame } from "../src/vision/pipeline";
-import { FocalTracker, estimatePose } from "../src/vision/pose";
+import { FocalTracker, estimatePose, setLensFocal } from "../src/vision/pose";
 import { renderArucoCube, solvedStickers } from "./arucoCube";
 import { loadTestOpenCv } from "./cv";
 
@@ -36,5 +36,25 @@ describe("焦点距離の見積もり", () => {
     expect(ok).toBeGreaterThanOrEqual(n - 1);
     expect(tracker.focal / Math.max(w, h)).toBeGreaterThan(0.35);
     expect(tracker.focal / Math.max(w, h)).toBeLessThan(0.48);
+  }, 120000);
+
+  // 0.5 倍: 1 倍のレンズのつもりで面を組むと、近づけて撮った映像の半分ほどで 1 面も組めなかった（docs/history.md の「カメラの倍率」）
+  it("0.5 倍で近づけて撮っても、レンズの焦点距離を渡せば面が組める", () => {
+    const design = designOf(STICKERS.arucoDesign);
+    const [w, h] = [1280, 720];
+    const k = 0.38;
+    const none = (lensFocal?: number) => {
+      let n = 0;
+      for (let i = 0; i < 12; i++) {
+        const [az, el, d] = [Math.sin(i * 2.4) * 0.75, 0.35 + 0.5 * Math.abs(Math.sin(i * 1.3)), 5.2];
+        const eye: [number, number, number] = [d * Math.sin(az) * Math.cos(el), d * Math.sin(el), d * Math.cos(az) * Math.cos(el)];
+        const img = renderArucoCube(cv, { width: w, height: h, stickers: solvedStickers(), orient: 0, eye, focal: w * k, noise: 2, seed: i, scheme: "unique54", design });
+        if (!processFrame(cv, img, i * 1000, { ...stickerPipeline(STICKERS), lensFocal }, {}).faces.length) n++;
+      }
+      return n;
+    };
+    expect(none()).toBeGreaterThan(3);
+    expect(none(k)).toBe(0);
+    setLensFocal(undefined);
   }, 120000);
 });
