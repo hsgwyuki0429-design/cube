@@ -126,7 +126,7 @@ it("スマートキューブの正解", () => {
   out.push(`  ずらし ${shift.toFixed(0)}ms（キューブの時刻 + ずらし = 映像の時刻）: 時刻の確かな ${iv.length} 手のうち範囲に入る ${inside}・範囲の中の位置（0 = 回し始め・1 = 回し終わり）の中央 ${median(pos).toFixed(2)}`);
   // 正解の手（同じ面が続いた 2 手はキューブの時計で近ければ 180° にまとめる）
   const halfMs = Number(process.env.SC_HALF_MS ?? 300);
-  type M = { move: number; start: number; end: number; cubeT?: number[]; timeUncertain?: boolean; recovered?: boolean };
+  type M = { move: number; start: number; end: number; cubeT?: number[]; cubeMoves?: number[]; timeUncertain?: boolean; recovered?: boolean };
   const moves: M[] = [];
   r.moves.forEach((m, i) => {
     const q = qs[i];
@@ -136,6 +136,7 @@ it("スマートキューブの正解", () => {
     const lastQ = i > 0 ? qs[i - 1] : undefined;
     if (last && moveFace(last.move) === moveFace(mv) && last.move % 3 !== 1 && (last.move % 3) === (mv % 3) && c !== undefined && lastQ?.cubeT !== undefined && q.cubeT! - lastQ.cubeT <= halfMs) {
       last.move = moveFace(mv) * 3 + 1;
+      last.cubeMoves = [mv, mv]; // 180° を回した向き（途中の 90° の状態が決まる）
       last.end = m.end;
       last.cubeT = [...(last.cubeT ?? []), c];
       if (m.timeUncertain) last.timeUncertain = true;
@@ -178,7 +179,7 @@ it("スマートキューブの正解", () => {
         start: moves[0].start,
         end: moves[moves.length - 1].end,
         inferred: 0,
-        // 手の順番はキューブのもの（確か）。start・end は映像の読みが切り替わった範囲、cubeT はキューブが知らせた時刻を映像の時間軸にずらしたもの
+        // 手の順番はキューブのもの（確か）。start・end は映像の読みが切り替わった範囲、cubeT はキューブが知らせた時刻を映像の時間軸にずらしたもの（180° は cubeMoves の 2 手）
         timing: "smartcube",
         source: { log: src, read: readFile, cube: log.name, mac: dec.mac, format: dec.format, shiftMs: shift, inside, timed: iv.length, bad: bad.length, stable: frames.length, relabel: best.o },
       }),

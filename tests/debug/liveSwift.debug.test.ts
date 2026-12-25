@@ -4,6 +4,7 @@
 //   → 5667.lat（latticeWire の並び）・5667.js.json
 // 2) 比べる: LS_SETS="5667:正解.json,書き出し.mp4:正解.json"（LS_DIR からの相対。書き出しなら中の Swift の読みと実機の JS のライブの読みを使う。
 //   正解を省けば時間だけ）・LS_LOST=1（外れた区間）・LS_VARIANTS=js,gap15,…（VARIANTS の名前。省けば全部）・LS_OUT_JSON=ファイル（1 行の JSON で足す）
+//   正解がスマートキューブのもの（cubeT つき）なら、手の時刻はキューブが知らせた時刻 ± 60ms にする。LS_SPANS=1: 合わない所を並べる（2 = 前後の手も）
 //   LS_APPREF=1: 正解のない書き出しは、アプリの精密解析の答えで代わりに比べる（参考だけ。正解には使わない）
 // 物差し: 5ms ごとに、そのとき 3D に出ている状態が、300ms 前〜いまの本当の状態のどれかと同じか（liveReplay と同じ決まり。最初の手の回し始め〜最後の手の
 //   回し終わり + 1 秒）。遅らせる案（先 N ms）は、N ms 前の状態を、いままでの読みで決めて出す。許す遅れは同じ 300ms なので、遅らせた分も中に入る
@@ -35,6 +36,7 @@ import { markersOf, orderedSlotJump } from "../../src/vision/arucoFrame";
 import { DEFAULT_PIPELINE, frameReading, processFrame } from "../../src/vision/pipeline";
 import { REFINE_PIPELINE, type ForwardShow, type RefineInput, type RefineResult, Refiner } from "../../src/vision/refine";
 import { liveEngineOptions } from "./liveReplay.debug.test";
+import { byCubeTime } from "./lib/quarters";
 import { loadBundleLive, loadExport, loadNativeReads } from "./lib/recording";
 
 type Reading = FrameReading & { sight?: SightFrame };
@@ -211,6 +213,7 @@ it("比べる", () => {
     let lat: LatFrame[];
     let js: Reading[];
     let ref: RefineResult | null = rf ? JSON.parse(readFileSync(rf.startsWith("/") ? rf : `${dir}/${rf}`, "utf8")) : null;
+    if (ref) ref = { ...ref, moves: byCubeTime(ref.moves) };
     let start: Uint8Array;
     let range: [number, number];
     if (exp) {
@@ -254,6 +257,37 @@ it("比べる", () => {
         if (j === ms.length || ms[j].end > t - LAG) out.push(j);
       }
       return out;
+    };
+    // 状態 x が、t の 300ms 前〜t の本当の状態のどれかか。同じ軸の 2 面（R と L'・中層回し）はほぼ同時に回り、どちらが先かは見た目で決まらないので、
+    // どちらが先でもよい（それぞれの手が、回し始めの後・回し終わり + 300ms の前なら、入っていてもいなくてもよい）
+    const okAt = (t: number, x: Uint8Array): boolean => {
+      const ms = ref!.moves;
+      const cand = truthAt(t);
+      if (cand.some((j) => statesEqual(S[j], x))) return true;
+      const [a, b] = [cand[0], cand[cand.length - 1]];
+      const free = ms.slice(a, b);
+      const faceOf = (m: { move: number }) => Math.floor(m.move / 3);
+      const walk = (k: number, s: Uint8Array, skipped: number[]): boolean => {
+        if (statesEqual(s, x)) return true;
+        if (k === free.length) return false;
+        const f = faceOf(free[k]);
+        // 飛ばした手と同じ面か、違う軸の手は、飛ばした手より先に回せない
+        if (skipped.every((g) => g !== f && g % 3 === f % 3) && walk(k + 1, applyMove(s, free[k].move), skipped)) return true;
+        return walk(k + 1, s, [...skipped, f]);
+      };
+      return a !== undefined && walk(0, S[a], []);
+    };
+    // 合わないとき、その状態が本当にあった一番近い時刻との差（ms。正 = 早く出した・負 = 遅れて出した。2 秒より離れていれば null = 違う状態）
+    const whenOf = (x: Uint8Array, t: number): number | null => {
+      let best: number | null = null;
+      const ms = ref!.moves;
+      for (let j = 0; j <= ms.length; j++) {
+        if (!statesEqual(S[j], x)) continue;
+        const from = j ? ms[j - 1].start : Number.NEGATIVE_INFINITY;
+        const d = from > t ? from - t : (j < ms.length ? ms[j].end : t) - t;
+        if (Math.abs(d) < Math.abs(best ?? 2000)) best = d;
+      }
+      return best;
     };
     const seeds = Number(process.env.LS_SEEDS ?? 0);
     const [lat0, js0] = [lat, js];
@@ -314,7 +348,7 @@ it("比べる", () => {
             const t = T - sh.delay;
             if (t < s0 - 100 || t > s1) continue;
             const x = (blend?.b ?? line).at(t);
-            sh.push(t, x, t >= s0 ? truthAt(t).some((j) => statesEqual(S[j], x)) : null);
+            sh.push(t, x, t >= s0 ? okAt(t, x) : null, () => whenOf(x, t));
           }
         }
         if (T < s0 || T > s1 || !ref) continue;
@@ -340,10 +374,10 @@ it("比べる", () => {
           const { state, orient } = run.shown(d, T);
           const x = acc[k];
           x.n++;
-          const same = cand.some((j) => statesEqual(S[j], state));
+          const same = okAt(T, state);
           if (same) x.same++;
           if (same || cand.some((j) => sameSeen(S[j], state, orient))) x.seen++;
-          if (d ? truthAt(T - d).some((j) => statesEqual(S[j], state)) : same) x.late++;
+          if (d ? okAt(T - d, state) : same) x.late++;
           if (!d && !same && x.run === 300 && process.env.LS_TRACE) {
             const near = (t: number) => t > T - 700 && t < T + 50;
             const tm = ref!.moves.filter((m) => near(m.end) || near(m.start)).map((m) => `${MOVE_NAMES[m.move]}@${m.start.toFixed(0)}-${m.end.toFixed(0)}`);
@@ -397,10 +431,20 @@ class DelayedShow {
     readonly delay: number,
     private prev: Uint8Array,
   ) {}
-  push(t: number, x: Uint8Array, ok: boolean | null): void {
+  private readonly off = { early: 0, late: 0, wrong: 0 }; // 合わない時間の内訳（5ms ごとの数）
+  private readonly spans: { from: number; to: number; kind: string; far: number }[] = [];
+  push(t: number, x: Uint8Array, ok: boolean | null, when: () => number | null): void {
     if (ok !== null) {
       this.n++;
       if (ok) this.same++;
+      else {
+        const d = when();
+        const kind = d === null ? "wrong" : d > 0 ? "early" : "late";
+        this.off[kind]++;
+        const last = this.spans[this.spans.length - 1];
+        if (last && last.kind === kind && t - last.to <= 5) Object.assign(last, { to: t, far: Math.max(last.far, Math.abs(d ?? 0)) });
+        else this.spans.push({ from: t, to: t, kind, far: Math.abs(d ?? 0) });
+      }
     }
     if (statesEqual(x, this.prev)) return;
     const path = pathTo(this.prev, x);
@@ -409,9 +453,14 @@ class DelayedShow {
     this.prev = x;
   }
   // match: 状態が合う時間・moves: 本当の手のうち同じ順・同じ頃に回して見せた割合・extra: 見せた手のうち本当でないもの・jumps: 飛んだ回数
-  result(ref: RefineResult): { match: number; moves: number; extra: number; jumps: number } {
+  // early・late・wrong: 合わない時間の内訳（%。早く出した・遅れて出した・違う状態）
+  result(ref: RefineResult): { match: number; early: number; late: number; wrong: number; moves: number; extra: number; jumps: number } {
+    const near = (ms: { move: number; t: number }[], s: { from: number; to: number }) =>
+      ms.filter((m) => m.t > s.from - 500 && m.t < s.to + 400).map((m) => `${MOVE_NAMES[m.move]}@${((m.t - ref.moves[0].start) / 1000).toFixed(2)}`).join(" ");
+    const pct = (k: number) => +((100 * k) / Math.max(1, this.n)).toFixed(1);
+    if (process.env.LS_SPANS) for (const s of this.spans) if (s.to - s.from >= 50) console.log(`  合わない ${s.kind} ${((s.from - ref.moves[0].start) / 1000).toFixed(2)}〜${((s.to - ref.moves[0].start) / 1000).toFixed(2)} 秒・ずれ ${s.far.toFixed(0)}ms${s.kind === "late" || process.env.LS_SPANS !== "2" ? "" : ` | 正解 ${near(ref.moves.map((m) => ({ move: m.move, t: m.start })), s)} | 出した ${near(this.moves, s)}`}`);
     const m = matchMoves(this.moves, ref.moves.map((r) => ({ move: r.move, t: r.end })), 400);
-    return { match: +((100 * this.same) / Math.max(1, this.n)).toFixed(1), moves: +((100 * m.hit) / m.truth).toFixed(1), extra: m.shown - m.hit, jumps: this.jumps };
+    return { match: pct(this.same), early: pct(this.off.early), late: pct(this.off.late), wrong: pct(this.off.wrong), moves: +((100 * m.hit) / m.truth).toFixed(1), extra: m.shown - m.hit, jumps: this.jumps };
   }
 }
 // 同じ軸の続いた手をまとめてから（R R と R2・R L と L R は同じ）、時刻が tol より離れない手だけを並びの順に突き合わせる

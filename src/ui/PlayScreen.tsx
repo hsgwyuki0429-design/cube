@@ -215,7 +215,7 @@ function CubeInset() {
   const doneId = useStore(timerStore, (t) => (t.phase === "done" ? (t.result?.id ?? null) : null));
   // 計測中だけ、決まった遅れで流す（?livedelay=・設定「ライブの 3D の遅れ」）
   const solving = useStore(timerStore, (t) => t.phase === "solving");
-  const delayMs = useMemo(() => (solving ? liveDelayMs() : 0), [solving]);
+  const delayMs = useMemo(() => (solving ? liveDelayMs(!!controller.native) : 0), [solving]);
   if (!cube) return null;
   // 見えているキューブと同じ状態にする: いまの見え方に一番合う仮説の手順（確定を待つと、その間 3D が見えているキューブとずれた）。
   // 足された手は回して見せ、解釈が変わったら回さずにその状態へ切り替える（LiveCube3D）。手順を追えずに見えている色に合わせて

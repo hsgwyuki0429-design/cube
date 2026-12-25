@@ -62,7 +62,7 @@ function NativeCards() {
             }}
           />
         </Field>
-        <Field label="ライブの読み方（試し）" desc="計測中の 3D をどの読みで動かすか。8 本の多数決は、240fps の全部のコマを 8 本の追跡に分けて、いちばん多い答えを出します。精密解析の途中は、裏で進む解析のいまの答えを 0.3 秒遅れで出し、見失ったら多数決に切り替えます">
+        <Field label="ライブの読み方" desc="計測中の 3D をどの読みで動かすか。8 本の多数決は、240fps の全部のコマを 8 本の追跡に分けて、いちばん多い答えを出します。精密解析の途中は、裏で進む解析のいまの答えを 0.3 秒遅れで出し、見失ったら多数決に切り替えます">
           <select
             value={live}
             onChange={(e) => {
@@ -74,12 +74,12 @@ function NativeCards() {
               if (controller.native) void controller.startCamera();
             }}
           >
-            <option value="off">今まで通り</option>
+            <option value="off">JS の読み（前の形）</option>
             <option value="team">Swift・8 本の多数決</option>
-            <option value="blend">精密解析の途中＋見失ったら多数決</option>
+            <option value="blend">精密解析の途中＋見失ったら多数決（既定）</option>
           </select>
         </Field>
-        <Field label="ライブの 3D の遅れ（試し）" desc="計測中の 3D を、決まった分だけ遅らせて流します。テンポはそのままで、飛びが減り、手を回して見せられます。0.1 秒は自分用、0.5 秒は対戦の相手側の見え方。「Swift・8 本の多数決」か「精密解析の途中」と合わせて使います。次のソルブから">
+        <Field label="ライブの 3D の遅れ" desc="計測中の 3D を、決まった分だけ遅らせて流します。テンポはそのままで、飛びが減り、手を回して見せられます。0.1 秒は自分用、0.5 秒は対戦の相手側の見え方。「Swift・8 本の多数決」か「精密解析の途中」と合わせて使います。次のソルブから">
           <select
             value={String(delay)}
             onChange={(e) => {
@@ -90,7 +90,7 @@ function NativeCards() {
           >
             <option value="0">なし</option>
             <option value="100">0.1 秒</option>
-            <option value="300">0.3 秒</option>
+            <option value="300">0.3 秒（既定）</option>
             <option value="500">0.5 秒</option>
           </select>
         </Field>

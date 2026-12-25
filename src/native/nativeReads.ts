@@ -3,7 +3,7 @@
 // 受け取った読みは本体（controller）が精密解析の Worker に渡す（stream-native → Refiner.fromNative）。書き方は src/track/shape/latticeWire.ts。
 // 時刻は撮影時刻（ホストの時計の ms）。アプリの時間軸には offsetMs を足す: 描いた時刻 − 撮影時刻 のいちばん小さい値（描くまでの遅れが
 // いちばん短いフレーム。書き出しのネイティブの録画と同じ合わせ方: src/ui/bundleExport.ts の nativeOf）
-import { HighFps, type NativeReadStats } from "./highFps";
+import { HighFps, type NativeReadStats, isNative } from "./highFps";
 import { decodeLat, turnLat } from "../track/shape/latticeWire";
 import type { NativeStream } from "./nativeCamera";
 
@@ -35,21 +35,22 @@ export const jsRecOn = (): boolean => (typeof location === "undefined" ? null : 
 
 const LIVE_KEY = "cv-nativelive";
 /**
- * ライブの読み方（設定の「ライブの読み方」。端末に覚える）: off = 今までの JS（既定）・thin = Swift の読みを間引いて（?nativelive=1 だけ。
- * 設定からは 2026-12-23 に消し、端末に残った "1" は off にする）・
+ * ライブの読み方（設定の「ライブの読み方」。端末に覚える）: off = 今までの JS（Web 版の既定）・thin = Swift の読みを間引いて（?nativelive=1 だけ。
+ * 設定からは 2026-12-23 に消し、端末に残った "1" は選んでいないのと同じ）・
  * team = Swift の読みを全部使い、8 本の追跡の多数決で決める（?nativelive=team。src/track/liveTeam.ts）・
- * blend = 精密解析の前向きの途中の状態を出し、見失ったときだけ 8 本の多数決（?nativelive=blend。src/ui/liveBlend.ts）
+ * blend = 精密解析の前向きの途中の状態を出し、見失ったときだけ 8 本の多数決（?nativelive=blend。src/ui/liveBlend.ts。ネイティブ版の既定。2026-12-25）
  */
 export type NativeLiveMode = "off" | "thin" | "team" | "blend";
 const liveModeOf = (v: string | null): NativeLiveMode => (v === "team" || v === "blend" ? v : v === "1" ? "thin" : "off");
 export const nativeLiveMode = (): NativeLiveMode => {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("nativelive");
   if (q !== null) return liveModeOf(q);
+  const unset = isNative() ? "blend" : "off";
   try {
-    const m = liveModeOf(localStorage.getItem(LIVE_KEY));
-    return m === "thin" ? "off" : m;
+    const v = localStorage.getItem(LIVE_KEY);
+    return v === null || v === "1" ? unset : liveModeOf(v);
   } catch {
-    return "off";
+    return unset;
   }
 };
 export const nativeLiveOn = (): boolean => nativeLiveMode() !== "off";
@@ -64,13 +65,13 @@ export const setNativeLiveMode = (mode: Exclude<NativeLiveMode, "thin">): void =
 };
 
 const DELAY_KEY = "cv-livedelay";
-/** 計測中のライブの 3D を遅らせて流す長さ（ms。?livedelay=・設定「ライブの 3D の遅れ」。既定 0 = 遅らせない: src/ui/liveDelay.ts）。
- * 選んでいなければ、精密解析の途中を出すとき（blend）だけ 300 */
-export const liveDelayMs = (): number => {
+/** 計測中のライブの 3D を遅らせて流す長さ（ms。?livedelay=・設定「ライブの 3D の遅れ」。0 = 遅らせない: src/ui/liveDelay.ts）。
+ * 選んでいなければ、精密解析の途中を出すとき（blend）だけ 300。swift: Swift が読むカメラが動いているか（前面カメラなど、Swift が読まないなら遅らせても良くならない） */
+export const liveDelayMs = (swift = true): number => {
   const of = (v: string | null): number => Math.min(2000, Math.max(0, Number(v) || 0));
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("livedelay");
   if (q !== null) return of(q);
-  const unset = nativeLiveMode() === "blend" ? 300 : 0;
+  const unset = swift && nativeLiveMode() === "blend" ? 300 : 0;
   try {
     const v = localStorage.getItem(DELAY_KEY);
     return v === null ? unset : of(v);
