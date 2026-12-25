@@ -511,6 +511,11 @@ class Controller {
       .catch(() => undefined);
   }
 
+  // シールの大きさ（src/aruco/design.ts の chosenSticker）を選び直した: 認識の設定に入れる
+  applyStickers(): void {
+    this.applySettings(settingsStore.get());
+  }
+
   private applySettings(s: Settings): void {
     if (!this.vision) return;
     this.vision.workWidth = s.workWidth;

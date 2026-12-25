@@ -7,7 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, expect, it } from "vitest";
 import { colorConsistent } from "../../src/aruco/cube";
+import { SMALL_MM } from "../../src/aruco/design";
 import { ArucoBench, DEFAULT_CONFIGS } from "../../src/aruco/detect";
+import { QuadDetector } from "../../src/aruco/quadDetect";
 import type { CV } from "../../src/vision/image";
 import { loadTestOpenCv } from "../cv";
 
@@ -77,3 +79,17 @@ for (const dpi of [150, 100]) {
     bench.delete();
   });
 }
+
+// 小さいシール: 大きさごとのページの全部の枚数（6 面 + 青の別案 2 つ）を、本体の専用の検出で読む
+const PDF_SMALL = "docs/stickers/cubevision_small_stickers.pdf";
+it("小さいシール: 200dpi でどのページも全部読む", () => {
+  const dir = mkdtempSync(join(tmpdir(), "stickers-"));
+  execFileSync("pdftoppm", ["-r", "200", "-f", "2", PDF_SMALL, join(dir, "p")]);
+  SMALL_MM.forEach((mm, i) => {
+    const markers = new QuadDetector("unique54").detect(readPpm(join(dir, `p-${i + 2}.ppm`)));
+    const count = new Array(54).fill(0);
+    for (const m of markers) count[m.id]++;
+    expect(count, `${mm}mm`).toEqual(Array.from({ length: 54 }, (_, id) => (id >= 45 ? 3 : 1)));
+    for (const m of markers) expect(Math.abs(m.side - (mm * 200) / 25.4)).toBeLessThan(1.5);
+  });
+});

@@ -4,6 +4,9 @@
 // 符号と色は src/aruco/codes.ts・src/aruco/palette.ts と同じ（tests/aruco.test.ts でこのスクリプトの値と照合する）。
 // unique54（マスごとに違う 54 種類）: 1 ページ目 16mm・2 ページ目 15mm（どちらも 2 セット）、3 ページ目は貼り方。向きも決まっている
 // aruco12（12 種類）: 1 ページ目 18mm・2 ページ目 15mm（どちらも 2 セット = 108 枚）、3 ページ目は黒地のテストページ（12 種類 × 12/15/18mm）。
+// small（小さいシール。src/aruco/design.ts の SMALL_MM）: 1 ページ目は実寸の見本と貼り方、2 ページ目から 1 つの大きさ 1 ページ（54 枚 + 青の別案 2 つ）。
+//   node scripts/aruco-stickers.mjs small [出力先] [--mm=7.7,6.7] [--light=白] [--light=青:#5b88d2] [--rim=青:0.8]
+//   （--light は明るい所の色: 白・本体・#rrggbb。「色:」を付けるとその面だけ。--rim は枠の外に刷る明るいふちの幅 mm）
 // designs（マーカーの配置の候補。src/aruco/design.ts）: 1 ページ目は全案の見本（U 面の 9 枚ずつ）、2 ページ目から 1 案 1 ページ（unique54 の 54 枚・16mm）。
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -273,12 +276,184 @@ function designPage(design) {
   return out;
 }
 
+// ---- 小さいシール（unique54。黒い枠の外に余白なし） ----
+export const SMALL_MM = [12, 10.7, 9.5, 7.7, 6.7]; // src/aruco/design.ts の SMALL_MM と同じ（tests/smallSticker.test.ts で照合）
+const NOW_MM = STICKER_MM * 0.84; // 今のシールの黒い枠の外側の一辺
+const rgbHex = (r, g, b) => `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+// キューブ本体と同じに見える刷り色（スマートキューブの写真 6 枚から）。青は本体が暗く、黒い枠と見分けにくいので、明るめの青にふちを付ける
+export const BODY = [rgbHex(255, 255, 246), rgbHex(193, 31, 29), rgbHex(0, 196, 74), rgbHex(255, 255, 0), rgbHex(255, 140, 0), rgbHex(13, 71, 146)];
+const BRIGHT_BLUE = rgbHex(91, 136, 210);
+const WHITE = "#ffffff";
+const BLUES = [
+  { name: "明るめの青・ふちあり", light: BRIGHT_BLUE, rim: 0.8 },
+  { name: "白い模様・白いふち", light: WHITE, rim: 0.8 },
+  { name: "本体と同じ青（ほぼ読めない見込み）", light: BODY[5], rim: 0 },
+];
+const smallLooks = () => BODY.map((light, f) => (f === 5 ? { ...BLUES[0] } : { light, rim: 0 }));
+// --light・--rim・--mm
+function smallArgs(args) {
+  const looks = smallLooks();
+  let mm = SMALL_MM;
+  for (const a of args) {
+    const [, key, value] = /^--(\w+)=(.+)$/.exec(a) ?? [];
+    if (key === "mm") {
+      mm = value.split(",").map(Number);
+      if (!mm.every((v) => v >= 4 && v <= 15)) throw new Error(`大きさは 4〜15mm で: ${a}`);
+      continue;
+    }
+    const [v, name] = value ? value.split(":").reverse() : [];
+    const faces = name ? [COLOR_NAMES.indexOf(name)] : [0, 1, 2, 3, 4, 5];
+    if ((key !== "light" && key !== "rim") || faces[0] < 0) throw new Error(`知らない指定: ${a}`);
+    if (key === "rim" && !(Number(v) >= 0 && Number(v) <= 3)) throw new Error(`ふちは 0〜3mm で: ${a}`);
+    if (key === "light" && v !== "白" && v !== "本体" && !/^#[0-9a-f]{6}$/i.test(v)) throw new Error(`色は 白・本体・#rrggbb で: ${a}`);
+    for (const f of faces) {
+      if (key === "rim") looks[f].rim = Number(v);
+      else looks[f].light = v === "白" ? WHITE : v === "本体" ? BODY[f] : v;
+    }
+  }
+  return { mm, looks };
+}
+
+// 黒い枠の左上が x, y のマーカー（明るいマスは 1 つにつないだ形で塗る: マスの境目に黒い筋を出さない）
+function smallMarker(code, light, x, y, mm) {
+  const c = mm / 5;
+  let d = "";
+  for (let r = 0; r < 3; r++)
+    for (let col = 0; col < 3; col++) {
+      if (!((code >> (r * 3 + col)) & 1)) continue;
+      // 右・下の明るいマスには少し重ねる
+      const w = c + (col < 2 && (code >> (r * 3 + col + 1)) & 1 ? 0.05 : 0);
+      const h = c + (r < 2 && (code >> ((r + 1) * 3 + col)) & 1 ? 0.05 : 0);
+      d += `M${(x + (col + 1) * c).toFixed(3)} ${(y + (r + 1) * c).toFixed(3)}h${w.toFixed(3)}v${h.toFixed(3)}h${(-w).toFixed(3)}z`;
+    }
+  return `<rect x="${x.toFixed(3)}" y="${y.toFixed(3)}" width="${mm}" height="${mm}" fill="${DARK}"/><path d="${d}" fill="${light}"/>`;
+}
+
+const SMALL_GAP = 2; // シールとシールの間（切りしろ）。まわりと同じ色で塗り、外側に切りずれても白い紙が出ない
+// 1 面ぶん（9 枚）。1 枚ずつ、短い線を結んで切る
+function smallBlock(face, look, x, y, mm, title) {
+  const q = mm + 2 * look.rim;
+  const p = q + SMALL_GAP;
+  const w = 3 * p;
+  const around = look.rim ? look.light : BODY[face];
+  let out = text(x, y - 7, title, 3, 'font-weight="bold"') + text(x, y - 3.4, `↑ ${COLOR_NAMES[UP_SIDE[face]]}の面の側${look.rim ? `・ふち ${look.rim}mm ごと切る` : ""}`, 2.5);
+  out += `<rect x="${x}" y="${y}" width="${w}" height="${w}" fill="${around}"${/^#fff/i.test(around) ? ' stroke="#ccc" stroke-width="0.1"' : ""}/>`;
+  let marks = "";
+  for (let i = 0; i < 3; i++) {
+    for (const e of [i * p + SMALL_GAP / 2, i * p + SMALL_GAP / 2 + q]) {
+      marks += `<line x1="${x + e}" y1="${y - 2.4}" x2="${x + e}" y2="${y - 0.5}"/><line x1="${x + e}" y1="${y + w + 0.5}" x2="${x + e}" y2="${y + w + 2.4}"/>`;
+      marks += `<line x1="${x - 2.4}" y1="${y + e}" x2="${x - 0.5}" y2="${y + e}"/><line x1="${x + w + 0.5}" y1="${y + e}" x2="${x + w + 2.4}" y2="${y + e}"/>`;
+    }
+  }
+  out += `<g stroke="#555" stroke-width="0.12">${marks}</g>`;
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) out += smallMarker(CODES_U54[face * 9 + r * 3 + c], look.light, x + c * p + SMALL_GAP / 2 + look.rim, y + r * p + SMALL_GAP / 2 + look.rim, mm);
+  return out;
+}
+
+// 印刷の大きさの確かめ: 100mm の目盛りと、カードの枠
+function ruler(x, y) {
+  let d = `M${x} ${y}h100`;
+  let nums = "";
+  for (let i = 0; i <= 100; i++) {
+    d += `M${x + i} ${y}v${-(i % 10 === 0 ? 4 : i % 5 === 0 ? 2.8 : 1.6)}`;
+    if (i % 10 === 0) nums += text(x + i, y + 3.4, String(i), 2.4, 'text-anchor="middle"');
+  }
+  return `<path d="${d}" stroke="#222" stroke-width="0.15" fill="none"/>${nums}`;
+}
+const PRINT_NOTE = "印刷は「実際のサイズ（100%）」で。「用紙に合わせる」にしない。下の線が 100mm ちょうどなら合っています。";
+
+const smallNote = (mm) => (mm < 9 ? "速く回した所は読めないかも" : mm < 11 ? "速い所は今より読みにくい" : "読みやすさは今に近い");
+const areaOf = (mm) => `面積は今の ${Math.round((100 * mm * mm) / (NOW_MM * NOW_MM))}%`;
+
+// 本体の色の板の上に置いた見本（9 マス。面 color・マス番号）
+const SAMPLE = [[2, 2], [0, 1], [3, 8], [5, 7], [2, 4], [4, 3], [1, 6], [5, 1], [0, 5]];
+function sampleFace(x, y, mm, looks) {
+  let out = `<rect x="${x}" y="${y}" width="57" height="57" rx="1.5" fill="#141414"/>`;
+  SAMPLE.forEach(([f, idx], n) => {
+    const cx = x + (n % 3) * 19;
+    const cy = y + Math.floor(n / 3) * 19;
+    out += `<rect x="${cx + 0.25}" y="${cy + 0.25}" width="18.5" height="18.5" rx="1.6" fill="${BODY[f]}"/>`;
+    if (mm === null) return void (out += drawSticker(CODES_U54[f * 9 + idx], COLORS[f], cx + 1.5, cy + 1.5, STICKER_MM));
+    const { light, rim } = looks[f];
+    const o = (19 - mm) / 2;
+    if (rim) out += `<rect x="${cx + o - rim}" y="${cy + o - rim}" width="${mm + 2 * rim}" height="${mm + 2 * rim}" fill="${light}"/>`;
+    out += smallMarker(CODES_U54[f * 9 + idx], light, cx + o, cy + o, mm);
+  });
+  return out;
+}
+
+function smallOverview(mms, looks) {
+  let out = text(12, 14, "小さいシールの見本（実物の大きさ・54 種類）", 5, 'font-weight="bold"');
+  out += text(12, 20.5, "黒い枠の外に余白はなく、まわりはキューブ本体の色です。まず普通の紙に刷って、離して見くらべてください。", 2.9);
+  out += text(12, 25.3, PRINT_NOTE, 2.9);
+  const items = [null, ...mms];
+  items.slice(0, 6).forEach((mm, i) => {
+    const x = 12 + (i % 3) * 63.5;
+    const y = 36 + Math.floor(i / 3) * 71;
+    out += text(x, y - 2, mm === null ? "今のシール（黒い枠 13.4mm）" : `${mm}mm`, 3.4, 'font-weight="bold"');
+    out += text(x, y + 61, mm === null ? "" : `${areaOf(mm)}・${smallNote(mm)}`, 2.6);
+    out += sampleFace(x, y, mm, looks);
+  });
+  let y = 184;
+  out += text(12, y, "貼り方", 3.8, 'font-weight="bold"');
+  [
+    "・使う大きさのページを、つや消しのシール用紙に刷ります（1 ページで 1 個ぶん。青は 3 通りから 1 つ選ぶ）。",
+    "・短い線どうしを定規で結んで切ります。ふちのないシールは黒い枠のぎりぎりで切ります。",
+    "　外側に少しずれても、本体の色が細く残るだけで読めます。黒い枠は切り落とさないでください。",
+    "・貼る場所と向きは、今のシールと同じです。揃えて緑を手前・白を上にし、ブロックの並びのまま、マスの真ん中に貼ります。",
+    "　切ると向きが分からなくなるので、1 枚ずつ切り離しながら貼るのがおすすめです。",
+    "・アプリの 設定 → 開発・試し用 →「シールの大きさ」を、貼った大きさに変えます。今のシールに戻したら設定も戻します。",
+    "・小さいほど、離れたときと速く回したときに読めなくなります（7.7mm・6.7mm は試し）。青は案 1 か案 2 がおすすめです。",
+  ].forEach((t, i) => (out += text(12, y + 6 + i * 5, t, 2.7)));
+  y = 232;
+  // 貼る場所と向きの展開図
+  const s = 5.4;
+  const at = { 0: [1, 0], 4: [0, 1], 2: [1, 1], 1: [2, 1], 5: [3, 1], 3: [1, 2] };
+  for (const [k, [cx, cy]] of Object.entries(at)) {
+    const f = Number(k);
+    const x0 = 128 + cx * (3 * s + 1.4);
+    const y0 = y + cy * (3 * s + 1.4);
+    out += `<rect x="${x0}" y="${y0}" width="${3 * s}" height="${3 * s}" fill="${BODY[f]}" stroke="#bbb" stroke-width="0.1"/>`;
+    for (let r = 0; r < 3; r++)
+      for (let c = 0; c < 3; c++) {
+        const m = 0.8;
+        if (looks[f].rim) out += `<rect x="${x0 + c * s + m - 0.35}" y="${y0 + r * s + m - 0.35}" width="${s - 2 * m + 0.7}" height="${s - 2 * m + 0.7}" fill="${looks[f].light}"/>`;
+        out += smallMarker(CODES_U54[f * 9 + r * 3 + c], looks[f].light, x0 + c * s + m, y0 + r * s + m, s - 2 * m);
+      }
+  }
+  out += text(163, y + 8, "展開図（緑が手前・白が上）", 2.6);
+  out += text(12, y + 2, "大きさの確かめ", 3.8, 'font-weight="bold"') + ruler(12, y + 11);
+  out += text(12, y + 20, "この線がちょうど 100mm になっていれば、正しい大きさで刷れています。", 2.7);
+  out += text(12, y + 25, "色は写真から測ったキューブ本体の色です。プリンターによって少しずれます。", 2.7);
+  return out;
+}
+
+function smallPage(mm, looks) {
+  let out = text(14, 13, `小さいシール ${mm}mm（黒い枠の外側の一辺）  54 枚 ＋ 青の別案`, 4.6, 'font-weight="bold"');
+  out += text(14, 18.8, `${areaOf(mm)}。アプリの「シールの大きさ」を ${mm}mm に。${smallNote(mm)}（見込み）。`, 2.8);
+  out += text(14, 23.4, "短い線どうしを結んで 1 枚ずつ切り、ブロックの並びのまま、上を「↑」の面の側に向けて貼ります。青は 3 通りから 1 つ選びます。", 2.8);
+  const blocks = [0, 1, 2, 3, 4, 5].map((f) => ({ f, look: looks[f], title: `${COLOR_NAMES[f]}の面` }));
+  blocks[5].title = "青の面（案 1）";
+  BLUES.filter((b) => b.light !== looks[5].light || b.rim !== looks[5].rim)
+    .slice(0, 2)
+    .forEach((look, i) => blocks.push({ f: 5, look, title: `青の面（案 ${i + 2}）${look.name}` }));
+  const cell = Math.max(...blocks.map((b) => 3 * (mm + 2 * b.look.rim + SMALL_GAP)));
+  // 案の名前がとなりにかからない幅にする
+  const colW = Math.max(cell + 9, 62);
+  blocks.forEach((b, i) => (out += smallBlock(b.f, b.look, 14 + (i % 3) * colW, 38 + Math.floor(i / 3) * (cell + 17), mm, b.title)));
+  out += text(14, 268, PRINT_NOTE, 2.8) + ruler(14, 278);
+  return out;
+}
+
 function page(content) {
   return `<section><svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">${content}</svg></section>`;
 }
 
-export function html(scheme = "aruco12") {
-  const pages =
+export function html(scheme = "aruco12", args = []) {
+  const small = scheme === "small" ? smallArgs(args) : null;
+  const pages = small
+    ? [smallOverview(small.mm, small.looks), ...small.mm.map((mm) => smallPage(mm, small.looks))]
+    :
     scheme === "designs"
       ? [designsOverview(), ...DESIGNS.map(designPage)]
       : scheme === "unique54"
@@ -297,17 +472,20 @@ export const OUT = {
   aruco12: "docs/stickers/cubevision_aruco12_stickers.pdf",
   unique54: "docs/stickers/cubevision_unique54_stickers.pdf",
   designs: "docs/stickers/cubevision_unique54_designs.pdf",
+  small: "docs/stickers/cubevision_small_stickers.pdf",
 };
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const schemes = process.argv[2] ? [process.argv[2]] : ["unique54", "aruco12", "designs"];
+  const flags = process.argv.slice(2).filter((a) => a.startsWith("--"));
+  const [only, to] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+  const schemes = only ? [only] : ["unique54", "aruco12", "designs", "small"];
   const CHROME = process.env.CHROME_PATH ?? (existsSync("/opt/pw-browsers/chromium") ? "/opt/pw-browsers/chromium" : undefined);
   const browser = await chromium.launch({ executablePath: CHROME });
   for (const scheme of schemes) {
-    const out = resolve((schemes.length === 1 && process.argv[3]) || OUT[scheme]);
+    const out = resolve((schemes.length === 1 && to) || OUT[scheme]);
     mkdirSync(dirname(out), { recursive: true });
     const p = await browser.newPage();
-    await p.setContent(html(scheme));
+    await p.setContent(html(scheme, flags));
     await p.pdf({ path: out, format: "A4", printBackground: true, margin: { top: 0, right: 0, bottom: 0, left: 0 } });
     await p.close();
     console.log(out);

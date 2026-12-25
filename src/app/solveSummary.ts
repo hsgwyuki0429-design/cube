@@ -156,7 +156,7 @@ const f1 = (x: number | undefined) => (x === undefined || !Number.isFinite(x) ? 
 export function summaryLines(s: SolveSummary): string[] {
   const lines: string[] = [];
   const how = [s.method, s.stage ? (STAGE[s.stage] ?? s.stage) : undefined, s.retried ? "録画全体のやり直し" : undefined].filter(Boolean).join("・");
-  lines.push(`${s.stickers ? `${LAYOUT_NAME[s.stickers] ?? s.stickers}・` : ""}${ANALYSIS[s.analysis] ?? s.analysis}${s.solved === false ? "（完成しない）" : ""}${how ? `・${how}` : ""}${s.moves !== undefined ? `・推定 ${s.inferred}/${s.moves}` : ""}・待ち ${s.waitMs !== undefined ? `${(s.waitMs / 1000).toFixed(1)} 秒` : "-"}${s.quickMs !== undefined ? `（タイムは ${(s.quickMs / 1000).toFixed(1)} 秒）` : ""}`);
+  lines.push(`${s.stickers ? `${LAYOUT_NAME[s.stickers] ?? s.stickers.replace(/^mm(\d+)(\d)$/, "$1.$2mm")}・` : ""}${ANALYSIS[s.analysis] ?? s.analysis}${s.solved === false ? "（完成しない）" : ""}${how ? `・${how}` : ""}${s.moves !== undefined ? `・推定 ${s.inferred}/${s.moves}` : ""}・待ち ${s.waitMs !== undefined ? `${(s.waitMs / 1000).toFixed(1)} 秒` : "-"}${s.quickMs !== undefined ? `（タイムは ${(s.quickMs / 1000).toFixed(1)} 秒）` : ""}`);
   if (s.error) lines.push(s.error);
   const fp = s.framePath;
   if (fp) lines.push(`渡し方 ${fp.live ?? "-"}/${fp.recorder ?? "-"}（一時 ${fp.liveWaits ?? 0}/${fp.recorderWaits ?? 0}）${fp.requested === false ? "・default" : ""}${fp.liveNote ? `・${fp.liveNote}` : ""}${fp.recorderNote ? `・録画 ${fp.recorderNote}` : ""}`);
