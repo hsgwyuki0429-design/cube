@@ -30,6 +30,8 @@ final class NativeReader {
     private var tracker: LatticeTracker?
     // ID の読めない四角も渡す 2 つ目の当てはめ（quads のとき）。答えは見えた通りの 3D だけに使う（JS の RefineInput.latticeQuads）
     private var motionTracker: LatticeTracker?
+    // 層の回しの読み。答えは精密解析の手の時刻に使う（JS の Refiner.addPair）
+    private var pair: LayerPair?
     private let quads: Bool
     private var detectMs: [Double] = []
     private var fitMs: [Double] = []
@@ -58,7 +60,7 @@ final class NativeReader {
         lock.unlock()
     }
 
-    /// 四角ありの当てはめ（3D 再生の材料。精密解析だけが使う）を休む。また始めるときは新しい当てはめから
+    /// 四角ありの当てはめと層の回しの読み（精密解析だけが使う）を休む。また始めるときは新しい当てはめから
     func skipMotion(_ on: Bool) {
         lock.lock()
         readOnly = on
@@ -148,7 +150,14 @@ final class NativeReader {
             lock.lock()
             let skip = readOnly
             lock.unlock()
-            if skip { motionTracker = nil }
+            if skip {
+                motionTracker = nil
+                pair = nil
+            } else {
+                if pair == nil { pair = LayerPair(cam: tr.cam) }
+                pair!.push(p.t, p.markers)
+                pair!.next()?.write(&v)
+            }
             if quads, !skip {
                 if motionTracker == nil {
                     // 3D 用の当てはめには holdBody を入れない（四角ありでは 3D の層の一致が下がった。JS の Refiner.simNative と同じ）

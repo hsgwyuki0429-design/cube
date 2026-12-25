@@ -114,6 +114,7 @@ function pumpNative(id: number, s: Stream, all = false): void {
     const f = q[n];
     if (f.t <= s.lastSeen) continue;
     s.lastSeen = f.t;
+    if (f.pair) s.refiner.addPair(f.pair);
     if (f.t < s.fullFrom) {
       if (f.t - s.lastInspect < INSPECT_EVERY_MS) continue;
       s.lastInspect = f.t;
