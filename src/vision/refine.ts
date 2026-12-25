@@ -114,6 +114,8 @@ export interface RefineInput {
   // 1 回目が橋渡しで完成までつながり、橋渡しで足した手（推定）がこれ以下なら、2 回目の深い解き直しをしない（BRIDGE_ENOUGH）。
   // 1 回目の meet 以外の答えは確かめ（confirmCheck の all）で手が全部推定になるので、2 回目でも確定の手は増えない。false で前の通り
   bridgeEnough?: number | false;
+  // 指で隠れた最後の PLL を、覚えた手順でつなぐ（src/track/lastPll.ts）。つなげたら 2 回目に入らない。false で前の通り（?knownpll=0）
+  knownPll?: false;
   // 1 回目の meet 以外の答え（1 回目の bridge・2 回目の答え）の確定の手を確かめる（docs/history.md の「確かめを試す: 1 回目の meet 以外の答えの
   // 確定の手を推定にする」）。all（省いたとき）: その答えの確定の手を全部推定にする（時刻・手順・端の確かさは変えない）・fine: 1 回目の前向きの
   // 最良と同じ状態を通らない区間の確定の手だけ（比べる用）・off: 確かめない（前の通り。URL の ?confirmcheck=0）
@@ -1016,14 +1018,15 @@ export class Refiner {
     // 1 回目の橋渡しで完成までつながり、足した手が少なければ、絞らずのやり直しにも 2 回目にも入らない（RefineInput.bridgeEnough）
     const enough = this.input.bridgeEnough === false ? -1 : (this.input.bridgeEnough ?? BRIDGE_ENOUGH);
     const early = deepOn && enough >= 0 ? { earlyBridge: { ms: EARLY_BRIDGE_MS, enough } } : {};
-    let off: OfflineResult = pieces ?? decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...this.offlineOptions(), tick, stats: this.stats.first, ...this.searchHook("first"), ...(defer ? { defer: true } : {}), ...early }, this.forward ?? undefined);
+    const knownPll = deepOn && this.input.knownPll !== false;
+    let off: OfflineResult = pieces ?? decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...this.offlineOptions(), tick, stats: this.stats.first, ...this.searchHook("first"), ...(defer ? { defer: true } : {}), ...early, knownPll }, this.forward ?? undefined);
     const joined = (r: OfflineResult) => r.method === "meet" || r.method === "backward";
     const joinT = (r: OfflineResult) => (r.method === "meet" || r.method === "bridge") && r.meetAt >= 0 ? (this.engine.observationLog.filter((o) => o.faces.length)[r.meetAt]?.t ?? null) : null;
     // 後に回した橋渡し（resume）をここで進める
     let bridged = false;
-    const isEnough = (x: OfflineResult) => x.reachedEnd && x.method === "bridge" && x.moves.filter((m) => m.inferred).length <= enough;
+    const isEnough = (x: OfflineResult) => x.reachedEnd && x.method === "bridge" && (!!x.knownPll || x.moves.filter((m) => m.inferred).length <= enough);
     const tryBridge = (r: OfflineResult): OfflineResult => {
-      if (!deepOn || !target || enough < 0 || joined(r)) return r;
+      if (!deepOn || !target || (enough < 0 && !r.knownPll) || joined(r)) return r;
       if (!r.resume) {
         bridged = isEnough(r);
         return r;
@@ -1038,7 +1041,7 @@ export class Refiner {
     let richRetry = false;
     if (!pieces && target && this.offlineOptions().rich && !joined(off) && !bridged) {
       richRetry = true;
-      off = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...this.offlineOptions(), rich: undefined, tick, stats: this.stats.first, ...this.searchHook("first"), ...(defer ? { defer: true } : {}), ...early }, this.forward ?? undefined);
+      off = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...this.offlineOptions(), rich: undefined, tick, stats: this.stats.first, ...this.searchHook("first"), ...(defer ? { defer: true } : {}), ...early, knownPll }, this.forward ?? undefined);
       off = tryBridge(off);
     }
     this.passes = { first: off.resume ? "deferred" : off.method, firstJoinT: joinT(off), ...(richRetry ? { richRetry } : {}), ...(bridged ? { deep: "skipped" } : {}) };

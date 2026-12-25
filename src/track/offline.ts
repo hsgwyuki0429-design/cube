@@ -9,6 +9,7 @@
 import { hash53, hashState } from "../cube/hash";
 import { type CubeState, MOVE_SRC, NUM_MOVES, inverseMove, redundantAfter, statesEqual } from "../cube/model";
 import { DEFAULT_DECODER, type DecoderOptions, type Hypothesis, MoveDecoder } from "./decoder";
+import { lastPll } from "./lastPll";
 import type { DecodedMove, Observation } from "./types";
 
 export interface OfflineOptions {
@@ -42,6 +43,8 @@ export interface OfflineOptions {
   backLostMs?: number;
   // 隠れた区間の橋渡しで調べる観測の数の上限（後ろ向きの仮説のある観測で数える。省けば BRIDGE_MS の時間まで）。計算機の速さによらない
   bridgeSteps?: number;
+  // 前向きが終わりに届かないとき、最後の PLL を覚えた手順でつなぐ（lastPll.ts）。つなげるなら、後ろ向きは PLL の前まで進めてもつながらなければやめる
+  knownPll?: boolean;
   // 解き直し全体で評価してよい候補の数（前向きをここで進めるならその分も・後ろ向き。MoveDecoder.totalExpanded）。超えたら deadline と同じく
   // そこで打ち切る（timedOut）。計算機の速さによらない上限（同じソルブならどの端末でも同じ答え）
   maxEvals?: number;
@@ -94,6 +97,7 @@ export interface OfflineStats {
   backEvals?: number;
   bridgeSteps?: number; // 橋渡しで調べた観測の数
   searchCut?: "fwd" | "back"; // 探す所の上限（searchDeadline・searchEvals）で前向き・後ろ向きをやめた
+  knownPll?: boolean; // 最後の PLL を覚えた手順でつないだ（OfflineOptions.knownPll）
   earlyBridge?: boolean; // 後ろ向きを途中でやめて橋渡しで答えた（OfflineOptions.earlyBridge）
 }
 
@@ -200,6 +204,7 @@ export interface OfflineResult {
   meetAt: number; // つないだ観測の番号（meet のとき）
   cost: number;
   reachedEnd: boolean;
+  knownPll?: boolean; // method が bridge のとき: 隠れた最後の PLL を覚えた手順でつないだ（OfflineOptions.knownPll）
   timedOut?: boolean; // 時間・量の上限（deadline・maxEvals）で打ち切った（後ろ向きを途中でやめてつないだ meet にも付く）
   // OfflineOptions.defer で橋渡しの前に返したとき: 続き（橋渡し・前向きを補う・届かない）を実行して、defer なしと同じ結果を返す
   resume?: () => OfflineResult;
@@ -340,6 +345,8 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
         break;
       }
   }
+  // knownPll: 前向きの仮説がどれも終わりの状態でないときだけ（ふつうにつながるソルブでは何もしない）
+  const known = options.knownPll && options.bridge !== false && !F[F.length - 1].hyps.some((h) => statesEqual(h.state, end)) ? lastPll(F, valid, end) : null;
   let lostFrom = Number.NaN; // 後ろ向きが見失い続けている区間の始まり（時刻。逆向きに進むので、そこから時刻が下がっていく）
   let lostN = 0;
   for (let j = 0; j < rev.length; j++) {
@@ -352,6 +359,11 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
     if (searchOver()) {
       if (st) st.searchCut = "back";
       break;
+    }
+    if (known && !best && valid[k].t < valid[known.at].t - KNOWN_PLL_WAIT_MS) {
+      lap("backMs");
+      if (st) st.knownPll = true;
+      return { moves: [...listOf(known.from), ...known.moves.map((m) => ({ ...m, inferred: true }))], method: "bridge", knownPll: true, meetAt: known.at, cost: known.cost, reachedEnd: true };
     }
     if (!best && valid[k].t < earlyAt) {
       earlyAt = Number.NEGATIVE_INFINITY;
@@ -573,6 +585,7 @@ function tableOf(snap: Snapshot, top: number, reachOf: (s: Uint8Array) => Reach)
 // 探すのは、まず前向きが観測と合わなくなった所と後ろ向きが合わなくなった所の間（隠れていた区間の前後）。見つからなければ残りを、
 // 時間の上限（BRIDGE_MS）まで
 const BRIDGE_MS = 10000; // 結果を出すことを優先して長めに（表は直近の分だけなのでメモリは増えない）。この間も tick で「動いている」と知らせる
+const KNOWN_PLL_WAIT_MS = 1000; // knownPll: 後ろ向きが PLL の前をこれだけ過ぎてもつながらなければ、覚えた手順の答えにする（つながる方が良い）
 const LOST_COST = 3; // 観測の矛盾がこれ以上の観測が 3 つ続いたら見失っている
 
 function bridge(F: Snapshot[], B: Snapshot[], obs: Observation[], tick?: () => void, until = Number.POSITIVE_INFINITY, maxSteps = Number.POSITIVE_INFINITY, st?: OfflineStats): OfflineResult | null {

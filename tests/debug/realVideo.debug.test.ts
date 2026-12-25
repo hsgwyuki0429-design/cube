@@ -9,7 +9,7 @@
 //   REAL_FPS=6（1 秒 6 枚に固定して処理する。処理時間によらないので、設定を比べるときにぶれない）・REAL_LIVE_DEC='{"beamWidth":16}'（ライブのデコーダ）・
 //   REAL_PROFILE=1（ライブが処理したフレームで関数ごとの時間）・REAL_RESULT_PROFILE=1（止めた後の解き直しだけの関数ごとの時間）・REAL_REFINE_PROFILE=1（読む間の関数ごとの時間。精密解析だけなら REAL_NOLIVE=1）・
 //   REAL_DUMP=1（フレームごとの読み・合わない観測・作り変え）・REAL_REFINE=0（精密解析を省く）・REAL_SAVE=フォルダ（REAL_SAVE_AT 秒の
-//   フレームを PNG で）・REAL_REFINE_CFG='{"arucoColorFill":false}' など（精密解析の認識の設定を上書き）・REAL_LATQUADS=1（ID の読めない四角も当てはめに: RefineInput.latticeQuads）・REAL_SAMEAPART=100・REAL_CURVETIMING=0・1（手の時刻を層の回り方で: RefineInput.curveTiming）・REAL_LAYERORDER=0（RefineInput.layerOrder）・REAL_BRIDGE_ENOUGH=off・数（RefineInput.bridgeEnough）・off（RefineInput.sameApart。省けば高い fps のときだけ 100）・REAL_LIVE='{"arucoColorFill":true}' など（ライブの認識の設定を上書き）・
+//   フレームを PNG で）・REAL_REFINE_CFG='{"arucoColorFill":false}' など（精密解析の認識の設定を上書き）・REAL_LATQUADS=1（ID の読めない四角も当てはめに: RefineInput.latticeQuads）・REAL_SAMEAPART=100・REAL_KNOWNPLL=off（隠れた最後の PLL を覚えた手順でつながない）・REAL_CURVETIMING=0・1（手の時刻を層の回り方で: RefineInput.curveTiming）・REAL_LAYERORDER=0（RefineInput.layerOrder）・REAL_BRIDGE_ENOUGH=off・数（RefineInput.bridgeEnough）・off（RefineInput.sameApart。省けば高い fps のときだけ 100）・REAL_LIVE='{"arucoColorFill":true}' など（ライブの認識の設定を上書き）・
 //   REAL_REFINE_GATE=0（精密解析の軽い検査で飛ばさない）・REAL_REFINE_ENGINE='{"decoder":{"priorWeight":0}}' など（精密解析の追跡の設定）
 //   REAL_READINGS=ファイル（ライブが処理したフレームの読みを書き出す: liveReplay.debug.test.ts で追跡だけを測る。REAL_LIVE='{"arucoUnslotted":true}' で
 //     面の割り当てで捨てたフレームの面（unslotted）も）
@@ -471,7 +471,7 @@ it("実際のプレイ動画", async () => {
             ...(process.env.REAL_TO ? { to: to * 1000 } : {}),
             ...pieces,
             ...(process.env.REAL_REFINE_GATE === "0" ? { gate: false } : {}),
-            ...(process.env.REAL_SAMEAPART ? { sameApart: process.env.REAL_SAMEAPART === "off" ? ("off" as const) : Number(process.env.REAL_SAMEAPART) } : {}), ...(process.env.REAL_CURVETIMING ? { curveTiming: process.env.REAL_CURVETIMING === "1" } : {}), ...(process.env.REAL_LAYERORDER ? { layerOrder: process.env.REAL_LAYERORDER === "1" } : {}), ...(process.env.REAL_BRIDGE_ENOUGH ? { bridgeEnough: process.env.REAL_BRIDGE_ENOUGH === "off" ? (false as const) : Number(process.env.REAL_BRIDGE_ENOUGH) } : {}),
+            ...(process.env.REAL_SAMEAPART ? { sameApart: process.env.REAL_SAMEAPART === "off" ? ("off" as const) : Number(process.env.REAL_SAMEAPART) } : {}), ...(process.env.REAL_KNOWNPLL === "off" ? { knownPll: false as const } : {}), ...(process.env.REAL_CURVETIMING ? { curveTiming: process.env.REAL_CURVETIMING === "1" } : {}), ...(process.env.REAL_LAYERORDER ? { layerOrder: process.env.REAL_LAYERORDER === "1" } : {}), ...(process.env.REAL_BRIDGE_ENOUGH ? { bridgeEnough: process.env.REAL_BRIDGE_ENOUGH === "off" ? (false as const) : Number(process.env.REAL_BRIDGE_ENOUGH) } : {}),
             ...(process.env.REAL_LATQUADS === "1" ? { latticeQuads: true } : {}), ...(process.env.REAL_LATGRID === "1" ? { latticeGrid: true } : {}),
             // firstDeepAlways を持たない書き出しは、既定になる前のアプリ: アプリの結果と同じにするため 0（REAL_DEEP_ALWAYS で上書き）
             ...(process.env.REAL_DEEP_ALWAYS_BACK ? { firstDeepAlwaysBack: Number(process.env.REAL_DEEP_ALWAYS_BACK) } : {}),
