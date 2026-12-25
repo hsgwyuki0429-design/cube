@@ -169,6 +169,21 @@ describe("手の並べ方", () => {
     expect(h.convert("F").map((i) => MOVE_NAMES[i])).toEqual(["L"]);
   });
 
+  it("眠って時計が止まっていたら、時計合わせを分ける（10 分後の手を 114ms 後と知らせた）", () => {
+    const t = new StepTracker();
+    t.reset(0);
+    const moves = [
+      ...t.accept(1, ["R"], [100], 1000, false).moves,
+      ...t.accept(2, ["U"], [200], 1200, false).moves,
+      ...t.accept(3, ["R"], [114], 583985, false).moves,
+      ...t.accept(4, ["U"], [150], 584135, false).moves,
+    ];
+    expect(moves[1].run).toBe(moves[0].run);
+    expect(moves[2].run).not.toBe(moves[1].run);
+    expect(moves[3].run).toBe(moves[2].run);
+    expect(moveTimes(moves, fitClock(moves))).toEqual([1000, 1200, 583985, 584135]);
+  });
+
   it("時計合わせ: 受けた時刻 − キューブの時計 のいちばん小さい値", () => {
     const t = new StepTracker();
     t.reset(0);
