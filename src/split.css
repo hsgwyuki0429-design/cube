@@ -887,24 +887,66 @@
   inset: 0;
   background: var(--pl-paper);
 }
-/* 黒地に白い文字 = 押せる */
-.rs-tocmp {
+/* 動画と比べる画面との行き来: 動画が出てくる側のはし（縦持ちは上・横持ちは左）の小さい札。矢印は動く向き。押すか、指で引く */
+.rs-grip {
   position: absolute;
-  z-index: 2;
-  left: 0;
+  z-index: 3;
+  left: calc(50% - 32px);
   top: 0;
-  height: 30px;
-  padding: 0 10px;
+  width: 64px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0;
   border: 0;
   background: var(--pl-ink);
   color: var(--pl-paper);
   font: 900 12px/1 var(--font);
   cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
-.rs-tocmp::after {
+.rs-grip::after {
   content: "";
   position: absolute;
-  inset: 0 -8px -14px 0;
+  inset: 0 -20px -18px;
+}
+.rs-grip svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+}
+.rs-cmp .rs-grip svg {
+  transform: rotate(180deg);
+}
+@media (orientation: landscape) {
+  .rs-grip {
+    left: 0;
+    top: calc(50% - 32px);
+    width: 28px;
+    height: 64px;
+    flex-direction: column;
+  }
+  .rs-grip::after {
+    inset: -16px -16px -16px 0;
+  }
+  .rs-grip span {
+    width: 12px;
+    line-height: 13px;
+    word-break: break-all;
+  }
+  .rs-grip svg {
+    transform: rotate(-90deg);
+  }
+  .rs-cmp .rs-grip svg {
+    transform: rotate(90deg);
+  }
 }
 .rs-sum {
   position: absolute;
@@ -1358,7 +1400,7 @@
   overflow: hidden;
 }
 .sp-is-result:has(.rs-cmp) > .capture-advice,
-.rs-cmp :is(.rs-tocmp, .rs-sum, .rs-now),
+.rs-cmp :is(.rs-sum, .rs-now),
 .rs-cmp-ctl .side,
 .rs-cmp .rs-track small {
   display: none;
@@ -1369,14 +1411,39 @@
   height: calc(var(--half-h) + var(--pl-rule));
   border-bottom: var(--pl-rule) solid var(--pl-ink);
   cursor: pointer;
-  animation: rs-open 0.42s cubic-bezier(0.2, 0.9, 0.25, 1);
 }
-@keyframes rs-open {
-  from {
-    clip-path: inset(0 0 100% 0);
-  }
-  to {
-    clip-path: inset(0);
+/* 移っている間（src/ui/compareSlide.ts）: リザルトの下の部分の写しと、下のバーを見せる */
+.rs-ghost {
+  visibility: hidden;
+  pointer-events: none;
+  background: none;
+  overflow: visible;
+}
+.rs-sliding .rs-ghost {
+  visibility: visible;
+}
+.rs-ghost :is(.pl-band, .rs-hero, .rs-blocks, .rs-clock) {
+  visibility: hidden;
+}
+.rs-sliding .rs-video {
+  z-index: 1;
+}
+.rs-sliding .shell.comparing:not([data-screen="analyze"]) .appnav {
+  display: flex;
+  z-index: 5;
+  background: none;
+  pointer-events: none;
+}
+.rs-sliding .shell:not([data-screen="analyze"]) .appnav button {
+  opacity: 0.45;
+  transition: none;
+}
+.rs-sliding .shell:not([data-screen="analyze"]) .appnav button[aria-current="page"] {
+  opacity: 1;
+}
+@media (orientation: portrait) {
+  .rs-sliding .rs-hero {
+    box-shadow: 0 var(--pl-rule) 0 var(--pl-ink);
   }
 }
 .rs-video-view {
@@ -1485,7 +1552,6 @@
     height: var(--half-h);
     border: solid var(--pl-ink);
     border-width: 0 var(--pl-rule);
-    animation-name: rs-open-side;
   }
   .rs-cmp .rs-hero {
     grid-area: 2 / 3;
@@ -1540,14 +1606,6 @@
   }
   .rs-cmp-ctl .side {
     display: block;
-  }
-  @keyframes rs-open-side {
-    from {
-      clip-path: inset(0 100% 0 0);
-    }
-    to {
-      clip-path: inset(0);
-    }
   }
 }
 

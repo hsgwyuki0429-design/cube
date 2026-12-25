@@ -7,10 +7,11 @@
 //   3D の向きは「手順の向き」（既定。正面を固定した見せる動き: src/cube/solveShow.ts）と「見やすい向き」（手はスローで、いまそろえている
 //     ピースをずっと追う: src/cube/easyView.ts）を切り替える（端末に覚える）
 //   動画と比べる（残した動画があるとき: src/app/clips.ts）: ソルブ中と同じ 2 分割（実際の動画の切り抜き・同じ角度の 3D）と細いタイムラインに、
-//     同じ部品のまま並べ替える（.rs-cmp）。時計は動画（src/ui/ClipVideo.tsx）
+//     同じ部品のまま並べ替える（.rs-cmp。移り方は src/ui/compareSlide.ts）。時計は動画（src/ui/ClipVideo.tsx）
 // データの画面から記録を開いたとき（src/ui/SolveScreen.tsx）も同じ画面（saved: 次のソルブ・開発用の書き出しの代わりに「データに戻る」。ライブは休ませない）
 // 数字は src/cube/solveStats.ts から。再生している間はライブの認識を休ませる（controller.liveRest.replay。止めたら解く）。
 // 速報値（failed）はタイムと速報値の印だけ（タイムラインは出さない）。一部推定（partial）は端が不確かなことを出す
+import { createPortal } from "preact/compat";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { requestedFacing } from "../app/cameraPick";
 import { clipStore, compareStore, openClip } from "../app/clips";
@@ -51,6 +52,7 @@ import { type ShowPart, type SolveShow, shownTimes, solveShow } from "../cube/so
 import { type ReplayApi, SolveCube, SolveLine } from "./SolveCube";
 import { replayMoves } from "./replayMoves";
 import { baseColors } from "./accent";
+import { useCompareSlide } from "./compareSlide";
 import { drawTrack } from "./resultDraw";
 import { shareSolve } from "./shareCard";
 import { PenaltyRow, bestGain } from "./solveUi";
@@ -58,7 +60,6 @@ import { type Size, watchSize } from "./stopDraw";
 import { XCrossCube, useXCross } from "./XCross";
 
 const STEP_MS = 100; // TPS の曲線の区間
-const CMP_MS = 420; // 動画と比べる画面への切り替えの動き
 const GAP_MIN_MS = 150; // フェーズの間をブロックにする長さ
 
 const sec = (ms: number) => (Math.max(0, ms) / 1000).toFixed(2);
@@ -158,7 +159,7 @@ export function ResultScreen({
   const gain = bestGain(solves, r);
   const failed = r.analysis === "failed" || r.analysis === "pending" || !data;
   const [cmp, setCmp] = useState(false); // 動画と比べる
-  useEffect(() => {
+  useLayoutEffect(() => {
     compareStore.set({ on: cmp });
     return () => compareStore.set({ on: false });
   }, [cmp]);
@@ -464,50 +465,32 @@ function ResultBody({
     if (g?.wasPlaying) seekTo(tAtX(e), true);
   };
 
-  // 動画と比べる画面との行き来: 同じ部品（3D・タイムライン）が、前の場所から次の場所へ動く。動画は上（横持ちは左）から開く
+  // 動画と比べる画面との行き来（src/ui/compareSlide.ts）。開き終わって、動画も開いたら再生する
   const hero = useRef<HTMLDivElement>(null);
-  const line = useRef<HTMLElement>(null);
-  const cmpBand = useRef<HTMLElement>(null);
-  const was = useRef<{ hero: DOMRect; line: DOMRect } | null>(null);
-  const move = (on: boolean) => {
-    if (hero.current && line.current) was.current = { hero: hero.current.getBoundingClientRect(), line: line.current.getBoundingClientRect() };
-    pause();
-    vid.current = null;
-    if (on && tRef.current >= d.to - 1) seekTo(d.from, false);
-    setCmp(on);
-  };
+  const videoOpen = useRef(false);
+  const slide = useCompareSlide({
+    on: cmp,
+    setOn: setCmp,
+    hero,
+    before: (open) => {
+      pause();
+      if (!open) return;
+      videoOpen.current = false;
+      if (tRef.current >= d.to - 1) seekTo(d.from, false);
+    },
+    opened: () => {
+      if (videoOpen.current && !dragging.current) playFrom(tRef.current);
+    },
+  });
   useLayoutEffect(() => {
+    if (!cmp) vid.current = null;
     show(tRef.current);
-    const w = was.current;
-    was.current = null;
-    if (!w || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const opt = { duration: CMP_MS, easing: "cubic-bezier(0.2, 0.9, 0.25, 1)" };
-    const from = (el: HTMLElement | null, a: DOMRect) => {
-      if (!el || !a.width) return;
-      const b = el.getBoundingClientRect();
-      if (!b.width) return;
-      const k = Math.min(a.width / Math.max(1, b.width), a.height / Math.max(1, b.height));
-      const dx = a.left + a.width / 2 - b.left - b.width / 2;
-      const dy = a.top + a.height / 2 - b.top - b.height / 2;
-      el.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${k})` }, { transform: "none" }], opt);
-    };
-    from(hero.current, w.hero);
-    from(line.current, w.line);
-    cmpBand.current?.animate([{ transform: "translateY(-100%)" }, { transform: "none" }], opt);
   }, [cmp]);
-  // 動画が開いたら、切り替えの動きが終わってから再生する
-  const openedAt = useRef(0);
-  useEffect(() => {
-    openedAt.current = performance.now();
-  }, [cmp]);
-  const later = useRef(0);
-  useEffect(() => () => clearTimeout(later.current), [cmp]);
   const onVideo = (a: VideoApi | null) => {
     vid.current = a;
+    videoOpen.current = true;
     a?.seek(tRef.current);
-    later.current = window.setTimeout(() => {
-      if (!steady.current && !dragging.current) playFrom(tRef.current);
-    }, Math.max(0, openedAt.current + CMP_MS + 80 - performance.now()));
+    if (!slide.moving() && !steady.current && !dragging.current) playFrom(tRef.current);
   };
   // 1 手ずつ: 手が終わった所へ（戻るときは、いまの手の前へ）
   const hop = (dir: 1 | -1) => {
@@ -529,9 +512,8 @@ function ResultBody({
         <>
           <Band
             cls="rs-cmp-band"
-            bandRef={cmpBand}
             label={
-              <button type="button" class="pl-back rs-cmp-back" onClick={() => move(false)}>
+              <button type="button" class="pl-back rs-cmp-back" onClick={() => slide.go(false)}>
                 ‹ リザルトに戻る
               </button>
             }
@@ -551,6 +533,14 @@ function ResultBody({
         </>
       )}
       <div class="rs-hero" ref={hero}>
+        {(hasClip || cmp) && (
+          <button type="button" class="rs-grip" {...slide.grip} aria-label={cmp ? "リザルトに戻る" : "動画と比べる"}>
+            <svg viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M1.5 3.5 6 8l4.5-4.5" />
+            </svg>
+            {!cmp && <span>動画</span>}
+          </button>
+        )}
         <div class="rs-cube">
           <SolveCube
             show={onCube}
@@ -580,11 +570,6 @@ function ResultBody({
               <XCrossCube x={x} start={d.start} face={d.face} onStep={setXStep} />
             </div>
           )}
-          {hasClip && (
-            <button type="button" class="rs-tocmp" onClick={() => move(true)}>
-              動画と比べる ›
-            </button>
-          )}
           <div class="rs-sum">
             <span>{countMoves(r.moves.length, r.motion?.wide)} 手</span>
             <span>{r.tps.toFixed(2)} TPS</span>
@@ -597,8 +582,43 @@ function ResultBody({
           )}
         </div>
       </div>
+      {cmp && hero.current && (
+        <ResultGhost host={hero.current.closest(".sp-is-result")!.parentElement!} draw={(c) => drawTrack(c, { w: c.clientWidth, h: c.clientHeight }, { tps, from: d.from, to: d.to, ink: { line: ink, fill: ink } })}>
+          <section class="rs-timeline">
+            <SolveLine show={shown} step={step} />
+            <div class="rs-ctl">
+              <button class="rs-playbtn">▶ 再生</button>
+              <div class="rs-speeds">
+                {SPEEDS.map((v) => (
+                  <button key={v.slow} aria-checked={speeds[view] === v.slow}>
+                    {v.label}
+                  </button>
+                ))}
+              </div>
+              <button aria-pressed={glow}>F2L ペア</button>
+              <button aria-pressed={view === "easy"}>見やすい向き</button>
+              <span class="rs-clock">0.00</span>
+            </div>
+            <div class="rs-tl">
+              <div class="rs-blocks" />
+              <div class="rs-track">
+                <canvas />
+                <small>TPS</small>
+              </div>
+            </div>
+          </section>
+          {b && <BlockInfo b={b} name={b.phase ? algName(b.phase, d, shown) : ""} />}
+          {xc && xc !== "busy" && (
+            <button class="rs-xc">
+              <span>▶ X クロス {xc.moves.length} 手</span>
+              <b>{xc.labels.join(" ")}</b>
+            </button>
+          )}
+          {actions}
+        </ResultGhost>
+      )}
       <div class="rs-right">
-        <section class="rs-timeline" aria-label="タイムライン" ref={line}>
+        <section class="rs-timeline" aria-label="タイムライン">
           {!cmp && <SolveLine show={x ? x.show : shown} step={x ? xStep : step} />}
           {!cmp && (
             <div class="rs-ctl">
@@ -662,7 +682,7 @@ function ResultBody({
           </div>
           {cmp && (
             <div class="rs-cmp-ctl">
-              <button type="button" class="rs-cmp-back side" onClick={() => move(false)}>
+              <button type="button" class="rs-cmp-back side" onClick={() => slide.go(false)}>
                 ‹ 戻る
               </button>
               <button type="button" onClick={() => hop(-1)} aria-label="1 手戻る">
@@ -700,6 +720,25 @@ function ResultBody({
         {!cmp && actions}
       </div>
     </>
+  );
+}
+
+// 動画と比べる画面へ移る間だけ見せる、リザルトの 3D の下（横持ちは右）の部分の写し。同じ CSS で同じ場所に置く（src/ui/compareSlide.ts が縮める）
+function ResultGhost({ host, draw, children }: { host: Element; draw: (c: HTMLCanvasElement) => void; children: preact.ComponentChildren }) {
+  const el = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const c = el.current?.querySelector("canvas");
+    if (c) draw(c);
+  }, []);
+  return createPortal(
+    <div class="stop-screen sp-is-result rs-ghost" ref={el} aria-hidden="true">
+      <div class="rs">
+        <Band main="" />
+        <div class="rs-hero" />
+        <div class="rs-right">{children}</div>
+      </div>
+    </div>,
+    host,
   );
 }
 
