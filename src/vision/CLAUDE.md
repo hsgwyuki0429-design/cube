@@ -44,7 +44,7 @@
 ## 精密解析の進め方（`refine.ts`・`controller.startAnalysis`）
 
 - インスペクションから進める: 録画を 250ms ごとに解析の Worker へ渡す（`stream-feed`）。回し始めの知らせ（`stream-solving`）までは 60ms に 1 枚だけ処理し（`INSPECT_EVERY_MS`。
-  その間は録画を 3 秒遅らせて復号）、ソルブ中は間引かない。止まったフレームは飛ばす（`StillSkipper`・`Refiner.gate`）。途中結果はライブに反映しない
+  その間は録画を 3 秒遅らせて復号）、ソルブ中は間引かない。止まったフレームは飛ばす（`StillSkipper`・`Refiner.gate`）。途中の答えは、計測中の 3D に見せるだけ（ネイティブ版。`stream-forward` → `src/ui/liveBlend.ts`）。ライブの追跡・タイマーには入れない
 - 必ず結果を出す: 30 秒（`STALL_MS`）進みが届かなければ Worker を作り直して録画全体をやり直す（設定は軽くしない）。解析中に落ちたら段階を端末に残す（`src/app/crashGuard.ts`）が、
   次からも同じ設定で解析する。端が決まらなければその端だけリアルタイムの時刻で「確定（一部推定）」（`Solve.analysis = "partial"`）。「速報値」（failed）は完成に届かなかったときだけ
 - 止めた後の解き直しを時間で打ち切らない（完成を失う →「止めた後の解き直し全体を時間で打ち切る・タイムを先に出す」）

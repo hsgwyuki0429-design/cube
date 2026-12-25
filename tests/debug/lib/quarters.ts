@@ -43,3 +43,13 @@ export function matchQuarters(truth: readonly Quarter[], answer: readonly Quarte
   return pairs;
 }
 export const median = (x: readonly number[]): number => (x.length ? [...x].sort((a, b) => a - b)[x.length >> 1] : Number.NaN);
+
+// スマートキューブの正解（tests/debug/smartcubeTruth.debug.test.ts）を、90° ごとの手（回し始め・回し終わりは、キューブが知らせた時刻の前後 HALF_MS）に直す。
+// 正解の start・end は「映像の読みが切り替わった範囲」で広いので、時刻まで比べる道具はこちらを使う。スマートキューブの正解でなければそのまま
+const HALF_MS = 60;
+export function byCubeTime<T extends TimedMove & { cubeMoves?: number[] }>(moves: readonly T[]): T[] {
+  if (!moves.every((m) => m.cubeT?.length)) return [...moves];
+  return moves
+    .flatMap((m) => m.cubeT!.map((t, k) => ({ ...m, move: m.cubeMoves?.[k] ?? m.move, start: t - HALF_MS, end: t + HALF_MS })))
+    .sort((a, b) => a.start - b.start);
+}
