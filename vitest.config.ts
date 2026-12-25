@@ -7,6 +7,7 @@ import { defineConfig } from "vitest/config";
 // `npx vitest run tests/xxx.test.ts` はどちらに入っていても動く。
 // 重いもの = CPU 2 つで 30 秒を超えるファイル（main f56748e で全体の 9 割）。
 export const SLOW_TESTS = [
+  "tests/smallSticker.test.ts",
   "tests/arucoLive.test.ts",
   "tests/arucoCube.test.ts",
   "tests/startCheck.test.ts",

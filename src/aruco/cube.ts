@@ -380,7 +380,7 @@ export function reconstructFaces(
   // ステッカーの ID のみ・写った色が ID の色と合うもの。54 種類の符号で同じ ID が 2 つあれば大きい方（1 枚に 1 個の配置）
   const coded: Coded[] = [];
   const byId = new Map<number, Coded>();
-  const checked = scheme === "unique54" ? frameColorFilter(markers.filter((m) => decode(scheme, m.id)).map((m) => ({ ...m, face: decode(scheme, m.id)!.face }))) : markers;
+  const checked = scheme === "unique54" && !design.anyLight ? frameColorFilter(markers.filter((m) => decode(scheme, m.id)).map((m) => ({ ...m, face: decode(scheme, m.id)!.face }))) : markers;
   // 12 種類: 1 枚ずつの判定で取り違えの相手の色に見えても、同じフレームの同じ色の仲間にごく近ければ使う
   // （暖かい照明で薄い緑が「白」と判定され、白のセンターの読み違いとして捨てられていた）
   const supported = scheme === "aruco12" ? supportedByFrame(markers.flatMap((m) => (decode(scheme, m.id) ? [{ m, face: decode(scheme, m.id)!.face }] : []))) : new Set<Marker>();

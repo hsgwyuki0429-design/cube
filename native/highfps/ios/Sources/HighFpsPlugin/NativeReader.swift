@@ -42,15 +42,18 @@ final class NativeReader {
     private var first = -1.0
     private var last = 0.0
 
-    /// focal: 縦にした映像の焦点距離（画素）。threads: 検出を並べる数。quads: ID の読めない四角も当てはめに渡す（ID なしの追従の案1）
-    init(focal: Double, threads: Int, maxInflight: Int, quads: Bool = false) {
+    /// focal: 縦にした映像の焦点距離（画素）。threads: 検出を並べる数。quads: ID の読めない四角も当てはめに渡す（ID なしの追従の案1）。
+    /// markerScale: 小さいシールのマーカーを今のシールの大きさに直す倍率（LiveDetector.markerScale）
+    init(focal: Double, threads: Int, maxInflight: Int, quads: Bool = false, markerScale: Double = 1) {
         self.focal = focal
         self.maxInflight = max(1, maxInflight)
         self.quads = quads
         var opt = QuadOptions()
         opt.unread = quads
-        workers = (0..<max(1, threads)).map { k in
-            (DispatchQueue(label: "cubevision.reader.detect\(k)", qos: .userInteractive), LiveDetector(options: opt, shrinkSide: .infinity))
+        workers = (0..<max(1, threads)).map { k -> (queue: DispatchQueue, det: LiveDetector) in
+            let det = LiveDetector(options: opt, shrinkSide: .infinity)
+            det.markerScale = markerScale
+            return (DispatchQueue(label: "cubevision.reader.detect\(k)", qos: .userInteractive), det)
         }
     }
 

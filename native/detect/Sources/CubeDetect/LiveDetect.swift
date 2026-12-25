@@ -14,6 +14,10 @@ public final class LiveDetector {
     /// 直前の detect の ID の読めない四角（検出の options.unread のときだけ。画像全体の座標）
     public private(set) var unread: [UnreadQuad] = []
 
+    /// 小さいシール: 見つけたマーカーと四角を、真ん中を中心にこの倍率に広げて、今のシール（一辺 13.4mm）の大きさに直して返す。
+    /// 後の当てはめ・層の読み・JS は、どの大きさのシールでも同じ寸法で動く（決め方は src/aruco/design.ts の markerScale。1 = 今のシール）
+    public var markerScale = 1.0
+
     static let margin = 2.5
     static let marginMin = 0.06
     static let edge = 1.0
@@ -29,6 +33,24 @@ public final class LiveDetector {
     public func reset() { box = nil }
 
     public func detect(_ img: PixelImage) -> [Marker] {
+        let found = detectRaw(img)
+        if markerScale == 1 { return found }
+        unread = unread.map { UnreadQuad(corners: LiveDetector.grow($0.corners, markerScale), side: $0.side * markerScale) }
+        return found.map { m in
+            var g = m
+            g.corners = LiveDetector.grow(m.corners, markerScale)
+            g.side = m.side * markerScale
+            return g
+        }
+    }
+
+    /// 四隅を、その真ん中を中心に k 倍に広げる（src/aruco/design.ts の growCorners と同じ）
+    static func grow(_ c: [Double], _ k: Double) -> [Double] {
+        let x = (c[0] + c[2] + c[4] + c[6]) / 4, y = (c[1] + c[3] + c[5] + c[7]) / 4
+        return c.enumerated().map { i, v in i % 2 == 0 ? x + (v - x) * k : y + (v - y) * k }
+    }
+
+    private func detectRaw(_ img: PixelImage) -> [Marker] {
         var stats = QuadStats()
         func add(_ s: QuadStats) {
             stats.runs += s.runs; stats.components += s.components; stats.candidates += s.candidates; stats.decoded += s.decoded
@@ -37,7 +59,7 @@ public final class LiveDetector {
         defer { lastStats = stats }
         lastShrink = false
         if let b = box {
-            let m = max(LiveDetector.margin * b.side, LiveDetector.marginMin * Double(max(img.width, img.height)))
+            let m = max(LiveDetector.margin * b.side * markerScale, LiveDetector.marginMin * Double(max(img.width, img.height)))
             let x0 = max(0, Int((b.x0 - m).rounded(.down))), y0 = max(0, Int((b.y0 - m).rounded(.down)))
             let x1 = min(img.width, Int((b.x1 + m).rounded(.up))), y1 = min(img.height, Int((b.y1 + m).rounded(.up)))
             if (x1 - x0) * (y1 - y0) < img.width * img.height * 8 / 10 {
@@ -63,7 +85,7 @@ public final class LiveDetector {
                     unread = det.unread
                 }
                 add(det.stats)
-                let e = LiveDetector.edge * b.side
+                let e = LiveDetector.edge * b.side * markerScale
                 let near = found.contains { mk in
                     stride(from: 0, to: 8, by: 2).contains { i in
                         (mk.corners[i] - Double(r.x) < e && r.x > 0) || (Double(x1) - mk.corners[i] < e && x1 < img.width)

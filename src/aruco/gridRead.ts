@@ -334,7 +334,9 @@ export function gridReadCell(img: ImageLike, H: Mat3, cell: number, scheme: Stic
 // 割った RGB）が、読んだ ID の色の仲間よりほかの色の仲間にずっと近ければ読み違い（実物の動画で、白の面のマスを緑のステッカーと
 // 読んだことがあった）。照明で色がずれても同じ色のステッカーは同じようにずれるので、色そのものではなく仲間と比べる
 export type ColorRefs = Map<number, number[]>; // 面（色）→ 色味の中央値
-export function colorRefsOf(markers: Marker[], scheme: StickerScheme): ColorRefs {
+// 明るいマスが面の色とは限らないシール（design.anyLight）は基準なし = 確かめない
+export function colorRefsOf(markers: Marker[], scheme: StickerScheme, design?: StickerDesign): ColorRefs {
+  if (design?.anyLight) return new Map();
   const groups = new Map<number, number[][]>();
   for (const m of markers) {
     const d = decode(scheme, m.id);
@@ -381,7 +383,7 @@ export function stickerSide(f: VisibleFace, markers: Marker[], design: StickerDe
 // （次のフレームで追う・手の時刻のマーカーのずれに使う）。cells: 読むマス（slot * 9 + cell。省略時は読めなかったマス全部）
 export function gridReadFaces(img: ImageLike, faces: VisibleFace[], markers: Marker[], scheme: StickerScheme, design: StickerDesign, cells?: Set<number>): Marker[] {
   const out: Marker[] = [];
-  const refs = colorRefsOf(markers, scheme);
+  const refs = colorRefsOf(markers, scheme, design);
   for (const f of faces) {
     if (f.partial) continue;
     let S: number | null | undefined;
