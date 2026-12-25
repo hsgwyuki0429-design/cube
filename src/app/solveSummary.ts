@@ -118,7 +118,7 @@ export function summarizeSolve(x: SummaryInput): SolveSummary {
   if (t0 === undefined || t1 === undefined || t1 <= t0) return out;
   out.solveSec = r2((t1 - t0) / 1000);
   const perf = x.perf ?? [];
-  out.camFps = perRow(perf, t0, t1, (r) => r.cam);
+  out.camFps = perRow(perf, t0, t1, (r) => r.shown || r.cam); // iPhone が直接映していればその枚数
   out.liveFps = perRow(perf, t0, t1, (r) => r.live + r.helper);
   out.liveMain = perRow(perf, t0, t1, (r) => r.live);
   out.liveHelper = perRow(perf, t0, t1, (r) => r.helper);

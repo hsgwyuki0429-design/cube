@@ -25,7 +25,7 @@ export interface NativeStream {
   stop(): void;
   /** 今、フレームを時計回りに何回（× 90°）回して描いているか（縦持ちは 1） */
   turn(): number;
-  /** 撮る・渡す・読む量（PACES）。light: 映像は iPhone が直接映しているので、JS へは少なく渡す（JS の録画の控えの分だけ）。
+  /** 撮る・渡す・読む量（PACES）。light: 映像は iPhone が直接映していて JS では使わないので、JS へは少しだけ渡す。
    * motion: 四角ありの当てはめ（3D 再生の材料）も要るか */
   setPace(pace: CameraPace, light?: boolean, motion?: boolean): void;
   /** 撮り方（シャッターの上限・明るさの目標・ライト: src/app/camLook.ts）。同じなら何もしない */
@@ -54,8 +54,9 @@ const PACES: Record<CameraPace, { cam: number; pull: number; read: boolean }> = 
   rest: { cam: 30, pull: 5, read: false },
 };
 
-// 映像を iPhone が直接映している間に JS へ渡す fps（JS の録画の控え・映像の下に敷く予備の絵）
-const LIGHT_PULL = 30;
+// 映像を iPhone が直接映している間に JS へ渡す fps（映像の下に敷く予備の絵と、撮影時刻をアプリの時間軸に合わせる組の分だけ。
+// 1 枚 1.4MB を写して canvas と video に通すので、見えない映像のために熱を出していた → history の「見えない映像を作るのをやめる」）
+const LIGHT_PULL = 5;
 
 const NATIVE_VIEW_KEY = "cv-nativeview";
 /** カメラの映像を iPhone が直接映す（CameraPreview.swift。既定はオン。?nativeview=0 か設定で、JS を通した今までの映像） */
