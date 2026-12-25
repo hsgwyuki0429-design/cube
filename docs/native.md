@@ -56,6 +56,8 @@
 - 答えが変わる改善は Swift だけに入れる（2026-12-22 に決定）。Swift は 240fps・JS は 60fps なので、同じ仕組みにそろえなくてよい。JS（`src/aruco/quadDetect.ts`・`src/track/shape/lattice.ts`）は、答えを変えない高速化だけ入れてよい（2026-12-23）。
   Web 版と、Swift の読みが使えないときの予備
 - `NativeReader.swift` が 1 フレームごとに読み、`cvframe://localhost/reads` で渡す（受け側は `src/native/nativeReads.ts`、書き方は `src/track/shape/latticeWire.ts`）
+- 層の回しの読み（`LayerPair.swift`）も、記録を取っている間だけ同じ所で進め、同じフレームの欄に入れて送る。JS の `src/track/shape/layerPair.ts` は同じ答えの見本（道具とテストが使う）で、変えるときは両方を
+  そろえて `swift test --filter Lattice` で照らす
 - 精密解析（ネイティブのカメラのタイマーの既定。外すのは `?nativeread=0`）: 録画は読まず、この読みだけで解く（Worker の `stream-native` → `Refiner.fromNative`）。読みを始められない・録画はあるのに
   読みが 0.5 秒より長く途切れた（`src/vision/readGaps.ts`）なら録画で解き直す。JS の録画はそのため・240fps の動画が開けないときの控え・書き出しのために撮る（`?jsrec=0` で撮らずに比べられる）
 - ライブ（設定の「ライブも Swift で読む」）: カメラのフレームは Worker に渡さず、読みを 15ms 以上あけて使う（間引きは応急処置）。当てはめが層の回転を見ているフレームは使わない（`NativeLive.skipTurn`）。

@@ -26,6 +26,8 @@ import { DEFAULT_MOTION, type MotionOptions, type MotionTrack, buildMotion } fro
 import { DEFAULT_REDO } from "../track/shape/layerRedo";
 import type { MarkerObs } from "../track/shape/fit";
 import { type LatticeOut, LatticeTracker, SWIFT_LATTICE } from "../track/shape/lattice";
+import { type PairStep, turnsOf } from "../track/shape/layerPair";
+import { pairTimes } from "../track/shape/pairTimes";
 import { LatticeReader } from "../track/shape/latticeRead";
 import { FitShow, type LiveFit } from "../track/shape/liveFit";
 import { decodeLat, encodeLat } from "../track/shape/latticeWire";
@@ -135,6 +137,9 @@ export interface RefineInput {
   // （法線のカメラ向きの成分が CURVE_FACING より大きい）の手は回し始めもそこに直す。側面のマーカーが斜めにしか見えない面の手の時刻が
   // 数十〜数百 ms ずれていた。省けば高い fps のときだけ（Refiner.highFps）。false で直さない（?curvetiming=0）
   curveTiming?: boolean;
+  // 手の時刻を、層の回しの読み（src/track/shape/layerPair.ts。Swift が送る）で見えた回し始めと回し終わりに直す（Refiner.timeByPair）。
+  // 省けば、読みが届いていれば直す。false で直さない（?pairtiming=0）
+  pairTiming?: boolean;
   // 交わる層の手を挟んで同じ層を 2 回回したとき、後の手の回し始めを間の手の回し終わりより前にしない（keepLayerOrder）。省けば直す。false で前の通り
   layerOrder?: boolean;
   // 2 回目の後ろ向きで評価してよい候補の数（src/track/offline.ts の backwardEvals。省けば DEEP_BACK_EVALS。Infinity で前の通り時間だけ）
@@ -368,6 +373,9 @@ const STOP_TAIL_MS = 3000;
 
 // 後ろ向きだけでたどり着いた始まりの状態を照らすのは、その答えの最初の手のこれだけ前までのフレーム（回し始めの動きを含めない）
 const START_GUARD_MS = 100;
+
+// 層の回しの読みで見えた端の時刻が、今の答えからこれより離れていたら使わない
+const PAIR_EDGE_MS = 200;
 
 // 反対の面の層の動きを、タイムの端として採る範囲（それより離れた動きは別の手）
 const OPPOSITE_WINDOW_MS = 250;
@@ -766,6 +774,11 @@ export class Refiner {
     st.lattice += t2 - t1;
     st.track += performance.now() - t2;
   }
+  // 層の回しの読み（Swift の LayerPair）の決まった答えを古い順に。間引くフレームに付いたものも全部渡す
+  addPair(p: PairStep): void {
+    this.pairSteps.push(p);
+  }
+  private readonly pairSteps: PairStep[] = [];
   // 調査用（realVideo の REAL_NATIVE_SIM）: Swift の読みの代わりを JS で作って fromNative に通す（検出は精密解析と同じ・当てはめは焦点距離を
   // 決めたまま全フレーム。画素は渡さない）。lattice "only" のときだけ（検出だけの設定）
   private simTracker: LatticeTracker | null = null;
@@ -1351,6 +1364,7 @@ export class Refiner {
     }
     this.curveLastEnd = null;
     this.curveFirstStart = null;
+    this.pairStart = this.pairEnd = null;
     const res: RefineResult = {
       moves: merged,
       solved,
@@ -1387,6 +1401,14 @@ export class Refiner {
       merged[0].exact = true;
       res.startUncertain = false;
     }
+    if (this.pairStart !== null && res.start !== null && !lead0 && !beforeWindow && !rawStart && !rawStartUnsure && !merged[0].inferred) {
+      res.start = merged[0].start = Math.min(this.pairStart, merged[0].end);
+      merged[0].exact = true;
+    }
+    if (this.pairEnd !== null && res.end !== null && gapEnd === null && !rawEnd && !rawEndUnsure && !merged[merged.length - 1].inferred) {
+      const m = merged[merged.length - 1];
+      res.end = m.end = Math.max(this.pairEnd, m.start);
+    }
     // 最初の手がどのフレームにも見えていないと、時刻は観測が変わったところ（次の手の後）になる。交わる層は回し終わらないと回せないので、次の手の前に置く。
     // 見て決めた時刻ではないので、不確かのまま（一部推定）
     if (res.startUncertain && res.start !== null && !lead0 && !beforeWindow && !rawStart) {
@@ -1407,6 +1429,7 @@ export class Refiner {
     if (!this.latticeReader) return {};
     this.motionArgs = { moves, start };
     if (this.input.curveTiming ?? this.highFps) this.timeByCurves(moves, start);
+    if (this.pairSteps.length && this.input.pairTiming !== false) this.timeByPair(moves);
     if (!this.deferMotion) return { motion: this.fullMotion()! };
     return { motion: buildMotion(this.motionFrames(), moves, start, { ...this.motionOptions(), fill: false }, this.latticeReader.cam), motionPending: true };
   }
@@ -1438,6 +1461,24 @@ export class Refiner {
       m.end = t1;
       this.curveTimed++;
     }
+  }
+  pairTimed = 0; // 層の回しの読みで時刻を直した手
+  private pairEnd: number | null = null;
+  private pairStart: number | null = null;
+  // RefineInput.pairTiming: 手の時刻を、層の回しの読み（layerPair.ts）で見えた回し始めと回し終わりに直す。タイムの端は、今の答えから
+  // PAIR_EDGE_MS より離れたら使わない（取り違えた手で端を動かさない）
+  private timeByPair(moves: RefinedMove[]): void {
+    const at = pairTimes(moves, turnsOf(this.pairSteps));
+    this.pairTimed = at.filter(Boolean).length;
+    this.pairStart = this.pairEnd = null;
+    moves.forEach((m, i) => {
+      const x = at[i];
+      if (!x) return;
+      if (i > 0) m.start = x.start;
+      else if (x.seen && Math.abs(x.start - m.start) <= PAIR_EDGE_MS) this.pairStart = x.start;
+      if (i < moves.length - 1) m.end = Math.max(x.end, m.start + 1);
+      else if (x.seen && Math.abs(x.end - m.end) <= PAIR_EDGE_MS) this.pairEnd = x.end;
+    });
   }
   // 四角ありの 2 つ目の当てはめ（RefineInput.latticeQuads）があればそちら
   private motionFrames() {

@@ -30,6 +30,7 @@ if args.count > 3, let d = try JSONSerialization.jsonObject(with: Data(args[3].u
 }
 let frames = try readLat(args[1])
 var tr: LatticeTracker? = nil
+var pair: LayerPair? = nil // 層の回しの読み（NativeReader と同じく、答えを「回し終わり」の欄に入れる）
 var v: [Double] = []
 v.reserveCapacity(frames.count * 200)
 let t0 = Date()
@@ -39,6 +40,10 @@ for fr in frames {
     if fr.cam.f > 0 {
         if let tr { tr.cam = fr.cam } else { tr = LatticeTracker(cam: fr.cam, options: opts) }
         out = encodeOut(tr!.step(fr.t, fr.markers, fr.quads))
+        if pair == nil { pair = LayerPair(cam: fr.cam) }
+        pair!.cam = fr.cam
+        pair!.push(fr.t, fr.markers)
+        pair!.next()?.write(&out)
         n += 1
     }
     v += [fr.t, fr.cam.f, fr.cam.cx, fr.cam.cy, Double(fr.markers.count), Double(fr.quads.count)]

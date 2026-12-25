@@ -831,7 +831,8 @@ export class LatticeTracker {
     return out;
   }
 
-  private acquire(markers: MarkerObs[], quads: QuadObs[]): { pose: Pose; cost: LatticeCost } | null {
+  /** 1 枚ずつのマーカーから姿勢を出し直す（前の姿勢を使わない。どの層も回っていないとする） */
+  acquire(markers: MarkerObs[], quads: QuadObs[]): { pose: Pose; cost: LatticeCost } | null {
     const o = this.options;
     let best: { pose: Pose; cost: LatticeCost } | null = null;
     for (const m of markers) {

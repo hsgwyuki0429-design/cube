@@ -2,6 +2,7 @@
 // 入った Swift の読み（240fps）だけを本体の stream-native と同じ条件で通すので、1 本数秒で済む。設定やコードを変えて何度も測るとき用。
 //   CB_SETS="書き出し.mp4:正解.json,5667.lat:正解.json" npx vitest run -c vitest.debug.config.ts tests/debug/cubeBench.debug.test.ts --silent=false
 //     .lat は liveSwift の LS_OUT で作ったスロー撮影の読み。CB_SHARD=0/3 で 3 つに分けた 1 つ目だけ（別のプロセスで並べて走らせる）
+//   CB_PAIR=1（層の回しの読みを足して、手の時刻を直す）
 //   CB_REFIT=正規表現（名前が合うものは、今の Swift の当てはめ SWIFT_LATTICE でやり直す。前の版で撮った書き出し・.lat 用）
 //   CB_APP=1（解き直さず、書き出しに入ったアプリの答えを比べる）・CB_OUT=ファイル（1 行の JSON で足す）・CB_ANSWERS=フォルダ（答えを書く）
 //   CB_STOP=1（見え方で止めた書き出しの止めた時刻を、今の停止の判定で決め直す: lib/stopAgain.ts。渡さなければアプリが止めた時刻のまま）
@@ -14,6 +15,7 @@ import { it } from "vitest";
 import { ARUCO_REFS } from "../../src/aruco/palette";
 import { MOVE_NAMES } from "../../src/cube/model";
 import { ARUCO_OBSERVER } from "../../src/track/observer";
+import { LayerPair, type PairStep } from "../../src/track/shape/layerPair";
 import { LatticeTracker, SWIFT_LATTICE } from "../../src/track/shape/lattice";
 import { type LatFrame, decodeLat } from "../../src/track/shape/latticeWire";
 import { DEFAULT_PIPELINE } from "../../src/vision/pipeline";
@@ -44,6 +46,18 @@ function solve(path: string, truth: Truth, refit: boolean): { res: RefineResult;
       f.out = structuredClone(tr.step(f.t, f.markers, []));
     }
   }
+  // CB_PAIR=1: 層の回しの読み（layerPair.ts）を足す。Swift と同じく 1 フレームに 1 つずつ届く
+  const steps: (PairStep | undefined)[] = [];
+  if (process.env.CB_PAIR) {
+    const pair = new LayerPair({ ...lat[0].cam });
+    let sent = 0;
+    for (const f of lat) {
+      Object.assign(pair.cam, f.cam);
+      pair.push(f.t, f.markers);
+      steps.push(pair.steps[sent]);
+      if (sent < pair.steps.length) sent++;
+    }
+  }
   const over = JSON.parse(process.env.CB_INPUT ?? "{}") as Partial<RefineInput>;
   const plan = meta ? exportPlan(meta) : null;
   const first = truth.moves[0].start;
@@ -64,9 +78,11 @@ function solve(path: string, truth: Truth, refit: boolean): { res: RefineResult;
     r.setEnd(plan.to);
     r.setStop(stop);
   };
-  for (const f of lat) {
+  for (const [i, f] of lat.entries()) {
     if (plan && !plan.keep(f.t)) continue;
     if (plan?.endAt != null && f.t > plan.endAt) end();
+    const step = steps[i] ?? f.pair;
+    if (step) r.addPair(step);
     if (f.t < (plan ? plan.thinBefore(f.t) : first - 1000)) {
       if (f.t - last < 60) continue;
       last = f.t;

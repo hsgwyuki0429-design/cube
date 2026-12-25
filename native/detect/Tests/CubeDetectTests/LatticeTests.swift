@@ -81,4 +81,28 @@ final class LatticeTests: XCTestCase {
             XCTAssertNil(bad, bad ?? "")
         }
     }
+
+    // 層の回しの読み（src/track/shape/layerPair.ts）と同じ答えか
+    func testLayerPair() throws {
+        let d = try dir
+        let files = try FileManager.default.contentsOfDirectory(atPath: d).filter { $0.hasSuffix(".pair") }.sorted()
+        XCTAssertFalse(files.isEmpty)
+        for file in files {
+            let want = try readF64("\(d)/\(file)")
+            let frames = try readLat("\(d)/\(file.dropLast(5)).lat")
+            let pair = LayerPair(cam: frames[0].cam)
+            var got: [Double] = []
+            for fr in frames {
+                pair.cam = fr.cam
+                pair.push(fr.t, fr.markers)
+                if let p = pair.next() { got += [p.t, Double(p.axis), p.fresh ? 1 : 0, p.a0, p.a1, Double(p.face0), Double(p.face1)] }
+            }
+            pair.finish()
+            while let p = pair.next() { got += [p.t, Double(p.axis), p.fresh ? 1 : 0, p.a0, p.a1, Double(p.face0), Double(p.face1)] }
+            XCTAssertEqual(got.count, want.count, file)
+            let bad = zip(got, want).enumerated().first { !same($0.element.0, $0.element.1) }
+            if let bad { XCTFail("\(file): \(bad.offset / 7) 個目の \(bad.offset % 7) 番目が違う（Swift \(bad.element.0)・JS \(bad.element.1)）") }
+            print("\(file): \(got.count / 7) 個")
+        }
+    }
 }

@@ -3,6 +3,7 @@
 // 読み間違い・ID の読めない四角・見えない間を足したもの）と、markerDump の書き出し（実物のスロー撮影のマーカー。手元だけ）を
 // JS の LatticeTracker に通し、入力（時刻・カメラ・マーカー・四角）と答え（状態・姿勢・層・読み・回し終わり）を Float64 のまま書く。
 // 数学の関数（Math.sin・cos・acos・hypot）の値も書く（Swift の値と 1 ビットでも違えば答えがずれるので、まずそこを照らす）。
+// 層の回しの読み（layerPair.ts → LayerPair.swift）の答えも 名前.pair に書く。
 //   NLAT_OUT=フォルダ [NLAT_N=合成の並びの数（既定 6）] [NLAT_FRAMES=1 本のフレーム数（既定 1500）] [NLAT_DUMP=dump.jsonl.gz,…] [NLAT_DUMP_N=フレーム数]
 //   npx vitest run -c vitest.debug.config.ts tests/debug/nativeLattice.debug.test.ts --silent=false
 // その後: cd native/detect && CUBELATTICE_FIXTURES=フォルダ swift test --filter Lattice・swift run -c release cubedetect-bench lattice フォルダ（1 フレームの時間）
@@ -15,6 +16,7 @@ import { expRot, mulRR } from "../../src/track/shape/fit";
 import { ORIENTATIONS, apply, faceletAt } from "../../src/cube/model";
 import { type LatticeOut, LatticeTracker, SLOTS, SWIFT_LATTICE } from "../../src/track/shape/lattice";
 import { encodeLat } from "../../src/track/shape/latticeWire";
+import { LayerPair } from "../../src/track/shape/layerPair";
 
 interface Frame {
   t: number;
@@ -214,10 +216,21 @@ it("Swift のキューブ当てはめと照らす材料を書き出す", () => {
     const outs = run(frames);
     const ms = (performance.now() - t0) / frames.length;
     writeFileSync(join(out, `${name}.lat`), encode(frames, outs));
+    // 層の回しの読み（layerPair.ts）の答え: 決まったフレームごとに t・軸・新しい軸・角度 2・面 2
+    const cam = { ...frames[0].cam };
+    const pair = new LayerPair(cam);
+    const t1 = performance.now();
+    for (const fr of frames) {
+      Object.assign(cam, fr.cam);
+      pair.push(fr.t, fr.markers);
+    }
+    const steps = pair.finish();
+    const pairMs = (performance.now() - t1) / frames.length;
+    writeFileSync(join(out, `${name}.pair`), Float64Array.from(steps.flatMap((p) => [p.t, p.axis, p.fresh ? 1 : 0, ...p.a, ...p.faces])));
     const st = { track: 0, coast: 0, lost: 0 };
     for (const o of outs) st[o.status]++;
     const ended = outs.filter((o) => o.ended).length;
-    console.log(`${name}: ${frames.length} フレーム・track ${st.track}・coast ${st.coast}・lost ${st.lost}・回し終わり ${ended}・JS ${ms.toFixed(2)}ms/フレーム`);
+    console.log(`${name}: ${frames.length} フレーム・track ${st.track}・coast ${st.coast}・lost ${st.lost}・回し終わり ${ended}・JS ${ms.toFixed(2)}ms/フレーム（層の回しの読み ${pairMs.toFixed(2)}ms・${steps.length} 個）`);
   };
   for (let i = 0; i < n; i++) write(`syn${i}`, synthetic(1000 + i, len, i % 2 === 1));
   const dumpN = Number(process.env.NLAT_DUMP_N ?? 1e9);

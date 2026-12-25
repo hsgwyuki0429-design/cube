@@ -1189,6 +1189,12 @@ public final class LatticeTracker {
         return out
     }
 
+    /// マーカーだけから姿勢を探す（層の回しの読み LayerPair が、見失ったときに使う）
+    func acquire(_ markers: [LatticeMarker]) -> LatticePose? {
+        work.load(markers, [], options.fit)
+        return acquire(markers, [])?.pose
+    }
+
     private func acquire(_ markers: [LatticeMarker], _ quads: [LatticeQuad]) -> (pose: LatticePose, cost: LatticeCost)? {
         let o = options
         var best: (pose: LatticePose, cost: LatticeCost)?

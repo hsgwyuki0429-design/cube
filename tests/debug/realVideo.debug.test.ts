@@ -681,6 +681,7 @@ it("実際のプレイ動画", async () => {
     if (!nativeQ || !refiner) return;
     for (; nativeK < nativeQ.length && nativeQ[nativeK].t <= until; nativeK++) {
       const f = nativeQ[nativeK];
+      if (f.pair) refiner.addPair(f.pair);
       if (thin(f.t)) {
         if (f.t - nativeInspect < 60) continue;
         nativeInspect = f.t;
