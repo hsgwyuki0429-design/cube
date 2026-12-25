@@ -1,10 +1,11 @@
 // 遅らせて流すライブの 3D（src/ui/liveDelay.ts）をなめらかに見せる。遅れの分だけ先が分かっているのを使う（DOM も three.js の描画も知らない:
 // tests/liveAhead.test.ts）。
 // - 手: いままでは「その手の後の状態を見た時刻」に回し始めていて、回し終わりがいつも 1 手分（190ms）遅れ、続けて回すと溜まって塗り替えに
-//   なった。先を見て、その時刻に回し終わるように回し始める。一瞬だけの読み違い（出てすぐ戻る状態）は、先を見て飛ばす
+//   なった。先を見て、その時刻に回し終わるように回し始める。一瞬だけの読み違い（出てすぐ戻る状態）は、先を見て飛ばす。
+//   回し始めた後に違う手だと分かったら、回し切ってから飛ぶのでなく、戻してから正しい手を回す
 // - 傾き: 読みの向きは 90° ずれることがある。3D の状態と合い、ありえる速さでつながる並びを先まで見て選び、前後でならす（遅れずに震えが消える）
 import { Matrix4, Quaternion } from "three";
-import { ORIENTATIONS, VIEW, applyMove, moveAmount, statesEqual } from "../cube/model";
+import { ORIENTATIONS, VIEW, applyMove, inverseMove, moveAmount, statesEqual } from "../cube/model";
 import { stickerIds } from "../cube/stickers";
 import { type DelayInput, DelayLine, type ShownLog, pathTo } from "./liveDelay";
 
@@ -18,7 +19,7 @@ export interface AheadOptions {
   minMs: number; // 続けて回すとき・読みが遅れて届いたときの、1 手のいちばん短い長さ
   blipMs: number; // これより短い間だけ出て、つながらない状態は見せない
 }
-export const DEFAULT_AHEAD: AheadOptions = { leadMs: 200, quarterMs: 170, halfMs: 230, minMs: 60, blipMs: 60 };
+export const DEFAULT_AHEAD: AheadOptions = { leadMs: 200, quarterMs: 120, halfMs: 170, minMs: 60, blipMs: 60 };
 const STEP_MS = 8;
 
 /** いま描く 1 枚: state の上で、move を k（0〜1）まで回した絵。jump = 回さずに変わった */
@@ -27,10 +28,12 @@ export interface AheadShow {
   turn: { move: number; k: number } | null;
   jump: boolean;
   began: boolean; // この 1 枚で turn を回し始めた
+  undo: boolean; // この 1 枚で、回していた turn が違う手だと分かり、戻し始めた
 }
 
 export class AheadTurns {
-  private turn: { move: number; from: number; to: number } | null = null;
+  // at = goal の状態になる時刻・back = 違う手と分かって戻している（進み back から 0 へ）
+  private turn: { move: number; from: number; to: number; at: number; goal: Uint8Array; back?: number } | null = null;
   private began = false;
   private next: number[] = []; // 同じ時刻に終わる 2 手の、後の手
 
@@ -45,7 +48,8 @@ export class AheadTurns {
     let jump = false;
     this.began = false;
     if (this.turn && t >= this.turn.to) this.finish();
-    if (!this.turn && this.next.length) this.begin(this.next.shift()!, t, t + o.minMs);
+    const undo = !!this.turn && this.turn.back === undefined && this.check(t, at);
+    if (!this.turn && this.next.length) this.begin(this.next.shift()!, t, t + o.minMs, t);
     if (!this.turn) {
       const now = at(t);
       const late = !statesEqual(now, this.state);
@@ -65,22 +69,42 @@ export class AheadTurns {
           if (path.t - t <= all) {
             this.next = path.moves.slice(1);
             const first = (Math.min(all, room) * len[0]) / all;
-            this.begin(path.moves[0], t, t + first);
+            this.begin(path.moves[0], t, t + first, path.t);
           }
         }
       }
     }
-    const tn = this.turn as { move: number; from: number; to: number } | null;
-    return { state: this.state, turn: tn && { move: tn.move, k: Math.min(1, Math.max(0, (t - tn.from) / (tn.to - tn.from))) }, jump, began: this.began };
+    return { state: this.state, turn: this.turn && { move: this.turn.move, k: this.k(t) }, jump, began: this.began, undo };
   }
 
-  private begin(move: number, from: number, to: number): void {
-    this.turn = { move, from, to };
+  private k(t: number): number {
+    const { from, to, back } = this.turn!;
+    const u = Math.min(1, Math.max(0, (t - from) / (to - from)));
+    return back === undefined ? u : back * (1 - u);
+  }
+
+  private begin(move: number, from: number, to: number, at: number): void {
+    this.turn = { move, from, to, at, goal: applyMove(this.state, move) };
     this.began = true;
   }
 
+  // 回している手が、新しく届いた読みと合わなくなり、そのまま回すより戻した方が近ければ、戻し始める
+  private check(t: number, at: (t: number) => Uint8Array): boolean {
+    const turn = this.turn!;
+    const x = at(Math.max(t, turn.at));
+    if (statesEqual(x, turn.goal)) return false;
+    // 手の時刻がずれただけなら、そのまま回す
+    for (let s = t; s <= t + this.o.leadMs; s += STEP_MS) if (statesEqual(at(s), turn.goal)) return false;
+    const far = (s: Uint8Array) => (statesEqual(s, x) ? 0 : (pathTo(s, x)?.length ?? 3));
+    if (far(this.state) >= far(turn.goal)) return false;
+    const k = this.k(t);
+    this.turn = { ...turn, from: t, to: t + Math.max(STEP_MS, k * this.o.minMs), back: k };
+    this.next = [];
+    return true;
+  }
+
   private finish(): void {
-    this.state = applyMove(this.state, this.turn!.move);
+    if (this.turn!.back === undefined) this.state = applyMove(this.state, this.turn!.move);
     this.turn = null;
   }
 
@@ -300,6 +324,7 @@ export class AheadShowing {
     const show = this.turns.step(Math.max(this.from, t), (x) => this.line.at(Math.max(this.from, x)));
     if (show.jump) this.log.shown.push({ t: Math.round(now), state: show.state.join("") });
     if (show.began) this.log.shown.push({ t: Math.round(now), moves: [show.turn!.move] });
+    if (show.undo) this.log.shown.push({ t: Math.round(now), moves: [inverseMove(show.turn!.move)] });
     const target = t - this.poseAt < POSE_GAP ? this.tape.at(t) : null;
     if (!target) return { ...show, q: (this.q = null) };
     this.q ??= shownQ.clone();

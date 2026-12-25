@@ -12,9 +12,12 @@
 // LS_THIN=4: 読みを 4 枚に 1 枚に（カメラを 60fps で回したとき。LS_REFIT=swift と一緒に）
 // LS_SEEDS=5: 読みの 3% を乱数で落として N 回通し、平均と幅を見る。LS_DROP=0.3 で落とす割合（外れは 1 回起きると長く続き、読みが少し違うだけで 1 本の数字が何十ポイントも動く）
 // LS_SHOW=0,100,300,500: 決まった遅れ（ms）でずっと流す形（対戦の相手側に出すライブ 3D）。状態が合う時間・回して見せた手・飛んだ回数
+// LS_DUMP=フォルダ（変種 blend だけ）: 前向き・多数決の途中を書き出す（見せ方だけを比べる livePace.debug.test.ts の材料）
 // 追いつき: 1 フレームの時間（Node）× LS_K（既定 2.5。iPhone の JS の遅さの見込み）を撮った時刻に積んだときの遅れ。物差しの一致には入れていない
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
+import { serialize } from "node:v8";
 import { it } from "vitest";
 import { STICKERS, stickerPipelineOf } from "../../src/aruco/design";
 import { ARUCO_REFS } from "../../src/aruco/palette";
@@ -295,6 +298,7 @@ it("比べる", () => {
     };
     const seeds = Number(process.env.LS_SEEDS ?? 0);
     const [lat0, js0] = [lat, js];
+    const dumped: { fwd: ForwardShow[]; team: unknown[]; truth: unknown; start: number[]; s0: number; s1: number } = { fwd: [], team: [], truth: ref?.moves, start: Array.from(start), s0, s1 };
     const latAll = lat;
     for (const name of names) for (let seed = 0; seed < Math.max(1, seeds); seed++) {
       // seed 0 は落とさない
@@ -333,6 +337,7 @@ it("比べる", () => {
             blend.run.push(i);
             const f = blend.run.forward!();
             if (f) blend.wait.push(f);
+            if (f && process.env.LS_DUMP) dumped.fwd.push(f);
           }
           const spent = performance.now() - a;
           if (ok) used++;
@@ -348,6 +353,7 @@ it("比べる", () => {
           while (blend?.wait.length && blend.wait[0].t + FWD_LAG <= T) blend.b.pushForward(blend.wait.shift()!, Array.from(start));
           if (blend?.b.lost && T <= s1) blend.lostMs += 5;
           (blend?.b ?? line).push({ moves: run.moves?.() ?? [], base: (live ? live.best().base : run.engine?.base) ?? null, view: (live ? null : run.engine?.view) ?? null }, T, Math.max(...SHOW));
+          if (process.env.LS_DUMP) dumped.team.push({ T, moves: (run.moves?.() ?? []).map((m) => ({ move: m.move, t: m.t })), base: (live ? live.best().base : run.engine?.base) ?? null, view: (live ? null : run.engine?.view) ?? null });
           for (const sh of shows) {
             const t = T - sh.delay;
             if (t < s0 - 100 || t > s1) continue;
@@ -392,6 +398,7 @@ it("比べる", () => {
           x.worst = Math.max(x.worst, x.run);
         });
       }
+      if (process.env.LS_DUMP) writeFileSync(`${process.env.LS_DUMP}/${basename(src).replace(/^cubevision-|-std.*|\.mp4/g, "")}.v8`, serialize(dumped));
       const q = (a: number[], p: number) => a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(p * a.length))];
       const pct = (a: number, b: number) => +((100 * a) / Math.max(1, b)).toFixed(1);
       const row = {

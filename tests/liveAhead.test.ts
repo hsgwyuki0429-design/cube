@@ -47,6 +47,42 @@ describe("AheadTurns", () => {
     expect(r.jumps).toBe(0);
   });
 
+  // 950ms までは「1000ms に L' が終わる」と読み、その後は after と分かる
+  const relearn = (after: [number, string][]) => {
+    const [early, later] = [line([[1000, "L'"]]), line(after)];
+    const a = new AheadTurns(solvedState());
+    const seen: { move: number; k: number }[] = [];
+    let [jumps, undos] = [0, 0];
+    let last: Uint8Array = solvedState();
+    for (let t = 0; t <= 1500; t += 16) {
+      const s = a.step(t, t < 950 ? early : later);
+      if (s.jump) jumps++;
+      if (s.undo) undos++;
+      if (s.turn) seen.push(s.turn);
+      last = s.state;
+    }
+    return { seen, jumps, undos, last };
+  };
+  it("回している途中で違う手だと分かったら、戻してから正しい手を回す（飛ばない）", () => {
+    const r = relearn([[1000, "R"]]);
+    expect([r.jumps, r.undos]).toEqual([0, 1]);
+    expect(statesEqual(r.last, st("R"))).toBe(true);
+    const wrong = r.seen.filter((x) => x.move === parseMoves("L'")[0]).map((x) => x.k);
+    expect(Math.max(...wrong)).toBeLessThan(0.7);
+    expect(wrong[wrong.length - 1]).toBeLessThan(Math.max(...wrong));
+  });
+  it("手がなかったと分かったら、戻して元の状態のまま", () => {
+    const r = relearn([]);
+    expect([r.jumps, r.undos]).toEqual([0, 1]);
+    expect(statesEqual(r.last, solvedState())).toBe(true);
+  });
+  it("手の時刻がずれただけ・後の手が増えただけなら、戻さない", () => {
+    expect(relearn([[1060, "L'"]]).undos).toBe(0);
+    const r = relearn([[1000, "L'"], [1050, "L' U"]]);
+    expect([r.jumps, r.undos]).toEqual([0, 0]);
+    expect(statesEqual(r.last, st("L' U"))).toBe(true);
+  });
+
   it("つながらない状態には飛び、そこから続ける", () => {
     const r = play(line([[1000, "F B L D2 R"], [1500, "F B L D2 R U"]]), 1800);
     expect(r.jumps).toBe(1);
@@ -87,6 +123,16 @@ describe("PoseTape", () => {
 });
 
 describe("AheadShowing", () => {
+  it("戻した手は、逆の手として記録に残す（記録をたどると、出していた状態になる）", () => {
+    let moves = parseMoves("L'");
+    const s = new AheadShowing(solvedState(), 300, 0, { push() {}, at: (t) => (t >= 1000 ? applyMoves(solvedState(), moves) : solvedState()) });
+    for (let t = 1000; t <= 1600; t += 16) {
+      if (t >= 1250) moves = parseMoves("R");
+      s.frame(t, 16, new Quaternion());
+    }
+    expect(s.log.shown.flatMap((x) => x.moves ?? [])).toEqual(parseMoves("L' L R"));
+  });
+
   it("遅れの分だけ後に、手と傾きを同じ時刻で出し、出したものを残す", () => {
     const s = new AheadShowing(solvedState(), 300, 0);
     const q = new Quaternion();
