@@ -21,6 +21,7 @@ const NEAR_MOVES = 3; // 道筋からこれだけの手まで外れた状態を�
 
 const SLIP_ODD = 2; // 違う面の手・余計な手は、最後にいた所からこれだけ遠いものとして後に回す
 
+const keyOf = (s: CubeState) => String.fromCharCode(...s);
 const same54 = (a: CubeState, b: CubeState) => a.every((c, i) => c === b[i]);
 
 function turn(ids: Uint8Array, m: number): Uint8Array {
@@ -46,6 +47,7 @@ function seenAt(obs: Observation, o: number): [number, number][] | null {
 
 export class PathFinder {
   private readonly at: { state: CubeState; ids: ArrayLike<number>; done: number }[] = [];
+  private readonly nexts = new Map<string, number>(); // 道筋の状態 → 次の手（ビット）
   /** 最後にいた所（何手目まで済んだか） */
   done = 0;
 
@@ -67,11 +69,25 @@ export class PathFinder {
     const push = (state: CubeState, done: number) => this.at.push({ state, ids: stickerIds(state), done });
     push(s, 0);
     moves.forEach((m, i) => {
+      const f = moveFace(m) * 3;
+      // 終わりに着く手は入れない（着いたと早く決めると、インスペクションが早く始まる）
+      const last = i === moves.length - 1;
+      this.nexts.set(keyOf(s), m % 3 === 1 ? (last ? 0b101 : 0b111) << f : last ? 0 : 1 << m);
       // 半回転は、半分だけ回した所も
-      if (m % 3 === 1) for (const q of [0, 2]) push(applyMove(s, moveFace(m) * 3 + q), i);
+      if (m % 3 === 1)
+        for (const q of [0, 2]) {
+          const half = applyMove(s, f + q);
+          push(half, i);
+          if (!last) this.nexts.set(keyOf(half), 1 << (f + q));
+        }
       s = applyMove(s, m);
       push(s, i + 1);
     });
+  }
+
+  /** 状態 state が道筋の上にあるとき、案内が次に回させる手（手のビット。半回転は 90° ずつでもよい）。外れていれば 0 */
+  next(state: CubeState): number {
+    return this.nexts.get(keyOf(state)) ?? 0;
   }
 
   /** 案内と違う手を 1 回だけ回した道（違う手にした・飛ばした・余計に回した）のうち、読めたステッカーが全部合う所。最後にいた所に近く、

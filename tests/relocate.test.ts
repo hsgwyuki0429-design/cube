@@ -4,6 +4,7 @@ import { type CubeState, VIEW, applyMove, applyMoves, parseMoves, solvedState, s
 import { stickerIds } from "../src/cube/stickers";
 import { ARUCO_REFS } from "../src/aruco/palette";
 import { TrackerEngine } from "../src/track/engine";
+import { LIVE_TRACKED_ORIENT } from "../src/track/orient";
 import { PathFinder } from "../src/track/relocate";
 import type { Observation } from "../src/track/types";
 
@@ -107,5 +108,57 @@ describe("TrackerEngine の path（スクランブル中）", () => {
     for (let t = 700; t <= 1000; t += 100) u = e.observe(observe(start, [2, 0, 1], 0, t));
     expect(statesEqual(Uint8Array.from(u.state), start)).toBe(true);
     expect(e.relocations).toBe(0);
+  });
+  // 上の面と、正面の上の 1 段だけが見えている（下は指で隠れている）
+  const topOnly = (state: CubeState, o: number, t: number) => {
+    const obs = observe(state, [2, 0], o, t);
+    const front = obs.faces[0];
+    for (let c = 3; c < 9; c++) {
+      front.labels[c] = -1;
+      front.ids![c] = -1;
+      front.idCost![c] = 0;
+      front.cost.fill(0, c * 6, c * 6 + 6);
+    }
+    return obs;
+  };
+  // 前後のフレームの突き合わせ（src/track/orient.ts）では、面ごと回った上の面のステッカーは「面の中では動いていない」になる
+  const still = Array.from({ length: 9 }, (_, i) => i);
+  const live = { decoder: { trackedOrient: LIVE_TRACKED_ORIENT } };
+  const guided = { start: Array.from(start), moves: parseMoves("U R F' D L2") };
+  it("上の層しか見えず、持ち替えと見分けられないときは、案内の次の手を回したと見る", () => {
+    const e = new TrackerEngine(start, ARUCO_REFS, { ...live, path: guided });
+    for (let t = 100; t <= 500; t += 100) e.observe(observe(start, [2, 0, 1], 0, t));
+    const turned = applyMove(start, parseMoves("U")[0]);
+    const u = e.observe({ ...topOnly(turned, 0, 600), orient: { still, at: still, near: still } });
+    expect(statesEqual(Uint8Array.from(u.state), turned)).toBe(true);
+  });
+  it("本当は持ち替えだったら、下の段が見えたときに戻る", () => {
+    const e = new TrackerEngine(start, ARUCO_REFS, { ...live, path: guided });
+    for (let t = 100; t <= 500; t += 100) e.observe(observe(start, [2, 0, 1], 0, t));
+    // U と同じ見え方になる持ち替え（上の面と正面の上の 1 段が、U を回した後と同じ）
+    const turned = topOnly(applyMove(start, parseMoves("U")[0]), 0, 0);
+    const o = Array.from({ length: 24 }, (_, k) => k).find((k) => topOnly(start, k, 0).faces.every((f, i) => f.ids!.every((id, c) => id === turned.faces[i].ids![c])))!;
+    e.observe({ ...topOnly(start, o, 600), orient: { still, at: still, near: still } });
+    const u = e.observe(observe(start, [2, 0, 1], o, 700));
+    expect(statesEqual(Uint8Array.from(u.state), start)).toBe(true);
+  });
+  it("同じ 1 枚を読み違え続けても、案内から外れない", () => {
+    // 揃ったキューブで、横の面の 1 枚を時々違う面のステッカーと読んだ（実機の 12/25 212332。何も回していないのに、
+    // 読み違いまで全部合う手順を recover が見つけ、案内を作り直していた）
+    const e = new TrackerEngine(start, ARUCO_REFS, { ...live, recover: true, path });
+    for (let t = 100; t <= 500; t += 100) e.observe(observe(start, [2, 0, 1], 0, t));
+    for (let t = 550; t <= 4000; t += 50) {
+      const obs = observe(start, [2, 0, 1], 0, t);
+      if (t % 100) {
+        const f = obs.faces[2];
+        f.ids![1] = 2 * 9 + 1;
+        f.labels[1] = 2;
+        for (let c = 0; c < 6; c++) f.cost[6 + c] = c === 2 ? 0 : 1.5;
+        for (const x of obs.faces) x.cost.forEach((c, i) => (x.cost[i] = c * 1.2));
+      }
+      const u = e.observe(obs);
+      expect(statesEqual(Uint8Array.from(u.state), start)).toBe(true);
+    }
+    expect(e.recoverTries).toBe(0);
   });
 });
