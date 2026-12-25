@@ -22,10 +22,12 @@ interface HighFpsPlugin {
   probeStart(options: { fps: number; minWidth?: number; record?: boolean }): Promise<{ width: number; height: number; fps: number }>;
   probeStop(): Promise<Record<string, unknown>>;
   /** zoom: 0.5 = 超広角のレンズ・2 = 広角のレンズを 2 倍に切り出す（既定 1） */
-  camStart(options: { fps: number; zoom?: number; minWidth?: number; lockShutter?: number; lockFocus?: boolean; lockWb?: boolean; lockAfter?: number }): Promise<{ width: number; height: number; fps: number; lens?: NativeLens }>;
+  camStart(options: { fps: number; zoom?: number; minWidth?: number }): Promise<{ width: number; height: number; fps: number; lens?: NativeLens }>;
   camStop(): Promise<Record<string, unknown>>;
   /** 撮る速さ（1 秒の枚数）と、Swift で読むかどうか */
   camPace(options: { fps: number; read: boolean; motion: boolean }): Promise<{ fps?: number; thermal?: string }>;
+  /** 撮り方（src/app/camLook.ts）。maxShutter: 秒（0 = 撮る fps のまま）・bias: EV・torch: 0〜1 */
+  camLook(options: { maxShutter: number; bias: number; torch: number }): Promise<Partial<NativeLook>>;
   /** ページの印（.native-cam）の中に、カメラの映像を直接映す。delayMs: 撮ってから映すまで。何度呼んでもよい */
   previewAttach(options: { width: number; height: number; turn: number; delayMs: number }): Promise<{ ok: boolean; shown?: number; thermal?: string }>;
   previewDetach(): Promise<void>;
@@ -40,6 +42,14 @@ interface HighFpsPlugin {
   frameServer(): Promise<{ port: number; error?: string }>;
   readStart(options: { threads?: number; maxInflight?: number; focal?: number; quads?: boolean }): Promise<{ focal: number; fov: number; focalByFov?: number; intrinsics?: { fx: number; cx: number; cy: number }; width: number; height: number; fps: number }>;
   readStop(): Promise<NativeReadStats | Record<string, never>>;
+}
+
+/** 実際の撮り方（FrameServer.swift の lookNow）。torch: 点いているライトの強さ */
+export interface NativeLook {
+  maxShutter: number;
+  bias: number;
+  torch: number;
+  error?: string;
 }
 
 /** 使っているレンズと倍率（FrameServer.swift の lensInfo）。fov: 撮れている映像の画角・upscaleAt: これを超える倍率は引き伸ばすだけ・
@@ -93,6 +103,7 @@ export interface NativeRecording {
   shutter?: number;
   iso?: number;
   lensPosition?: number; // ピントの位置（0 = いちばん近い）
+  look?: NativeLook; // 止めたときの撮り方
   intrinsics?: { fx: number; cx: number; cy: number }; // iPhone が付けた焦点距離と光軸（0.5・2 倍のとき）
 }
 

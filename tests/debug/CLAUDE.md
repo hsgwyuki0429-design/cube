@@ -11,6 +11,7 @@
 | 当てはめの層が正解と合うか | `layerMiss`（`LM_SEEN=1`: 答えを見ない層の読みの当たりと拾えた割合。`LM_SEEN_WHY=1` で拾えなかった手の内訳）・`latticeBench`（`LB_REF` で前と同じ結果か）・`motionGap`（見えたマスが 3D の同じマスにあるか） |
 | 当てはめが回し終えたと見た層が、正解の 90° ごとの手と合うか（書き出しの読みから。1 本数秒） | `layerRead`（`LR_SETS=`・`LR_OPTS=`・`LR_LIST=1`・`LR_PAIR='{}'` で作り直した読み） |
 | 実機で 3D に出したものを正解と比べる | `scripts/real/live-shown.mjs` |
+| カメラの条件（シャッター・明るさ・ライト・倍率）ごとに読めた数（書き出しの読みから。1 本 1 秒） | `camRead`（`CR_DIR=`・`CR_MATCH=`） |
 | レンズ・距離・ゆがみだけを変えたら | `lensGeom`（`realVideo` の `REAL_MOTION_FRAMES=` の書き出しから） |
 | 答えがフレームの読みに合うか | `ansCompare`・`betweenMoves`（手と手の間の状態が読めたか） |
 | 合成の手順とタイムの誤差 | `seqBench` |
