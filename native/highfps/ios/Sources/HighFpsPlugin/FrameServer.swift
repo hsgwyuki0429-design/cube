@@ -9,6 +9,7 @@
 import AVFoundation
 import Foundation
 import QuartzCore
+import UIKit
 import simd
 import WebKit
 
@@ -175,6 +176,8 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     // 録画の間にカメラが捨てたフレーム（理由ごと）と、録画を始めたときの熱
     private var recDrops: [String: Int] = [:]
     private var recThermal = ""
+    private var recLoad: (at: Double, cpu: Double, reader: NativeReader?, work: (frames: Int, detect: Double, fit: Double)) = (0, 0, nil, (0, 0, 0))
+    private var recBattery: [String: Any] = [:]
     private var seq = 0
     private var dropped = 0
     private var firstPts = -1.0
@@ -391,7 +394,40 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             self.notReady = 0
             self.recDrops = [:]
             self.recThermal = NativeCamera.thermalName()
+            let rd = FrameServer.shared.reader
+            self.recLoad = (CACurrentMediaTime(), NativeCamera.cpuSeconds(), rd, rd?.work() ?? (0, 0, 0))
         }
+        DispatchQueue.main.async {
+            let d = UIDevice.current
+            d.isBatteryMonitoringEnabled = true
+            let charging = d.batteryState == .charging || d.batteryState == .full
+            let level = (Double(d.batteryLevel) * 100).rounded() / 100
+            self.queue.async { self.recBattery = ["charging": charging, "level": level] }
+        }
+    }
+
+    /// このアプリが使った CPU の秒数（全部のコアの合計。WebView の JS は別のプロセスなので入らない）
+    static func cpuSeconds() -> Double {
+        var u = rusage()
+        guard getrusage(RUSAGE_SELF, &u) == 0 else { return 0 }
+        return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6
+    }
+
+    /// 録画を始めてからの重さ（熱の原因を記録から分けるため）: cores = アプリが使ったコアの数・readMs = 読んだ 1 枚の検出と当てはめの平均（ms）・
+    /// battery = 録画を始めたとき、充電中か・残り（0〜1）
+    private func load() -> [String: Any] {
+        let r2 = { (x: Double) -> Double in (x * 100).rounded() / 100 }
+        var out: [String: Any] = [:]
+        let secs = CACurrentMediaTime() - recLoad.at
+        if secs > 0 { out["cores"] = r2((NativeCamera.cpuSeconds() - recLoad.cpu) / secs) }
+        if let rd = recLoad.reader {
+            let w = rd.work()
+            let n = w.frames - recLoad.work.frames
+            if n > 0 { out["readMs"] = ["frames": Double(n), "detect": r2((w.detect - recLoad.work.detect) / Double(n)), "fit": r2((w.fit - recLoad.work.fit) / Double(n))] }
+        }
+        if !recBattery.isEmpty { out["battery"] = recBattery }
+        recLoad.reader = nil
+        return out
     }
 
     /// 本体の熱の具合（ProcessInfo.thermalState）
@@ -406,7 +442,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     }
 
     /// 録画を止めて { path, first, last（撮影時刻の秒）, captured, written, notReady, bytes, … } を返す。drops: カメラが捨てた枚数（late = 受け取りが
-    /// 遅れた・buffers = 前のフレームを持ちすぎて置き場がない）、thermal: 始めと終わりの熱、lowPower: 低電力モード、shutter（秒）・iso: 止めたとき
+    /// 遅れた・buffers = 前のフレームを持ちすぎて置き場がない）、thermal: 始めと終わりの熱、load: 重さ、lowPower: 低電力モード、shutter（秒）・iso: 止めたとき
     func recStop(completion: @escaping ([String: Any]) -> Void) {
         queue.async {
             guard let w = self.writer, let i = self.input else { return completion([:]) }
@@ -419,6 +455,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             r["drops"] = self.recDrops
             r["thermal"] = [self.recThermal, NativeCamera.thermalName()]
             r["lowPower"] = ProcessInfo.processInfo.isLowPowerModeEnabled
+            r["load"] = self.load()
             if let d = self.device {
                 r["shutter"] = CMTimeGetSeconds(d.exposureDuration)
                 r["iso"] = Double(d.iso)

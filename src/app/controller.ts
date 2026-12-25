@@ -294,9 +294,9 @@ class Controller {
     const pace: CameraPace = recording ? "full" : !free ? "ready" : this.liveRest.resting ? "rest" : "idle";
     if (pace !== this.pace && this.pace === "rest") this.liveReadAt = performance.now(); // 読みが戻るまで待つ
     this.pace = pace;
-    // 映像は iPhone が直接映し、ライブも Swift の読みで回っている間は、JS へは少なく渡す
+    // 映像は iPhone が直接映し、ライブも Swift の読みで回り、JS の録画も撮っていない間は、JS へ渡す映像を使う所がないので少なく渡す
     const reading = !!this.liveReads && performance.now() - this.liveReadAt < LIVE_READ_STALL_MS;
-    this.native?.setPace(pace, this.preview && reading, recording || this.fitOn);
+    this.native?.setPace(pace, this.preview && reading && !this.recorder.recording, recording || this.fitOn);
     // 撮り方は記録を取り始める前に決めて、途中では替えない（明るさが落ち着くまで少しかかる）。ライトは記録を取っている間だけ
     if (!recording) this.look = camLookNow();
     const { maxShutter, bias, torch } = CAM_LOOKS[this.look];
@@ -485,7 +485,8 @@ class Controller {
         if (++this.stalled === 6) this.toast("カメラの映像が届いていません。他のアプリがカメラを使っていないか確認してください。", 8000);
       } else this.stalled = 0;
       this.store.set({
-        stats: { camFps: this.camera.fps, procFps: v?.procFps ?? 0, procMs: v?.lastProcMs ?? 0, faces: this.latestFrame?.faces.length ?? 0 },
+        // ネイティブのカメラは決まった速さで撮る（JS に渡す枚数は減らしている）
+        stats: { camFps: this.camera.fps && this.native ? Math.round(this.native.fps) : this.camera.fps, procFps: v?.procFps ?? 0, procMs: v?.lastProcMs ?? 0, faces: this.latestFrame?.faces.length ?? 0 },
       });
     }, 500);
     // 以前カメラを許可していれば自動で開始。ArUco の画面から始めたときは、メインを開くまで待つ（動画の解析が遅くなるので）
@@ -863,15 +864,15 @@ class Controller {
     // ネイティブのカメラのタイマーは、録画を読まず Swift が全フレームを読んだもの（マーカーとキューブ当てはめ）で解析する（RefineInput.native。
     // ?nativeread=0 で録画を読む）。ライブも Swift で読んでいれば同じ読みを使う（Swift が読むのは 1 回だけ）
     const native = opts.timed && nativeReadOn() ? this.native : null;
+    // Swift の読みを始められたら JS の録画は撮らない（?jsrec=1 で撮る）。始められなければ録画を撮る
+    const tryNoRec = !!native && !jsRecOn();
     const openReads = async (ns: NativeStream) => {
       const shared = this.liveReads;
       session.reads = shared ?? (await startNativeReads(ns));
       session.ownReads = !shared;
       if (session.reads && session.ownReads) this.watchFits(session.reads);
-      if (session.reads) session.collector = new ReadsCollector(session.reads, s.debug || s.devExport || s.autoSend !== "off");
+      if (session.reads) session.collector = new ReadsCollector(session.reads, tryNoRec || s.debug || s.devExport || s.autoSend !== "off"); // 録画がなければ、解き直すのは読みから
     };
-    // JS の録画を撮らない（?jsrec=0）: Swift の読みを始められたときだけ。始められなければ録画を撮る
-    const tryNoRec = !!native && !jsRecOn();
     if (tryNoRec) {
       await openReads(native);
       if (this.session !== session) return abandon();
@@ -1009,13 +1010,17 @@ class Controller {
     // 必ず結果を出す:
     //   - 解析の Worker がまだ始まっていなかった（OpenCV の読み込み中に解き終えた）ら、録画全体をいまから解析する
     //   - 失敗した・STALL_MS のあいだ何も届かない（iPhone は Worker だけを黙って止めることがあり、いつまでも「解析中」のままだった）なら、
-    //     Worker を作り直して軽い設定で録画全体を最初から解析し直す（これも見張る）
+    //     Worker を作り直して軽い設定で録画全体（録画を撮っていなければ、受け取った Swift の読み全部）を最初から解析し直す（これも見張る）
     const again = (why: unknown) => {
-      if (!backup) throw why instanceof Error ? why : new Error(String(why));
+      if (!backup && !session.noRec) throw why instanceof Error ? why : new Error(String(why));
       console.warn("解析をやり直します", why);
       if (this.lastRecording?.input === capInput) this.lastRecording.retried = errorText(why);
       this.refiner.close();
-      return this.watched((p) => this.refiner.run(backup, capInput, p), progress);
+      if (backup) return this.watched((p) => this.refiner.run(backup, capInput, p), progress);
+      return this.watched(async (p) => {
+        const id = await this.refiner.replayNative(emptyRecording(this.camera.video), capInput, session.solvingFrom, session.collector?.all ?? [], session.reads!.offsetMs());
+        return endStream(id, p);
+      }, progress);
     };
     // 先に出す結果が届いた時刻（開発用の書き出しに: SolveRecording.quickMs）
     const firstAt = performance.now();
@@ -1025,12 +1030,12 @@ class Controller {
       quick?.(r);
     };
     let lateMotion: Promise<MotionTrack | null> = Promise.resolve(null);
-    const endStream = (p: (p: number) => void) => {
+    const endStream = (id: number, p: (p: number) => void) => {
       let got!: (m: MotionTrack | null) => void;
       lateMotion = new Promise((resolve) => (got = resolve));
-      return this.refiner.endStream(session.id, to, target, p, stop, onQuick, got);
+      return this.refiner.endStream(id, to, target, p, stop, onQuick, got);
     };
-    const first = session.id >= 0 ? this.watched(endStream, progress) : Promise.reject(new Error("解析が始まっていませんでした"));
+    const first = session.id >= 0 ? this.watched((p) => endStream(session.id, p), progress) : Promise.reject(new Error("解析が始まっていませんでした"));
     const result = first.catch(again);
     // 3D の材料の残りが届いたら結果に入れて知らせる
     const motionDone = result.then(
@@ -1301,7 +1306,7 @@ export interface SolveRecording {
   bundle?: { live: Record<string, unknown>; liveBytes: Uint8Array; liveGzip: boolean; summary: import("./solveSummary").SolveSummary; native?: { file: Blob; meta: Record<string, unknown>; path?: string }; smartcube?: { bytes: Uint8Array; gzip: boolean; meta: Record<string, unknown> }; nativeReads?: { bytes: Uint8Array; gzip: boolean; meta: Record<string, unknown> } };
 }
 
-// JS の録画を撮らなかったとき（?jsrec=0）の空の録画
+// JS の録画を撮らなかったときの空の録画
 const emptyRecording = (v: HTMLVideoElement): Recording => ({ config: { codec: "none" }, chunks: [], width: v.videoWidth, height: v.videoHeight });
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -1310,7 +1315,7 @@ interface AnalysisSession {
   id: number; // 解析 Worker の中の番号（始まるまで -1）
   nativeRec?: boolean; // ネイティブの録画も始めた
   reads?: NativeReads | null; // 全部 Swift の 240fps で読む（RefineInput.native）
-  noRec?: boolean; // JS の録画を撮らない（?jsrec=0。Swift の読みだけで解析する）
+  noRec?: boolean; // JS の録画を撮らない（Swift の読みだけで解析する）
   ownReads?: boolean; // reads をこの解析で始めた（false = ライブの読みを分けてもらった: 止めない）
   collector?: ReadsCollector;
   keep: number;

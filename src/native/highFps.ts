@@ -100,6 +100,8 @@ export interface NativeRecording {
   drops?: { late?: number; buffers?: number; other?: number };
   thermal?: string[];
   lowPower?: boolean;
+  // 録画の間の重さ: cores = アプリ（WebView を除く）が使ったコアの数・readMs = 1 枚の検出と当てはめの平均（ms）・battery = 始めたときの充電
+  load?: { cores?: number; readMs?: { frames: number; detect: number; fit: number }; battery?: { charging: boolean; level: number } };
   shutter?: number;
   iso?: number;
   lensPosition?: number; // ピントの位置（0 = いちばん近い）

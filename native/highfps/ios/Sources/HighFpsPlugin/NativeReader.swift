@@ -24,6 +24,7 @@ final class NativeReader {
     private var dropped = 0
     private var reads: [(seq: Int, data: [Double])] = []
     private var lastOffered = 0.0
+    private var spent = (frames: 0, detect: 0.0, fit: 0.0) // 読んだ枚数と、かかった時間の合計（ms）
     // fitQueue の中
     private var pending: [Int: (t: Double, markers: [LatticeMarker], quads: [LatticeQuad], w: Int, h: Int, ms: Double)] = [:]
     private var fitSeq = 0
@@ -65,6 +66,13 @@ final class NativeReader {
         lock.lock()
         readOnly = on
         lock.unlock()
+    }
+
+    /// 始めてからここまでに読んだ枚数と、検出・当てはめにかかった時間の合計（ms）
+    func work() -> (frames: Int, detect: Double, fit: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        return spent
     }
 
     /// カメラの queue から呼ぶ（t: 撮影時刻の秒）
@@ -169,7 +177,8 @@ final class NativeReader {
                 v.append(contentsOf: [p.t, -1, tr.cam.cx, tr.cam.cy, 0, 0])
                 v.append(contentsOf: encodeOut(mo))
             }
-            fitMs.append(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6)
+            let ms = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
+            fitMs.append(ms)
             detectMs.append(p.ms)
             markerSum += p.markers.count
             if out.status == .track { tracked += 1 }
@@ -177,6 +186,7 @@ final class NativeReader {
             last = p.t
             lock.lock()
             reads.append((fitSeq - 1, v))
+            spent = (spent.frames + 1, spent.detect + p.ms, spent.fit + ms)
             maxLagMs = max(maxLagMs, lastOffered * 1000 - p.t)
             lock.unlock()
         }
