@@ -1,9 +1,9 @@
 // カメラの撮り方の比べ: 順番（どの撮り方も同じ数・同じだけ早い番と遅い番）・結果を足す・終わったら自動に戻る
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CAM_LOOKS, LOOK_NAMES, ROUNDS, TRIAL_SOLVES, type TrialRow, addTrialRow, camLookNow, camTrial, readScore, setChosenLook, setTrialOn, trialLook, trialTable } from "../src/app/camLook";
+import { ROUNDS, TRIAL_LOOKS, TRIAL_SOLVES, type TrialRow, addTrialRow, camLook, camLookNow, camTrial, readScore, setChosenLook, setTrialOn, trialLook, trialTable } from "../src/app/camLook";
 import { encodeLat } from "../src/track/shape/latticeWire";
 
-const row = (look: TrialRow["look"], markers = 10): TrialRow => ({ look, at: 0, markers, few: 0, off: 0, torch: CAM_LOOKS[look].torch });
+const row = (look: TrialRow["look"], markers = 10): TrialRow => ({ look, at: 0, markers, few: 0, off: 0, torch: camLook(look).torch });
 
 beforeEach(() => {
   const m = new Map<string, string>();
@@ -11,9 +11,20 @@ beforeEach(() => {
 });
 
 describe("撮り方の比べ", () => {
+  it("シャッターとライトを組み合わせる。知らない名前（前の版の torch など）は自動", () => {
+    expect(camLook("s1000+high")).toEqual({ maxShutter: 1 / 1000, bias: 0, torch: 1 });
+    expect(camLook("dim")).toEqual({ maxShutter: 0, bias: -1, torch: 0 });
+    setChosenLook("s500+low");
+    expect(camLookNow()).toBe("s500+low");
+    for (const old of ["torch", "s500+off+", "toString"]) {
+      localStorage.setItem("cv-camlook", old);
+      expect(camLookNow()).toBe("auto");
+    }
+  });
+
   it("どの撮り方も同じ数で、番も偏らない", () => {
-    const at = new Map(LOOK_NAMES.map((n) => [n, [] as number[]]));
-    for (let i = 0; i < TRIAL_SOLVES; i++) at.get(trialLook(i)!)!.push(i % LOOK_NAMES.length);
+    const at = new Map(TRIAL_LOOKS.map((n) => [n, [] as number[]]));
+    for (let i = 0; i < TRIAL_SOLVES; i++) at.get(trialLook(i)!)!.push(i % TRIAL_LOOKS.length);
     for (const v of at.values()) expect([...v].sort()).toEqual(Array.from({ length: ROUNDS }, (_, i) => i));
     expect(trialLook(TRIAL_SOLVES)).toBeNull();
   });
@@ -27,7 +38,7 @@ describe("撮り方の比べ", () => {
     for (let i = 0; i < TRIAL_SOLVES; i++) {
       expect(camLookNow()).toBe(trialLook(i));
       // 違う撮り方のソルブ（始める前に撮り終えたもの）は数えない
-      addTrialRow(row(LOOK_NAMES.find((n) => n !== trialLook(i))!));
+      addTrialRow(row(TRIAL_LOOKS.find((n) => n !== trialLook(i))!));
       expect(camTrial().rows).toHaveLength(i);
       expect(addTrialRow(row(trialLook(i)!))).toBe(i === TRIAL_SOLVES - 1);
     }
@@ -38,7 +49,7 @@ describe("撮り方の比べ", () => {
   });
 
   it("平均。ライトが点かなかったソルブは入れない", () => {
-    const t = trialTable([row("auto", 10), row("auto", 12), { ...row("torch", 4), torch: 0 }]);
+    const t = trialTable([row("auto", 10), row("auto", 12), { ...row("s1000+mid", 4), torch: 0 }]);
     expect(t).toEqual([{ look: "auto", n: 2, markers: 11, few: 0, off: 0 }]);
   });
 

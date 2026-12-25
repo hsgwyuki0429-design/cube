@@ -15,7 +15,7 @@ URL の `?名前=値`。ネイティブ版は URL を付けられないので、
 | `?nativecam=0`（設定「ネイティブのカメラを使う」） | オン | WebView のカメラに戻す |
 | `?nativeview=0`（`cv-nativeview`・設定「映像を iPhone が直接映す」） | オン | カメラの映像を JS の canvas・video を通して映す形に戻す（→「画面のラグ」） |
 | `?nativefps=`・`?nativepull=` | 240・60 | ネイティブのカメラの fps・JS へ渡す fps の上限 |
-| 設定「カメラの撮り方」（`cv-camlook`）・「撮り方を自動で比べる」（`cv-camtrial`） | 自動・オフ | シャッターの上限・明るさ・ライト（`src/app/camLook.ts`） |
+| 設定「カメラのシャッター」「カメラのライト」（`cv-camlook`）・「撮り方を自動で比べる」（`cv-camtrial2`） | 自動・オフ | シャッターの上限・明るさ・ライト（`src/app/camLook.ts`） |
 | `?latquads=0`・`1`（`cv-latquads`） | Swift の読みではオン・JS の読みではオフ | ID の読めない四角も渡した当てはめをもう 1 つ回し、見えた通りの 3D に使う（手順は変えない） |
 
 ## 前の形に戻して比べるもの（既定になった直し）
