@@ -572,7 +572,6 @@ export class Refiner {
     const th = this.input.thin;
     return {
       decoder: { ...this.input.engine?.decoder, ...DEFAULT_OFFLINE.decoder, deepAlways: this.input.firstDeepAlways ?? FIRST_DEEP_ALWAYS },
-      personal: this.input.engine?.personal,
       ...(this.input.firstDeepAlwaysBack !== undefined ? { backDeepAlways: this.input.firstDeepAlwaysBack } : {}),
       backwardMs: BACKWARD_MS,
       startCheck: (s, until) => this.checkBackwardStart(s, until),
@@ -1235,6 +1234,9 @@ export class Refiner {
     // 最初の観測から既にスクランブルの状態と違う（解析の範囲より前に回し始めていた）: 開始は録画から決められない
     const firstObs = this.engine.observationLog.find((o) => o.faces.length);
     const beforeWindow = !!first && !!firstObs && (first.t0 ?? first.t) <= firstObs.t;
+    // 離れた手の層が回って止まるのを見ていない: 隠れた手が、違う見え方の所に置かれただけで、本当は次の手のすぐ前かもしれない。見えない最初の手
+    // （下の unseenFirstStart）と同じに扱い、確かにしない。最初の観測から違っていた手（案内と違うスクランブル）は別
+    const leadUnseen = lead0 === 1 && !(timed[0].exact && timed[0].endExact) && !!firstObs && (timed[0].t0 ?? timed[0].t) > firstObs.t;
     const refs = this.engine.colors.refs;
     // 「どの手か」と「いつか」を分ける: 端の手が inferred（手順を 1 つに決められない: 回す量・見えない区間の並び）でも、その手の層が
     // 動き出して止まったのがフレームから分かれば、その端の時刻は確か（edgeTiming。別の面の手と取り違えていれば層は動かず確かにならない）
@@ -1380,7 +1382,7 @@ export class Refiner {
       decodeStage: stage,
       // 端の手の層が見えず、時刻をフレームから決められなかった（観測の時刻のまま）ときも不確か。見えない層（低く構えて U・B が
       // 写らないなど）の手は、観測の時刻が数百 ms ずれることがある
-      startUncertain: (!!first?.inferred && !startByLayer) || beforeWindow || !first?.exact || rawStartUnsure,
+      startUncertain: (!!first?.inferred && !startByLayer) || beforeWindow || !first?.exact || rawStartUnsure || leadUnseen,
       endUncertain: gapEnd !== null ? !gapEndSure : endUncertain || (!!last && !last.inferred && !last.endExact) || rawEndUnsure,
       startMoveInferred: !!first?.inferred || (!!merged.length && !!merged[0].inferred && !!check),
       endMoveInferred: !!last?.inferred || (!!merged.length && !!merged[merged.length - 1].inferred && !!check),
@@ -1411,7 +1413,7 @@ export class Refiner {
     }
     // 最初の手がどのフレームにも見えていないと、時刻は観測が変わったところ（次の手の後）になる。交わる層は回し終わらないと回せないので、次の手の前に置く。
     // 見て決めた時刻ではないので、不確かのまま（一部推定）
-    if (res.startUncertain && res.start !== null && !lead0 && !beforeWindow && !rawStart) {
+    if (res.startUncertain && res.start !== null && (!lead0 || leadUnseen) && !beforeWindow && !rawStart) {
       const s = unseenFirstStart(merged, this.inspectUntil);
       if (s !== null) {
         res.start = merged[0].start = s;

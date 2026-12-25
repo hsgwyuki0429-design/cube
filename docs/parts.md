@@ -58,7 +58,7 @@
 | ビームサーチのデコーダ（`MoveDecoder`） | 仮説（状態・姿勢）に 0〜4 手 + 持ち替えを足して観測と照らす | ○（候補 64・4 手・深くは上位 16） | `REFINE_ENGINE`・`engineOptions` | `TrackerEngine` | 解き直しの主 | #94 以前 |
 | ID で姿勢を絞る（`idOrientations`）・枝刈り | 読んだセンターの ID で姿勢候補を絞り、子の評価を枝刈り | ○ | なし | `decoder.ts` | 速くする（結果は同じ） | #94 以前（`tests/idPrune.test.ts`） |
 | 観測器（`ARUCO_OBSERVER`・`transient`） | 同じ読みが続いたら観測。1 枚だけ見えた状態も観測にする | ○ | `engine.observer` | `observer.ts` | 軽い | #94 以前 |
-| 手順の知識（`prior.ts`・`algorithms.ts`）と自分のソルブ（`personal`） | 知らない並びにコストを足す | ○ | `priorWeight`・`personal` | `decoder.ts` | 軽い | #94 以前 |
+| 手順の知識（`prior.ts`・`algorithms.ts`） | 知らない並びにコストを足す | ○ | `priorWeight` | `decoder.ts` | 軽い | #94 以前 |
 | 回転途中の形の手がかり（`turnHint`） | 層の回転と合わない手の並びにコスト | ○ | 認識の `arucoTurn` | `decoder.ts` | 軽い | #94 以前 |
 | 前向き（`OfflineForward`） | スクランブル後から観測ごとに進めておく（ソルブ中） | ○ | なし | `Refiner.full` | 中央 2.5・最大 10 秒（bench-2 70 本） | #94 以前 |
 | 後ろ向き・つなぐ（meet） | 完成から後ろ向き、同じ観測で同じ状態・姿勢になる所でつなぐ | ○ | `backwardMs`（30 秒） | `decodeOffline` | — | #94 以前 |

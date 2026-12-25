@@ -31,7 +31,6 @@ import { ARUCO_NAMES, ARUCO_REFS } from "../aruco/palette";
 import { type Settings, facingOf, settingsStore } from "./settings";
 import { TurnSound } from "./turnSound";
 import { STICKERS, stickerPipeline } from "../aruco/design";
-import { loadSolves, personalSequences } from "./storage";
 import { createStore } from "./store";
 import { markPhase } from "./crashGuard";
 import { PerfLog, summarizePerf } from "./perfLog";
@@ -536,7 +535,7 @@ class Controller {
     return { ...this.pipelineConfig(), arucoTurn: false, arucoGrid: true, arucoGridTrack: LIVE_GRID, arucoSlotJump: LIVE_JUMP_OLD ? true : "ordered", arucoColorFill: false, arucoUnslotted: UNSLOTTED };
   }
 
-  // ライブの追跡: 見えているキューブに従う。手順の知識（PLL など・自分のソルブ）は使わない（精密解析では使う）。
+  // ライブの追跡: 見えているキューブに従う。手順の知識（PLL など）は使わない（精密解析では使う）。
   // 3D は確定した手（有力な仮説がすべて同じ手で一致）だけ回す。有力とみなすコスト差は 1.0（2.5 だと、止めた後も最後の 1〜2 手が
   // 確定しないことが多かった。合成の 10 手で、確定した手だけの正しさ 速い 15/20 → 18/20・普通 15/20 → 18/20・持ち替え 9/12 → 12/12。
   // 残りは写らない面の手で、写らない手は回さない）
@@ -561,12 +560,11 @@ class Controller {
     };
   }
 
-  // 精密解析の追跡: 手順の知識と自分のソルブの手順も手がかりにする
+  // 精密解析の追跡: 手順の知識も手がかりにする
   engineOptions(s: Settings = settingsStore.get()): Partial<EngineOptions> {
     return {
       decoder: searchOptions(s),
       observer: observerOptions(s),
-      personal: personalSequences(loadSolves()),
       timing: REFINE_TIMING,
     };
   }

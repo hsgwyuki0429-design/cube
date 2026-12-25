@@ -5,7 +5,7 @@
 //
 // 並びは持ち方によらない形で数える: キューブ全体の向き 24 通りと左右反転で写り合う並びを同じものとする
 // （センター基準の手なので、同じ T-perm でもどの面を前にして回したかで面の名前が変わる）。手順の逆（後ろ向きの再構成）も入れる。
-// 自分のソルブの手順（解析で確定したもの）も加えると、その人の癖のある手順も覚える。
+// 解いている人のソルブからは学ばない（誰が解いても同じ読み方にする。12/25 佑樹さん）。
 import { ALL_ALGORITHMS, toCenterMoves } from "../cube/algorithms";
 import { NUM_MOVES, ORIENTATIONS, cubeFaceAt, inverseMove, moveFace } from "../cube/model";
 
@@ -85,17 +85,7 @@ export class MovePrior {
 }
 
 let builtin: MovePrior | null = null;
-const personalCache = new Map<string, MovePrior>();
-
-// 組み込みの手順（＋自分のソルブの手順）から作った表。同じ入力なら作り直さない
-export function movePrior(personal: number[][] = []): MovePrior {
-  if (!personal.length) return (builtin ??= new MovePrior(ALL_ALGORITHMS.map(toCenterMoves)));
-  const key = personal.map((s) => s.join(",")).join(";");
-  let p = personalCache.get(key);
-  if (!p) {
-    p = new MovePrior([...ALL_ALGORITHMS.map(toCenterMoves), ...personal]);
-    personalCache.clear();
-    personalCache.set(key, p);
-  }
-  return p;
+// 組み込みの手順から作った表
+export function movePrior(): MovePrior {
+  return (builtin ??= new MovePrior(ALL_ALGORITHMS.map(toCenterMoves)));
 }

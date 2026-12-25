@@ -9,12 +9,10 @@
 import { hash53, hashState } from "../cube/hash";
 import { type CubeState, MOVE_SRC, NUM_MOVES, inverseMove, redundantAfter, statesEqual } from "../cube/model";
 import { DEFAULT_DECODER, type DecoderOptions, type Hypothesis, MoveDecoder } from "./decoder";
-import { movePrior } from "./prior";
 import type { DecodedMove, Observation } from "./types";
 
 export interface OfflineOptions {
   decoder: Partial<DecoderOptions>;
-  personal?: number[][]; // 自分のソルブの手順（手順の知識に加える）
   // 後ろ向きだけの DecoderOptions.deepAlways（省けば decoder と同じ。前向きだけ近道を外して比べるとき: RefineInput.firstDeepAlwaysBack）
   backDeepAlways?: number;
   bridge?: boolean; // つながらないときに隠れた区間を橋渡しするか（既定 true）
@@ -258,7 +256,6 @@ export class OfflineForward {
     readonly options: OfflineOptions = DEFAULT_OFFLINE,
   ) {
     this.fwd = new MoveDecoder(start, options.decoder);
-    if (options.personal?.length && this.fwd.prior) this.fwd.prior = movePrior(options.personal);
   }
   feed(o: Observation): void {
     if (!o.faces.length) return;

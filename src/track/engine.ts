@@ -6,7 +6,6 @@ import { stickerIdAt } from "../cube/stickers";
 import type { Lab } from "../vision/color";
 import { ColorModel, type ColorModelOptions } from "./colorModel";
 import { type DecoderOptions, type Hypothesis, type HypothesisOrigin, MoveDecoder, observationCost } from "./decoder";
-import { movePrior } from "./prior";
 import { snapToObservation } from "./snap";
 import { type GuidePath, type Located, PathFinder } from "./relocate";
 import { FaceObserver, type FrameReading, type ObserverOptions } from "./observer";
@@ -27,7 +26,6 @@ export interface EngineOptions {
   // 返さない。精密解析は同じ観測を OfflineForward が前向きに解いているので、こちらのデコーダは終わりに届かなかったときの控えにしか要らない
   deferDecoder?: boolean;
   maxObservations?: number; // 残す観測の数の上限（リアルタイムの追跡で、精密解析への乗り換えに使う分だけ）
-  personal?: number[][]; // 自分のソルブの手順（手順の知識に加える）
   // 最良の仮説でも観測と合わない（コスト REPEAT_COST 以上）まま同じ読みが続いたら、この間隔で観測を出し直す（0 で出し直さない）。
   // 観測は読みが変わったときしか出ないので、見えにくい面の少しのマスでしか分からない手（1 手のコストと手順の知識の上乗せより
   // 矛盾が少し安い）を、いつまでも足さなかった。誤読は長く続かないが、本当の変化は続くので、続いた分だけ矛盾を重ねる。
@@ -223,7 +221,6 @@ export class TrackerEngine {
     this.snapToView = !!options.snapToView;
     this.recoverOpts = options.recover ? (options.recover === true ? {} : options.recover) : null;
     this.path = options.path ? new PathFinder(options.path) : null;
-    if (options.personal?.length && this.decoder.prior) this.decoder.prior = movePrior(options.personal);
     if (options.orient) this.orient = new OrientTracker(options.orient === true ? {} : options.orient);
     if (options.pieces !== undefined) {
       this.watchCenters = true;
@@ -355,7 +352,6 @@ export class TrackerEngine {
       this.pathLost = null;
       this.setBeam(null);
     }
-    if (options.personal && this.decoder.options.priorWeight > 0) this.decoder.prior = movePrior(options.personal);
     if (options.piecesMix !== undefined) this.mix = options.piecesMix ? { windowMs: 300, margin: 4, ...(options.piecesMix === true ? {} : options.piecesMix) } : null;
     if (options.liveTeam !== undefined) this.teamOn = options.liveTeam;
     if (options.pieces !== undefined) {
