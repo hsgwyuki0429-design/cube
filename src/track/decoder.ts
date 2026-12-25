@@ -1095,3 +1095,9 @@ export class MoveDecoder {
 export function observationCost(state: Uint8Array, o: number, obs: Observation): number {
   return evalCost(state, compile(obs, o));
 }
+
+// 同じ観測をたくさんの状態・姿勢と照らすとき（姿勢ごとの下ごしらえを使い回す）
+export function observationCoster(obs: Observation): (state: Uint8Array, o: number) => number {
+  const compiled: CompiledObs[] = [];
+  return (state, o) => evalCost(state, (compiled[o] ??= compile(obs, o)));
+}
