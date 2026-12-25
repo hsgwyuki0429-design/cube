@@ -60,7 +60,7 @@ URL の `?名前=値`。ネイティブ版は URL を付けられないので、
 
 | 切り替え | 意味 |
 |---|---|
-| `?debug` | 当てはめたキューブの線・マーカーの四隅・処理時間・開発用の書き出しを出す |
+| `?debug` | 当てはめたキューブの角の線と読めたマスの点・マーカーの四隅・処理時間・開発用の書き出しを出す |
 | `?demo` | 合成カメラで動かす。E2E は `?demo=e2e` と `seed`・`moves`・`tps`・`view`・`timer`・`inspect`・`look`・`pad`（`src/main.tsx`・`src/synthetic/demo.ts`） |
 | `?scramble=` | 決まったスクランブルを出す |
 | `?bench=run`・`?vmaxfps=` | 測るモード（`#bench`。`docs/native.md`）・動画の解析で間引かない上限 |
