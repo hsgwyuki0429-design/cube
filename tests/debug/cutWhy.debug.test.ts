@@ -2,7 +2,7 @@
 // 材料は realVideo の書き出し（REAL_OBS = 本体の精密解析が作った観測と、本体の 1 回目の設定・自分のソルブ）と正解（REAL_APP_TRUTH・buildTruth の
 // { startState, moves }。元の画質のアプリの答えなど）:
 //   CW_OBS=x.obs.json CW_TRUTH=x.app.json [CW_OUT=rows.jsonl] npx vitest run -c vitest.debug.config.ts tests/debug/cutWhy.debug.test.ts --silent=false
-// 前向きは本体と同じ OfflineForward（Refiner.offlineOptions の decoder と personal をそのまま）。
+// 前向きは本体と同じ OfflineForward（Refiner.offlineOptions の decoder をそのまま）。
 // 「正しい道の点数」= 正解の手順の並びを、観測ごとに何手ずつ進めるか・どの姿勢で見るかだけを選んだ一番安い道（デコーダと同じ点数の付け方:
 // 手 1・手順の知識・持ち替え・回転途中の形・観測の矛盾（色と ID））。勝った道も同じ決め方で、その道の手順の並びから点数を出す。
 // 正しい道の点数がビームの最後（128 番目）より安いのに候補にないなら、点数ではなく探し方（深く探す仮説の数・2 手で説明できたら深くしない・
@@ -107,7 +107,7 @@ it("正しい道が切られたわけ", () => {
   // CW_DEC='{"deepenAbove":-1}' など: 前向きのデコーダの設定を変えて、正しい道が残るかを見る
   const options: OfflineOptions = { ...raw.options, decoder: { ...DEFAULT_OFFLINE.decoder, ...raw.options.decoder, ...JSON.parse(process.env.CW_DEC ?? "{}") } };
   const out: string[] = [];
-  out.push(`${obsFile}: 観測 ${obs.length}・設定 ${JSON.stringify(options.decoder)}・自分のソルブ ${options.personal?.length ?? 0}`);
+  out.push(`${obsFile}: 観測 ${obs.length}・設定 ${JSON.stringify(options.decoder)}`);
   if (key(truth.startState) !== key(start)) out.push("  注意: 正解の始まりの状態が観測の始まりと違う");
   const pre = new OfflineForward(start, options);
   const tf = performance.now();

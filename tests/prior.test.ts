@@ -20,9 +20,4 @@ describe("move prior", () => {
     // 直前の手がなければ上乗せしない
     expect(p.penalty(EMPTY_CONTEXT, parseMoves("R")[0])).toBe(0);
   });
-
-  it("learns personal sequences", () => {
-    const own = parseMoves("D2 B L2 F2 D2 B L2 F2");
-    expect(movePrior([own]).penalty(ctxOf("D2 B L2"), parseMoves("F2")[0])).toBe(0);
-  });
 });
