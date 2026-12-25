@@ -2,7 +2,7 @@
 // （src/track/shape/latticeWire.ts）を、撮った順に gapMs 以上あけて間引き、当てはめた面をライブの読み（FrameResult）にする。画素は読まない。
 // 今のライブの追跡は 60 枚/秒前後に合わせてあり、全フレームを入れると 3D の一致が下がった（realVideo の REAL_LIVE_NATIVE）。
 // 手元で同じものを通すのは realVideo の REAL_LIVE_NATIVE_GAP
-// 8 本の多数決（?nativelive=team。src/track/liveTeam.ts）では all で全部のフレームを読みにし、間引きで残らない分に extra を付ける
+// 8 本の多数決（?nativelive=team。src/track/liveTeam.ts）では all で 1 秒 120 枚ほどを読みにし、gapMs の間引きで残らない分に extra を付ける
 import { shiftsOf } from "../../vision/arucoFrame";
 import type { FrameResult } from "../../vision/pipeline";
 import { orthonormal } from "./fit";
@@ -24,6 +24,8 @@ export interface NativeLiveFrame {
 // そのフレームだけでは分からない。Swift の当てはめ（holdBody）は層が回ったと見て、回っている途中のマスを読まない。ライブに要るのは
 // どのマスが隣り合っているかだけ（面の置き方は推定がマーカーから決める）なので、体が回ったと見直して、そのマスを全部読む
 const BODY_MIN = 4;
+// 多数決に入れる読みの間隔（ms）。全部のフレームを入れても一致は上がらず、計算だけ倍になる
+const TEAM_GAP_MS = 10;
 export function asBody(f: LatFrame): LatticeOut {
   const { out, markers } = f;
   const { pose, turn } = out;
@@ -49,6 +51,7 @@ export class NativeLive {
   private reader: LatticeReader | null = null;
   private tracker: LatticeTracker | null = null;
   private lastT = -Infinity;
+  private lastUsed = -Infinity;
   /**
    * refit: Swift の当てはめ（全フレームで進めたもの）を使わず、間引いて残ったフレームのマーカーだけで当てはめ直す（JS。1 枚 2〜3ms）。
    * skipTurn: 当てはめが層の回転を見ているフレームは使わない（次の回っていないフレームを使う）。速い手の途中では当てはめが回っている層を
@@ -63,11 +66,14 @@ export class NativeLive {
   read(frames: LatFrame[], all = false): NativeLiveFrame[] {
     const out: NativeLiveFrame[] = [];
     for (const f of frames) {
+      // どちらにも使わないフレームは、当てはめ直しも見ない
+      if (f.t - this.lastT < this.gapMs && (!all || f.t - this.lastUsed < TEAM_GAP_MS)) continue;
       const given = asBody(f);
       const turning = !!given.turn;
       const extra = f.t - this.lastT < this.gapMs || (this.skipTurn && turning);
-      if (extra && !all) continue;
+      if (extra && (!all || f.t - this.lastUsed < TEAM_GAP_MS)) continue;
       if (!extra) this.lastT = f.t;
+      this.lastUsed = f.t;
       const width = Math.round(f.cam.cx * 2);
       const height = Math.round(f.cam.cy * 2);
       if (!this.reader || this.reader.cam.cx * 2 !== width || this.reader.cam.cy * 2 !== height) this.reader = new LatticeReader(width, height);

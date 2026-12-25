@@ -25,8 +25,9 @@ export interface NativeStream {
   stop(): void;
   /** 今、フレームを時計回りに何回（× 90°）回して描いているか（縦持ちは 1） */
   turn(): number;
-  /** 撮る・渡す・読む量（PACES）。light: 映像は iPhone が直接映しているので、JS へは少なく渡す（JS の録画の控えの分だけ） */
-  setPace(pace: CameraPace, light?: boolean): void;
+  /** 撮る・渡す・読む量（PACES）。light: 映像は iPhone が直接映しているので、JS へは少なく渡す（JS の録画の控えの分だけ）。
+   * motion: 四角ありの当てはめ（3D 再生の材料）も要るか */
+  setPace(pace: CameraPace, light?: boolean, motion?: boolean): void;
   /** 今（performance.now）のホストの時計（撮影時刻と同じ軸の ms）。まだ合わせていなければ null */
   hostNow(): number | null;
   /** 渡したフレームの数・受け取りにかかった時間など */
@@ -38,13 +39,15 @@ export interface NativeStream {
 }
 
 /**
- * カメラの働き方: full = 全部（240fps で撮って読む）・idle = リザルト画面を止めて見ている間（ライブが追えるだけ）・
+ * カメラの働き方: full = 全部（240fps で撮って読む。スキャンとインスペクション〜止めた後の受け取りまで）・ready = 記録を取っていない間
+ * （スクランブル中など。ライブが使うのは 60 枚/秒ほどなので 120fps で足りる）・idle = リザルト画面を止めて見ている間（ライブが追えるだけ）・
  * rest = ライブが休んでいる間（解析の待ち・リザルトの再生。読まない）。見ていない映像のために 240fps で撮って読み続けると、
  * iPhone が熱くなって再生も次のソルブも遅くなる（→ history の「画面のラグ」）
  */
-export type CameraPace = "full" | "idle" | "rest";
+export type CameraPace = "full" | "ready" | "idle" | "rest";
 const PACES: Record<CameraPace, { cam: number; pull: number; read: boolean }> = {
   full: { cam: Infinity, pull: Infinity, read: true },
+  ready: { cam: 120, pull: Infinity, read: true },
   idle: { cam: 60, pull: 60, read: true },
   rest: { cam: 30, pull: 5, read: false },
 };
@@ -171,6 +174,7 @@ export async function startNativeStream(zoom = 1): Promise<NativeStream> {
   const full = 1000 / pullFps();
   let minGap = full;
   let pace: CameraPace = "full";
+  let withMotion = true;
   // performance.now − ホストの時計（ms）。答えに付いてくる時刻との差のいちばん小さいもの（受け取りの遅れがいちばん短い）
   let hostOffset = Infinity;
   let lastDraw = 0;
@@ -238,13 +242,14 @@ export async function startNativeStream(zoom = 1): Promise<NativeStream> {
       void HighFps.camStop().catch(() => undefined);
     },
     hostNow: () => (Number.isFinite(hostOffset) ? performance.now() - hostOffset : null),
-    setPace(p, light = false) {
+    setPace(p, light = false, motion = true) {
       if (!running) return;
       const { cam: want, pull, read } = PACES[p];
       minGap = Math.max(full, 1000 / (light ? Math.min(pull, LIGHT_PULL) : pull));
-      if (p === pace) return;
+      if (p === pace && motion === withMotion) return;
       pace = p;
-      void HighFps.camPace({ fps: Math.min(cam.fps, want), read }).catch((e) => console.warn("カメラの速さを変えられませんでした", e));
+      withMotion = motion;
+      void HighFps.camPace({ fps: Math.min(cam.fps, want), read, motion }).catch((e) => console.warn("カメラの速さを変えられませんでした", e));
     },
     stats: () => ({ pulled, empty, failed, fetchMs: pulled ? Math.round((fetchSum / pulled) * 10) / 10 : 0 }),
     clock: (from = -Infinity) => clock.filter((c) => c.at >= from),

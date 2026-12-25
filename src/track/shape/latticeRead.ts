@@ -140,7 +140,7 @@ export function mergeSight(r: FrameResult, sightCam: Int16Array, pose: Pose, cam
   // それもなければいちばん近い向き
   let bo = -1;
   let bn = 1;
-  for (let o = 0; o < 24; o++) {
+  for (let o = 0; o < 24 && cur.size; o++) {
     let n = 0;
     for (let s = 0; s < 54; s++) if (sight[s] >= 0 && cur.get(sight[s]) === MAP[o][s]) n++;
     if (n > bn || (n === bn && keep && o === keep.o)) {

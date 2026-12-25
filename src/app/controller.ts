@@ -284,12 +284,14 @@ class Controller {
   private pace: CameraPace = "full";
   private syncPace(): void {
     const free = this.liveRest.stopped && !this.session && !this.closing;
-    const pace: CameraPace = !free ? "full" : this.liveRest.resting ? "rest" : "idle";
+    // 記録を取っていない間（スクランブル中など）は、撮る速さを半分にして、3D 再生の材料の当てはめも休む（続けて解くと熱で遅くなる）
+    const recording = !!this.session || !!this.closing;
+    const pace: CameraPace = recording ? "full" : !free ? "ready" : this.liveRest.resting ? "rest" : "idle";
     if (pace !== this.pace && this.pace === "rest") this.liveReadAt = performance.now(); // 読みが戻るまで待つ
     this.pace = pace;
     // 映像は iPhone が直接映し、ライブも Swift の読みで回っている間は、JS へは少なく渡す
     const reading = !!this.liveReads && performance.now() - this.liveReadAt < LIVE_READ_STALL_MS;
-    this.native?.setPace(pace, this.preview && reading);
+    this.native?.setPace(pace, this.preview && reading, recording || this.fitOn);
     this.liveReads?.setPoll(pace === "rest" ? REST_POLL_MS : this.fitOn ? FIT_POLL_MS : undefined);
   }
 
@@ -843,6 +845,7 @@ class Controller {
     this.recorder.clear();
     const session: AnalysisSession = { id: -1, keep: opts.keep, timed: opts.timed, timer: 0, started: false, from: performance.now(), input: null as unknown as RefineInput };
     this.session = session;
+    this.syncPace(); // 全部のフレームを撮って読む形に戻す
     // 始められなかった・待っている間に別の解析に替わった
     const abandon = () => {
       if (this.session === session) this.session = null;

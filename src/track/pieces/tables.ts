@@ -198,6 +198,7 @@ export interface BackTable {
   head: Int32Array; // 鍵 → 最初の手順（-1 = なし）
   next: Int32Array;
   mask: number;
+  first: Uint8Array | null; // 始めの 3 本の式の位置の組が、後ろ側のどれかにあるか（24³）
 }
 
 const keyOf = (vals: Uint8Array, off: number, m: number): number => {
@@ -216,13 +217,15 @@ export function backTable(b: number, eqs: Eq[]): BackTable {
   while (size < B.n * 2) size <<= 1;
   const head = new Int32Array(size).fill(-1);
   const next = new Int32Array(B.n);
+  const first = m >= 3 ? new Uint8Array(24 * 24 * 24) : null;
   for (let i = 0; i < B.n; i++) {
     for (let j = 0; j < m; j++) pos[i * m + j] = B.inv[(i * 2 + cls[j]) * 24 + ys[j]];
+    if (first) first[(pos[i * m] * 24 + pos[i * m + 1]) * 24 + pos[i * m + 2]] = 1;
     const h = keyOf(pos, i * m, m) & (size - 1);
     next[i] = head[h];
     head[h] = i;
   }
-  return { b, m, cls, ys, pos, head, next, mask: size - 1 };
+  return { b, m, cls, ys, pos, head, next, mask: size - 1, first };
 }
 
 // k 手（5〜8）の手順で式を全部満たすもの: 前から a = ⌈k/2⌉ 手・後ろから b = ⌊k/2⌋ 手。前の手順で式の始めの位置がどこへ行くか、後ろの手順の
@@ -237,7 +240,9 @@ export function meetSeqs(k: number, eqs: Eq[], centers: CenterEq[], limit = 4096
   const xs = Uint8Array.from(eqs, (e) => IDX[e.from]);
   const tmp = new Uint8Array(m);
   const out: number[][] = [];
+  const first = bt.first;
   for (let i = 0; i < A.n && out.length < limit; i++) {
+    if (first && !first[(A.img[(i * 2 + bt.cls[0]) * 24 + xs[0]] * 24 + A.img[(i * 2 + bt.cls[1]) * 24 + xs[1]]) * 24 + A.img[(i * 2 + bt.cls[2]) * 24 + xs[2]]]) continue;
     for (let j = 0; j < m; j++) tmp[j] = A.img[(i * 2 + bt.cls[j]) * 24 + xs[j]];
     for (let ib = bt.head[keyOf(tmp, 0, m) & bt.mask]; ib >= 0; ib = bt.next[ib]) {
       let ok = true;
