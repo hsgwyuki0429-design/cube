@@ -140,7 +140,7 @@ function axisRot(axis: number, th: number): number[] {
 
 // 答えの向き（手ごとの orient）が、手 i〜i+n−1 のあたりでキューブ全体を G だけ回した分だけ変わったか。答えは持ち替えを前後の別の手に
 // まとめて付けることがあるので、前 2 手と後 2 手の間で見る（向きがなければ確かめない）
-function orientTurned(moves: { orient?: number }[], i: number, n: number, G: readonly number[]): boolean {
+export function orientTurned(moves: readonly { orient?: number }[], i: number, n: number, G: readonly number[]): boolean {
   if (moves.some((m) => m.orient === undefined)) return true;
   for (let a = Math.max(0, i - 2); a < i; a++)
     for (let b = i; b < Math.min(moves.length, i + n + 2); b++) {

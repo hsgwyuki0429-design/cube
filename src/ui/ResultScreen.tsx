@@ -229,15 +229,15 @@ const blockLabel = (b: TimelineBlock, px: number) =>
   px >= blockShort(b).length * 7 + 8 ? blockShort(b) : px >= 12 ? blockTiny(b) : "";
 
 // 見せる動き（src/cube/solveShow.ts）。3D とスマホの角度が同じものを使うので、最後の 1 つを覚えておく
-let lastShow: { moves: Solve["moves"]; flip: boolean; tight: boolean; show: SolveShow } | null = null;
+let lastShow: { moves: Solve["moves"]; motion: Solve["motion"]; flip: boolean; tight: boolean; show: SolveShow } | null = null;
 // tight: 動画と比べるとき（手の時刻を動画にいちばん近く）
 function showOf(r: Solve, d: ResultData, flip: boolean, tight = false): SolveShow {
-  if (lastShow?.moves === r.moves && lastShow.flip === flip && lastShow.tight === tight) return lastShow.show;
+  if (lastShow?.moves === r.moves && lastShow.motion === r.motion && lastShow.flip === flip && lastShow.tight === tight) return lastShow.show;
   const show = solveShow(
     { start: d.start, moves: replayMoves(r.moves, d.ids), timeMs: d.to, crossFace: d.stats.crossFace, poses: r.motion?.poses ?? r.poses, flip, wide: r.motion?.wide, tight },
     (d.stats.phases ?? []).map((p) => p.to),
   );
-  lastShow = { moves: r.moves, flip, tight, show };
+  lastShow = { moves: r.moves, motion: r.motion, flip, tight, show };
   return show;
 }
 
@@ -284,7 +284,7 @@ function ResultBody({
   const [glow, setGlow] = usePref<boolean>("f2lPair", true);
   const plan = useMemo(() => f2lPlan(d.stats.stages, d.ids.length), [r.id]);
   // 手順の向き（既定）: 手順のまとまりの間は正面を固定し、読んだ向きのとおりに傾き・持ち替える「見せる動き」（src/cube/solveShow.ts）
-  const shown = useMemo(() => showOf(r, d, selfView), [r.id, r.moves, selfView]);
+  const shown = useMemo(() => showOf(r, d, selfView), [r.id, r.moves, r.motion, selfView]); // motion は手順の少し後に届く
   // 動画と比べるときは、いつもカメラから見た向きで（自分の方を向いたカメラでも、映像と同じ側から）
   const onCube = useMemo(() => (cmp ? showOf(r, d, false, true) : shown), [shown, cmp]);
   // 段階のブロックと TPS は、3D で見せる時刻から（計測した時刻の重なりをほどいた後: shownTimes）
@@ -811,7 +811,7 @@ function ResultActions({ r, solves, saved }: { r: Solve; solves: Solve[]; saved?
 // スマホの角度（src/cube/viewAngle.ts）: あと何度、上か下に動かすと、2 面がカメラを向く時間が長くなりそうか。横から見た図（右が解く人から見た手前）つき
 function PhoneAngle({ r, d, saved }: { r: Solve; d: ResultData; saved: boolean }) {
   // 撮ったカメラの印のない前の記録では、上と下を取り違えるので出さない
-  const a = useMemo(() => (r.view ? viewAngle(showOf(r, d, r.view === "user"), r.view === "user") : null), [r.id, r.moves, r.view]);
+  const a = useMemo(() => (r.view ? viewAngle(showOf(r, d, r.view === "user"), r.view === "user") : null), [r.id, r.moves, r.motion, r.view]);
   // 次のソルブの前に、カメラの映像の上にも 1 行で出す
   useEffect(() => {
     if (!a || saved) return;
