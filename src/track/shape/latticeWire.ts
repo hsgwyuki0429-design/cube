@@ -4,11 +4,15 @@
 //   入力: t, f, cx, cy, マーカーの数, 四角の数, マーカーごとに (id, side, 四隅 8), 四角ごとに (side, 四隅 8)
 //   答え: 状態（0 lost・1 track・2 coast）, 姿勢 R 9・t 3（なければ NaN）, 層 (axis, layer, angle)（なければ NaN）, turnStart,
 //         inliers, outliers, quadHits, freeHits, 読み 54（なければ全部 NaN）, 回し終わり (axis, layer, quarters, start, end, cameraAxis)（なければ NaN）
+// 回し終わりの欄は、本体が使わないので、Swift の読みでは層の回しの読み（layerPair.ts）の決まった答え 1 つに替えて送る:
+//   100 + 軸（新しい軸なら +10）, −側・＋側の角度, その答えの t, (−側の面 + 1) × 10 + ＋側の面 + 1, NaN。
+// 答えは 0.15 秒ほど後のフレームに付く（1 フレームに 1 つ）
 // ID の読めない四角も渡した 2 つ目の当てはめ（見えた通りの 3D だけに使う: RefineInput.latticeQuads）の答えは、すぐ後ろに f = −1・マーカーと
 // 四角の数 0 のフレームとして続ける（読むと前のフレームの motion になる）
 import type { Vec3 } from "../../cube/model";
 import type { Camera, MarkerObs, QuadObs } from "./fit";
 import { type LatticeOut, cameraSlots } from "./lattice";
+import type { PairStep } from "./layerPair";
 
 export interface LatFrame {
   t: number;
@@ -17,12 +21,13 @@ export interface LatFrame {
   quads: QuadObs[];
   out: LatticeOut;
   motion?: LatticeOut; // 2 つ目の当てはめ（四角あり）の答え
+  pair?: PairStep; // 層の回しの読み（このフレームより前のもの）
 }
 
 export const OUT_LEN = 81;
 
-// motions: 2 つ目の当てはめの答え（フレームごと。なければ省く）
-export function encodeLat(frames: { t: number; cam: Camera; markers: MarkerObs[]; quads: QuadObs[] }[], outs: LatticeOut[], motions?: (LatticeOut | null)[]): Float64Array {
+// motions: 2 つ目の当てはめの答え・pairs: 層の回しの読み（どちらもフレームごと。なければ省く）
+export function encodeLat(frames: { t: number; cam: Camera; markers: MarkerObs[]; quads: QuadObs[] }[], outs: LatticeOut[], motions?: (LatticeOut | null)[], pairs?: (PairStep | undefined)[]): Float64Array {
   const v: number[] = [];
   const put = (o: LatticeOut) => {
     v.push(o.status === "lost" ? 0 : o.status === "track" ? 1 : 2);
@@ -42,6 +47,8 @@ export function encodeLat(frames: { t: number; cam: Camera; markers: MarkerObs[]
     for (const m of fr.markers) v.push(m.id, m.side, ...m.corners);
     for (const q of fr.quads) v.push(q.side, ...q.corners);
     put(outs[i]);
+    const p = pairs?.[i];
+    if (p) v.splice(-6, 6, 100 + p.axis + (p.fresh ? 10 : 0), ...p.a, p.t, (p.faces[0] + 1) * 10 + p.faces[1] + 1, Number.NaN);
     const mo = motions?.[i];
     if (mo) {
       v.push(fr.t, -1, fr.cam.cx, fr.cam.cy, 0, 0);
@@ -103,7 +110,7 @@ export function turnLat(d: Float64Array, q: number): Float64Array {
   return d;
 }
 
-/** 読む。shiftMs: 時刻（t・turnStart・回し終わりの start・end）に足す（Swift の撮影時刻 → アプリの時間軸） */
+/** 読む。shiftMs: 時刻（t・turnStart・回し終わりの start・end・層の回しの読みの t）に足す（Swift の撮影時刻 → アプリの時間軸） */
 export function decodeLat(d: Float64Array, shiftMs = 0): LatFrame[] {
   const frames: LatFrame[] = [];
   let i = 0;
@@ -125,13 +132,17 @@ export function decodeLat(d: Float64Array, shiftMs = 0): LatFrame[] {
     const turn = Number.isNaN(o[13]) ? null : { axis: o[13], layer: o[14], angle: o[15] };
     const sight = Number.isNaN(o[21]) ? null : Int16Array.from(o.subarray(21, 75));
     const out: LatticeOut = { t, status, pose, turn, turnStart: o[16] + shiftMs, inliers: o[17], outliers: o[18], quadHits: o[19], freeHits: o[20], sight };
-    if (!Number.isNaN(o[75])) out.ended = { axis: o[75], layer: o[76], quarters: o[77], start: o[78] + shiftMs, end: o[79] + shiftMs, cameraAxis: o[80] };
+    let pair: PairStep | undefined;
+    if (o[75] >= 100) {
+      const fresh = o[75] >= 110;
+      pair = { t: o[78] + shiftMs, axis: o[75] - (fresh ? 110 : 100), a: [o[76], o[77]], fresh, faces: [Math.floor(o[79] / 10) - 1, (o[79] % 10) - 1] };
+    } else if (!Number.isNaN(o[75])) out.ended = { axis: o[75], layer: o[76], quarters: o[77], start: o[78] + shiftMs, end: o[79] + shiftMs, cameraAxis: o[80] };
     // 2 つ目の当てはめ（四角あり）の答え: 前のフレームのもの
     if (cam.f < 0) {
       if (frames.length) frames[frames.length - 1].motion = out;
       continue;
     }
-    frames.push({ t, cam, markers, quads, out });
+    frames.push({ t, cam, markers, quads, out, ...(pair ? { pair } : {}) });
   }
   return frames;
 }

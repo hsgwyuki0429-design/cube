@@ -31,7 +31,18 @@ if args[1] == "lattice" {
             }
             best = min(best, Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6 / Double(frames.count))
         }
-        print(String(format: "%@: %d フレーム・JS と同じ %d・1 フレーム %.3fms", file, frames.count, sameN, best))
+        var pairMs = Double.infinity
+        for _ in 0..<3 {
+            let pair = LayerPair(cam: frames[0].cam)
+            let t0 = DispatchTime.now().uptimeNanoseconds
+            for fr in frames {
+                pair.cam = fr.cam
+                pair.push(fr.t, fr.markers)
+                _ = pair.next()
+            }
+            pairMs = min(pairMs, Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6 / Double(frames.count))
+        }
+        print(String(format: "%@: %d フレーム・JS と同じ %d・1 フレーム %.3fms・層の回しの読み %.3fms", file, frames.count, sameN, best, pairMs))
     }
     exit(0)
 }

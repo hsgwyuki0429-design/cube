@@ -139,6 +139,7 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 // ?lattice=one: 今の認識に当てはめの読みを足す（前の既定）・?lattice=0: 使わない・?lattice=1: 画像全体を別に検出する（ID なしの四角も使う）。
 // 既定も入力に書く（書き出しを通し直すとき、古い書き出しは前の通り）
 // ?layerredo=0: 見えた通りの 3D で、見えている層だけが速く 90° 回ったのを「その層を回した」と決め直さない（RefineInput.layerRedo。前の通り）
+// ?pairtiming=0: 手の時刻を層の回しの読みで直さない（RefineInput.pairTiming）
 // ?curvetiming=0: 手の時刻を当てはめが見た層の回り方で直さない（RefineInput.curveTiming）
 // ?sameapart=0: 高い fps でも、同じ面に同じ向きで続けた 2 手をまとめる（RefineInput.sameApart。前の通り）
 // ?latquads=1: ID の読めない四角もキューブ当てはめに渡す（RefineInput.latticeQuads。Swift の読みも）
@@ -163,6 +164,7 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
     ...(latticeQuadsOn() ? { latticeQuads: true } : latticeQuadsOn(true) ? {} : { latticeQuads: false }),
     ...(q?.get("sameapart") === "0" ? { sameApart: "off" as const } : {}),
     ...(q?.get("curvetiming") === "0" ? { curveTiming: false } : {}),
+    ...(q?.get("pairtiming") === "0" ? { pairTiming: false } : {}),
   };
 }
 
