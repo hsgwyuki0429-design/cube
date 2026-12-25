@@ -42,6 +42,10 @@ describe("見えた回しの並びとの突き合わせ", () => {
   it("答えだけにある、打ち消し合う手は消す", () => {
     expect(read(answer("R D D' F", [0, 200, 300, 500]), [turn("R", 0), turn("F", 500)])).toBe("R F");
   });
+  it("打ち消し合う手は、違う面の打ち消し合う回しに置き換えない", () => {
+    expect(read(answer("U B B' F", [0, 200, 300, 600]), [turn("U", 0), turn("R", 200), turn("R'", 300), turn("F", 600)])).not.toMatch(/R/);
+    expect(read(answer("U B B' F", [0, 200, 300, 600]), [turn("U", 0), turn("B", 200), turn("B'", 300), turn("F", 600)])).toBe("U B B' F");
+  });
   it("見えた回しがなければ答えのまま", () => {
     expect(read(answer("R U F'", [0, 200, 400]), [])).toBe("R U F'");
   });

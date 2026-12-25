@@ -75,6 +75,8 @@ export function movesFromTurns<T extends DecodedMove>(moves: readonly T[], from:
         for (let a = 1; a <= MAX_MOVES && i + a <= n; a++) {
           if (!same(s, states[i + a])) continue;
           met = true;
+          // 打ち消し合って何も変わらない区間どうし（B B' と R R'）は、同じ面のときだけ同じ手とみる
+          if (same(s, states[i]) && used.some((x) => !moves.slice(i, i + a).some((m) => moveFace(m.move) === moveFace(hand[x])))) continue;
           const away = used.map((x) => Math.max(0, t0(i) - turns[x].mid, turns[x].mid - moves[i + a - 1].t));
           if (Math.max(...away) > REACH_MS) continue;
           const old = moves.slice(i, i + a).reduce((z, m) => z + quarters(m), 0);

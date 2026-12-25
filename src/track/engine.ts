@@ -220,7 +220,7 @@ export class TrackerEngine {
     this.timingOpts = options.timing ?? {};
     this.snapToView = !!options.snapToView;
     this.recoverOpts = options.recover ? (options.recover === true ? {} : options.recover) : null;
-    this.path = options.path ? new PathFinder(options.path) : null;
+    this.setPath(options.path);
     if (options.orient) this.orient = new OrientTracker(options.orient === true ? {} : options.orient);
     if (options.pieces !== undefined) {
       this.watchCenters = true;
@@ -334,6 +334,14 @@ export class TrackerEngine {
   private lastObsT = -Infinity;
   private repeats = 0;
 
+  private setPath(path: GuidePath | null | undefined): void {
+    const finder = path ? new PathFinder(path) : null;
+    this.path = finder;
+    this.pathBad = null;
+    this.pathLost = null;
+    this.decoder.options.next = finder && ((s) => finder.next(s));
+  }
+
   setOptions(options: Partial<EngineOptions>): void {
     if (options.decoder) this.decoder.setOptions(options.decoder);
     if (options.observer) Object.assign(this.observer.options, options.observer);
@@ -347,9 +355,7 @@ export class TrackerEngine {
       }
     }
     if (options.path !== undefined) {
-      this.path = options.path ? new PathFinder(options.path) : null;
-      this.pathBad = null;
-      this.pathLost = null;
+      this.setPath(options.path);
       this.setBeam(null);
     }
     if (options.piecesMix !== undefined) this.mix = options.piecesMix ? { windowMs: 300, margin: 4, ...(options.piecesMix === true ? {} : options.piecesMix) } : null;
@@ -563,11 +569,16 @@ export class TrackerEngine {
 
   private observeOnly(obs: Observation, frame?: FrameReading): void {
     this.decoder.observe(obs);
-    const recovered = this.recoverOpts ? this.recover(obs) : false;
-    if (this.snapToView && !recovered) {
-      this.snap(obs);
-      this.preferSolved(obs);
-    } else if (this.path && !recovered) this.relocate(obs, this.path);
+    // スクランブル中は案内の手順の近くだけに戻る。recover も使うと、1 枚の読み違いまで全部合う 7 手ほどのでたらめな手順を見つけ、
+    // 回していないのに案内から外れて、案内を作り直していた
+    if (this.path && !this.snapToView) this.relocate(obs, this.path);
+    else {
+      const recovered = this.recoverOpts ? this.recover(obs) : false;
+      if (this.snapToView && !recovered) {
+        this.snap(obs);
+        this.preferSolved(obs);
+      }
+    }
     const best = this.decoder.best();
     this.markSeen(obs);
     // デコーダが確信していて、観測とよく合っているときだけ代表色を寄せる

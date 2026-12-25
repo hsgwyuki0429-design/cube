@@ -53,6 +53,11 @@ export interface DecoderOptions {
   //   前の観測から動いていないステッカー（still）が freeMin 枚以上なら持ち替えのコストを freeCost にする（どの向きかは見え方で決まる）。
   //   短い間の突き合わせだけで動いていないと分かったステッカー（near）を動かす層の手は 1 手ごとに frozenCost を足す
   trackedOrient?: { freeMin: number; freeCost: number; frozenCost: number } | null;
+  // 次に回すと分かっている手（スクランブルの案内。仮説の状態 → 手のビット）: 1 手目がそれなら、moveCost の代わりに nextCost を払う（frozenCost も
+  // 足さない）。上の面と横の 1 段だけが見えている間は、その層を回したのとキューブ全体を回したのが同じ見え方になるので、案内の手の方にする。
+  // 違っていれば、ほかの段が見えたときに元の仮説が一番に戻る
+  next?: ((state: CubeState) => number) | null;
+  nextCost: number;
 }
 
 export const DEFAULT_DECODER: DecoderOptions = {
@@ -72,6 +77,7 @@ export const DEFAULT_DECODER: DecoderOptions = {
   deepHyps: Infinity,
   idPrune: true,
   bridgeDepth: 0,
+  nextCost: 0.1,
 };
 
 interface MoveNode {
@@ -533,7 +539,12 @@ export class MoveDecoder {
     // 手順の木の各節点までの手のコスト（手順の知識で上乗せ）と、その時点の直前 3 手
     const prior = this.options.priorWeight > 0 ? this.prior : null;
     const pw = this.options.priorWeight;
-    const minMove = moveCost; // 1 手のコストの下限（刈り込み用。上乗せは 0 以上）
+    const minMove = moveCost; // 1 手のコストの下限（刈り込み用。上乗せは 0 以上。1 手目だけは下の save だけ安いことがある）
+    // 次に回すと分かっている手（next）: いまの仮説でのその手のビットと、安くなる分
+    const saving = this.options.next ? moveCost - this.options.nextCost : 0;
+    let nextMask = 0;
+    let save = 0;
+    const costOf = (p: number, m: number) => (!p && (nextMask >> m) & 1 ? this.options.nextCost : moveCost + pen(m));
     const pathCost = new Float32Array(nodes);
     const context = new Int32Array(nodes);
     let curMask = 0; // いまの仮説の、動いていないステッカーのある層
@@ -554,7 +565,7 @@ export class MoveDecoder {
       for (let node = from; node < to; node++) {
         const p = tree.parent[node];
         const m = tree.move[node];
-        pathCost[node] = pathCost[p] + moveCost + (prior ? pw * prior.penalty(context[p], m) : 0) + pen(m);
+        pathCost[node] = pathCost[p] + costOf(p, m) + (prior ? pw * prior.penalty(context[p], m) : 0);
         context[node] = shiftContext(context[p], m);
       }
     };
@@ -615,6 +626,8 @@ export class MoveDecoder {
     // 読みの下限を通った親の子だけ求める
     const evalLevels = (h: Hypothesis, hi: number, from: number, to: number) => {
       curMask = frozenMask(h);
+      nextMask = this.options.next?.(h.state) ?? 0;
+      save = nextMask ? saving : 0;
       const os = orients.includes(h.orient) ? orients : [...orients, h.orient];
       const prevLen = h.tail?.len ?? 0;
       const penalty = turnPenalty(h.orient);
@@ -671,13 +684,13 @@ export class MoveDecoder {
       }
       for (let d = Math.max(1, from); d <= to; d++) {
         // この深さの手のコストだけでしきい値を超えるなら、それより深い節点も超える
-        if (h.cost + d * minMove >= top.threshold) break;
+        if (h.cost + d * minMove - save >= top.threshold) break;
         const last = d === to;
         for (let p = tree.levelStart[d - 1]; p < tree.levelStart[d]; p++) {
           const c0 = tree.firstChild[p];
           const c1 = tree.firstChild[p + 1];
           // 子の手のコストの下限（手順の知識の上乗せ・回転途中の形との矛盾は 0 以上）
-          const floor = h.cost + pathCost[p] + minMove;
+          const floor = h.cost + pathCost[p] + minMove - (p ? 0 : save);
           if (floor >= top.threshold) {
             if (!last) for (let node = c0; node < c1; node++) pathCost[node] = Infinity;
             continue;
@@ -736,7 +749,7 @@ export class MoveDecoder {
           if (!any && last) continue;
           for (let node = c0; node < c1; node++) {
             const m = tree.move[node];
-            pathCost[node] = pathCost[p] + moveCost + (prior ? pw * prior.penalty(context[p], m) : 0) + pen(m);
+            pathCost[node] = pathCost[p] + costOf(p, m) + (prior ? pw * prior.penalty(context[p], m) : 0);
             context[node] = shiftContext(context[p], m);
             if (!any) continue;
             const pc = h.cost + pathCost[node] + (penalty ? penalty(node) : 0);
@@ -761,7 +774,7 @@ export class MoveDecoder {
     for (const c of best.values()) if (c.obsCost < bestShallowObs) bestShallowObs = c.obsCost;
     const deepen = depth > shallow && bestShallowObs > this.options.deepenAbove;
     for (const { h, i } of deepen ? order.slice(0, this.options.deepHyps) : depth > shallow ? order.slice(0, this.options.deepAlways) : []) {
-      if (h.cost + (shallow + 1) * minMove >= top.threshold) continue;
+      if (h.cost + (shallow + 1) * minMove - saving >= top.threshold) continue;
       evalLevels(h, i, shallow + 1, depth);
     }
     // 3) 深く探す: それでも説明できないとき、有力な仮説から bridgeDepth 手まで、読んだステッカーがすべて合う手順だけを探す。
