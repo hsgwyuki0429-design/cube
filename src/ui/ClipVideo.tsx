@@ -7,6 +7,7 @@ import { PlayLog } from "../app/clipLog";
 import type { Clip } from "../app/clips";
 import { settingsStore } from "../app/settings";
 import { accentColor } from "./accent";
+import { drawnFrame } from "./clipClock";
 import { type ClipCrop, clipCrop, clipPlace } from "./clipCrop";
 import { drawFit } from "./fitShow";
 
@@ -78,6 +79,7 @@ export function ClipVideo({ open: openIt, id, from, to, lines, onReady, onTap, c
     let slow = 1;
     let shown = from; // 出ているフレームの時刻と、それが出た時
     let shownAt = 0;
+    let outAt = 0; // そのフレームの時刻に再生が来た時（知らせが届くのは少し後）
     let last = from; // now() は戻さない（再生中）
     let want: number | null = null; // 送っている間に頼まれた、次に送る時刻
 
@@ -115,6 +117,7 @@ export function ClipVideo({ open: openIt, id, from, to, lines, onReady, onTap, c
     const onFrame = (at: number, m: VideoFrameCallbackMetadata) => {
       if (!live) return;
       shown = m.mediaTime * 1000 - src.t0;
+      outAt = m.presentationTime || at;
       // 送り終わる前の古いフレームは時計に使わない
       if (playing && !v.seeking && want === null) {
         shownAt = Math.max(at, m.expectedDisplayTime || at);
@@ -198,9 +201,11 @@ export function ClipVideo({ open: openIt, id, from, to, lines, onReady, onTap, c
       v.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
       const c = over.current;
       if (!c || !opened) return;
-      // 線は、いま画面に出ているフレームの当てはめで（絵が動かない間は描き直さない）
-      const at = framed ? shown : now();
-      const key = `${at} ${size} ${v.style.transform} ${el.clientWidth} ${el.clientHeight}`;
+      // 再生中は動画の絵もここに描き、線と同じ 1 枚にする: video の絵とキャンバスは別々に画面へ出るので、重ねただけでは線が 1〜2 画面ずれる。
+      // 止めている間は下の video の絵に線だけを重ねる
+      const paint = framed && playing && shownAt > 0 && !v.seeking && !v.ended;
+      const at = framed ? shown : now(); // 出ているフレームの時刻（絵が動かない間は描き直さない）
+      const key = `${at} ${paint} ${size} ${v.style.transform} ${el.clientWidth} ${el.clientHeight}`;
       if (key === drawn) return;
       drawn = key;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -208,8 +213,13 @@ export function ClipVideo({ open: openIt, id, from, to, lines, onReady, onTap, c
       c.height = Math.round(el.clientHeight * dpr);
       const ctx = c.getContext("2d")!;
       ctx.scale(dpr, dpr);
-      const fit = clip.fits?.at(at);
+      const fit = clip.fits?.at(paint ? drawnFrame(shown, performance.now() - outAt, slow, src.fps, AHEAD_MS) : at);
       if (fit) drawFit(ctx, fit, ([x, y]) => [p.x + (x / fit.width) * p.w, p.y + (y / fit.height) * p.h], accentColor(settingsStore.get().accent));
+      if (paint) {
+        // 絵は線の後ろに（drawFit は隠れる線を消すので、先に描くと絵まで抜ける）
+        ctx.globalCompositeOperation = "destination-over";
+        ctx.drawImage(v, p.x, p.y, p.w, p.h);
+      }
     };
     raf = requestAnimationFrame(tick);
     return () => {
