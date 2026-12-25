@@ -14,7 +14,7 @@
 - 回転途中の形の手がかり（`Observation.turns`・`turnHint`）: 量が合わなければ `turnCost`、軸がなければ `turnAxisCost` を足すだけ
 - 結果を整える `simplifyMoves`（`merge.ts`）: 同じ面の手をまとめ、打ち消し合えば除く。層が止まったのをフレームで見た無駄な動きは残す（`separateMotions`）。精密解析は、同じ面の 2 手の間の
   状態を 2 面以上見えた観測がはっきり見ていれば、まとめずに残す（`seenApart`）。高い fps では、間で層が 100ms より長く止まった同じ向きの 2 手（D' D' など）も残す（`sameApart`）。`RefineResult.raw` もまとめた後なので、途中の状態は読みと合わないことがある
-- ネイティブ版の精密解析は、1 手か 2 手か（`U2` と `U U`）・回してすぐ戻した手（`L L'`）を、上の決まりの代わりに `shape/turnMoves.ts` で決める（`RefineInput.turnMoves`）: デコーダの答えと層の回しの読みの並びを突き合わせ、同じだけ状態が変わるいちばん短い区間を見えた回しに置き換える。状態は変えず、最初の手の前・最後の手の後には足さない。手の時刻もその回しから取り、見えなかった手は前後の見えた手の間に収める（`fitUnseen`）。このとき `seenApart`・`sameApart`・`mergeQuickRepeats`・途中の手の `curveTiming`・`firstCurveStart`・`opposite`・`keepLayerOrder` は使わない（層の読みが届かないときだけ）→「1 手か 2 手かを、見えた回しで決める」
+- ネイティブ版の精密解析は、1 手か 2 手か（`U2` と `U U`）・回してすぐ戻した手（`L L'`）を、上の決まりの代わりに `shape/turnMoves.ts` で決める（`RefineInput.turnMoves`）: デコーダの答えと層の回しの読みの並びを突き合わせ、同じだけ状態が変わるいちばん短い区間を見えた回しに置き換える。状態は変えず、最初の手の前・最後の手の後には足さない。手の時刻もその回しから取り、見えなかった手は前後の見えた手の間に収める（`fitUnseen`）。回るのが見えた手は推定（`inferred`）にしない。このとき `seenApart`・`sameApart`・`mergeQuickRepeats`・途中の手の `curveTiming`・`firstCurveStart`・`opposite`・`keepLayerOrder` は使わない（層の読みが届かないときだけ）→「1 手か 2 手かを、見えた回しで決める」
 
 ## ライブだけの部品
 
@@ -78,6 +78,7 @@
 - つながらなければ 2 回目に深く解き直す（`DEEP_DECODER`）。1 回目の橋渡し・前向きを補う所は 2 回目の後に回し、2 回目が推定なしでつながれば省く（`defer`）。2 回目の後ろ向きは 60 秒か評価した候補
   150 万の先に来た方まで（`DEEP_BACK_EVALS`）。それでも届かなければ見えなかった手を足してつなぐ（`finishDeep`。足した手は inferred）
 - 1 回目の橋渡しが完成までつながり、足した手が 8 手まで（`BRIDGE_ENOUGH`・`RefineInput.bridgeEnough`）なら、絞らずのやり直し（`richRetry`）にも 2 回目にも入らない（どちらの答えも確かめ `confirmCheck` で手は全部推定になる）。1 回目の後ろ向きは、前向きが見失い始めた所の 3 秒前まで進めてもつながらなければ一度橋渡しを試す（`OfflineOptions.earlyBridge`）→「隠れた所は橋渡しで済ませる」
+- 前向きが完成に届いていないときは、最後の PLL 1 つ（前後の AUF 込み）を覚えた手順から選んでつなぐ（`lastPll.ts`・`OfflineOptions.knownPll`。つながる答えがあればそちらが先。足した手は inferred）→「隠れた最後の PLL を覚えた手順でつなぐ」
 - 後ろ向きだけの答え（`backward` = スクランブルを間違えて回した）は、回し始める前に確かに読めたステッカーと照らす（`startCheck.ts`）。後ろ向きの状態と食い違うフレームが 5% までで、案内の状態と食い違う
   フレームがはっきりある（3 枚以上・2 割以上）ときだけ認める。認めなければ完成にしない
 - 確定の印（手順・時刻・端の確かさは変えない）: 1 回目の meet 以外の答えの手は全部推定にする（`confirmCheck` = `all`）。1 回目の meet の答えも、つないだ所より後ろで後ろ向きの最良が観測と合わなかった
