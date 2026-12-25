@@ -18,6 +18,12 @@ public final class LiveDetector {
     /// 後の当てはめ・層の読み・JS は、どの大きさのシールでも同じ寸法で動く（決め方は src/aruco/design.ts の markerScale。1 = 今のシール）
     public var markerScale = 1.0
 
+    /// 青い面の枠の外にふちがないシール: 青みを足した明るさで検出する（YUVImage.blueLift。カメラの YUV だけ）
+    public var blueBody = false
+    /// 読めたマーカーの黒い枠の色（r g b。ならした値）
+    private(set) var ink = [45.0, 45.0, 45.0]
+    static let inkKeep = 0.9
+
     /// シールの貼った位置: ID ごとに 3 つ（右へのずれ・下へのずれ（マスの間隔 = 1）・時計回りの傾き（ラジアン））。大きさを直した後の四隅を、
     /// マスの真ん中にまっすぐ貼ってあったら写る所に直して返す（決め方・覚え方は src/track/shape/placement.ts。nil = 直さない）
     public var placement: [Double]?
@@ -37,7 +43,14 @@ public final class LiveDetector {
     public func reset() { box = nil }
 
     public func detect(_ img: PixelImage) -> [Marker] {
-        let found = detectRaw(img)
+        var seen = img
+        let yuv = blueBody ? img as? YUVImage : nil
+        if var y = yuv {
+            y.blueLift = LiveDetector.lift(ink)
+            seen = y
+        }
+        let found = detectRaw(seen)
+        if let y = yuv { learnInk(y, found) }
         if markerScale == 1 { return straightened(found) }
         unread = unread.map { UnreadQuad(corners: LiveDetector.grow($0.corners, markerScale), side: $0.side * markerScale) }
         return straightened(found.map { m in
@@ -46,6 +59,33 @@ public final class LiveDetector {
             g.side = m.side * markerScale
             return g
         })
+    }
+
+    /// 黒の色 → 青みを足した明るさが、黒では元の明るさ max(R, G, B) と同じになる足し分
+    static func lift(_ k: [Double]) -> Int {
+        Int((max(k[0], max(k[1], k[2])) - (k[2] + (k[2] - k[0]) / 2)).rounded())
+    }
+
+    /// 読めたマーカーの枠（5×5 の外側の 16 マス）の真ん中の色を平均して、黒の色をならす
+    private func learnInk(_ img: YUVImage, _ ms: [Marker]) {
+        var sum = [0.0, 0.0, 0.0]
+        var n = 0.0
+        for m in ms {
+            let c = m.corners
+            for i in 0..<5 {
+                for j in 0..<5 where i == 0 || i == 4 || j == 0 || j == 4 {
+                    let u = (Double(j) + 0.5) / 5, v = (Double(i) + 0.5) / 5
+                    let a = (1 - u) * (1 - v), b = u * (1 - v), d = u * v, e = (1 - u) * v
+                    let x = Int((a * c[0] + b * c[2] + d * c[4] + e * c[6]).rounded()), y = Int((a * c[1] + b * c[3] + d * c[5] + e * c[7]).rounded())
+                    guard x >= 0, y >= 0, x < img.width, y < img.height else { continue }
+                    let p = img.rgb(x, y)
+                    sum[0] += Double(p.r); sum[1] += Double(p.g); sum[2] += Double(p.b)
+                    n += 1
+                }
+            }
+        }
+        guard n > 0 else { return }
+        for k in 0..<3 { ink[k] = ink[k] * LiveDetector.inkKeep + sum[k] / n * (1 - LiveDetector.inkKeep) }
     }
 
     private func straightened(_ ms: [Marker]) -> [Marker] {

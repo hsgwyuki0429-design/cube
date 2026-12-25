@@ -280,14 +280,14 @@ function designPage(design) {
 export const SMALL_MM = [12, 10.7, 9.5, 7.7, 6.7]; // src/aruco/design.ts の SMALL_MM と同じ（tests/smallSticker.test.ts で照合）
 const NOW_MM = STICKER_MM * 0.84; // 今のシールの黒い枠の外側の一辺
 const rgbHex = (r, g, b) => `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
-// キューブ本体と同じに見える刷り色（スマートキューブの写真 6 枚から）。青は本体が暗く、黒い枠と見分けにくいので、明るめの青にふちを付ける
+// キューブ本体と同じに見える刷り色（スマートキューブの写真 6 枚から）。青は本体が暗く、黒い枠と見分けにくいので、明るめの青にふちを付けるのが一番読める（ふちなしは LiveDetector.blueBody で読む）
 export const BODY = [rgbHex(255, 255, 246), rgbHex(193, 31, 29), rgbHex(0, 196, 74), rgbHex(255, 255, 0), rgbHex(255, 140, 0), rgbHex(13, 71, 146)];
 const BRIGHT_BLUE = rgbHex(91, 136, 210);
 const WHITE = "#ffffff";
 const BLUES = [
   { name: "明るめの青・ふちあり", light: BRIGHT_BLUE, rim: 0.8 },
   { name: "白い模様・白いふち", light: WHITE, rim: 0.8 },
-  { name: "本体と同じ青（ほぼ読めない見込み）", light: BODY[5], rim: 0 },
+  { name: "本体と同じ青・ふちなし", light: BODY[5], rim: 0 },
 ];
 const smallLooks = () => BODY.map((light, f) => (f === 5 ? { ...BLUES[0] } : { light, rim: 0 }));
 // --light・--rim・--mm

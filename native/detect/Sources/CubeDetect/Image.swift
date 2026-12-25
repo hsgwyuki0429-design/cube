@@ -88,6 +88,11 @@ public struct YUVImage: PixelImage {
     public let yRow: Int
     public let uv: UnsafePointer<UInt8>
     public let uvRow: Int
+    /// 青い本体に黒い枠をじかに貼ったシール（外にふちがない）: 青は明るさでは黒とほぼ同じに写るので、青みを足した明るさ
+    /// B + (B − R) / 2 + blueLift も max に入れる。blueLift は印刷の黒がちょうど元の明るさになる足し分（LiveDetector が読めたマーカーの黒から決める）。
+    /// 青みのない所（ほかの面・黒）は元の max のまま。既定（off）は入れない
+    public var blueLift = YUVImage.off
+    public static let off = -10_000
     public init(y: UnsafePointer<UInt8>, yRow: Int, uv: UnsafePointer<UInt8>, uvRow: Int, width: Int, height: Int) {
         self.y = y
         self.yRow = yRow
@@ -109,6 +114,7 @@ public struct YUVImage: PixelImage {
         let c0 = r.x >> 1
         let nc = ((r.x + r.w - 1) >> 1) - c0 + 1
         let skip = r.x & 1
+        let lift = Int32(blueLift)
         withUnsafeTemporaryAllocation(of: Int16.self, capacity: nc * 2) { ab in
             let add = ab.baseAddress!
             for row in 0..<r.h {
@@ -119,7 +125,7 @@ public struct YUVImage: PixelImage {
                     for c in 0..<nc {
                         let u = Int32(us[c * 2]) &- 128, v = Int32(us[c * 2 + 1]) &- 128
                         let R = (1613 &* v) &>> 10, G = (-192 &* u &- 479 &* v) &>> 10, B = (1900 &* u) &>> 10
-                        let m = Int16(truncatingIfNeeded: max(R, max(G, B)))
+                        let m = Int16(truncatingIfNeeded: max(max(R, B &+ ((B &- R) &>> 1) &+ lift), max(G, B)))
                         add[c * 2] = m
                         add[c * 2 + 1] = m
                     }
@@ -140,7 +146,7 @@ public struct YUVImage: PixelImage {
         let p = uv + (yy >> 1) * uvRow + (x >> 1) * 2
         let d = YUVImage.offsets(Int(p[0]), Int(p[1]))
         @inline(__always) func clamp(_ v: Int) -> Int { v < 0 ? 0 : (v > 255 ? 255 : v) }
-        return (clamp(l + d.r), clamp(l + d.g), clamp(l + d.b))
+        return (clamp(l + d.r), clamp(l + d.g), clamp(l + max(d.b, d.b + ((d.b - d.r) >> 1) + blueLift)))
     }
 
     public func halve(into dst: UnsafeMutablePointer<UInt8>, region r: Region) {
