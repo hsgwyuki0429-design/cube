@@ -1,6 +1,7 @@
 // スクランブルの案内（上に出る手順）が、手を回し終えてからどれだけ遅れて進むかを、スマートキューブつきの書き出しで測る。
 // 書き出しに残るスクランブル中のライブの読みを追跡に通し直し、案内の道筋の k 手目まで進んだ時刻を、キューブが同じ状態になったと知らせた時刻と比べる
 //   GL_FILES=書き出し,…（なければ何もしない） GL_OPT='{"…":…}'（追跡の設定に重ねる） GL_SHOW=1（1 手ずつ）
+//   GL_LOSE=v9: 速く動くマスほど読めなくする（小さいシールの見込み。lib/lose.ts。v9 = 1/4 のシールくらい）
 //   npx vitest run -c vitest.debug.config.ts tests/debug/guideLag.debug.test.ts --silent=false
 // 出すもの: 手ごとの遅れ（中央・平均・90% 点）と、その内訳 = 回し終わってから最初に使えた読みまで・使えた読みが出てから案内が進むまで
 import { it } from "vitest";
@@ -11,11 +12,38 @@ import { stickerIdAt } from "../../src/cube/stickers";
 import { type SmartCubeLog, decodeLog, fitClock, moveTimes } from "../../src/smartcube/record";
 import { type EngineOptions, TrackerEngine } from "../../src/track/engine";
 import { type LoggedReading, mergeOptions } from "../../src/track/liveLog";
+import { kept, lose } from "./lib/lose";
 import { loadLiveLog, loadSmartCubeLog } from "./lib/recording";
 
 const q = (xs: number[], p: number) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * p))] : NaN);
 const AHEAD_MS = 150; // キューブの知らせとのずれをこれだけ許す
 const f0 = (x: number) => (Number.isFinite(x) ? x.toFixed(0) : "-");
+
+// ライブの読みのマスを、lose と同じ決まりで消す（場所は面の外枠の 9 等分から）
+function loseCells(readings: LoggedReading[], mode: string, seed: number): LoggedReading[] {
+  const lerp = (a: number[], b: number[], k: number) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+  const frames = readings.map((r) => ({
+    t: r.t,
+    markers: (r.sight?.faces ?? []).flatMap((f) => {
+      const q = [0, 1, 2, 3].map((i) => [f.quad[i * 2], f.quad[i * 2 + 1]]);
+      const at = (u: number, v: number) => lerp(lerp(q[0], q[1], u / 3), lerp(q[3], q[2], u / 3), v / 3);
+      return f.ids.flatMap((id, c) => {
+        if (id < 0) return [];
+        const [x, y] = [c % 3, Math.floor(c / 3)];
+        const corners = [at(x, y), at(x + 1, y), at(x + 1, y + 1), at(x, y + 1)].flat();
+        return [{ id, corners, side: 0.72 * Math.hypot(corners[2] - corners[0], corners[3] - corners[1]) }];
+      });
+    }),
+  }));
+  const left = lose(frames, mode, seed);
+  return readings.map((r, i) => {
+    const seen = new Set((left[i].markers as { id: number }[]).map((m) => m.id));
+    const cut = (ids: number[] | undefined) => ids?.map((id) => (seen.has(id) ? id : -1));
+    const faces = r.faces.map((f) => ({ ...f, ids: cut(f.ids), valid: f.valid.map((v, c) => v && (!f.ids || seen.has(f.ids[c]))) })).filter((f) => f.valid.some(Boolean));
+    const sight = r.sight && { ...r.sight, faces: r.sight.faces.map((f) => ({ ...f, ids: cut(f.ids)!, rot: f.rot.map((x, c) => (seen.has(f.ids[c]) ? x : -1)) })).filter((f) => f.ids.some((id) => id >= 0)) };
+    return { ...r, faces, sight } as LoggedReading;
+  });
+}
 
 it("案内が進むまでの遅れ", () => {
   const files = (process.env.GL_FILES ?? "").split(",").filter(Boolean);
@@ -35,6 +63,10 @@ it("案内が進むまでの遅れ", () => {
   for (const file of files) {
     const name = file.replace(/^.*\//, "").slice(11, 26);
     const seg = loadLiveLog(file).log.segments[0] as { options: unknown; events: { t: number; kind: string; data?: any }[]; readings: (LoggedReading & { out?: any })[] };
+    if (process.env.GL_LOSE) {
+      seg.readings = loseCells(seg.readings, process.env.GL_LOSE, Number(process.env.GL_LOSE_SEED ?? 7));
+      console.log(`残した割合 ${(100 * kept.all).toFixed(0)}%・速い所 ${(100 * kept.fast).toFixed(0)}%`);
+    }
     const dec = decodeLog(loadSmartCubeLog(file) as SmartCubeLog);
     const ts = moveTimes(dec.moves, fitClock(dec.moves));
     // 案内が出ていた区間

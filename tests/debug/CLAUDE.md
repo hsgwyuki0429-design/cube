@@ -20,8 +20,8 @@
 | 解き直しだけを比べる | `realVideo` の `REAL_OBS=` で書き出し → `obsReplay`・`decodeBench`・`piecesBench`・`refinerCompare`（`REAL_METHODS`） |
 | ライブの追跡だけを比べる | `realVideo` の `REAL_READINGS=` で書き出し → `liveReplay`（3D の見せ方は `LIVE_ANIM=1`）・`liveMiss`（外れの内訳・見えている面の物差し） |
 | スクランブル中に見失ったところから戻れるか | `liveScramble`（`SC_FILES=`・`SC_GAP=0,3000`・`SC_OPT='{"path":true}'`・`SC_OFF=1`・違う手 `SC_WRONG=1`） |
-| スクランブルの案内が進むまでの遅れ・間違えて「ずれています」を出した時間（スマートキューブつきの書き出し） | `guideLag`（`GL_FILES=`・`GL_OPT=`・`GL_SHOW=1`・`GL_WHY=ms`・`GL_SPANS=1`） |
-| ライブを Swift の読みで回す案（間引き・先を見る・時間） | `liveSwift`（`LS_SETS=`・`LS_VARIANTS=`・`LS_SEEDS=6`。決まった遅れで流す形は `LS_SHOW=0,300`） |
+| スクランブルの案内が進むまでの遅れ・間違えて「ずれています」を出した時間（スマートキューブつきの書き出し） | `guideLag`（`GL_FILES=`・`GL_OPT=`・`GL_SHOW=1`・`GL_WHY=ms`・`GL_SPANS=1`・小さいシールの見込みは `GL_LOSE=v9`） |
+| ライブを Swift の読みで回す案（間引き・先を見る・時間） | `liveSwift`（`LS_SETS=`・`LS_VARIANTS=`・`LS_SEEDS=6`。決まった遅れで流す形は `LS_SHOW=0,300`・小さいシールの見込みは `LS_REFIT=swift LS_LOSE=v9`） |
 | 遅らせて流すライブの 3D の動き（傾きのずれ・手の時刻・飛び） | `liveMotion`（`LM_VIDEO=`・`LM_FWDLAG=`） |
 | 遅らせて流すライブの 3D の見せ方（遅れ・手の長さ）を 8 秒で比べる | `liveSwift` の `LS_DUMP=` で書き出し → `livePace`（`PACE_DIR=`・`PACE='{"名前":{"delay":300}}'`） |
 | 実機のライブの記録を通し直す | `liveLog`（`LIVE_LOG=`。`scripts/real/README.md`） |
