@@ -142,3 +142,30 @@ final class CubeDetectTests: XCTestCase {
         XCTAssertEqual(Set(UNIQUE54_CODES).count, 54)
     }
 }
+
+final class MarkerScaleTests: XCTestCase {
+    // 小さいシール: 真ん中を中心に広げる（src/aruco/design.ts の growCorners と同じ）
+    func testGrow() {
+        XCTAssertEqual(LiveDetector.grow([10, 10, 14, 10, 14, 14, 10, 14], 2), [8, 8, 16, 8, 16, 16, 8, 16])
+    }
+
+    // 倍率を付けても、見つかる ID は同じで、四隅と辺だけが広がる（続けて検出した 2 枚目の切り出しも）
+    func testScaledDetect() throws {
+        guard let dir = ProcessInfo.processInfo.environment["CUBEDETECT_FIXTURES"] else { throw XCTSkip("CUBEDETECT_FIXTURES がない") }
+        for f in try loadFixtures(dir) where f.region == nil {
+            let one = LiveDetector(shrinkSide: .infinity), two = LiveDetector(shrinkSide: .infinity)
+            two.markerScale = 2
+            f.rgba.withUnsafeBufferPointer { p in
+                let img = PackedImage(data: p.baseAddress!, width: f.width, height: f.height, rowBytes: f.width * 4)
+                for _ in 0..<2 {
+                    let a = one.detect(img), b = two.detect(img)
+                    XCTAssertEqual(Set(a.map(\.id)), Set(b.map(\.id)), f.name)
+                    for m in b {
+                        guard let k = a.first(where: { $0.id == m.id && abs($0.side * 2 - m.side) < 1 }) else { continue }
+                        for (x, y) in zip(LiveDetector.grow(k.corners, 2), m.corners) { XCTAssertEqual(x, y, accuracy: 1) }
+                    }
+                }
+            }
+        }
+    }
+}
