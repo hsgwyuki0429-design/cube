@@ -3,7 +3,7 @@ import type { MarkerObs, Pose } from "../src/track/shape/fit";
 import { type LatticeTurn, SLOTS, SlotProj, markerKind, projectSlots } from "../src/track/shape/lattice";
 import { FitTrail, type LiveFit, LiveFitter, TurnKeeper } from "../src/track/shape/liveFit";
 import { expRot, mulRR } from "../src/track/shape/fit";
-import { cornersOf, dotsOf, fitBlocks } from "../src/ui/fitShow";
+import { dotsOf, fitBlocks } from "../src/ui/fitShow";
 
 const W = 1280;
 const H = 720;
@@ -55,10 +55,7 @@ describe("映像に重ねるキューブの線", () => {
     }
   });
 
-  it("角の線は辺の一部だけ。点は、読めたマスの真ん中に読めた面の色で出る", () => {
-    const c = cornersOf([[0, 0], [10, 0], [10, 10], [0, 10]]);
-    expect(c).toHaveLength(4);
-    expect(c[0]).toEqual([[0, 2], [0, 0], [2, 0]]);
+  it("点は、読めたマスの真ん中に読めた面の色で出る", () => {
     const colors = ["U", "R", "F", "D", "L", "B"];
     const ms = markers(null);
     const got = new LiveFitter().step(0, W, H, ms, [])!;
