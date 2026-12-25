@@ -685,7 +685,7 @@ it("実際のプレイ動画", async () => {
         if (f.t - nativeInspect < 60) continue;
         nativeInspect = f.t;
       }
-      refiner.fromNative(f.t, f.markers, f.out, f.cam.cx * 2, f.cam.cy * 2, f.cam.f);
+      refiner.fromNative(f.t, f.markers, f.out, f.cam.cx * 2, f.cam.cy * 2, f.cam.f, f.motion);
     }
   };
   // REAL_LAG_K: 遅れの見積もりで、手元の処理時間を何倍にするか（iPhone の JS は Node の 2〜3 倍）

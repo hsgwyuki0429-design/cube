@@ -50,6 +50,9 @@ const LAST_CURVE_DONE = 0.8;
 const FIRST_CURVE_MS = 300;
 const FIRST_CURVE_FROM = 0.15; // 見え始めの進みがこれ以下（1/4 回しで 13°）なら、回し始めから見えている
 const FIRST_CURVE_GAP_MS = 25; // 点の間がこれより空いたら、続きの回転と見ない
+// 層がどこにも見えないまま次の手（交わる層）が始まった最初の手の回し始め: 次の手の回し始めのこれだけ前とみる（unseenFirstStart）。
+// スマートキューブの 10 本で、200ms 以内に続いた交わる 2 手の間は中央 91ms・最初の手が見えなかった 4 本は 97〜147ms
+const UNSEEN_LEAD_MS = 100;
 const FIRST_CURVE_STILL_MS = 40; // 回転の前に、どの層も回っていない（マーカー 4 枚以上）フレームがこの間続いていること
 
 export interface RefineInput {
@@ -1384,6 +1387,15 @@ export class Refiner {
       merged[0].exact = true;
       res.startUncertain = false;
     }
+    // 最初の手がどのフレームにも見えていないと、時刻は観測が変わったところ（次の手の後）になる。交わる層は回し終わらないと回せないので、次の手の前に置く。
+    // 見て決めた時刻ではないので、不確かのまま（一部推定）
+    if (res.startUncertain && res.start !== null && !lead0 && !beforeWindow && !rawStart) {
+      const s = unseenFirstStart(merged, this.inspectUntil);
+      if (s !== null) {
+        res.start = merged[0].start = s;
+        merged[0].end = Math.min(merged[0].end, merged[1].start);
+      }
+    }
     return res;
   }
 
@@ -1440,6 +1452,15 @@ export class Refiner {
     const a = this.motionArgs;
     return a && this.latticeReader ? buildMotion(this.motionFrames(), a.moves, a.start, this.motionOptions(), this.latticeReader.cam) : null;
   }
+}
+
+// 見えていない最初の手の回し始め（直す必要がなければ null）: 交わる層を回す次の手の回し始めがフレームから決まっているのに、それより前に始まって
+// 終わる長さがないとき、次の手の回し始めの UNSEEN_LEAD_MS 前（ソルブの始まりより前にはしない）
+export function unseenFirstStart(moves: { move: number; start: number; exact?: boolean }[], from: number): number | null {
+  const [a, b] = moves;
+  if (!a || !b || a.exact || !b.exact || moveFace(a.move) % 3 === moveFace(b.move) % 3) return null;
+  const s = Math.max(from, b.start - UNSEEN_LEAD_MS);
+  return s < a.start ? s : null;
 }
 
 // 最初の手の回し始めを、当てはめが見た層の回転から（決まらなければ null）: 答えの回し始めまで途切れずに続く回転をさかのぼり、ほぼ 0° から見えていて、

@@ -99,7 +99,7 @@ iOS では WebView の getUserMedia とネイティブの AVCaptureSession が�
 - 受け渡しの費用を測る「フレームの受け渡しを測る」は 2026-12-22 に設定から消した（撮れた fps は開発用の書き出しの要約に出る）。受け口は CI のシミュレーターでも確かめる（`ios.yml` の `simulator`: 起動の引数
   `-cvFrameSelfTest` でページの JS から fetch し、`Documents/frame-selftest.json` に書く）
 
-## スマートキューブ（2026-12-18。実機ではまだ確かめていない → history の「スマートキューブの読み取り」）
+## スマートキューブ（2026-12-18。実機で動いた（12/25）→ history の「スマートキューブの読み取り」「スマートキューブの正解での答え合わせ」）
 
 MoYu のスマートキューブ（Super WeiLong V2 AI・WeiLong V10/V11 AI など、名前が `WCU_MY…`）を Bluetooth でつなぎ、回した手と時刻を記録して、
 動画の「精密解析を通らない正解」にする。iOS の WebView には Web Bluetooth がないので、Bluetooth の出入りだけ Swift（`native/highfps` の

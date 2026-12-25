@@ -7,7 +7,7 @@
 //   - changedFrom: 読めたステッカーが、ある状態（スクランブルの状態）のどこかの置き方でそのまま見えるか。面ごとに 24 通りの置き方の
 //     どれかで合えば変わっていない（持ち替え = 全部の ID が一緒に動くだけなら合う）
 // DOM もカメラも知らない
-import type { CubeState } from "../cube/model";
+import { type CubeState, faceletGeometry } from "../cube/model";
 import { stickerIdAt } from "../cube/stickers";
 import { EXPECT_ROT } from "./pieces/model";
 import { CELL_TURN, type SightFace, type SightFrame, isCenter, placeAll, touching } from "./sight";
@@ -25,6 +25,8 @@ export interface SolvedView {
   home: number; // 接し方で確かめられた面のまとまり（いちばん大きいもの）の、揃ったときの場所にいるステッカーの数
   faces: number; // そのまとまりの面の数
   read: number; // 使った読みの数（全部の面）
+  // home のステッカーが全部 1 つの層（とその面のセンター）の中にある: その層だけ回っていても（AUF の残り）見え方は同じなので、揃ったとは言い切れない
+  oneLayer?: boolean;
   // ok のとき、読みのある面ごとの面（センター）・置き方（格子に対して何度回っているか。-1 = センターだけで決まらない）・読みの数・ステッカーの上が画像の上で向く角度（ラジアン。外枠がなければ null）
   // （止めた時刻を揃いが落ち着いたフレームに寄せる: src/app/stopDetect.ts の settledAt）
   placed?: { face: number; r: number; n: number; up: number | null }[];
@@ -87,6 +89,12 @@ function upAngle(f: SightFace, r: number): number | null {
   return Math.atan2(v[1], v[0]);
 }
 
+// 面 X の層にあるステッカー（X の 9 枚と、まわりの 12 枚）
+const LAYER: boolean[][] = Array.from({ length: 6 }, (_, x) => {
+  const n = faceletGeometry(x * 9 + 4).normal;
+  return Array.from({ length: 54 }, (_, i) => faceletGeometry(i).pos.reduce((s, v, k) => s + v * n[k], 0) > 0.5);
+});
+
 export function solvedView(sight: SightFrame, opts: HomeOptions = {}): SolvedView {
   const direct = opts.direct ?? true;
   const fs: SightFace[] = [];
@@ -132,6 +140,7 @@ export function solvedView(sight: SightFrame, opts: HomeOptions = {}): SolvedVie
   for (const [a, b] of links) group[find(a)] = find(b);
   let home = 0;
   let faces = 0;
+  let oneLayer = false;
   for (let root = 0; root < fs.length; root++) {
     if (find(root) !== root) continue;
     const members = fs.map((_, i) => i).filter((i) => find(i) === root);
@@ -151,9 +160,11 @@ export function solvedView(sight: SightFrame, opts: HomeOptions = {}): SolvedVie
     if (n > home) {
       home = n;
       faces = members.length;
+      const ids = members.flatMap((i) => readsOf(fs[i], direct).map((x) => x.id));
+      oneLayer = LAYER.some((l) => ids.every((id) => l[id]));
     }
   }
-  return { ok: true, home, faces, read, placed: places.map((p, i) => ({ face: p.face, r: p.r, n: counts[i], up: upAngle(fs[i], p.r) })) };
+  return { ok: true, home, faces, read, oneLayer, placed: places.map((p, i) => ({ face: p.face, r: p.r, n: counts[i], up: upAngle(fs[i], p.r) })) };
 }
 
 export interface ChangedView {

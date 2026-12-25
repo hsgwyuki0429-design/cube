@@ -1,6 +1,6 @@
 // タイムの始まりを最初の手の層の回転から決める（src/vision/refine.ts の firstCurveStart）
 import { describe, expect, it } from "vitest";
-import { firstCurveStart } from "../src/vision/refine";
+import { firstCurveStart, unseenFirstStart } from "../src/vision/refine";
 
 const DT = 1000 / 240;
 const T0 = 1000; // 回り始めたフレーム
@@ -38,5 +38,21 @@ describe("firstCurveStart", () => {
   it("回転が答えの回し始めにつながっていなければ決めない", () => {
     expect(firstCurveStart(pts(), T0 + 400, still())).toBeNull();
     expect(firstCurveStart(undefined, ANSWER, still())).toBeNull();
+  });
+});
+
+describe("unseenFirstStart", () => {
+  const U = { move: 0, start: 1170 };
+  const F = { move: 6, start: 1080, exact: true };
+  it("見えていない最初の手が交わる次の手の後に置かれていたら、次の手の前へ", () => {
+    expect(unseenFirstStart([U, F], 0)).toBe(980);
+    expect(unseenFirstStart([U, F], 1000)).toBe(1000); // ソルブの始まりより前にはしない
+  });
+  it("直さない: 時刻が決まっている・次の手が決まっていない・同じ軸の手・もう十分前", () => {
+    expect(unseenFirstStart([{ ...U, exact: true }, F], 0)).toBeNull();
+    expect(unseenFirstStart([U, { ...F, exact: false }], 0)).toBeNull();
+    expect(unseenFirstStart([U, { ...F, move: 9 }], 0)).toBeNull();
+    expect(unseenFirstStart([{ ...U, start: 900 }, F], 0)).toBeNull();
+    expect(unseenFirstStart([U], 0)).toBeNull();
   });
 });

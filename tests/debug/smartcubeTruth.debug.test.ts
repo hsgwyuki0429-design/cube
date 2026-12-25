@@ -58,17 +58,29 @@ it("スマートキューブの正解", () => {
   const t0 = rd.readings[0]?.t ?? 0;
   const t1 = rd.readings[rd.readings.length - 1]?.t ?? 0;
   // 読みの範囲（の少し前から）の手。キューブの時計の手は 1 つ目の時計合わせの値で並べる
+  const start0 = Uint8Array.from(rd.start);
+  // 映像の始まりの状態になった手の次から（キューブの状態で探す。スクランブルの最後の手は読みの始まりの直前なので、時刻だけで切ると混ざる）
+  let from = -1;
+  const st0 = [...dec.states].reverse().find((x) => x.t <= t0 - 3000) ?? dec.states[0];
+  if (st0) {
+    let cs: CubeState = Uint8Array.from([...st0.facelets].map((ch) => "URFDLB".indexOf(ch)));
+    dec.moves.forEach((m, i) => {
+      const t = ts[i] ?? m.hostMs;
+      if (t === undefined || t <= st0.t || t > t0 + 1500) return;
+      cs = applyMoves(cs, m.moves);
+      if (statesEqual(cs, start0)) from = i + 1;
+    });
+  }
   const qs: Q[] = [];
   dec.moves.forEach((m, i) => {
     const t = ts[i];
-    if (t === undefined || t < t0 - 300 || t > t1 + 300) return;
+    if (t === undefined || (from >= 0 ? i < from : t < t0 - 300) || t > t1 + 300) return;
     for (const mv of m.moves) qs.push({ move: mv, cubeT: fit.runs.has(m.run) ? t : undefined, name: m.name, recovered: m.recovered });
   });
   const lostIn = dec.gaps.filter((g) => g.lost && g.t >= t0 && g.t <= t1).length;
   if (!qs.length) throw new Error("読みの範囲にキューブの手がない（時刻が合っていない？）");
   if (lostIn) out.push(`  読みの範囲に取り戻せなかった抜けが ${lostIn}: この記録は正解にしない`);
   // 面の付け替え: まずそのまま、合わなければ 24 通り
-  const start0 = Uint8Array.from(rd.start);
   const tryO = (o: number) => {
     const ms = qs.map((q) => relativeMove(q.move, o));
     const r = alignPlan(start0, ms, rd.readings, { cap: 4, slack: 0, junk: 1 });
@@ -86,7 +98,8 @@ it("スマートキューブの正解", () => {
   }
   const { r, frames, bad } = best;
   // キューブが思っている始まりの状態（読みの範囲の前の最後の状態 + その後の手）と、映像の始まりの状態（付け替えなしのときだけ比べる）
-  if (best.o === 0) {
+  if (best.o === 0 && from >= 0) out.push("  キューブが思っている始まりの状態が映像の始まりと同じ");
+  else if (best.o === 0) {
     const st = [...dec.states].reverse().find((x) => x.t <= t0);
     if (st) {
       let cs: CubeState = Uint8Array.from([...st.facelets].map((ch) => "URFDLB".indexOf(ch)));
