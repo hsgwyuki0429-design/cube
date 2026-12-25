@@ -54,6 +54,18 @@ export const UNIQUE54_CODES = [
   [159, 51, 15, 86, 101, 77, 123, 30, 99],
 ].flat();
 
+// 枠なし（模様だけ）の角のシールの符号（design.ts の bareCorners。Swift の PatternRead.swift だけが読む）。角の ID の順に 1 面 4 個。
+// 枠がないので、少しずらして見ても・回しても別のものに見えない 24 個を選んだ（黒いマスは 3〜5 個 → docs/history.md「角だけ枠なしのシール」）
+export const BARE_CORNER_CODES = [
+  [23, 51, 106, 215],
+  [43, 86, 126, 27],
+  [53, 113, 222, 45],
+  [92, 142, 29, 58],
+  [114, 229, 46, 103],
+  [205, 30, 85, 125],
+].flat();
+export const isCorner = (id: number): boolean => id % 9 !== 4 && id % 2 === (Math.floor(id / 9) % 2);
+
 // 3×3 の符号の表（aruco54 は DICT_4X4_100）
 const CODES3: Partial<Record<StickerScheme, number[]>> = { aruco12: ARUCO12_CODES, unique54: UNIQUE54_CODES };
 

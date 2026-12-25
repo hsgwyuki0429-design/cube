@@ -139,9 +139,10 @@ export async function startNativeReads(ns: NativeStream): Promise<NativeReads | 
   }
   let info: NativeReads["info"];
   try {
-    const scale = markerScale(designOf(STICKERS.arucoDesign));
+    const design = designOf(STICKERS.arucoDesign);
+    const scale = markerScale(design);
     const placement = placementNow();
-    info = await HighFps.readStart({ ...(latticeQuadsOn(true) ? { quads: true } : {}), ...(scale !== 1 ? { markerScale: scale, blueBody: true } : {}), ...(placement ? { placement } : {}) });
+    info = await HighFps.readStart({ ...(latticeQuadsOn(true) ? { quads: true } : {}), ...(scale !== 1 ? { markerScale: scale, blueBody: true } : {}), ...(design.bareCorners ? { bareCorners: true } : {}), ...(placement ? { placement } : {}) });
   } catch (e) {
     console.warn("Swift の読みを始められませんでした", e);
     return null;

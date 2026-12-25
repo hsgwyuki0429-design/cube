@@ -58,11 +58,16 @@ describe("startNativeReads", () => {
       vi.spyOn(STICKERS, "arucoDesign", "get").mockReturnValue(design);
       started.length = 0;
       await (await startNativeReads(ns))!.stop();
-      return started[0] as { markerScale?: number; blueBody?: boolean };
+      return started[0] as { markerScale?: number; blueBody?: boolean; bareCorners?: boolean };
     };
     expect((await ask("standard")).blueBody).toBeUndefined();
     const small = await ask("mm67");
     expect(small.blueBody).toBe(true);
+    expect(small.bareCorners).toBeUndefined();
     expect(small.markerScale).toBeCloseTo(13.44 / 6.7, 5);
+    // 角だけ枠なし
+    const bare = await ask("mm67p");
+    expect(bare.bareCorners).toBe(true);
+    expect(bare.markerScale).toBeCloseTo(13.44 / 6.7, 5);
   });
 });

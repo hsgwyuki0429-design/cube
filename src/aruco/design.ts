@@ -14,6 +14,7 @@ export interface StickerDesign {
   side: number; // マーカーの辺（ステッカーの辺 = 1）
   at: [number, number][]; // マーカーの中心
   ink: Ink; // 暗いマス（黒い枠を含む）: 黒 / ステッカーと同じ色の濃い色
+  bareCorners?: true; // 角のシールは枠なしの模様だけ（codes.ts の BARE_CORNER_CODES。読めるのは iPhone アプリの Swift だけ）
   anyLight?: true; // 明るいマスが面の色とは限らない（小さいシールは白や明るめの青でも刷る）: 写った色で読みを確かめない・色で補わない
 }
 
@@ -38,7 +39,15 @@ export const STANDARD_DESIGN = DESIGNS[0];
 // 座標の「ステッカー」は、今の 16mm のステッカーの場所（本体の色が見えている所）と考える
 const STICKER_MM = 16;
 export const SMALL_MM = [12, 10.7, 9.5, 7.7, 6.7] as const;
-export const SMALL_DESIGNS: StickerDesign[] = SMALL_MM.map((mm) => ({ key: `mm${Math.round(mm * 10)}`, label: `${mm}mm（面積は今の ${Math.round((mm / 13.44) ** 2 * 100)}%${mm < 9 ? "・速い所は読めないかも" : ""}）`, side: mm / STICKER_MM, at: CENTER, ink: "black", anyLight: true }));
+// 角だけ枠なしにした版があるもの（key の末尾が p。iPhone アプリだけ）
+export const BARE_MM = [7.7, 6.7] as const;
+const small = (mm: number, more: string): StickerDesign => ({ key: `mm${Math.round(mm * 10)}`, label: `${mm}mm（面積は今の ${Math.round((mm / 13.44) ** 2 * 100)}%${more}）`, side: mm / STICKER_MM, at: CENTER, ink: "black", anyLight: true });
+export const SMALL_DESIGNS: StickerDesign[] = [
+  ...SMALL_MM.map((mm) => small(mm, mm < 9 ? "・速い所は読めないかも" : "")),
+  ...BARE_MM.map((mm): StickerDesign => {
+    return { ...small(mm, ""), key: `mm${Math.round(mm * 10)}p`, label: `${mm}mm・角は枠なし（iPhone アプリだけ）`, bareCorners: true };
+  }),
+];
 
 // キューブ当てはめ（src/track/shape・native/detect）はマーカーを今のシール（standard・一辺 13.4mm）の寸法で考える。小さいシールは、
 // 当てはめに渡す前に四隅を真ん中を中心に広げて今の大きさに直す（Swift は LiveDetector.markerScale が検出のすぐ後で同じことをする）

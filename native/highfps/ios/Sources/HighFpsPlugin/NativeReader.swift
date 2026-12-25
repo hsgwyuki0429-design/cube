@@ -26,9 +26,12 @@ final class NativeReader {
     private var lastOffered = 0.0
     private var spent = (frames: 0, detect: 0.0, fit: 0.0) // 読んだ枚数と、かかった時間の合計（ms）
     // fitQueue の中
-    private var pending: [Int: (t: Double, markers: [LatticeMarker], quads: [LatticeQuad], w: Int, h: Int, ms: Double)] = [:]
+    private var pending: [Int: (t: Double, markers: [LatticeMarker], quads: [LatticeQuad], w: Int, h: Int, ms: Double, buf: CVPixelBuffer?)] = [:]
     private var fitSeq = 0
     private var tracker: LatticeTracker?
+    // 枠なしの角を読む（自分の当てはめを持ち、それをそのまま読みの当てはめに使う）
+    private let bare: PatternReader?
+    private var follower: PatternFollower?
     // ID の読めない四角も渡す 2 つ目の当てはめ（quads のとき）。答えは見えた通りの 3D だけに使う（JS の RefineInput.latticeQuads）
     private var motionTracker: LatticeTracker?
     // 層の回しの読み。答えは精密解析の手の時刻に使う（JS の Refiner.addPair）
@@ -45,11 +48,17 @@ final class NativeReader {
     /// focal: 縦にした映像の焦点距離（画素）。threads: 検出を並べる数。quads: ID の読めない四角も当てはめに渡す（ID なしの追従の案1）。
     /// markerScale: 小さいシールのマーカーを今のシールの大きさに直す倍率（LiveDetector.markerScale）
     /// blueBody: 青い面に外のふちがないシールも読む（LiveDetector.blueBody）
+    /// bareCorners: 角のシールは枠なしの模様だけ（PatternRead.swift。模様の一辺は枠ありの枠の外側と同じ）
     /// placement: シールの貼った位置（LiveDetector.placement）
-    init(focal: Double, threads: Int, maxInflight: Int, quads: Bool = false, markerScale: Double = 1, blueBody: Bool = false, placement: [Double]? = nil) {
+    init(focal: Double, threads: Int, maxInflight: Int, quads: Bool = false, markerScale: Double = 1, blueBody: Bool = false, bareCorners: Bool = false, placement: [Double]? = nil) {
         self.focal = focal
         self.maxInflight = max(1, maxInflight)
         self.quads = quads
+        if bareCorners {
+            var o = PatternOptions()
+            o.cell = MARKER_SIDE / markerScale / 3
+            bare = PatternReader(corners: o, placement: placement)
+        } else { bare = nil }
         var opt = QuadOptions()
         opt.unread = quads
         workers = (0..<max(1, threads)).map { k -> (queue: DispatchQueue, det: LiveDetector) in
@@ -106,13 +115,8 @@ final class NativeReader {
             var markers: [LatticeMarker] = []
             var quads: [LatticeQuad] = []
             var size = (w: 0, h: 0)
-            CVPixelBufferLockBaseAddress(buf, .readOnly)
-            if CVPixelBufferGetPlaneCount(buf) >= 2, let y = CVPixelBufferGetBaseAddressOfPlane(buf, 0), let uv = CVPixelBufferGetBaseAddressOfPlane(buf, 1) {
-                let bw = CVPixelBufferGetWidthOfPlane(buf, 0), bh = CVPixelBufferGetHeightOfPlane(buf, 0)
-                let img = YUVImage(
-                    y: y.assumingMemoryBound(to: UInt8.self), yRow: CVPixelBufferGetBytesPerRowOfPlane(buf, 0),
-                    uv: uv.assumingMemoryBound(to: UInt8.self), uvRow: CVPixelBufferGetBytesPerRowOfPlane(buf, 1),
-                    width: bw, height: bh)
+            NativeReader.withImage(buf) { img in
+                let bw = img.width, bh = img.height
                 // 縦にする: (x, y) → (bh − 1 − y, x)（画素の真ん中が整数の座標。四隅の順は回しても変わらない）
                 markers = w.det.detect(img).map { m in
                     var c = [Double](repeating: 0, count: 8)
@@ -132,28 +136,52 @@ final class NativeReader {
                 }
                 size = (bh, bw)
             }
-            CVPixelBufferUnlockBaseAddress(buf, .readOnly)
             let ms = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
-            self.lock.lock()
-            self.inflight -= 1
-            self.lock.unlock()
+            // 枠なしの角は当てはめの続きで読むので、それまで画像を持っておく（読み終えるまで inflight に数える）
+            let keep = self.bare == nil || size.w == 0 ? nil : buf
+            if keep == nil { self.done() }
             self.fitQueue.async {
-                self.pending[seq] = (t * 1000, markers, quads, size.w, size.h, ms)
+                self.pending[seq] = (t * 1000, markers, quads, size.w, size.h, ms, keep)
                 self.drain()
             }
         }
     }
 
+    private func done() {
+        lock.lock()
+        inflight -= 1
+        lock.unlock()
+    }
+
+    private static func withImage(_ buf: CVPixelBuffer, _ body: (YUVImage) -> Void) {
+        CVPixelBufferLockBaseAddress(buf, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buf, .readOnly) }
+        guard CVPixelBufferGetPlaneCount(buf) >= 2, let y = CVPixelBufferGetBaseAddressOfPlane(buf, 0), let uv = CVPixelBufferGetBaseAddressOfPlane(buf, 1) else { return }
+        body(YUVImage(
+            y: y.assumingMemoryBound(to: UInt8.self), yRow: CVPixelBufferGetBytesPerRowOfPlane(buf, 0),
+            uv: uv.assumingMemoryBound(to: UInt8.self), uvRow: CVPixelBufferGetBytesPerRowOfPlane(buf, 1),
+            width: CVPixelBufferGetWidthOfPlane(buf, 0), height: CVPixelBufferGetHeightOfPlane(buf, 0)))
+    }
+
     // fitQueue の中: 撮った順に当てはめる
     private func drain() {
-        while let p = pending.removeValue(forKey: fitSeq) {
+        while var p = pending.removeValue(forKey: fitSeq) {
             fitSeq += 1
             guard p.w > 0 else { continue }
             let t0 = DispatchTime.now().uptimeNanoseconds
             if tracker == nil { tracker = LatticeTracker(cam: LatticeCamera(f: focal, cx: Double(p.w) / 2, cy: Double(p.h) / 2)) }
-            let tr = tracker!
+            var tr = tracker!
             // 読みの当てはめには四角を渡さない（手順が少し悪くなる）。四角ありの当てはめは 2 つ目で回し、f = −1 のフレームとして続ける（latticeWire.ts）
-            let out = tr.step(p.t, p.markers, [])
+            let out: LatticeOut
+            if let bare, let buf = p.buf {
+                if follower == nil { follower = PatternFollower(cam: tr.cam, reader: bare) }
+                let f = follower!
+                NativeReader.withImage(buf) { p.markers = f.step(p.t, $0, p.markers, rotated: true) }
+                p.buf = nil
+                done()
+                tr = f.tracker
+                out = f.out ?? LatticeOut(t: p.t)
+            } else { out = tr.step(p.t, p.markers, []) }
             var v: [Double] = [p.t, tr.cam.f, tr.cam.cx, tr.cam.cy, Double(p.markers.count), 0]
             v.reserveCapacity(6 + p.markers.count * 10 + 81 + (quads ? 87 : 0))
             for m in p.markers {

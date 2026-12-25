@@ -5,6 +5,11 @@ public let UNIQUE54_CODES: [Int] = [
     335, 85, 383, 343, 245, 255, 221, 119, 95, 10, 18, 58, 5, 12, 3, 17, 33, 6, 159, 51, 15, 86, 101, 77, 123, 30, 99,
 ]
 
+/// 枠なし（模様だけ）の角のシールの符号（PatternRead.swift。角の ID の順に 24 個）。src/aruco/codes.ts の BARE_CORNER_CODES と同じ
+public let BARE_CORNER_CODES: [Int] = [
+    23, 51, 106, 215, 43, 86, 126, 27, 53, 113, 222, 45, 92, 142, 29, 58, 114, 229, 46, 103, 205, 30, 85, 125,
+]
+
 /// 3×3 の符号を 90° 回す（src/aruco/codes.ts の rotCode）
 func rotCode(_ code: Int, _ n: Int) -> Int {
     var out = 0

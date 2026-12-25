@@ -158,9 +158,11 @@ public let LATTICE_ORIENTATIONS: [[Int]] = {
     return found
 }()
 
-let MARKER_SIDE = 0.84 * 0.84
+/// 今のシールの黒い枠の外側の一辺（マスの間隔 = 1）
+public let MARKER_SIDE = 0.84 * 0.84
 private func kindOfCell(_ cell: Int) -> Int { cell == 4 ? 2 : cell % 2 == 1 ? 1 : 0 }
-@inline(__always) func markerKind(_ id: Int) -> Int { kindOfCell(((id % 9) + 9) % 9) }
+/// 0 = 角・1 = 辺・2 = センター
+public func markerKind(_ id: Int) -> Int { kindOfCell(((id % 9) + 9) % 9) }
 
 // マス: 真ん中 c・法線 n・マーカーの四隅（向き r ごと）・種類・キュービーの位置
 struct LatticeSlot {
@@ -1032,6 +1034,12 @@ public final class LatticeTracker {
         self.cam = cam
         self.options = options
     }
+
+    /// 次の step で姿勢を探し直すか（まだない・見失って長い）
+    func lost(_ t: Double) -> Bool { pose == nil || t - lastSeen > options.lostMs }
+
+    /// 次の step で姿勢を探し直す
+    func forget() { pose = nil }
 
     /// holdBody: 回っていないとした候補（姿勢 p0・合ったマーカー）の体が速く回ったことになり、合ったマーカーが 1 つの層にあるなら、
     /// 体は前の向きのまま、軸のまわりの回りをその層に移した候補（JS の addHold と同じ計算）
