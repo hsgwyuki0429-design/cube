@@ -18,6 +18,10 @@ public final class LiveDetector {
     /// 後の当てはめ・層の読み・JS は、どの大きさのシールでも同じ寸法で動く（決め方は src/aruco/design.ts の markerScale。1 = 今のシール）
     public var markerScale = 1.0
 
+    /// シールの貼った位置: ID ごとに 3 つ（右へのずれ・下へのずれ（マスの間隔 = 1）・時計回りの傾き（ラジアン））。大きさを直した後の四隅を、
+    /// マスの真ん中にまっすぐ貼ってあったら写る所に直して返す（決め方・覚え方は src/track/shape/placement.ts。nil = 直さない）
+    public var placement: [Double]?
+
     static let margin = 2.5
     static let marginMin = 0.06
     static let edge = 1.0
@@ -34,14 +38,43 @@ public final class LiveDetector {
 
     public func detect(_ img: PixelImage) -> [Marker] {
         let found = detectRaw(img)
-        if markerScale == 1 { return found }
+        if markerScale == 1 { return straightened(found) }
         unread = unread.map { UnreadQuad(corners: LiveDetector.grow($0.corners, markerScale), side: $0.side * markerScale) }
-        return found.map { m in
+        return straightened(found.map { m in
             var g = m
             g.corners = LiveDetector.grow(m.corners, markerScale)
             g.side = m.side * markerScale
             return g
+        })
+    }
+
+    private func straightened(_ ms: [Marker]) -> [Marker] {
+        guard let p = placement, p.count == 162 else { return ms }
+        return ms.map { m in
+            let o = m.id * 3
+            guard m.id >= 0, m.id < 54, p[o] != 0 || p[o + 1] != 0 || p[o + 2] != 0 else { return m }
+            var g = m
+            g.corners = LiveDetector.straighten(m.corners, p[o], p[o + 1], p[o + 2])
+            return g
         }
+    }
+
+    /// 読めた四隅 → 真ん中にまっすぐ貼ってあったときの四隅（src/track/shape/placement.ts の straighten と同じ）
+    static func straighten(_ c: [Double], _ dx: Double, _ dy: Double, _ turn: Double) -> [Double] {
+        let x = (c[0] + c[2] + c[4] + c[6]) / 4, y = (c[1] + c[3] + c[5] + c[7]) / 4
+        let k = 1 / (2 * MARKER_SIDE), h = MARKER_SIDE / 2
+        let rx = (c[2] - c[0] + c[4] - c[6]) * k, ry = (c[3] - c[1] + c[5] - c[7]) * k
+        let bx = (c[6] - c[0] + c[4] - c[2]) * k, by = (c[7] - c[1] + c[5] - c[3]) * k
+        let cs = cos(turn), sn = sin(turn)
+        var out = [Double]()
+        out.reserveCapacity(8)
+        for (px, py) in [(-h, -h), (h, -h), (h, h), (-h, h)] {
+            let u = cs * (px - dx) + sn * (py - dy)
+            let v = cs * (py - dy) - sn * (px - dx)
+            out.append(x + rx * u + bx * v)
+            out.append(y + ry * u + by * v)
+        }
+        return out
     }
 
     /// 四隅を、その真ん中を中心に k 倍に広げる（src/aruco/design.ts の growCorners と同じ）

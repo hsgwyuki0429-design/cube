@@ -158,7 +158,7 @@ public let LATTICE_ORIENTATIONS: [[Int]] = {
     return found
 }()
 
-private let MARKER_SIDE = 0.84 * 0.84
+let MARKER_SIDE = 0.84 * 0.84
 private func kindOfCell(_ cell: Int) -> Int { cell == 4 ? 2 : cell % 2 == 1 ? 1 : 0 }
 @inline(__always) func markerKind(_ id: Int) -> Int { kindOfCell(((id % 9) + 9) % 9) }
 

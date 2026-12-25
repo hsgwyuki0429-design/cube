@@ -164,7 +164,9 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
         // iPhone の付ける値が画角からの値と大きく違えば、別の大きさの画像の値かもしれないので使わない
         let given = c.intrinsics.map { $0.fx }.flatMap { $0 > byFov * 0.8 && $0 < byFov * 1.25 ? $0 : nil }
         let focal = call.getDouble("focal") ?? given ?? byFov
-        let r = NativeReader(focal: focal, threads: call.getInt("threads") ?? 2, maxInflight: call.getInt("maxInflight") ?? 6, quads: call.getBool("quads") ?? false, markerScale: call.getDouble("markerScale") ?? 1)
+        // JS の数は整数のことも小数のこともある
+        let placement = (call.getArray("placement") as [Any]?)?.compactMap { ($0 as? NSNumber)?.doubleValue }
+        let r = NativeReader(focal: focal, threads: call.getInt("threads") ?? 2, maxInflight: call.getInt("maxInflight") ?? 6, quads: call.getBool("quads") ?? false, markerScale: call.getDouble("markerScale") ?? 1, placement: placement)
         FrameServer.shared.reader = r
         c.frameHook = { buf, t in r.offer(buf, t) }
         var out: [String: Any] = ["focal": focal, "fov": fov, "focalByFov": byFov, "width": c.chosen.height, "height": c.chosen.width, "fps": c.chosen.fps]

@@ -1894,6 +1894,12 @@
   min-height: 36px;
   font-size: 13px;
 }
+/* 貼った位置を覚えるときの図（PlaceLearn.tsx） */
+.settings .place-learn {
+  display: block;
+  width: 100%;
+  margin-bottom: 10px;
+}
 .settings .btn-row {
   gap: 6px;
 }

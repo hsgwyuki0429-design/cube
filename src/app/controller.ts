@@ -31,6 +31,7 @@ import { ARUCO_NAMES, ARUCO_REFS } from "../aruco/palette";
 import { type Settings, facingOf, settingsStore } from "./settings";
 import { TurnSound } from "./turnSound";
 import { STICKERS, stickerPipeline } from "../aruco/design";
+import { pausePlacement, placementNow } from "../aruco/placed";
 import { createStore } from "./store";
 import { markPhase } from "./crashGuard";
 import { PerfLog, summarizePerf } from "./perfLog";
@@ -514,6 +515,31 @@ class Controller {
     this.applySettings(settingsStore.get());
   }
 
+  /**
+   * シールの貼った位置を覚える（src/ui/PlaceLearn.tsx）間の、直していない Swift の読み。前に覚えた位置を外してカメラを始め直す。
+   * 使い終えたら end（覚えた位置を使って始め直す）。解析中・ネイティブのカメラでないときは null
+   */
+  async rawReads(): Promise<{ reads: NativeReads; end: () => void } | null> {
+    if (this.session || this.closing || this.liveRest.resting) return null;
+    pausePlacement(true);
+    await this.startCamera();
+    const native = this.native;
+    let own: NativeReads | null = null;
+    if (native && !nativeLiveOn()) own = await startNativeReads(native);
+    // ライブの読みはカメラの後から始まる（startLiveReads）
+    for (let k = 0; native && nativeLiveOn() && !this.liveReads && k < 80; k++) await new Promise((r) => setTimeout(r, 100));
+    const reads = own ?? this.liveReads;
+    const end = () => {
+      pausePlacement(false);
+      if (own) void own.stop();
+      this.applyStickers();
+      if (this.store.get().camera === "on") void this.startCamera();
+    };
+    if (reads && this.native === native) return { reads, end };
+    end();
+    return null;
+  }
+
   private applySettings(s: Settings): void {
     if (!this.vision) return;
     this.vision.workWidth = s.workWidth;
@@ -529,7 +555,7 @@ class Controller {
   // 認識の設定（ステッカーの符号・マーカーの配置は STICKERS だけ: 1 枚に 1 個）。ライブも直前の
   // マーカーの周りだけで検出する（arucoRegion）。ライブ・精密解析・スキャン・開始と停止の判定はどれもこの設定の認識の結果を使う
   pipelineConfig(): Partial<PipelineConfig> {
-    return { ...stickerPipeline(), arucoRegion: true, arucoTrack: true, lensFocal: lensFocalOf(this.camera.info) };
+    return { ...stickerPipeline(), placement: placementNow(), arucoRegion: true, arucoTrack: true, lensFocal: lensFocalOf(this.camera.info) };
   }
 
   // ライブの認識: 面の格子で追う（arucoGrid。src/vision/arucoFrame.ts の liveMarkers）。回転途中の形（arucoTurn）は使わない。
