@@ -49,6 +49,7 @@ export interface NativeLook {
   maxShutter: number;
   bias: number;
   torch: number;
+  torchBlocked?: boolean; // 熱いなどで、iPhone がライトを使わせない
   error?: string;
 }
 
@@ -106,6 +107,7 @@ export interface NativeRecording {
   iso?: number;
   lensPosition?: number; // ピントの位置（0 = いちばん近い）
   look?: NativeLook; // 止めたときの撮り方
+  looks?: number[][]; // 録画の間の撮り方を 1 秒ごとに: 秒・シャッター（秒）・ISO・点いているライトの強さ・熱（0〜3）
   intrinsics?: { fx: number; cx: number; cy: number }; // iPhone が付けた焦点距離と光軸（0.5・2 倍のとき）
 }
 

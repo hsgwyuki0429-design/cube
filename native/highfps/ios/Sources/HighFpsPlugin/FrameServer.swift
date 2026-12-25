@@ -176,6 +176,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     // 録画の間にカメラが捨てたフレーム（理由ごと）と、録画を始めたときの熱
     private var recDrops: [String: Int] = [:]
     private var recThermal = ""
+    private var recLooks: [[Double]] = [] // 録画の間の撮り方を 1 秒ごとに（logLook）
     private var recLoad: (at: Double, cpu: Double, reader: NativeReader?, work: (frames: Int, detect: Double, fit: Double)) = (0, 0, nil, (0, 0, 0))
     private var recBattery: [String: Any] = [:]
     private var seq = 0
@@ -330,10 +331,20 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     // 今の撮り方（頼んだシャッターの上限・明るさの目標・実際に点いているライトの強さ）
     private func lookNow(_ d: AVCaptureDevice) -> [String: Any] {
-        var r: [String: Any] = ["maxShutter": maxShutter, "bias": Double(d.exposureTargetBias), "torch": d.hasTorch && d.torchMode == .on ? Double(d.torchLevel) : 0]
+        var r: [String: Any] = ["maxShutter": maxShutter, "bias": Double(d.exposureTargetBias), "torch": NativeCamera.torchNow(d)]
+        if d.hasTorch, !d.isTorchAvailable { r["torchBlocked"] = true } // 熱いなどで、iPhone がライトを使わせない
         if let e = lookError { r["error"] = e }
         return r
     }
+
+    // 録画の間の撮り方（queue の中。1 秒ごと・10 分まで）: 始めからの秒・シャッター（秒）・ISO・点いているライトの強さ・熱（0〜3）。
+    // 熱で途中からライトが消える・弱まることがあるので、止めたときの値だけでは足りない
+    private func logLook(_ t: Double) {
+        guard recLooks.count < 600, t >= Double(recLooks.count), let d = device else { return }
+        recLooks.append([t, CMTimeGetSeconds(d.exposureDuration), Double(d.iso), NativeCamera.torchNow(d), Double(ProcessInfo.processInfo.thermalState.rawValue)])
+    }
+
+    private static func torchNow(_ d: AVCaptureDevice) -> Double { d.hasTorch && d.torchMode == .on ? Double(d.torchLevel) : 0 }
 
     /// 撮る速さを変える（1 秒 want 枚。形式の出せる範囲と、始めたときの fps まで）。リザルト画面を見ている間など、全部のフレームが要らないときに
     /// 熱を減らす。録画の間は変えない。シャッターは撮るときの fps より長くしない（戻したときに明るさが揺れない）。戻り値: 今の fps
@@ -394,6 +405,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             self.notReady = 0
             self.recDrops = [:]
             self.recThermal = NativeCamera.thermalName()
+            self.recLooks = []
             let rd = FrameServer.shared.reader
             self.recLoad = (CACurrentMediaTime(), NativeCamera.cpuSeconds(), rd, rd?.work() ?? (0, 0, 0))
         }
@@ -462,6 +474,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 r["lensPosition"] = Double(d.lensPosition)
                 r["look"] = self.lookNow(d)
             }
+            r["looks"] = self.recLooks
             if let k = self.intrinsic { r["intrinsics"] = ["fx": k.fx, "cx": k.cx, "cy": k.cy] }
             guard self.recStarted, let u = self.recUrl else { return completion(r) }
             i.markAsFinished()
@@ -517,6 +530,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             }
             recLast = t
             recCaptured += 1
+            logLook(t - recFirst)
             if i.isReadyForMoreMediaData, i.append(sample) { written += 1 } else { notReady += 1 }
         }
         if let buf = CMSampleBufferGetImageBuffer(sample) { got(buf, t, seq) }

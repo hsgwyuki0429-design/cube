@@ -13,7 +13,7 @@ import { type CameraInfo, CameraSource, cameraErrorMessage, listCameras } from "
 import { type CameraPace, type NativeStream, discardNative, nativeRecStart, nativeRecStop, startNativeStream, useNativeCamera } from "../native/nativeCamera";
 import { type NativeReads, ReadsCollector, jsRecOn, latticeQuadsOn, nativeLiveGap, nativeLiveMode, nativeLiveOn, nativeLiveTeam, nativeReadOn, startNativeReads } from "../native/nativeReads";
 import { type NativeReadStats, isNative } from "../native/highFps";
-import { CAM_LOOKS, type CamLookName, addTrialRow, camLookNow, camTrial, readScore } from "./camLook";
+import { type CamLookName, addTrialRow, camLook, camLookNow, camTrial, readScore } from "./camLook";
 import { lensFocalOf, nativeCameraNote, requestedFacing } from "./cameraPick";
 import { type Lab, NAMED_COLORS } from "../vision/color";
 import type { PipelineConfig } from "../vision/pipeline";
@@ -302,7 +302,7 @@ class Controller {
     this.native?.setPace(pace, this.preview && reading && !this.recorder.recording, recording || this.fitOn);
     // 撮り方は記録を取り始める前に決めて、途中では替えない（明るさが落ち着くまで少しかかる）。ライトは記録を取っている間だけ
     if (!recording) this.look = camLookNow();
-    const { maxShutter, bias, torch } = CAM_LOOKS[this.look];
+    const { maxShutter, bias, torch } = camLook(this.look);
     this.native?.setLook({ maxShutter, bias, torch: recording ? torch : 0 });
     this.liveReads?.setPoll(pace === "rest" ? REST_POLL_MS : this.fitOn ? FIT_POLL_MS : undefined);
   }
@@ -1016,6 +1016,8 @@ class Controller {
     if (!session || !session.timed || !session.input) return null;
     clearInterval(session.timer);
     clearInterval(session.readTimer);
+    // 記録を受け取り終えるまでは「記録中」のまま（先に session だけ外すと、下の休みで syncPace がライトを消し、止めたときの撮り方が残らない）
+    this.closing++;
     this.session = null;
     this.store.set({ analysis: null });
     // ライブは録画の残りを圧縮し終えるのを待つ間から休む（精密解析を先に終わらせる。「次のソルブ」を押していたら休まない）
@@ -1026,7 +1028,6 @@ class Controller {
     if (session.ownReads) this.watchFits(null, session.reads);
     const readsDone = session.reads ? (session.ownReads ? session.reads.stop() : session.reads.flush().then(() => null)) : undefined;
     const finished = this.recorder.finish(to);
-    this.closing++;
     void Promise.allSettled([finished, readsDone, nativeRec]).then(() => {
       this.closing--;
       this.syncPace();
@@ -1175,7 +1176,7 @@ class Controller {
     const { data, offsetMs } = cap.nativeReads;
     const score = rec?.look ? readScore(data, offsetMs, cap.live.startT, cap.live.endT) : null;
     if (!rec || !score) return;
-    const done = addTrialRow({ look, at: Date.now(), ...score, shutter: rec.shutter, iso: rec.iso, torch: rec.look?.torch, thermal: rec.thermal?.at(-1) });
+    const done = addTrialRow({ look, at: Date.now(), ...score, shutter: rec.shutter, iso: rec.iso, torch: rec.looks?.length ? rec.looks.reduce((s, l) => s + l[3], 0) / rec.looks.length : rec.look?.torch, thermal: rec.thermal?.at(-1) });
     this.syncPace(); // 次の撮り方に
     if (done) this.toast("撮り方の比べが終わりました。このソルブを「送る」と、全部の結果が届きます", 8000);
   }

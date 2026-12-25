@@ -1,6 +1,6 @@
 // 設定の「開発・試し用」: 書き出し・スマートキューブ・ネイティブ版の試し（ふだんは触らない）
 import { useState } from "preact/hooks";
-import { CAM_LOOKS, type CamLookName, LOOK_NAMES, TRIAL_SOLVES, type TrialRow, camTrial, chosenLook, setChosenLook, setTrialOn, trialTable } from "../app/camLook";
+import { LIGHTS, type Light, SHOTS, type Shot, TRIAL_LOOKS, TRIAL_SOLVES, type TrialRow, camTrial, chosenLook, lookLabel, lookName, lookParts, setChosenLook, setTrialOn, trialTable } from "../app/camLook";
 import { SMALL_DESIGNS, chosenSticker, setChosenSticker } from "../aruco/design";
 import { controller } from "../app/controller";
 import { isNative } from "../native/highFps";
@@ -68,12 +68,16 @@ const restartCamera = () => {
 };
 
 const trialText = (rows: TrialRow[]): string =>
-  rows.length ? `。${rows.length} / ${TRIAL_SOLVES} 本済み。1 枚に読めたマスの数: ${trialTable(rows).map((r) => `${CAM_LOOKS[r.look].label} ${r.markers.toFixed(1)}`).join("・")}` : "";
+  rows.length ? `。${rows.length} / ${TRIAL_SOLVES} 本済み。1 枚に読めたマスの数: ${trialTable(rows).map((r) => `${lookLabel(r.look)} ${r.markers.toFixed(1)}`).join("・")}` : "";
 
 function NativeCards() {
   const [cam, setCam] = useState(nativeCamOn());
   const [view, setView] = useState(nativeViewOn());
-  const [look, setLook] = useState(chosenLook());
+  const [look, setLook] = useState(lookParts(chosenLook()));
+  const pickLook = (shot: Shot, light: Light) => {
+    setChosenLook(lookName(shot, light));
+    setLook({ shot, light });
+  };
   const [trial, setTrial] = useState(camTrial());
   const [live, setLive] = useState(nativeLiveMode());
   const [delay, setDelay] = useState(liveDelayMs());
@@ -131,24 +135,25 @@ function NativeCards() {
             <option value="500">0.5 秒</option>
           </select>
         </Field>
-        <Field label="カメラの撮り方" desc="ふだんは自動のままに。ライトはインスペクションから止めるまで点きます（照り返しと熱に注意）">
-          <select
-            value={look}
-            disabled={trial.on}
-            onChange={(e) => {
-              const n = (e.target as HTMLSelectElement).value as CamLookName;
-              setChosenLook(n);
-              setLook(n);
-            }}
-          >
-            {LOOK_NAMES.map((n) => (
-              <option key={n} value={n}>
-                {CAM_LOOKS[n].label}
+        <Field label="カメラのシャッター" desc="ふだんは自動のままに。短いほどブレが減りますが、暗い部屋では青と緑が読みにくくなります（ライトと組み合わせられます）">
+          <select value={look.shot} disabled={trial.on} onChange={(e) => pickLook((e.target as HTMLSelectElement).value as Shot, look.light)}>
+            {Object.entries(SHOTS).map(([k, s]) => (
+              <option key={k} value={k}>
+                {s.label}
               </option>
             ))}
           </select>
         </Field>
-        <Field label="撮り方を自動で比べる" desc={`オンにして、いつも通り ${TRIAL_SOLVES} 本解くだけです。ソルブごとに上の 4 つの撮り方を順番に替え（ライトが点く回もあります）、どれだけ読めたかを残します。終わると自動に戻ります${trialText(trial.rows)}`}>
+        <Field label="カメラのライト" desc="インスペクションから止めるまで点きます。強いほど照り返しと熱が増え、iPhone が熱いと点かないことがあります">
+          <select value={look.light} disabled={trial.on} onChange={(e) => pickLook(look.shot, (e.target as HTMLSelectElement).value as Light)}>
+            {Object.entries(LIGHTS).map(([k, l]) => (
+              <option key={k} value={k}>
+                {l.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="撮り方を自動で比べる" desc={`オンにして、いつも通り ${TRIAL_SOLVES} 本解くだけです。ソルブごとに撮り方（${TRIAL_LOOKS.map(lookLabel).join("・")}）を順番に替え、どれだけ読めたかを残します。終わると自動に戻ります${trialText(trial.rows)}`}>
           <Switch
             on={trial.on}
             onChange={(on) => {
