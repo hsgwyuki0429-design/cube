@@ -10,6 +10,7 @@
 //   回し終わり + 1 秒）。遅らせる案（先 N ms）は、N ms 前の状態を、いままでの読みで決めて出す。許す遅れは同じ 300ms なので、遅らせた分も中に入る
 // LS_REFIT=swift: 今の Swift の当てはめでやり直してから比べる
 // LS_THIN=4: 読みを 4 枚に 1 枚に（カメラを 60fps で回したとき。LS_REFIT=swift と一緒に）
+// LS_LOSE=v9: 速く動くマーカーほど消す（小さいシールの見込み。lib/lose.ts。LS_REFIT=swift と一緒に）
 // LS_SEEDS=5: 読みの 3% を乱数で落として N 回通し、平均と幅を見る。LS_DROP=0.3 で落とす割合（外れは 1 回起きると長く続き、読みが少し違うだけで 1 本の数字が何十ポイントも動く）
 // LS_SHOW=0,100,300,500: 決まった遅れ（ms）でずっと流す形（対戦の相手側に出すライブ 3D）。状態が合う時間・回して見せた手・飛んだ回数
 // LS_DUMP=フォルダ（変種 blend だけ）: 前向き・多数決の途中を書き出す（見せ方だけを比べる livePace.debug.test.ts の材料）
@@ -40,6 +41,7 @@ import { markersOf, orderedSlotJump } from "../../src/vision/arucoFrame";
 import { DEFAULT_PIPELINE, frameReading, processFrame } from "../../src/vision/pipeline";
 import { REFINE_PIPELINE, type ForwardShow, type RefineInput, type RefineResult, Refiner } from "../../src/vision/refine";
 import { liveEngineOptions } from "./liveReplay.debug.test";
+import { lose } from "./lib/lose";
 import { byCubeTime } from "./lib/quarters";
 import { loadBundleLive, loadExport, loadNativeReads } from "./lib/recording";
 
@@ -241,6 +243,8 @@ it("比べる", () => {
     // LS_THIN=4: 読みを N 枚に 1 枚にする（カメラを遅く回したとき。LS_REFIT と一緒に）
     const thin = Number(process.env.LS_THIN ?? 1);
     if (thin > 1) lat = lat.filter((_, i) => i % thin === 0);
+    // LS_LOSE=v9: マーカーを消す（小さいシールの見込み。lib/lose.ts。v9 = 1/4 のシールくらい・v1000 = 消さない。LS_REFIT=swift と一緒に）
+    if (process.env.LS_LOSE) lat = lose(lat, process.env.LS_LOSE, Number(process.env.LS_LOSE_SEED ?? 7));
     // LS_REFIT=swift: 今の Swift の当てはめ（SWIFT_LATTICE）で全フレームをやり直す（材料は撮ったときの版の当てはめ）
     if (process.env.LS_REFIT) {
       let tr: LatticeTracker | null = null;
@@ -321,7 +325,7 @@ it("比べる", () => {
       const firstAt = new Map<number, number>();
       const shows = SHOW.map((d) => new DelayedShow(d, start));
       const line = new DelayLine(start);
-      const blend = v.blend ? { b: new LiveBlend(start, Math.max(...SHOW), { ...DEFAULT_BLEND, ...JSON.parse(process.env.LS_BLEND ?? "{}") }), run: forwardRunner(lat, start, { kind: "forward", prior: true }, s0), wait: [] as ForwardShow[], lostMs: 0 } : null;
+      const blend = v.blend ? { b: new LiveBlend(start, Math.max(...SHOW), { ...DEFAULT_BLEND, ...JSON.parse(process.env.LS_BLEND ?? "{}") }), run: forwardRunner(lat, start, { kind: "forward", prior: true }, s0), wait: [] as ForwardShow[], lostMs: 0, why: {} as Record<string, number> } : null;
       let used = 0;
       let usedIn = 0;
       let lag = -Infinity; // LS_SEEDS=5: 読みの 3% を乱数で落として N 回通し、平均と幅を見る。LS_DROP=0.3 で落とす割合（外れは 1 回起きると長く続き、読みが少し違うだけで 1 本の数字が何十ポイントも動く）
@@ -358,6 +362,12 @@ it("比べる", () => {
             const t = T - sh.delay;
             if (t < s0 - 100 || t > s1) continue;
             const x = (blend?.b ?? line).at(t);
+            if (blend && t >= s0) {
+              // 内訳: 出している側（前向き・多数決）× 前向きは合っているか × 多数決は合っているか
+              const b = blend.b as unknown as { fwd: DelayLine; live: DelayLine; reach: number; lost: boolean };
+              const k = `${!b.lost && b.reach + 40 >= t ? "f" : "t"}${+okAt(t, b.fwd.at(t))}${+okAt(t, b.live.at(t))}`;
+              blend.why[k] = (blend.why[k] ?? 0) + 5;
+            }
             sh.push(t, x, t >= s0 ? okAt(t, x) : null, () => whenOf(x, t));
           }
         }
@@ -412,7 +422,7 @@ it("比べる", () => {
         worst: Object.fromEntries(D.map((d, k) => [d, +(acc[k].worst / 1000).toFixed(2)])),
         switched: run.switched?.() ?? null,
         redo,
-        ...(blend ? { blend: { switches: blend.b.switches, lostMs: blend.lostMs } } : {}),
+        ...(blend ? { blend: { switches: blend.b.switches, lostMs: blend.lostMs, why: blend.why } } : {}),
         // 状態が出るまでの遅れ（計算の遅れは含まない）と、出なかった状態の割合
         delay: firstAt.size ? { p50: q([...firstAt.values()], 0.5), p90: q([...firstAt.values()], 0.9), missed: pct(S.length - 1 - firstAt.size, S.length - 1) } : null,
         // 最後の手を回し終わって 1 秒後: 手順のうち正解と並びの合う手（最長の共通の並び）・揃った状態か・計算の遅れ
