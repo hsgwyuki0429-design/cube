@@ -19,6 +19,7 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "camStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "camStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "camPace", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "camLook", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "previewAttach", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "previewDetach", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recStart", returnType: CAPPluginReturnPromise),
@@ -87,11 +88,6 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
     /// アプリのカメラとして動かす（録画は recStart〜recStop）
     @objc func camStart(_ call: CAPPluginCall) {
         startCamera(call) { c in
-            // カメラの固定（既定はしない）: lockShutter 秒（0 = シャッターは自動のまま）・lockFocus・lockWb
-            let shutter = call.getDouble("lockShutter") ?? 0
-            let focus = call.getBool("lockFocus") ?? false
-            let wb = call.getBool("lockWb") ?? false
-            if shutter > 0 || focus || wb { c.lock(shutter: shutter, focus: focus, whiteBalance: wb, after: call.getDouble("lockAfter") ?? 1.5) }
             call.resolve(["width": c.chosen.width, "height": c.chosen.height, "fps": c.chosen.fps, "lens": c.lensInfo])
         }
     }
@@ -115,6 +111,12 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
             if read { FrameServer.shared.reader?.rest(false) }
             call.resolve(["fps": fps, "thermal": NativeCamera.thermalName()])
         }
+    }
+
+    /// 撮り方（シャッターの上限・明るさの目標・ライト）を変える。今の値を返す
+    @objc func camLook(_ call: CAPPluginCall) {
+        guard let c = camera else { return call.resolve([:]) }
+        c.setLook(maxShutter: call.getDouble("maxShutter") ?? 0, bias: call.getDouble("bias") ?? 0, torch: call.getDouble("torch") ?? 0) { r in call.resolve(r) }
     }
 
     /// カメラの映像を、ページの印（.native-cam。width × height）の中に直接映す（CameraPreview.swift）。印が見つからなければ ok: false

@@ -28,6 +28,8 @@ export interface NativeStream {
   /** 撮る・渡す・読む量（PACES）。light: 映像は iPhone が直接映しているので、JS へは少なく渡す（JS の録画の控えの分だけ）。
    * motion: 四角ありの当てはめ（3D 再生の材料）も要るか */
   setPace(pace: CameraPace, light?: boolean, motion?: boolean): void;
+  /** 撮り方（シャッターの上限・明るさの目標・ライト: src/app/camLook.ts）。同じなら何もしない */
+  setLook(look: { maxShutter: number; bias: number; torch: number }): void;
   /** 今（performance.now）のホストの時計（撮影時刻と同じ軸の ms）。まだ合わせていなければ null */
   hostNow(): number | null;
   /** 渡したフレームの数・受け取りにかかった時間など */
@@ -100,28 +102,6 @@ export function useNativeCamera(facing: string | undefined): boolean {
   return true;
 }
 
-const LOCK_KEY = "cv-camlock";
-/**
- * カメラの固定（ネイティブのカメラだけ。既定はしない）: シャッターの分母（1000 = 1/1000 秒）。0 = しない。設定の「カメラの固定」で端末に覚える。
- * ?camlock=2000 で上書き（試す用）。固定するときはピントと色合い（ホワイトバランス）も止める（FrameServer.swift の lock）
- */
-export const camLockDenom = (): number => {
-  const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("camlock");
-  if (q !== null && Number.isFinite(Number(q))) return Math.max(0, Number(q));
-  try {
-    return Math.max(0, Number(localStorage.getItem(LOCK_KEY) ?? 0) || 0);
-  } catch {
-    return 0;
-  }
-};
-export const setCamLockDenom = (n: number): void => {
-  try {
-    localStorage.setItem(LOCK_KEY, String(n));
-  } catch {
-    /* 覚えられなくても今回は効く */
-  }
-};
-
 export const nativeCamFps = (): number => {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("nativefps");
   const n = Number(q);
@@ -148,8 +128,7 @@ export async function startNativeStream(zoom = 1): Promise<NativeStream> {
   const pick = await pickFrameBase();
   const base = pick.base;
   if (!base) throw new Error(`フレームの受け口がありません: ${pick.tries.map((t) => `${t.base} ${t.error ?? t.status}`).join("・")}`);
-  const lock = camLockDenom();
-  const cam = await HighFps.camStart({ fps: nativeCamFps(), zoom, ...(lock > 0 ? { lockShutter: 1 / lock, lockFocus: true, lockWb: true } : {}) });
+  const cam = await HighFps.camStart({ fps: nativeCamFps(), zoom });
   const canvas = document.createElement("canvas");
   let turn = -1;
   // 持ち方が変わったら、映像の縦横も入れ替える
@@ -175,6 +154,7 @@ export async function startNativeStream(zoom = 1): Promise<NativeStream> {
   let minGap = full;
   let pace: CameraPace = "full";
   let withMotion = true;
+  let look = "0/0/0"; // カメラを始めたときは自動（FrameServer.swift の start）
   // performance.now − ホストの時計（ms）。答えに付いてくる時刻との差のいちばん小さいもの（受け取りの遅れがいちばん短い）
   let hostOffset = Infinity;
   let lastDraw = 0;
@@ -250,6 +230,12 @@ export async function startNativeStream(zoom = 1): Promise<NativeStream> {
       pace = p;
       withMotion = motion;
       void HighFps.camPace({ fps: Math.min(cam.fps, want), read, motion }).catch((e) => console.warn("カメラの速さを変えられませんでした", e));
+    },
+    setLook({ maxShutter, bias, torch }) {
+      const key = `${maxShutter}/${bias}/${torch}`;
+      if (!running || key === look) return;
+      look = key;
+      void HighFps.camLook({ maxShutter, bias, torch }).catch((e) => console.warn("カメラの撮り方を変えられませんでした", e));
     },
     stats: () => ({ pulled, empty, failed, fetchMs: pulled ? Math.round((fetchSum / pulled) * 10) / 10 : 0 }),
     clock: (from = -Infinity) => clock.filter((c) => c.at >= from),
