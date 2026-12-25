@@ -331,11 +331,11 @@ try {
               }
               await page.locator(".rs-speeds button", { hasText: "1×" }).click();
               // 動画と比べる: 2 分割の画面が開き、動画のフレームの時刻と 3D・タイムラインの時刻が合っているか。戻れるか
-              const toCmp = page.locator(".rs-tocmp");
+              const toCmp = page.locator(".rs-grip");
               if (await toCmp.count()) {
                 await page.locator(".rs-block").first().click();
                 await toCmp.click();
-                await page.waitForTimeout(180);
+                await page.waitForTimeout(350);
                 await page.screenshot({ path: `${dir}/seed${seed}-7a-compare-in.png` });
                 await page.waitForSelector(".rs-video .rs-tag", { timeout: 15000 }).catch(() => undefined);
                 await page.waitForTimeout(2600);
@@ -367,7 +367,7 @@ try {
                   await page.screenshot({ path: `${dir}/seed${seed}-7c-hop${i}.png` });
                 }
                 await page.locator(".rs-cmp-back:visible").click();
-                await page.waitForTimeout(700);
+                await page.waitForSelector(".rs-cmp", { state: "detached", timeout: 5000 }).catch(() => undefined);
                 const back = (await page.locator(".rs-cmp").count()) === 0 && (await page.locator(".rs-phase").count()) === 1;
                 const ok = drift !== null && drift.drift < 0.05 && back;
                 if (!ok) failures++;
