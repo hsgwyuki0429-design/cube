@@ -114,6 +114,8 @@ export interface RefineInput {
   // 1 回目が橋渡しで完成までつながり、橋渡しで足した手（推定）がこれ以下なら、2 回目の深い解き直しをしない（BRIDGE_ENOUGH）。
   // 1 回目の meet 以外の答えは確かめ（confirmCheck の all）で手が全部推定になるので、2 回目でも確定の手は増えない。false で前の通り
   bridgeEnough?: number | false;
+  // 指で隠れた最後の PLL を、覚えた手順でつなぐ（src/track/lastPll.ts）。つなげたら 2 回目に入らない。false で前の通り（?knownpll=0）
+  knownPll?: false;
   // 1 回目の meet 以外の答え（1 回目の bridge・2 回目の答え）の確定の手を確かめる（docs/history.md の「確かめを試す: 1 回目の meet 以外の答えの
   // 確定の手を推定にする」）。all（省いたとき）: その答えの確定の手を全部推定にする（時刻・手順・端の確かさは変えない）・fine: 1 回目の前向きの
   // 最良と同じ状態を通らない区間の確定の手だけ（比べる用）・off: 確かめない（前の通り。URL の ?confirmcheck=0）
@@ -1026,15 +1028,16 @@ export class Refiner {
     const joinT = (r: OfflineResult) => (r.method === "meet" || r.method === "bridge") && r.meetAt >= 0 ? (this.engine.observationLog.filter((o) => o.faces.length)[r.meetAt]?.t ?? null) : null;
     // つながらなければ、候補を増やして 1 回目をやり直す: 速い所で正しい手順が候補から消えただけのことが多く、橋渡し（手が全部推定になる）より
     // 先に試す。それでも前後とも見失えば、早めにやめて橋渡し（earlyBridge）
+    const knownPll = deepOn && this.input.knownPll !== false;
     let wide = false;
     let bridged = false;
     if (!pieces && target && !joined(off)) {
       wide = true;
-      off = first({ ...early(enough), decoder: { ...base.decoder, beamWidth: WIDE_BEAM } });
+      off = first({ ...early(enough), knownPll, decoder: { ...base.decoder, beamWidth: WIDE_BEAM } });
       // 後に回した橋渡し（resume）をここで進める
-      if (deepOn && enough >= 0 && !joined(off)) {
+      if (deepOn && (enough >= 0 || off.knownPll) && !joined(off)) {
         if (off.resume) off = off.resume();
-        bridged = off.reachedEnd && off.method === "bridge" && off.moves.filter((m) => m.inferred).length <= enough;
+        bridged = off.reachedEnd && off.method === "bridge" && (!!off.knownPll || off.moves.filter((m) => m.inferred).length <= enough);
       }
     }
     this.passes = { first: off.resume ? "deferred" : off.method, firstJoinT: joinT(off), ...(wide ? { wide } : {}), ...(bridged ? { deep: "skipped" } : {}) };
