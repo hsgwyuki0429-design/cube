@@ -80,3 +80,14 @@ describe("1 枚だけ見えた状態", () => {
     expect(o.push({ t: 50, faces: [B] })).toBeNull();
   });
 });
+
+describe("観測にする前に待つ枚数", () => {
+  const need = (interval: number) => {
+    const o = new FaceObserver(new ColorModel(ARUCO_REFS), ARUCO_OBSERVER);
+    for (let i = 0; i < 20; i++) o.push({ t: i * interval, faces: [] });
+    return o.requiredFrames();
+  };
+  it("30fps は 1 枚・60fps は 2 枚・120fps と 240fps は 4 枚", () => {
+    expect([1000 / 30, 1000 / 60, 1000 / 120, 1000 / 240].map(need)).toEqual([1, 2, 4, 4]);
+  });
+});

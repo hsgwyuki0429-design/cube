@@ -24,8 +24,12 @@ export interface FrameReading {
   turn?: TurnSnapshot; // 回転途中の形で見えた層の回転（src/aruco/turn.ts）
 }
 
+// 高い fps でも、これより多くは待たない: 240fps で 33ms（8 枚）待つと、速い手の間に止まっている状態を見落とす
+// （docs/history.md の「同じ読みを待つ枚数」）
+const MAX_STABLE_FRAMES = 4;
+
 export interface ObserverOptions {
-  stableMs: number; // この時間だけ同じ読みが続いたら安定（フレーム間隔から枚数に換算、最低1枚）
+  stableMs: number; // この時間だけ同じ読みが続いたら安定（フレーム間隔から枚数に換算、最低1枚・多くて MAX_STABLE_FRAMES 枚）
   stableFrames?: number; // 指定すると枚数で固定
   minKnown: number; // 正面で最低これだけ色が読めていること
   minSideKnown?: number; // 上・横の面を観測に入れる、読めた色の数（既定 3）
@@ -181,7 +185,7 @@ export class FaceObserver {
     if (this.options.stableFrames) return this.options.stableFrames;
     const d = [...this.deltas].sort((a, b) => a - b);
     const interval = d.length ? d[d.length >> 1] : 33;
-    return Math.max(1, Math.min(8, Math.round(this.options.stableMs / Math.max(1, interval))));
+    return Math.max(1, Math.min(MAX_STABLE_FRAMES, Math.round(this.options.stableMs / Math.max(1, interval))));
   }
 
   // repeat: 前回と同じ読みでも、安定していれば観測を出し直す（TrackerEngine の repeatMs）

@@ -118,7 +118,9 @@ const SOLVE_LEAD_MS = 500;
 
 // 追跡の探索と観測器の設定（ライブと精密解析で共通の部分）
 const searchOptions = (s: Settings) => ({ beamWidth: s.beamWidth, maxMovesPerStep: s.maxMovesPerStep, rotationCost: s.rotationCost });
-const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSERVER });
+// ?stableframes=8: 同じ読みが何枚続いたら観測にするか（省けば時間から。240fps では 4 枚: src/track/observer.ts の MAX_STABLE_FRAMES）
+const STABLE_FRAMES = /^[1-9]$/.exec(typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("stableframes") ?? ""));
+const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSERVER, ...(STABLE_FRAMES ? { stableFrames: Number(STABLE_FRAMES[0]) } : {}) });
 
 // 精密解析の検出の Worker の数を URL で決める（?refinepool=0・1・2。比べるとき。省略時はコア数から: src/vision/detectPool.ts の poolSize）。
 // ?pieces=1: ステッカーの動きの方程式で先に解き直す（RefineInput.pieces。表の AND 版。?pieces=v1 は最初の版。比べるとき。既定は使わない）
