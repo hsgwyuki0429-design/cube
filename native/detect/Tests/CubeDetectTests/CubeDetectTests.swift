@@ -121,8 +121,8 @@ final class CubeDetectTests: XCTestCase {
         let yp = (0..<w * h).map { _ in rnd() }, uvp = (0..<w * h / 2).map { _ in rnd() }
         yp.withUnsafeBufferPointer { yb in
             uvp.withUnsafeBufferPointer { ub in
-                let img = YUVImage(y: yb.baseAddress!, yRow: w, uv: ub.baseAddress!, uvRow: w, width: w, height: h)
-                for r in [Region(x: 0, y: 0, w: w, h: h), Region(x: 3, y: 5, w: 41, h: 17), Region(x: 8, y: 1, w: 33, h: 20)] {
+                var img = YUVImage(y: yb.baseAddress!, yRow: w, uv: ub.baseAddress!, uvRow: w, width: w, height: h)
+                for lift in [YUVImage.off, 12] { img.blueLift = lift; for r in [Region(x: 0, y: 0, w: w, h: h), Region(x: 3, y: 5, w: 41, h: 17), Region(x: 8, y: 1, w: 33, h: 20)] {
                     let vs = r.w + 9
                     var out = [UInt8](repeating: 1, count: vs * r.h)
                     out.withUnsafeMutableBufferPointer { img.fillMax($0.baseAddress!, vs: vs, region: r) }
@@ -132,7 +132,7 @@ final class CubeDetectTests: XCTestCase {
                             XCTAssertEqual(Int(out[y * vs + x]), max(c.0, max(c.1, c.2)), "(\(x), \(y))")
                         }
                     }
-                }
+                } }
             }
         }
     }
@@ -197,5 +197,53 @@ final class PlacementTests: XCTestCase {
                 for (m, g) in zip(a, b) { XCTAssertEqual(g.corners, m.id == first.id ? LiveDetector.straighten(m.corners, 0.1, 0, 0.05) : m.corners, f.name) }
             }
         }
+    }
+}
+
+final class BlueBodyTests: XCTestCase {
+    // 青い本体に、黒い枠をじかに貼ったシール（電球の下: 青は黒とほぼ同じ明るさ）。青みを足した明るさなら読め、足さなければ読めない
+    func testBlueWithoutRim() {
+        let w = 200, h = 120, cell = 8
+        // 黄（黒の色を覚えさせる）と青のマーカーを 1 つずつ。色は実際の 240fps の動画で測った値
+        let faces: [(id: Int, x: Int, body: [Double], ink: [Double])] = [(27, 30, [233, 217, 46], [69, 63, 31]), (45, 120, [62, 66, 70], [57, 53, 39])]
+        var rgb = [[Double]](repeating: [150, 120, 90], count: w * h)
+        for f in faces {
+            for y in 0..<80 {
+                for x in 0..<80 {
+                    let i = y / cell - 2, j = x / cell - 2 // 5×5 のマスの外は本体の色
+                    let inside = i >= 0 && i < 5 && j >= 0 && j < 5
+                    let bit = i > 0 && i < 4 && j > 0 && j < 4 && (UNIQUE54_CODES[f.id] >> ((i - 1) * 3 + j - 1)) & 1 == 1
+                    rgb[(y + 20) * w + x + f.x - 10] = inside && !bit ? f.ink : f.body
+                }
+            }
+        }
+        // BT.709 のフルレンジ
+        let ys = rgb.map { UInt8((0.2126 * $0[0] + 0.7152 * $0[1] + 0.0722 * $0[2]).rounded()) }
+        var uv = [UInt8](repeating: 128, count: w * h / 2)
+        for y in 0..<h / 2 {
+            for x in 0..<w / 2 {
+                let p = rgb[2 * y * w + 2 * x], l = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
+                uv[y * w + 2 * x] = UInt8((128 + (p[2] - l) / 1.8556).rounded())
+                uv[y * w + 2 * x + 1] = UInt8((128 + (p[0] - l) / 1.5748).rounded())
+            }
+        }
+        ys.withUnsafeBufferPointer { yb in
+            uv.withUnsafeBufferPointer { ub in
+                let img = YUVImage(y: yb.baseAddress!, yRow: w, uv: ub.baseAddress!, uvRow: w, width: w, height: h)
+                for on in [false, true] {
+                    let det = LiveDetector(shrinkSide: .infinity)
+                    det.blueBody = on
+                    var ids = Set<Int>()
+                    for _ in 0..<30 { ids = Set(det.detect(img).map(\.id)) }
+                    XCTAssertEqual(ids, on ? [27, 45] : [27])
+                }
+            }
+        }
+    }
+
+    // 黒では、足した後も元の明るさと同じ
+    func testLift() {
+        XCTAssertEqual(LiveDetector.lift([55, 53, 39]), 24)
+        XCTAssertEqual(LiveDetector.lift([45, 45, 45]), 0)
     }
 }

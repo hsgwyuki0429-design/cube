@@ -4,14 +4,18 @@ import { LatticeTracker } from "../src/track/shape/lattice";
 import { decodeLat, encodeLat } from "../src/track/shape/latticeWire";
 import { NativeLive } from "../src/track/shape/nativeLive";
 
+const started: unknown[] = [];
 vi.mock("../src/native/highFps", () => ({
   isNative: () => true,
-  HighFps: { readStart: async () => ({ focal: 1000, fov: 70, width: 720, height: 1280, fps: 240 }), readStop: async () => ({}) },
+  HighFps: { readStart: async (o: unknown) => (started.push(o), { focal: 1000, fov: 70, width: 720, height: 1280, fps: 240 }), readStop: async () => ({}) },
 }));
 
 // カメラを始めた直後: Swift の読みは、最初の 1 枚を描く（時刻の組ができる）より先に届くことがある
 describe("startNativeReads", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 
   it("1 枚も描かないうちに読みが届いても、ライブの読みが止まらない", async () => {
     const { startNativeReads } = await import("../src/native/nativeReads");
@@ -43,5 +47,22 @@ describe("startNativeReads", () => {
     expect(reads.offsetMs() + BOOT).toBeCloseTo(10, 0);
     expect(got.length).toBeGreaterThan(20);
     expect(Math.max(...got)).toBeLessThan(performance.now() + 20);
+  });
+
+  it("小さいシールを選んだときだけ、大きさと、ふちのない青の読み方を Swift に伝える", async () => {
+    const { startNativeReads } = await import("../src/native/nativeReads");
+    const { STICKERS } = await import("../src/aruco/design");
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 204 }));
+    const ns = { base: "", turn: () => 1, clock: () => [0, 500, 1000].map((at) => ({ at, pts: at / 1000 })) } as unknown as NativeStream;
+    const ask = async (design: string) => {
+      vi.spyOn(STICKERS, "arucoDesign", "get").mockReturnValue(design);
+      started.length = 0;
+      await (await startNativeReads(ns))!.stop();
+      return started[0] as { markerScale?: number; blueBody?: boolean };
+    };
+    expect((await ask("standard")).blueBody).toBeUndefined();
+    const small = await ask("mm67");
+    expect(small.blueBody).toBe(true);
+    expect(small.markerScale).toBeCloseTo(13.44 / 6.7, 5);
   });
 });
