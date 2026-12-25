@@ -7,6 +7,7 @@
 // small（小さいシール。src/aruco/design.ts の SMALL_MM）: 1 ページ目は実寸の見本と貼り方、2 ページ目から 1 つの大きさ 1 ページ（54 枚 + 青の別案 2 つ）。
 //   node scripts/aruco-stickers.mjs small [出力先] [--mm=7.7,6.7] [--light=白] [--light=青:#5b88d2] [--rim=青:0.8]
 //   （--light は明るい所の色: 白・本体・#rrggbb。「色:」を付けるとその面だけ。--rim は枠の外に刷る明るいふちの幅 mm）
+// small-rim（6.7mm・6 色とも 0.8mm のふちごと切る 1 ページ。すぐ使う用）: node scripts/aruco-stickers.mjs small-rim
 // designs（マーカーの配置の候補。src/aruco/design.ts）: 1 ページ目は全案の見本（U 面の 9 枚ずつ）、2 ページ目から 1 案 1 ページ（unique54 の 54 枚・16mm）。
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -445,6 +446,41 @@ function smallPage(mm, looks) {
   return out;
 }
 
+// ---- 6 色ともふちごと切る 1 ページ（すぐ使う用。2 組目は予備） ----
+export const RIM_MM = 6.7;
+const RIM = 0.8;
+const BLEED = 1; // ブロックの外側へ塗り足す幅（外に切りずれても白い紙が出ない）
+// 1 面ぶん（9 枚）。となりとふちどうしがくっついているので、線は縦横 4 本ずつ
+function rimBlock(face, light, x, y, title) {
+  const p = RIM_MM + 2 * RIM;
+  const w = 3 * p;
+  let out = text(x, y - 8.6, title, 3, 'font-weight="bold"') + text(x, y - 5.1, `↑ ${COLOR_NAMES[UP_SIDE[face]]}の面の側`, 2.5);
+  out += `<rect x="${x - BLEED}" y="${y - BLEED}" width="${w + 2 * BLEED}" height="${w + 2 * BLEED}" fill="${light}"${face === 0 ? ' stroke="#ccc" stroke-width="0.1"' : ""}/>`;
+  let marks = "";
+  const [a, b] = [BLEED + 0.4, BLEED + 3];
+  for (let i = 0; i <= 3; i++) {
+    const e = i * p;
+    marks += `<path d="M${x + e} ${y - b}V${y - a}M${x + e} ${y + w + a}V${y + w + b}M${x - b} ${y + e}H${x - a}M${x + w + a} ${y + e}H${x + w + b}"/>`;
+  }
+  out += `<g stroke="#333" stroke-width="0.12" fill="none">${marks}</g>`;
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) out += smallMarker(CODES_U54[face * 9 + r * 3 + c], light, x + c * p + RIM, y + r * p + RIM, RIM_MM);
+  return out;
+}
+function rimPage() {
+  let out = text(16, 13, `小さいシール ${RIM_MM}mm・6 色ともふちごと切る`, 4.8, 'font-weight="bold"');
+  [
+    `1 枚は ${(RIM_MM + 2 * RIM).toFixed(1)}mm 角（黒い枠 ${RIM_MM}mm + まわりに ${RIM}mm のふち）。アプリの「シールの大きさ」は ${RIM_MM}mm に。`,
+    "まわりの短い線どうしを定規で結んで切ります。となりとふちがつながっているので、1 本の線で両側が切れます。",
+    "ブロックの並びのまま、上を「↑」の面の側に向けて、マスの真ん中に貼ります。1 組で 1 個ぶん、下の組は予備です。",
+  ].forEach((t, i) => (out += text(16, 19.2 + i * 4.7, t, 2.8)));
+  for (let set = 0; set < 2; set++) {
+    const y0 = 40 + set * 112;
+    out += text(16, y0 + 1, set ? "予備" : "1 組目", 3.6, 'font-weight="bold"');
+    for (let f = 0; f < 6; f++) out += rimBlock(f, f === 5 ? BRIGHT_BLUE : BODY[f], 20 + (f % 3) * 62, y0 + 14 + Math.floor(f / 3) * 47, `${COLOR_NAMES[f]}の面`);
+  }
+  return out + text(16, 270, PRINT_NOTE, 2.8) + ruler(16, 280);
+}
+
 function page(content) {
   return `<section><svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">${content}</svg></section>`;
 }
@@ -456,6 +492,8 @@ export function html(scheme = "aruco12", args = []) {
     :
     scheme === "designs"
       ? [designsOverview(), ...DESIGNS.map(designPage)]
+      : scheme === "small-rim"
+        ? [rimPage()]
       : scheme === "unique54"
         ? [uniquePage(STICKER_MM, 2), uniquePage(15, 2), uniqueGuide()]
         : [stickerPage(18, 2), stickerPage(15, 2), testPage()];
@@ -473,12 +511,13 @@ export const OUT = {
   unique54: "docs/stickers/cubevision_unique54_stickers.pdf",
   designs: "docs/stickers/cubevision_unique54_designs.pdf",
   small: "docs/stickers/cubevision_small_stickers.pdf",
+  "small-rim": "docs/stickers/cubevision_small_67_rim.pdf",
 };
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const flags = process.argv.slice(2).filter((a) => a.startsWith("--"));
   const [only, to] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
-  const schemes = only ? [only] : ["unique54", "aruco12", "designs", "small"];
+  const schemes = only ? [only] : ["unique54", "aruco12", "designs", "small", "small-rim"];
   const CHROME = process.env.CHROME_PATH ?? (existsSync("/opt/pw-browsers/chromium") ? "/opt/pw-browsers/chromium" : undefined);
   const browser = await chromium.launch({ executablePath: CHROME });
   for (const scheme of schemes) {

@@ -93,3 +93,19 @@ it("小さいシール: 200dpi でどのページも全部読む", () => {
     for (const m of markers) expect(Math.abs(m.side - (mm * 200) / 25.4)).toBeLessThan(1.5);
   });
 });
+
+it("6.7mm・ふちごと切る 1 ページ: 2 組とも全部読む・ふちごとの大きさが 8.3mm おき", () => {
+  const dir = mkdtempSync(join(tmpdir(), "stickers-"));
+  execFileSync("pdftoppm", ["-r", "200", "docs/stickers/cubevision_small_67_rim.pdf", join(dir, "p")]);
+  // 見出しの文字の一部を小さなマーカーと読むことがあるので、大きさの合うものだけ
+  const markers = new QuadDetector("unique54").detect(readPpm(join(dir, "p-1.ppm"))).filter((m) => Math.abs(m.side - (6.7 * 200) / 25.4) < 1.5);
+  const count = new Array(54).fill(0);
+  for (const m of markers) count[m.id]++;
+  expect(count).toEqual(new Array(54).fill(2));
+  // 1 組目の、となりどうしの間隔
+  const at = (id: number) => markers.filter((m) => m.id === id).map((m) => m.corners).sort((a, b) => a[1] - b[1])[0];
+  for (let f = 0; f < 6; f++) {
+    expect(Math.abs(at(f * 9 + 1)[0] - at(f * 9)[0] - (8.3 * 200) / 25.4)).toBeLessThan(1.5);
+    expect(Math.abs(at(f * 9 + 3)[1] - at(f * 9)[1] - (8.3 * 200) / 25.4)).toBeLessThan(1.5);
+  }
+});
