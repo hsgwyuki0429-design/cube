@@ -3,6 +3,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { StopDetector } from "../src/app/stopDetect";
 import { invertMoves, parseMoves } from "../src/cube/model";
+import { solvedView } from "../src/track/homeView";
 import type { SightFrame } from "../src/track/sight";
 import type { CV } from "../src/vision/image";
 import { loadTestOpenCv } from "./cv";
@@ -11,6 +12,7 @@ import { EYES, at, sightOf } from "./sightRender";
 let cv: CV;
 let solved: SightFrame;
 let solvedTop: SightFrame;
+let solvedUp: SightFrame; // auf と同じ所から見た揃い
 let solvedFront: SightFrame;
 let tperm: SightFrame; // T-perm の前（上の段の 2 組が入れ替わっている）
 let tpermFront: SightFrame;
@@ -24,6 +26,7 @@ beforeAll(async () => {
   const t = invertMoves(parseMoves("R U R' U' R' F R2 U' R' U' R U R' F'"));
   tperm = sightOf(cv, t, 0, EYES.three);
   tpermFront = sightOf(cv, t, 0, EYES.front);
+  solvedUp = sightOf(cv, "", 0, EYES.top);
   auf = sightOf(cv, "U'", 0, EYES.top);
   frontTurned = sightOf(cv, "F'", 0, EYES.front);
 }, 120000);
@@ -124,5 +127,27 @@ describe("StopDetector", () => {
     const g = new StopDetector({ oneFaceMs: 400 });
     run(g, [solved], 1000);
     expect(g.trackedSolved(1000)).toBe(true);
+  });
+
+  it("1 つの層（上の面と横の 1 段）しか見えないときは 0.6 秒待ち、その間に面が回ったらやり直す", () => {
+    // 上の段のステッカーだけ残す: AUF の前でも同じ見え方になる
+    const top = (s: SightFrame): SightFrame => ({ ...s, faces: s.faces.map((f) => ({ ...f, ids: f.ids.map((id) => (id < 9 || (Math.floor(id / 9) % 3 !== 0 && id % 9 < 3) ? id : -1)) })).filter((f) => f.ids.some((id) => id >= 0)) });
+    const one = top(auf); // U を回す前
+    expect(solvedView(one)).toMatchObject({ ok: true, oneLayer: true });
+    expect(solvedView(solvedUp).oneLayer).toBe(false);
+    const d = new StopDetector();
+    const out = run(d, Array(25).fill(one), 1000);
+    const k = out.findIndex((x) => x !== null);
+    expect(k * 33).toBeGreaterThanOrEqual(600);
+    expect(out[k]).toBe(1000);
+    const turned0 = top(solvedUp);
+    // ほかの層も揃いの場所に見えたら、いつもの 0.2 秒
+    const d2 = new StopDetector();
+    expect(run(d2, [...Array(4).fill(turned0), ...Array(9).fill(solvedUp)], 1000).some((x) => x !== null)).toBe(true);
+    // 途中で上の面が画像の上で 90° 回った（最後の AUF）: 回った後から数える
+    const turned = top(solvedUp);
+    const d3 = new StopDetector();
+    const out3 = run(d3, [...Array(10).fill(one), ...Array(25).fill(turned)], 1000);
+    expect(out3.find((x) => x !== null)).toBe(1000 + 10 * 33);
   });
 });

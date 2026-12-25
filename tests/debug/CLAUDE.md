@@ -6,6 +6,7 @@
 | 見たいもの | 道具 |
 |---|---|
 | 実物の動画を本体のライブと精密解析に通す | `realVideo`（`REAL_VIDEO=…`。ffmpeg で読む）。精密解析だけなら `REAL_NOLIVE=1 REAL_STILL=1`。揃うまでなら `REAL_END=solved` |
+| **精密解析を正解（スマートキューブ・目で読んだ手順）と比べる。設定やコードを変えて何度も** | `cubeBench`（`CB_SETS="書き出し.mp4:正解.json,…"`。書き出しの Swift の読みだけを通すので 1 本数秒。`CB_SHOW=1`・`CB_STOP=1`） |
 | 240fps の録画・Swift の読み | `realVideo` の `REAL_NATIVE=`（録画）・`REAL_NATIVE_READS=1`（書き出しに入った読み。`REAL_NATIVE_REFIT=1` で当てはめを今の Swift の設定でやり直す。`REAL_NATIVE_LAT_OUT=` で読みを書き、`cubelattice-run` で Swift が読み直したものを `REAL_NATIVE_SWIFT=` で通す）・`REAL_NATIVE_SIM=焦点距離`（Swift の読みの代わりを JS で作る）・`REAL_LIVE_NATIVE=焦点距離 REAL_LIVE_NATIVE_GAP=15`（ライブ） |
 | 当てはめの層が正解と合うか | `layerMiss`（`LM_SEEN=1`: 答えを見ない層の読みの当たりと拾えた割合。`LM_SEEN_WHY=1` で拾えなかった手の内訳）・`latticeBench`（`LB_REF` で前と同じ結果か）・`motionGap`（見えたマスが 3D の同じマスにあるか） |
 | レンズ・距離・ゆがみだけを変えたら | `lensGeom`（`realVideo` の `REAL_MOTION_FRAMES=` の書き出しから） |
