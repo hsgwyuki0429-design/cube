@@ -2,45 +2,43 @@
 import { describe, expect, it } from "vitest";
 import type { LearnFrame } from "../src/track/shape/placement";
 import { LEARN_NEED, PlacementCollector, learnPlacement, noPlacement, straighten, straightenAll } from "../src/track/shape/placement";
-import { LatticeTracker, SLOTS } from "../src/track/shape/lattice";
-import { MARKER_SIDE } from "../src/track/shape/model";
-import { COLDIR, NORMAL, ROWDIR, type Vec3 } from "../src/cube/model";
+import { LatticeTracker } from "../src/track/shape/lattice";
+import { MARKER_SIDE, solvedShape, stickerCorners, turnSlice } from "../src/track/shape/model";
+import type { Vec3 } from "../src/cube/model";
 
 const rng = (s: number) => () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 const cam = { f: 1000, cx: 360, cy: 640 };
 const H = MARKER_SIDE / 2;
 
-// 崩した状態: 同じ種類（角・辺・センター）のマスの間で ID を入れ替え、貼る向きも 90° 単位でばらばらに
-function scrambled(seed: number) {
+// 崩したキューブの、まっすぐ貼ったシールの四隅（キューブの座標）
+function scrambled(seed: number): Vec3[][] {
   const r = rng(seed);
-  const at = new Int32Array(54);
-  for (const kind of [0, 1, 2]) {
-    const slots = SLOTS.map((_, i) => i).filter((i) => SLOTS[i].kind === kind);
-    const free = [...slots];
-    for (const id of slots) at[id] = kind === 2 ? id : free.splice(Math.floor(r() * free.length), 1)[0];
-  }
-  return Array.from(at, (slot, id) => ({ id, slot, q: Math.floor(r() * 4) }));
+  let shape = solvedShape();
+  for (let k = 0; k < 40; k++) shape = turnSlice(shape, Math.floor(r() * 3), r() < 0.5 ? -1 : 1, 1 + Math.floor(r() * 3));
+  return Array.from({ length: 54 }, (_, id) => stickerCorners(shape, id));
 }
 // ずれた貼り方で写る四隅（見えているものだけ）
-function shoot(cube: ReturnType<typeof scrambled>, off: Float64Array, yaw: number, pitch: number, noise: () => number) {
+function shoot(cube: Vec3[][], off: ArrayLike<number>, yaw: number, pitch: number, noise: () => number) {
   const [cy, sy, cp, sp] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
   const turn = (v: Vec3): Vec3 => {
     const a = [cy * v[0] + sy * v[2], v[1], -sy * v[0] + cy * v[2]];
     return [a[0], cp * a[1] - sp * a[2], sp * a[1] + cp * a[2]];
   };
   const t = [0.2, -0.3, 9];
-  return cube.flatMap(({ id, slot, q }) => {
-    const s = SLOTS[slot];
-    const face = Math.floor(slot / 9);
-    const n = turn(NORMAL[face]);
-    const c = turn(s.c).map((v, k) => v + t[k]);
+  return cube.flatMap((q, id) => {
+    const at = (w: number[]) => [0, 1, 2].map((k) => w.reduce((v, x, i) => v + x * q[i][k], 0)) as Vec3;
+    const mid = at([0.25, 0.25, 0.25, 0.25]);
+    const right = at([-1, 1, 0, 0]).map((v) => v / MARKER_SIDE);
+    const down = at([-1, 0, 0, 1]).map((v) => v / MARKER_SIDE);
+    // 面の外の向き = マスの真ん中のいちばん大きい成分
+    const n = turn(mid.map((v) => (Math.abs(v) > 1.4 ? Math.sign(v) : 0)) as Vec3);
+    const c = turn(mid).map((v, k) => v + t[k]);
     if (-(n[0] * c[0] + n[1] * c[1] + n[2] * c[2]) / Math.hypot(...c) < 0.35) return [];
     const [dx, dy, th] = [off[id * 3], off[id * 3 + 1], off[id * 3 + 2]];
     const corners = [[-H, -H], [H, -H], [H, H], [-H, H]].flatMap(([a, b]) => {
-      let u = dx + Math.cos(th) * a - Math.sin(th) * b;
-      let v = dy + Math.sin(th) * a + Math.cos(th) * b;
-      for (let k = 0; k < q; k++) [u, v] = [-v, u];
-      const p = turn([0, 1, 2].map((k) => s.c[k] + u * COLDIR[face][k] + v * ROWDIR[face][k]) as Vec3).map((x, k) => x + t[k]);
+      const u = dx + Math.cos(th) * a - Math.sin(th) * b;
+      const v = dy + Math.sin(th) * a + Math.cos(th) * b;
+      const p = turn([0, 1, 2].map((k) => mid[k] + u * right[k] + v * down[k]) as Vec3).map((x, k) => x + t[k]);
       return [cam.cx + (cam.f * p[0]) / p[2] + noise(), cam.cy + (cam.f * p[1]) / p[2] + noise()];
     });
     return [{ id, corners, side: Math.hypot(corners[2] - corners[0], corners[3] - corners[1]) }];
@@ -51,7 +49,7 @@ function offsets(seed: number, sd: number, turn: number): Float64Array {
   return Float64Array.from({ length: 162 }, (_, i) => (r() * 2 - 1) * (i % 3 === 2 ? turn : sd));
 }
 // 横に 1 周 + 上と下から
-function show(cube: ReturnType<typeof scrambled>, off: Float64Array): LearnFrame[] {
+function show(cube: Vec3[][], off: ArrayLike<number>): LearnFrame[] {
   const r = rng(9);
   const noise = () => (r() - 0.5) * 0.6;
   return Array.from({ length: 240 }, (_, i) => ({ t: i * 100, cam, markers: shoot(cube, off, (i / 240) * Math.PI * 6, 0.75 * Math.sin((i / 240) * Math.PI * 2 + 0.3), noise) }));
@@ -77,34 +75,54 @@ describe("シールの貼った位置", () => {
     c.forEach((v, i) => expect(v).toBeCloseTo(want[i], 2));
   });
 
-  it("崩したキューブでも、ずれと傾きを覚えて、当てはめが全部のシールに合う", () => {
-    const cube = scrambled(4);
-    const off = offsets(7, 0.16, 0.2); // 縦横に最大 3mm・傾き最大 11°
-    off.set([0.27, 0.27, 0], 31 * 3); // 充電の穴を避けて、センターを端に寄せた
-    const frames = show(cube, off);
-    const got = new PlacementCollector();
-    for (const f of frames) got.add(f);
-    expect(got.ready).toBe(54);
-    const l = learn(got.frames);
-    expect(l.used).toBeGreaterThan(0.9);
-    const err: number[] = [];
-    for (let id = 0; id < 54; id++) {
-      expect(l.seen[id]).toBeGreaterThanOrEqual(3);
-      err.push(Math.hypot(l.placement[id * 3] - off[id * 3], l.placement[id * 3 + 1] - off[id * 3 + 1]));
-      expect(Math.abs(l.placement[id * 3 + 2] - off[id * 3 + 2])).toBeLessThan(0.06);
-    }
-    // 面ごとの平均のずれは姿勢に少し吸われるので、0 にはならない（1.5mm までは、直さなくても手順が崩れない大きさ）
-    err.sort((a, b) => a - b);
-    expect(err[27]).toBeLessThan(0.05);
-    expect(err[53]).toBeLessThan(0.08);
-    const tracker = new LatticeTracker({ ...cam });
-    for (const f of frames.slice(0, 40)) {
-      const out = tracker.step(f.t, straightenAll(f.markers, l.placement), []);
-      expect(out.outliers).toBe(0);
-      expect(out.inliers).toBe(f.markers.length);
-      for (const m of f.markers) expect(out.sight).toContain(m.id);
-    }
-  });
+  const small = offsets(7, 0.16, 0.2); // 縦横に最大 3mm・傾き最大 11°
+  small.set([0.27, 0.27, 0], 31 * 3); // 充電の穴を避けて、センターを端に寄せた
+  const r = rng(11);
+  const cases: [string, Float64Array][] = [
+    ["少し傾けて", small],
+    ["全部 45° に", small.map((v, i) => (i % 3 === 2 ? v + Math.PI / 4 : v))],
+    ["90° ずつ回して", small.map((v, i) => (i % 3 === 2 ? v + (Math.floor(r() * 4) * Math.PI) / 2 : v))],
+    ["ばらばらの角度で", small.map((v, i) => (i % 3 === 2 ? r() * 2 * Math.PI : v))],
+  ];
+  for (const [name, off] of cases)
+    it(`${name}貼って崩したキューブから、ずれと角度を覚えて、当てはめが全部のシールに合う`, () => {
+      const cube = scrambled(4);
+      const frames = show(cube, off);
+      const got = new PlacementCollector();
+      for (const f of frames) got.add(f);
+      expect(got.ready).toBe(54);
+      const l = learn(got.frames);
+      expect(l.used).toBeGreaterThan(0.9);
+      const err: number[] = [];
+      for (let id = 0; id < 54; id++) {
+        expect(l.seen[id]).toBeGreaterThanOrEqual(3);
+        let [x, y, th] = l.placement.slice(id * 3, id * 3 + 3);
+        let q = Math.round((th - off[id * 3 + 2]) / (Math.PI / 2));
+        // センターだけは、どの 90° を正しい向きとしたかは決まらない。ほかは一周の違いだけ
+        if (id % 9 !== 4) expect(((q % 4) + 4) % 4).toBe(0);
+        for (th -= (q * Math.PI) / 2, q = ((q % 4) + 4) % 4; q > 0; q--) [x, y] = [y, -x];
+        err.push(Math.hypot(x - off[id * 3], y - off[id * 3 + 1]));
+        expect(Math.abs(th - off[id * 3 + 2])).toBeLessThan(0.06);
+      }
+      // 面ごとの平均のずれは姿勢に少し吸われるので、0 にはならない（1.5mm までは、直さなくても手順が崩れない大きさ）
+      err.sort((p, q) => p - q);
+      expect(err[27]).toBeLessThan(0.05);
+      expect(err[53]).toBeLessThan(0.08);
+      // 直した四隅は、向きも含めて、まっすぐ貼ったキューブが写る四隅とほぼ同じ（ライブは向きも使う。センターの向きは使わない）
+      const straight = show(cube, noPlacement());
+      const tracker = new LatticeTracker({ ...cam });
+      frames.slice(0, 40).forEach((f, i) => {
+        const ms = straightenAll(f.markers, l.placement);
+        const out = tracker.step(f.t, ms, []);
+        expect(out.outliers).toBe(0);
+        expect(out.inliers).toBe(ms.length);
+        for (const m of ms) {
+          expect(out.sight).toContain(m.id);
+          const w = straight[i].markers.find((x) => x.id === m.id);
+          if (w && m.id % 9 !== 4) expect(Math.hypot(m.corners[0] - w.corners[0], m.corners[1] - w.corners[1])).toBeLessThan(0.3 * w.side);
+        }
+      });
+    });
 
   it("止まったまま・足りている ID ばかりのフレームは集めない", () => {
     const frames = show(scrambled(2), noPlacement());
