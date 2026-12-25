@@ -1,6 +1,6 @@
 // シールの貼り方のずれ（src/track/shape/placement.ts）: 書き出しの Swift の読みに、ID ごとに決まったずれと傾きをわざと付け、そのまま・覚えて直したものを
 // .lat に書く（CB_READS のフォルダ）。cubeBench で手順を比べる。覚えるのに使うのは回し始めの前だけ（PL_LEARN=before）か、前のソルブ（別の書き出し: PL_FROM）
-//   PL_SETS="書き出し.mp4,…" PL_OUT=フォルダ PL_OFF=0.1（ずれの標準偏差。マスの間隔 = 1）PL_TURN=5（傾きの標準偏差・度）PL_NOISE=0.3（四隅に足す揺れ px）PL_PIN=31:0.27:0（1 枚だけ決まったずれ）
+//   PL_SETS="書き出し.mp4,…" PL_OUT=フォルダ PL_OFF=0.1（ずれの標準偏差。マスの間隔 = 1）PL_TURN=5（傾きの標準偏差・度）PL_NOISE=0.3（四隅に足す揺れ px）PL_PIN=31:0.27:0（1 枚だけ決まったずれ）PL_ANGLE=30・any・quarter（大きな角度）
 //   npx vitest run -c vitest.debug.config.ts tests/debug/placement.debug.test.ts --silent=false
 //   → CB_READS=$PL_OUT/raw・$PL_OUT/fix  CB_REFIT=. CB_PAIR=1 CB_SETS=… cubeBench
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -37,6 +37,10 @@ it("ずれを付けて、覚えて直す", () => {
   const truth: Placement = noPlacement();
   // 端から出ないように 2 倍で止める
   for (let i = 0; i < 162; i++) truth[i] = Math.max(-2, Math.min(2, gauss(r))) * (i % 3 === 2 ? td : sd);
+  // 大きな角度: PL_ANGLE=30 なら 1 枚ごとに +30° か −30° か 0°・any なら 0〜360° のどれか・quarter なら 90° の倍数のどれか（傾きの標準偏差に足す）
+  const big = process.env.PL_ANGLE;
+  if (big)
+    for (let id = 0; id < 54; id++) truth[id * 3 + 2] += big === "any" ? r() * 2 * Math.PI : big === "quarter" ? (Math.floor(r() * 4) * Math.PI) / 2 : ((Math.floor(r() * 3) - 1) * Number(big) * Math.PI) / 180;
   // 決まった 1 枚だけ大きくずらす（充電穴を避けて端に寄せる）: PL_PIN=番号:右:下:度,…（マスの間隔 = 1）
   for (const p of (process.env.PL_PIN ?? "").split(",").filter(Boolean)) {
     const [id, dx, dy, deg = 0] = p.split(":").map(Number);
@@ -74,7 +78,9 @@ it("ずれを付けて、覚えて直す", () => {
         if (s.value.seen[id] < 3) continue;
         const e = [0, 1, 2].map((j) => learned![id * 3 + j] - truth[id * 3 + j]);
         err.push(Math.hypot(e[0], e[1]));
-        ang.push((Math.abs(e[2]) * 180) / Math.PI);
+        // センターは 90° ごとの違いが分からない
+        const n = id % 9 === 4 ? 4 : 1;
+        ang.push((Math.abs(Math.atan2(Math.sin(n * e[2]), Math.cos(n * e[2]))) * 180) / Math.PI / n);
         raw.push(Math.hypot(truth[id * 3], truth[id * 3 + 1]));
         if (process.env.PL_PIN?.split(",").some((p) => p.startsWith(`${id}:`))) console.log(`覚えた ${id}: ${[0, 1].map((j) => (learned![id * 3 + j] * 19).toFixed(2)).join("・")}mm（${s.value.seen[id]} フレーム）`);
       }

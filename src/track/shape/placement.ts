@@ -1,10 +1,10 @@
 // シールの貼り方のずれ: 小さいシールはマスの真ん中にまっすぐ貼れているとは限らない。ID ごとの、マスの真ん中からのずれと傾きを覚え、当てはめに
 // 渡す前に、読めたマーカーの四隅を「真ん中にまっすぐ貼ってあったら写る所」へ直す（大きさを直す standardSize と同じ考え）。当てはめから後は
 // ずれを知らない。DOM もカメラも知らない
-import { COLDIR, NORMAL, ROWDIR } from "../../cube/model";
+import { COLDIR, NORMAL, ROWDIR, apply } from "../../cube/model";
 import type { Camera, MarkerObs, Pose } from "./fit";
 import { LatticeTracker, SLOTS, SWIFT_LATTICE, markerKind } from "./lattice";
-import { MARKER_SIDE } from "./model";
+import { MARKER_SIDE, ROT24 } from "./model";
 
 // 覚えるのは src/ui/PlaceLearn.tsx、端末に残すのは src/aruco/placed.ts、使うのは Swift（LiveDetector.placement。検出のすぐ後）と refine.ts（録画を JS で読むとき）
 // ID ごとに 3 つ: 右へのずれ・下へのずれ（印刷の向き。マスの間隔 = 1）・時計回りの傾き（ラジアン）
@@ -40,12 +40,37 @@ export function straightenAll<T extends { id: number; corners: number[] }>(ms: T
   });
 }
 
-// 姿勢 pose から見た、マーカー 1 枚のずれ [右, 下, 傾き]（いちばん近い、同じ種類のマスの真ん中から）。真横に近い面・遠すぎるものは null
-export function offsetOf(cam: Camera, pose: Pose, m: MarkerObs, maxOff = 0.5): [number, number, number] | null {
+// ID のシールが同じ種類のマス s にあるときの、印刷の右の向き（マスの列の向きから時計回りに 90° の何倍か）。位置と面が決まれば、ピースの
+// 向きは 1 つに決まる。センターは何倍か分からない（−1）
+const QUARTER = new Int8Array(54 * 54).fill(-1);
+const dot3 = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const same3 = (a: readonly number[], b: readonly number[]) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+for (let id = 0; id < 54; id++) {
+  if (markerKind(id) === 2) continue;
+  const f = Math.floor(id / 9);
+  for (const r of ROT24) {
+    const pos = apply(r, SLOTS[id].pos);
+    const n = apply(r, NORMAL[f]);
+    const s = SLOTS.findIndex((x) => same3(x.pos, pos) && same3(x.n, n));
+    const right = apply(r, COLDIR[f]);
+    const g = Math.floor(s / 9);
+    QUARTER[id * 54 + s] = Math.round(Math.atan2(dot3(right, ROWDIR[g]), dot3(right, COLDIR[g])) / (Math.PI / 2)) & 3;
+  }
+}
+// ずれ [右, 下, 傾き] を、90° の q 倍だけ回した向きから見たものに
+const COS = [1, 0, -1, 0];
+const SIN = [0, 1, 0, -1];
+type Offset = [number, number, number];
+const requarter = ([a, b, th]: Offset, q: number): Offset => [COS[q & 3] * a + SIN[q & 3] * b, -SIN[q & 3] * a + COS[q & 3] * b, th - (q * Math.PI) / 2];
+const wrap = (th: number): number => th - 2 * Math.PI * Math.round(th / (2 * Math.PI));
+
+// 姿勢 pose から見た、マーカー 1 枚のずれ [右, 下, 傾き]（いちばん近い、同じ種類のマスの真ん中から）。真横に近い面・遠すぎるものは null。
+// 傾きは、そのシールが揃ったときの正しい向きから −180〜180°。センターは正しい向きが分からないので −45〜45°
+export function offsetOf(cam: Camera, pose: Pose, m: MarkerObs, maxOff = 0.5): Offset | null {
   const R = pose.R;
   const t = pose.t;
   const kind = markerKind(m.id);
-  let best: [number, number, number] | null = null;
+  let best: Offset | null = null;
   let bd = maxOff;
   for (let s = 0; s < 54; s++) {
     if (SLOTS[s].kind !== kind) continue;
@@ -54,30 +79,72 @@ export function offsetOf(cam: Camera, pose: Pose, m: MarkerObs, maxOff = 0.5): [
     const n = NORMAL[face];
     const w = [0, 1, 2].map((r) => R[r * 3] * n[0] + R[r * 3 + 1] * n[1] + R[r * 3 + 2] * n[2]); // カメラから見た法線
     const p = [0, 1, 2].map((r) => R[r * 3] * c[0] + R[r * 3 + 1] * c[1] + R[r * 3 + 2] * c[2] + t[r]);
-    const d = w[0] * p[0] + w[1] * p[1] + w[2] * p[2];
+    const d = dot3(w, p);
     if (-d / Math.hypot(p[0], p[1], p[2]) < 0.4) continue;
     // 四隅を面の上に戻し、マスの列・行の向きの座標にする
     const ab: number[][] = [];
     for (let k = 0; k < 4; k++) {
       const v = [(m.corners[2 * k] - cam.cx) / cam.f, (m.corners[2 * k + 1] - cam.cy) / cam.f, 1];
-      const l = d / (w[0] * v[0] + w[1] * v[1] + w[2] * v[2]);
+      const l = d / dot3(w, v);
       const q = [l * v[0] - p[0], l * v[1] - p[1], l * v[2] - p[2]];
       const X = [0, 1, 2].map((r) => R[r] * q[0] + R[3 + r] * q[1] + R[6 + r] * q[2]);
-      ab.push([COLDIR[face], ROWDIR[face]].map((e) => X[0] * e[0] + X[1] * e[1] + X[2] * e[2]));
+      ab.push([dot3(X, COLDIR[face]), dot3(X, ROWDIR[face])]);
     }
     const a = (ab[0][0] + ab[1][0] + ab[2][0] + ab[3][0]) / 4;
     const b = (ab[0][1] + ab[1][1] + ab[2][1] + ab[3][1]) / 4;
     const off = Math.hypot(a, b);
     if (off >= bd) continue;
     bd = off;
-    // 印刷の右の向き = 90° の何倍か + 傾き
     const phi = Math.atan2(ab[1][1] - ab[0][1] + ab[2][1] - ab[3][1], ab[1][0] - ab[0][0] + ab[2][0] - ab[3][0]);
-    const q = Math.round(phi / (Math.PI / 2));
-    const cs = [1, 0, -1, 0][q & 3];
-    const sn = [0, 1, 0, -1][q & 3];
-    best = [cs * a + sn * b, -sn * a + cs * b, phi - (q * Math.PI) / 2];
+    best = requarter([a, b, phi], kind === 2 ? Math.round(phi / (Math.PI / 2)) : QUARTER[m.id * 54 + s]);
+    best[2] = wrap(best[2]);
   }
   return best;
+}
+
+// 姿勢が分からなくても決まる、傾きのあたり（90° の倍数は分からないので −45〜45°）: 同じ面のとなりのシールの真ん中は、マスの列・行の向き
+// （斜めのとなりなら 45°）にあるので、マーカーから見たとなりの向きの多数決で決める。違う面のシールは向きがばらばらになるので多数決で負ける
+export function guessTurns(frames: LearnFrame[]): Placement {
+  const BINS = 30;
+  const votes = Array.from({ length: 54 }, () => new Float64Array(BINS));
+  const k = 1 / (2 * MARKER_SIDE);
+  const mid = (c: readonly number[]) => [(c[0] + c[2] + c[4] + c[6]) / 4, (c[1] + c[3] + c[5] + c[7]) / 4];
+  for (const f of frames)
+    for (const m of f.markers) {
+      const c = m.corners;
+      const [x, y] = mid(c);
+      const rx = (c[2] - c[0] + c[4] - c[6]) * k;
+      const ry = (c[3] - c[1] + c[5] - c[7]) * k;
+      const bx = (c[6] - c[0] + c[4] - c[2]) * k;
+      const by = (c[7] - c[1] + c[5] - c[3]) * k;
+      const det = rx * by - ry * bx;
+      if (!det) continue;
+      for (const o of f.markers) {
+        if (o === m) continue;
+        const [ox, oy] = mid(o.corners);
+        const u = (by * (ox - x) - bx * (oy - y)) / det;
+        const v = (rx * (oy - y) - ry * (ox - x)) / det;
+        const far = Math.hypot(u, v);
+        if (far < 0.6 || far > 2.15 || (far > 1.65 && far < 1.8)) continue;
+        const slant = far > 1.21 && far <= 1.65;
+        const q = (((slant ? Math.PI / 4 : 0) - Math.atan2(v, u)) / (Math.PI / 2)) % 1; // 90° を 1 として
+        votes[m.id][Math.floor((q < 0 ? q + 1 : q) * BINS) % BINS]++;
+      }
+    }
+  const out = noPlacement();
+  votes.forEach((h, id) => {
+    const near = (b: number, r: number) => Array.from({ length: 2 * r + 1 }, (_, i) => h[(b + i - r + BINS) % BINS]);
+    let bb = 0;
+    let bn = 0;
+    for (let b = 0; b < BINS; b++) {
+      const n = near(b, 2).reduce((p, q) => p + q, 0);
+      if (n > bn) [bb, bn] = [b, n];
+    }
+    if (!bn) return;
+    const q = (bb + 0.5 + near(bb, 2).reduce((p, n, i) => p + n * (i - 2), 0) / bn) / BINS;
+    out[id * 3 + 2] = ((q >= 0.5 ? q - 1 : q) * Math.PI) / 2;
+  });
+  return out;
 }
 
 // 覚えるのに使うフレームを選ぶ: まだ足りない ID が写っていて、前に選んだときから間があき、キューブが動いたもの（同じ見え方ばかりにしない）
@@ -125,43 +192,73 @@ const medianOf = (a: number[]): number => {
   return a.length & 1 ? a[a.length >> 1] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2;
 };
 
-// 集めたフレームから、姿勢とずれを交互に決める（1 回ごとに yield する: 画面を塞がないように分けて進められる）。
-// 層が回っている・読めたマーカーが少ないフレームは使わない
-export function* learnPlacement(frames: LearnFrame[], rounds = 6, start: Placement | null = null): Generator<number, Learned> {
-  const placement: Placement = start ? start.slice() : noPlacement();
-  const seen = new Int32Array(54);
+// ずれの表 placement で直してから当てはめ、残ったずれを ID ごとに集める。層が回っている・読めたマーカーが少ないフレームは使わない
+function* measure(frames: LearnFrame[], placement: Placement, wide: number): Generator<number, { got: Offset[][]; used: number; hits: number }> {
+  const got: Offset[][] = Array.from({ length: 54 }, () => []);
+  let tr: LatticeTracker | null = null;
   let used = 0;
-  for (let k = 0; k < rounds; k++) {
-    const got: [number, number, number][][] = Array.from({ length: 54 }, () => []);
-    // まだ直していない最初の 2 回は、ずれの大きいシールも姿勢に入るように広く合わせる
-    const wide = k < 2 ? 0.45 : k < 4 ? 0.3 : 0.2;
-    let tr: LatticeTracker | null = null;
-    let i = 0;
-    used = 0;
-    for (const f of frames) {
-      if (++i % 5 === 0) yield (k + i / frames.length) / rounds;
-      tr ??= new LatticeTracker({ ...f.cam }, { ...SWIFT_LATTICE, fit: { tol: wide, tolMin: 3, quadWeight: 0.5, iterations: 8 } });
-      Object.assign(tr.cam, f.cam);
-      const ms = straightenAll(f.markers, placement);
-      const out = tr.step(f.t, ms, []);
-      if (out.status !== "track" || !out.pose || out.turn || out.inliers < 5 || out.outliers > 0.3 * ms.length) continue;
-      used++;
-      for (const m of ms) {
-        const o = offsetOf(f.cam, out.pose, m);
-        if (o) got[m.id].push(o);
-      }
-    }
-    seen.fill(0);
-    for (let id = 0; id < 54; id++) {
-      const g = got[id];
-      seen[id] = g.length;
-      if (g.length < 3) continue;
-      const [a, b, th] = [0, 1, 2].map((j) => medianOf(g.map((x) => x[j])));
-      // 直した後に残ったずれ（直した向きから見たもの）を足す
-      placement[id * 3] += a;
-      placement[id * 3 + 1] += b;
-      placement[id * 3 + 2] += th;
+  let hits = 0;
+  let i = 0;
+  for (const f of frames) {
+    if (++i % 5 === 0) yield i / frames.length;
+    tr ??= new LatticeTracker({ ...f.cam }, { ...SWIFT_LATTICE, fit: { tol: wide, tolMin: 3, quadWeight: 0.5, iterations: 8 } });
+    Object.assign(tr.cam, f.cam);
+    const ms = straightenAll(f.markers, placement);
+    const out = tr.step(f.t, ms, []);
+    if (out.status !== "track" || !out.pose || out.turn || out.inliers < 5 || out.outliers > 0.3 * ms.length) continue;
+    used++;
+    hits += out.inliers;
+    for (const m of ms) {
+      const o = offsetOf(f.cam, out.pose, m);
+      if (o) got[m.id].push(o);
     }
   }
-  return { placement, seen, used: used / Math.max(1, frames.length) };
+  return { got, used, hits };
+}
+
+// 集めたフレームから、姿勢とずれを交互に決める（画面を塞がないように、少しずつ yield する。値は進み 0〜1）。最初は、まっすぐ貼ってあるとしたときと、
+// となりのシールの向きから傾きのあたりを付けたとき（guessTurns）の、よく合う方から始める
+export function* learnPlacement(frames: LearnFrame[], rounds = 6): Generator<number, Learned> {
+  let placement = noPlacement();
+  const seen = new Int32Array(54);
+  let used = 0;
+  // 最初の 2 回は、ずれの大きいシールも姿勢に入るように広く合わせる
+  const wide = (k: number) => (k < 2 ? 0.45 : k < 4 ? 0.3 : 0.2);
+  const run = function* (p: Placement, k: number, step: number) {
+    const g = measure(frames, p, wide(k));
+    let r = g.next();
+    while (!r.done) {
+      yield (step + r.value) / (rounds + 1);
+      r = g.next();
+    }
+    return r.value;
+  };
+  const guess = guessTurns(frames);
+  let now = yield* run(placement, 0, 0);
+  const other = yield* run(guess, 0, 1);
+  if (other.hits > now.hits) [placement, now] = [guess, other];
+  for (let k = 0; ; k++) {
+    seen.fill(0);
+    used = now.used;
+    for (let id = 0; id < 54; id++) {
+      const g = now.got[id];
+      seen[id] = g.length;
+      if (g.length < 3) continue;
+      // 傾きは一周するので、平均の向きからの差で真ん中の値を取る。センターは 90° ごとに同じなので、平均に近い向きから見たものにそろえる
+      const n = markerKind(id) === 2 ? 4 : 1;
+      const mean = Math.atan2(g.reduce((s, x) => s + Math.sin(n * x[2]), 0), g.reduce((s, x) => s + Math.cos(n * x[2]), 0)) / n;
+      const near = n === 1 ? g : g.map((x) => requarter(x, Math.round((x[2] - mean) / (Math.PI / 2))));
+      const th = mean + medianOf(near.map((x) => wrap(x[2] - mean)));
+      const [a, b] = [0, 1].map((j) => medianOf(near.map((x) => x[j])));
+      // 直した後に残ったずれに、前のずれ（残った傾きだけ回したもの）を足す
+      const [cs, sn] = [Math.cos(th), Math.sin(th)];
+      const o = id * 3;
+      const [dx, dy] = [placement[o], placement[o + 1]];
+      placement[o] = a + cs * dx - sn * dy;
+      placement[o + 1] = b + sn * dx + cs * dy;
+      placement[o + 2] = wrap(placement[o + 2] + th);
+    }
+    if (k === rounds - 1) return { placement, seen, used: used / Math.max(1, frames.length) };
+    now = yield* run(placement, k + 1, k + 2);
+  }
 }

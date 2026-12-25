@@ -144,7 +144,7 @@ export function PlaceLearn() {
 
   if (step.at === "idle")
     return (
-      <Field group label="貼った位置を覚える" desc={step.note ?? (saved ? placedText(saved) : "シールが真ん中からずれていたり傾いていたりしても読めるように、1 枚ずつの位置を覚えます。別のマスに貼ったシールには使えません。押したら、キューブをゆっくり回して全部の面をカメラに見せてください（層は回さない）")}>
+      <Field group label="貼った位置を覚える" desc={step.note ?? (saved ? placedText(saved) : "シールが真ん中からずれていても、どんな角度に貼ってあっても読めるように、1 枚ずつの位置と角度を覚えます（貼るマスは決まりどおりに）。押したら、キューブをゆっくり回して全部の面をカメラに見せてください（層は回さない）")}>
         <span class="btn-row">
           {saved && (
             <button class="btn" onClick={forget}>
