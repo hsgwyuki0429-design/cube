@@ -38,7 +38,7 @@
 
 認識は ArUco マーカー専用。マーカーの ID から色（センターの面）が決まるので、揃ったキューブならスキャンなしで始められる。ステッカーは自作 3×3 の 54 種類 `unique54`
 （ID = facelet 番号で、向きも決めて貼る）を 1 枚に大きく 1 個（`standard`・`src/aruco/design.ts`）だけ。印刷用は `docs/stickers/cubevision_unique54_designs.pdf` の 2 ページ目
-（`node scripts/aruco-stickers.mjs designs`）。4 個の配置は消した。4 個で撮った材料は消す前の版 `c0d7c79` の worktree で測る。
+（`node scripts/aruco-stickers.mjs designs`）。小さいシール（12〜6.7mm）は試しで、設定で選ぶ（`src/aruco/CLAUDE.md`）。4 個の配置は消した。4 個で撮った材料は消す前の版 `c0d7c79` の worktree で測る。
 
 読み取りは JS（60fps）と Swift（240fps。`native/detect`）の 2 つがある。読み取り（検出・キューブ当てはめ）の答えが変わる改善は Swift だけに入れる。JS の読み取りは、
 Web 版と、Swift の読みが使えないときの予備で、答えを変えない高速化だけ入れてよい。2 つを同じ結果にそろえる必要はない（`docs/native.md` の「Swift で読む」）。

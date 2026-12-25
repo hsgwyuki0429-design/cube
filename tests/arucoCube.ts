@@ -63,6 +63,7 @@ export interface CubeRenderOptions {
   scheme?: StickerScheme; // 符号の種類（既定は 54 種類）。12 種類は印刷する明るい色で描く
   margin?: number; // ステッカーの辺に対する色の余白（既定 0.08）
   design?: StickerDesign; // ステッカーの中のマーカーの配置（大きさ・個数・暗いマスの色。src/aruco/design.ts）。margin より優先
+  inks?: { light: readonly number[]; body: readonly number[] }[]; // 面ごとの、符号の明るいマスの色と、キューブ本体（板とマーカーの外）の色（小さいシール）
   tile?: number; // ステッカーレスのキューブ: 各マスを本体の色の板（辺 tile）にして、その上にステッカーを貼る
   fingers?: Finger[]; // 指（画像座標のカプセル。キューブの上に描く）
   shake?: number; // 露光中のキューブ全体の回転（ラジアン、画面の縦軸まわり）。手ぶれ・持ち替えのぶれ
@@ -227,6 +228,7 @@ function renderOnce(cv: CV, o: CubeRenderOptions, fraction: number, shake = 0): 
     const bits = q.sticker ? (scheme === "aruco54" ? bitsOf(cv, q.sticker.id) : markerBits(scheme, idForFacelet(scheme, q.sticker.id)).map((b) => b * 255)) : null;
     const face = q.sticker ? Math.floor(q.sticker.id / 9) : 0;
     const color = q.sticker ? (scheme !== "aruco54" ? hexRgb(PRINT_COLORS[face]) : PALETTE[face]) : q.tile !== undefined ? PALETTE[q.tile] : [20, 20, 22];
+    const ink = o.inks?.[q.sticker ? face : (q.tile ?? -1)];
     // 暗いマス: 黒、または同じ色の濃い色（design.ink）
     const black = o.design?.ink === "shade" ? (scheme !== "aruco54" ? inkRgb(o.design, face) : PALETTE[face].map((v) => v * 0.35)) : [24, 24, 26];
     const pn = dotv(q.n, sub(q.p0, o.eye));
@@ -263,13 +265,14 @@ function renderOnce(cv: CV, o: CubeRenderOptions, fraction: number, shake = 0): 
             const v = (hx * q.b[0] + hy * q.b[1] + hz * q.b[2]) / bb;
             if (u < 0 || v < 0 || u > 1 || v > 1) continue;
             zsub[k] = t - (q.sticker ? 2e-4 : q.tile !== undefined ? 1e-4 : 0);
-            let col = color;
+            let col: readonly number[] = ink?.body ?? color;
             if (bits) {
               for (const [x0m, y0m] of at) {
                 const mu = (u - x0m) / side;
                 const mv = (v - y0m) / side;
                 if (mu >= 0 && mv >= 0 && mu < 1 && mv < 1) {
                   if (bits[Math.floor(mv * cells) * cells + Math.floor(mu * cells)] < 128) col = black;
+                  else if (ink) col = ink.light;
                   break;
                 }
               }

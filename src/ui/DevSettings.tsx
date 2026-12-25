@@ -1,6 +1,7 @@
 // 設定の「開発・試し用」: 書き出し・スマートキューブ・ネイティブ版の試し（ふだんは触らない）
 import { useState } from "preact/hooks";
 import { CAM_LOOKS, type CamLookName, LOOK_NAMES, TRIAL_SOLVES, type TrialRow, camTrial, chosenLook, setChosenLook, setTrialOn, trialTable } from "../app/camLook";
+import { SMALL_DESIGNS, chosenSticker, setChosenSticker } from "../aruco/design";
 import { controller } from "../app/controller";
 import { isNative } from "../native/highFps";
 import { nativeCamOn, nativeViewOn, setNativeCamOn, setNativeViewOn } from "../native/nativeCamera";
@@ -21,10 +22,39 @@ export function DevSettings() {
           <Toggle k="showReadings" />
         </Field>
       </Card>
+      <StickerCard />
       {isNative() && <SmartCubeCard />}
       </div>
       <div class="set-col">{isNative() ? <NativeCards /> : <SmartCubeCard />}</div>
     </>
+  );
+}
+
+// 小さいシールの試し（src/aruco/design.ts の SMALL_MM）。貼ったシールと違う大きさを選ぶと、キューブの置き方がずれて読めなくなる
+function StickerCard() {
+  const [size, setSize] = useState(chosenSticker());
+  return (
+    <Card title="シール">
+      <Field label="シールの大きさ" desc="貼ったシールの、黒い枠の外側の一辺に合わせます。小さいシール（枠の外に余白なし）を試すとき用です。ふだんは今のシールのままに">
+        <select
+          value={size}
+          onChange={(e) => {
+            const key = (e.target as HTMLSelectElement).value;
+            setChosenSticker(key);
+            setSize(key);
+            controller.applyStickers();
+            restartCamera();
+          }}
+        >
+          <option value="standard">今のシール（13.4mm）</option>
+          {SMALL_DESIGNS.map((d) => (
+            <option key={d.key} value={d.key}>
+              {d.label}
+            </option>
+          ))}
+        </select>
+      </Field>
+    </Card>
   );
 }
 

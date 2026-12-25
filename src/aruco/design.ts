@@ -14,6 +14,7 @@ export interface StickerDesign {
   side: number; // マーカーの辺（ステッカーの辺 = 1）
   at: [number, number][]; // マーカーの中心
   ink: Ink; // 暗いマス（黒い枠を含む）: 黒 / ステッカーと同じ色の濃い色
+  anyLight?: true; // 明るいマスが面の色とは限らない（小さいシールは白や明るめの青でも刷る）: 写った色で読みを確かめない・色で補わない
 }
 
 export const INK_BLACK = "#1a1a1a"; // 印刷用 PDF の黒
@@ -32,9 +33,28 @@ export const DESIGNS: StickerDesign[] = [
   ...BASE.map((d) => ({ ...d, key: `${d.key}-shade`, label: `${d.label}・濃い同色`, ink: "shade" as const })),
 ];
 export const STANDARD_DESIGN = DESIGNS[0];
+
+// 小さいシール（黒い枠の外側の一辺 mm。枠の外に余白はなく、まわりはキューブ本体の色）。大きさを足す・変えるのはここだけ。
+// 座標の「ステッカー」は、今の 16mm のステッカーの場所（本体の色が見えている所）と考える
+const STICKER_MM = 16;
+export const SMALL_MM = [12, 10.7, 9.5, 7.7, 6.7] as const;
+export const SMALL_DESIGNS: StickerDesign[] = SMALL_MM.map((mm) => ({ key: `mm${Math.round(mm * 10)}`, label: `${mm}mm（面積は今の ${Math.round((mm / 13.44) ** 2 * 100)}%${mm < 9 ? "・速い所は読めないかも" : ""}）`, side: mm / STICKER_MM, at: CENTER, ink: "black", anyLight: true }));
+
+// キューブ当てはめ（src/track/shape・native/detect）はマーカーを今のシール（standard・一辺 13.4mm）の寸法で考える。小さいシールは、
+// 当てはめに渡す前に四隅を真ん中を中心に広げて今の大きさに直す（Swift は LiveDetector.markerScale が検出のすぐ後で同じことをする）
+export const markerScale = (d: StickerDesign): number => STANDARD_DESIGN.side / d.side;
+export function growCorners(c: readonly number[], k: number): number[] {
+  const x = (c[0] + c[2] + c[4] + c[6]) / 4;
+  const y = (c[1] + c[3] + c[5] + c[7]) / 4;
+  return c.map((v, i) => (i % 2 ? y + (v - y) * k : x + (v - x) * k));
+}
+export function standardSize<T extends { corners: number[]; side: number }>(ms: T[], d: StickerDesign): T[] {
+  const k = markerScale(d);
+  return k === 1 ? ms : ms.map((m) => ({ ...m, corners: growCorners(m.corners, k), side: m.side * k }));
+}
 // 知らない配置（消した 4 個の quad-half など）は黙って 1 個にせず止める（4 個の材料は c0d7c79 の版で測る）
 export function designOf(key: string): StickerDesign {
-  const d = DESIGNS.find((x) => x.key === key);
+  const d = DESIGNS.find((x) => x.key === key) ?? SMALL_DESIGNS.find((x) => x.key === key);
   if (!d) throw new Error(`ステッカーの配置 ${key} はない（4 個の配置は 2026-12-11 に消した。4 個の材料は c0d7c79 の版で測る）`);
   return d;
 }
@@ -112,12 +132,38 @@ export function designLook(d: StickerDesign, scheme: StickerScheme = "unique54")
 // （standard。cubevision_unique54_designs.pdf の 2 ページ目・16mm。src/aruco/codes.ts・この DESIGNS）。ライブ・精密解析・スキャン・
 // 開始と停止・デモの合成キューブまで同じ配置。記録（Solve.stickers）と書き出しに残す。
 // 4 個の配置（quad-half）は 2026-12-11 に消した（docs/history.md の「4 個の配置を消した」。その前の版は c0d7c79）
-export type StickerLayout = "standard";
+// 小さいシール（SMALL_DESIGNS）は試し: ?sticker=mm67 か、設定の「開発・試し用」の「シールの大きさ」（端末の cv-sticker）で選ぶ。
+// Worker には認識の設定（PipelineConfig.arucoDesign）で届く
 export interface StickerChoice {
   stickers: "unique54";
-  arucoDesign: StickerLayout;
+  arucoDesign: string;
 }
-export const STICKERS: StickerChoice = { stickers: "unique54", arucoDesign: "standard" };
+const STICKER_KEY = "cv-sticker";
+const isChoice = (v: string | null): v is string => v === STANDARD_DESIGN.key || SMALL_DESIGNS.some((d) => d.key === v);
+export function chosenSticker(): string {
+  const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("sticker");
+  if (isChoice(q)) return q;
+  try {
+    const v = localStorage.getItem(STICKER_KEY);
+    if (isChoice(v)) return v;
+  } catch {
+    // Node・Worker・端末に覚えられないときは今のシール
+  }
+  return STANDARD_DESIGN.key;
+}
+export function setChosenSticker(key: string): void {
+  try {
+    localStorage.setItem(STICKER_KEY, key);
+  } catch {
+    // 覚えられなくても次に URL で
+  }
+}
+export const STICKERS: StickerChoice = {
+  stickers: "unique54",
+  get arucoDesign() {
+    return chosenSticker();
+  },
+};
 // 認識の設定（PipelineConfig の一部）: 符号・配置と検出器。専用の検出（src/aruco/quadDetect.ts。OpenCV を読み込まない）で読む
 // （arucoQuad: true）。arucoQuad を省いたときの既定（usesQuad）は OpenCV のままなので、配置だけを指定したテスト・比較は OpenCV
 export const stickerPipeline = (c: StickerChoice = STICKERS): StickerChoice & { arucoQuad: true } => ({ ...c, arucoQuad: true });

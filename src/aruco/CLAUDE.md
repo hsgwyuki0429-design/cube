@@ -29,6 +29,9 @@ JS の読み取り。答えが変わる改善は Swift（`native/detect`）に�
 
 配置の通り道: `stickerPipeline()`（`arucoQuad: true`。省くと OpenCV なので、配置だけ指定したテストは OpenCV）→ `controller.pipelineConfig` を通り、ライブ・精密解析・スキャン・開始と停止・
 動画ファイルの解析・デモの合成キューブが同じ配置になる。記録の `Solve.stickers`・書き出しの `stickers` に残る。知らない配置の名前は `designOf` が止める。
+小さいシール（試し。`SMALL_MM`・`?sticker=`・設定の「シールの大きさ」）: 大きさは `design.ts` の 1 か所で決める。キューブ当てはめから後は今のシール（13.4mm）の寸法だけで考えるので、当てはめに渡す前に
+四隅を広げて今の大きさに直す（JS は `standardSize`、Swift は `LiveDetector.markerScale`。Swift から届くマーカーは直した後）。明るいマスが白や明るめの青でも刷れるので、写った色での確かめと色で補うのはしない（`anyLight`）。
+印刷は `node scripts/aruco-stickers.mjs small` →「小さいシールを試せるように」
 ほかの符号（`aruco12`・`aruco`）と 1 個の大きさ違い（`half`・`third`）はテスト・比較用（`PipelineConfig.stickers`・`arucoDesign`・`stickerPipelineOf`）。
 
 読めた ID が各段でどれだけ残ったかは `tests/debug/idFunnel.debug.test.ts`（`idFunnel`・`setFaceTrace` は本体では使わない）。

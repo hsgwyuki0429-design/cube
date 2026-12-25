@@ -357,7 +357,7 @@ function readKnown(st: LiveState, img: PixelSource, t: number, scheme: StickerSc
   const offsets = new Map<number, Pt>();
   const used: FaceSpot[] = [];
   // 色の仲間は前のフレームのマーカーから（このフレームはこれから読む）
-  const refs = colorRefsOf(st.markers, scheme);
+  const refs = colorRefsOf(st.markers, scheme, design);
   for (const [slot, k] of [...st.known].sort((a, b) => b[1].t - a[1].t)) {
     if (used.some((u) => sameFace(u, k.spot))) continue;
     used.push(k.spot);
@@ -619,7 +619,7 @@ export function processAruco(
   // 格子で読む（ライブは liveMarkers の中で読んでいる）: 読めなかったマスを、面の格子（回している途中の層は層の格子）で読む
   if (opts.grid && !liveGrid && r.faces.length) markers = [...markers, ...gridReadFaces(img, r.faces, markers, scheme, design)];
   // 色による補完: 読めたマーカー（ID から色が分かる）の写った色を、そのフレームの色の基準にする
-  if (opts.colorFill !== false && r.faces.length) fillByColor(img, r.faces, frameRefs(trustedColors(markers, scheme)), ringGeometry(design, markerSize(scheme)));
+  if (opts.colorFill !== false && r.faces.length && !design.anyLight) fillByColor(img, r.faces, frameRefs(trustedColors(markers, scheme)), ringGeometry(design, markerSize(scheme)));
   // ID なし追跡: 色で補ったマス（色が合えば）と読めなかったマスに、直前のフレームの同じマスのステッカーを引き継ぐ
   if (opts.idTrack !== false) {
     let tracker = trackers.get(memory);
