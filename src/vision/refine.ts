@@ -1371,10 +1371,13 @@ export class Refiner {
       if (first && !first.inferred && !lead0 && hit(first.start, first.end)) this.confirmEdges.start = !edgeTiming(first, "start", timingOf).sure;
       if (last && !last.inferred && gapEnd === null && hit(last.start, last.end)) this.confirmEdges.end = !edgeTiming(last, "end", timingOf).sure;
     }
-    // 層の回しの読みで回るのを見た手（turnMoves で突き合わせた手）は、推定にしない
-    merged.forEach((m, i) => {
-      if (i >= lead0 && this.turnTimes?.[i]) delete m.inferred;
-    });
+    // 層の回しの読みで回るのを見た手（turnMoves で突き合わせた手）は、前後の手も見えていれば推定にしない。見えない手に挟まれた 1 手は、
+    // 手順の候補がいくつもある所にたまたま合っただけかもしれない（213651 の最後の PLL）
+    const at = this.turnTimes;
+    if (at)
+      merged.forEach((m, i) => {
+        if (i >= lead0 && at[i] && at[i - 1] !== null && at[i + 1] !== null) delete m.inferred;
+      });
     this.curveLastEnd = null;
     this.curveFirstStart = null;
     this.pairStart = this.pairEnd = null;
