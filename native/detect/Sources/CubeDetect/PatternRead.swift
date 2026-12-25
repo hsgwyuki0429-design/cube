@@ -416,7 +416,8 @@ public final class PatternFollower {
     private let framed: Set<Int>
     public let tracker: LatticeTracker
     private var hist: [(t: Double, pose: LatticePose, turn: LatticeTurn?, start: Double)] = []
-    public private(set) var out: LatticeOut?
+    /// 最後の step の当てはめ
+    public private(set) var out = LatticeOut(t: 0)
     /// 模様を読むのにかかった時間の合計（ms。当てはめは入らない）
     public private(set) var readMs = 0.0
 

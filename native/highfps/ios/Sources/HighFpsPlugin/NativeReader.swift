@@ -180,7 +180,7 @@ final class NativeReader {
                 p.buf = nil
                 done()
                 tr = f.tracker
-                out = f.out ?? LatticeOut(t: p.t)
+                out = f.out
             } else { out = tr.step(p.t, p.markers, []) }
             var v: [Double] = [p.t, tr.cam.f, tr.cam.cx, tr.cam.cy, Double(p.markers.count), 0]
             v.reserveCapacity(6 + p.markers.count * 10 + 81 + (quads ? 87 : 0))
