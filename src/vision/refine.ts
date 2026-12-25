@@ -115,8 +115,8 @@ export interface RefineInput {
   confirmCheck?: "all" | "fine" | "off";
   // 1 回目の meet の答えの、つないだ所より後ろ（後ろ向きの手）の確定の手のうち、後ろ向きの最良の仮説が観測と合わなかった観測（矛盾 3 以上が
   // run 個以上、gap ms 以内に並ぶ所）の前後 ms にかかる手を推定にする（時刻・手順・端の確かさは変えない。docs/history.md の「1 回目の meet の
-  // 偽の確定（1×1）」）。省けば MEET_LOST（前後 1 秒）・off: しない（前の通り。URL の ?meetlost=0）
-  meetLost?: { ms: number; run: number; gap?: number } | "off";
+  // 偽の確定（1×1）」）。省けば MEET_LOST（前後 1 秒。高い fps では highFpsMs = 0.3 秒）・off: しない（前の通り。URL の ?meetlost=0）
+  meetLost?: { ms: number; run: number; gap?: number; highFpsMs?: number } | "off";
   // スロットがありえないフレーム（右と左・上と下が同時に見えた: src/track/slotCheck.ts の一部）を
   // 何も見えなかったとして渡す（面の中身は正しいのにキューブ全体の置き方を 1〜2 フレームだけ読み違え、後ろ向きが見失って推定の手になっていた →
   // docs/history.md の「追跡の作り直し」）。省けば確かめる・false: 前の通り（URL の ?slotcheck=0）
@@ -410,8 +410,9 @@ const EMPTY_FRAME: FrameResult = { faces: [], quads: [] };
 // 解き直す（観測は残っているのでフレームは処理し直さない）。録画の画質の実物のソルブで、1 回目は 6 手を推定でつなぐ・終わりを補うだけ
 // だったものが、どちらも推定 0 手で完成までつながった（88 手は正解と同じ）。4 手まででも候補 64 では前向きが見失って悪くなる。
 // Node で 15〜25 秒かかるので、1 回目でつながったときは使わない
-// meetLost の既定: 後ろ向きが観測と合わない観測 1 つの前後 1 秒（RefineInput.meetLost）
-export const MEET_LOST: { ms: number; run: number; gap?: number } = { ms: 1000, run: 1 };
+// meetLost の既定: 後ろ向きが観測と合わない観測 1 つの前後 1 秒（RefineInput.meetLost）。高い fps では前後 0.3 秒: 見失いは一瞬で、
+// 1 秒の中の手は正解と比べて全部合っていた（docs/history.md の「推定の印を狭くする」）
+export const MEET_LOST: { ms: number; run: number; gap?: number; highFpsMs?: number } = { ms: 1000, run: 1, highFpsMs: 300 };
 // 読みの多い観測（ID 8 枚以上）の後ろ向きは候補 32・深く探す仮説 4（既定 128・16）。実物 10 本で答えは同じ、後ろ向きは約半分
 export const RICH: RichOptions = { minIds: 8, beamWidth: 32, deepHyps: 4 };
 export const DEEP_DECODER = { beamWidth: 256, maxMovesPerStep: 4, deepHyps: Infinity, deepAlways: DEFAULT_DECODER.deepAlways };
@@ -1319,11 +1320,12 @@ export class Refiner {
       const joinAt = this.engine.observationLog.filter((o) => o.faces.length)[off.meetAt]?.t ?? Number.POSITIVE_INFINITY;
       const T = off.backLostT;
       const gap = ml.gap ?? 300;
+      const ms = this.highFps ? (ml.highFpsMs ?? ml.ms) : ml.ms;
       const spans: { from: number; to: number }[] = [];
       for (let i = 0; i < T.length; ) {
         let j = i;
         while (j + 1 < T.length && T[j + 1] - T[j] <= gap) j++;
-        if (j - i + 1 >= ml.run) spans.push({ from: T[i] - ml.ms, to: T[j] + ml.ms });
+        if (j - i + 1 >= ml.run) spans.push({ from: T[i] - ms, to: T[j] + ms });
         i = j + 1;
       }
       this.meetLostSpans = spans;
