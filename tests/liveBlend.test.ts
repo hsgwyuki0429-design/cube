@@ -23,9 +23,9 @@ describe("LiveBlend", () => {
   it("読みと続けて食い違い、多数決とも違えば多数決を出し、同じ状態が続いたら戻す", () => {
     const b = new LiveBlend(solvedState(), 300);
     b.push(live("R F"), 1200);
+    for (const t of [1050, 1100, 1150]) b.pushForward({ t, moves: seq("R U"), costs: bad(t) }, START);
+    expect(b.lost).toBe(false); // 3 回までは決めない（前向きは自分で直すことが多い）
     b.pushForward({ t: 1200, moves: seq("R U"), costs: bad(1200) }, START);
-    expect(b.lost).toBe(false); // 1 回だけでは決めない
-    b.pushForward({ t: 1250, moves: seq("R U"), costs: bad(1250) }, START);
     expect(b.lost).toBe(true);
     expect(isState(b.at(1200), "R F")).toBe(true);
     // 前向きが多数決と同じ状態に戻った: 200ms 続いてから

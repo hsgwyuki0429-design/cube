@@ -2,7 +2,8 @@
 // （?nativelive=blend・設定「ライブの読み方」。DOM も three.js も知らない: tests/liveBlend.test.ts・
 // tests/debug/liveSwift.debug.test.ts の変種 blend。docs/history.md の「ライブを Swift の 240fps で動かす下調べ」）。
 // 前向きはふだん多数決より良いが、一度見失うと戻らない。見失いは答えを見ずに、読めたマスとの食い違いで気づく:
-// 前向きの一番よい仮説が最近の観測と続けて食い違い（obsCost）、多数決とも違う状態なら、多数決を出す
+// 前向きの一番よい仮説が最近の観測と続けて食い違い（obsCost）、多数決とも違う状態なら、多数決を出す。速い所では前向きも少しの間食い違うが、
+// たいてい自分で直すので、早く決めすぎない（2 回だと、外れた多数決を長く見せることがあった。docs/history.md の「見失ったと決めるまでの食い違い」）
 import { statesEqual } from "../cube/model";
 import type { ForwardShow } from "../vision/refine";
 import { type DelayInput, DelayLine } from "./liveDelay";
@@ -13,7 +14,7 @@ export interface BlendOptions {
   bad: number; // 合わない観測がこの数以上で、多数決とも違えば見失ったとする
   sameMs: number; // 多数決と同じ状態がこれだけ続いたら、前向きに戻す
 }
-export const DEFAULT_BLEND: BlendOptions = { badCost: 1.5, windowMs: 500, bad: 2, sameMs: 200 };
+export const DEFAULT_BLEND: BlendOptions = { badCost: 1.5, windowMs: 500, bad: 4, sameMs: 200 };
 
 const SLACK_MS = 40; // 前向きの最後のフレームからこれだけは、次が届くまで前向きの状態のまま（細かく行き来しない）
 
