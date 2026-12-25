@@ -27,7 +27,8 @@ import { DEFAULT_REDO } from "../track/shape/layerRedo";
 import type { MarkerObs } from "../track/shape/fit";
 import { type LatticeOut, LatticeTracker, SWIFT_LATTICE } from "../track/shape/lattice";
 import { type PairStep, turnsOf } from "../track/shape/layerPair";
-import { pairTimes } from "../track/shape/pairTimes";
+import { type PairTime, fitUnseen, pairTimes } from "../track/shape/pairTimes";
+import { movesFromTurns } from "../track/shape/turnMoves";
 import { LatticeReader } from "../track/shape/latticeRead";
 import { FitShow, type LiveFit } from "../track/shape/liveFit";
 import { decodeLat, encodeLat } from "../track/shape/latticeWire";
@@ -142,6 +143,10 @@ export interface RefineInput {
   // 手の時刻を、層の回しの読み（src/track/shape/layerPair.ts。Swift が送る）で見えた回し始めと回し終わりに直す（Refiner.timeByPair）。
   // 省けば、読みが届いていれば直す。false で直さない（?pairtiming=0）
   pairTiming?: boolean;
+  // どの面を何回回したかを、層の回しの読みとの突き合わせで決める（src/track/shape/turnMoves.ts。回してすぐ戻した L L' を残し、U2 を 1 手か 2 手か決める）。
+  // 手の時刻も突き合わせた回しから取り、見えた手は推定にしない。省けば、読みが届いていれば決める。そのとき、同じ役目の前の部品は使わない（手: seenApart・sameApart・
+  // mergeQuickRepeats、時刻: 途中の手の curveTiming・firstCurveStart・opposite・layerOrder）。false で前の通り（?turnmoves=0）
+  turnMoves?: boolean;
   // 交わる層の手を挟んで同じ層を 2 回回したとき、後の手の回し始めを間の手の回し終わりより前にしない（keepLayerOrder）。省けば直す。false で前の通り
   layerOrder?: boolean;
   // 2 回目の後ろ向きで評価してよい候補の数（src/track/offline.ts の backwardEvals。省けば DEEP_BACK_EVALS。Infinity で前の通り時間だけ）
@@ -1192,9 +1197,12 @@ export class Refiner {
     const seen1 = apartOpts ? seenApart(moves, startOf, obsLog, apartOpts) : null;
     const sameMs = this.input.sameApart === "off" ? undefined : (this.input.sameApart ?? (this.highFps ? SAME_APART_MS : undefined));
     moves = simplifyMoves(moves, (a, b) => separateMotions(timed0(a), timed0(b), sameMs) || !!seen1?.(a, b));
+    const turned = this.input.turnMoves !== false && this.pairSteps.length ? movesFromTurns(raw, startOf, turnsOf(this.pairSteps)) : null;
+    if (turned) moves = turned.map((x) => x.m);
+    this.turnTimes = turned && turned.map((x) => (x.at?.seen ? x.at : null));
     const timed = moves.map(timeOf);
     // 交わる層の手を挟んだ同じ層の 2 手の時刻の順（keepLayerOrder。RefineInput.layerOrder）
-    this.layerOrdered = this.input.layerOrder === false ? 0 : keepLayerOrder(timed, isolatedLead(timed, this.inspectUntil));
+    this.layerOrdered = turned || this.input.layerOrder === false ? 0 : keepLayerOrder(timed, isolatedLead(timed, this.inspectUntil));
     const seen2 = apartOpts ? seenApart(timed, startOf, obsLog, apartOpts) : null;
     // インスペクション中に離れて残った最初の手はタイムの端にしない: 手順には残す（状態がつながるように）が inferred にし、時刻は
     // タイムの始まり（次の手の回し始め）に寄せる
@@ -1268,7 +1276,7 @@ export class Refiner {
     // 最初（最後）にある同じ軸の手のまとまりに両方の面の手があれば（D' U' など）、反対の面の層の動きも見る。
     // 同じ軸の手は順番を入れ替えても同じ状態になるので、間の状態が見えない（速い・指で隠れた）と「U D' U2」が
     // 「D' U'」と読まれ、本当は先に動いた U の層を見落とす。まとまりに反対の面の手がなければ、その層は動いていない
-    if (first && !first.inferred && !rawStart && bothFacesAt(timed, lead0, 1)) {
+    if (!turned && first && !first.inferred && !rawStart && bothFacesAt(timed, lead0, 1)) {
       const o = this.opposite(first);
       const tm = this.engine.timing(o);
       if (tm?.moved) {
@@ -1276,7 +1284,7 @@ export class Refiner {
         if (s < first.start && s > first.start - OPPOSITE_WINDOW_MS) Object.assign(first, { start: s, exact: true });
       }
     }
-    if (last && !last.inferred && !rawEnd && bothFacesAt(timed, timed.length - 1, -1)) {
+    if (!turned && last && !last.inferred && !rawEnd && bothFacesAt(timed, timed.length - 1, -1)) {
       const o = this.opposite(last);
       const tm = this.engine.timing(o);
       if (tm?.moved) {
@@ -1323,7 +1331,8 @@ export class Refiner {
     if (first) first.start = clampEarlyStart(first.start, first.end, first.exact, this.inspectUntil);
     this.edgeInfo = { startByLayer, endByLayer, endByLooks };
     for (let i = 0; i < lead0; i++) Object.assign(timed[i], { inferred: true, start: first.start, end: first.start, exact: false });
-    const merged = mergeQuickRepeats(timed, undefined, undefined, (a, b) => separateMotions(a, b, sameMs) || !!seen2?.(a, b)).map((m) => ({ move: m.move, orient: m.orient, start: m.start, end: Math.max(m.start, m.end), exact: m.exact, ...(m.inferred ? { inferred: true } : {}) }));
+    const repeats = turned ? timed : mergeQuickRepeats(timed, undefined, undefined, (a, b) => separateMotions(a, b, sameMs) || !!seen2?.(a, b));
+    const merged = repeats.map((m) => ({ move: m.move, orient: m.orient, start: m.start, end: Math.max(m.start, m.end), exact: m.exact, ...(m.inferred ? { inferred: true } : {}) }));
     // confirmCheck: 時刻・手順は変えず、確定の手に推定の印を付ける（all: 全部・fine: 1 回目の前向きの最良と違う区間にかかる手）。端の手に
     // 付けても、端の時刻の確かさは今の流れのまま（画素の差 refineEnd で確かになった端も確かのまま）。edgeTiming（側面のマスで層の動きを
     // 見た）だけで決めると、7 本中 5 本で終わりが不確かになった（docs/history.md の「偽の確定の確かめ」）。調べるために、edgeTiming で
@@ -1362,6 +1371,13 @@ export class Refiner {
       if (first && !first.inferred && !lead0 && hit(first.start, first.end)) this.confirmEdges.start = !edgeTiming(first, "start", timingOf).sure;
       if (last && !last.inferred && gapEnd === null && hit(last.start, last.end)) this.confirmEdges.end = !edgeTiming(last, "end", timingOf).sure;
     }
+    // 層の回しの読みで回るのを見た手（turnMoves で突き合わせた手）は、前後の手も見えていれば推定にしない。見えない手に挟まれた 1 手は、
+    // 手順の候補がいくつもある所にたまたま合っただけかもしれない（213651 の最後の PLL）
+    const at = this.turnTimes;
+    if (at)
+      merged.forEach((m, i) => {
+        if (i >= lead0 && at[i] && at[i - 1] !== null && at[i + 1] !== null) delete m.inferred;
+      });
     this.curveLastEnd = null;
     this.curveFirstStart = null;
     this.pairStart = this.pairEnd = null;
@@ -1396,7 +1412,7 @@ export class Refiner {
       merged[merged.length - 1].end = this.curveLastEnd;
     }
     // 最初の手の回し始めが決まらなかったのが、その手の層の回転から決まった（インスペクション中の離れた手・推定・範囲の前からの手・打ち消し合って消えた手には使わない）
-    if (this.curveFirstStart !== null && res.start !== null && this.curveFirstStart < res.start && !first.exact && !lead0 && !beforeWindow && !rawStart && !rawStartUnsure) {
+    if (!turned && this.curveFirstStart !== null && res.start !== null && this.curveFirstStart < res.start && !first.exact && !lead0 && !beforeWindow && !rawStart && !rawStartUnsure) {
       res.start = merged[0].start = this.curveFirstStart;
       merged[0].exact = true;
       res.startUncertain = false;
@@ -1404,6 +1420,7 @@ export class Refiner {
     if (this.pairStart !== null && res.start !== null && !lead0 && !beforeWindow && !rawStart && !rawStartUnsure && !merged[0].inferred) {
       res.start = merged[0].start = Math.min(this.pairStart, merged[0].end);
       merged[0].exact = true;
+      if (turned) res.startUncertain = false; // 回り始めから途切れずに見えた
     }
     if (this.pairEnd !== null && res.end !== null && gapEnd === null && !rawEnd && !rawEndUnsure && !merged[merged.length - 1].inferred) {
       const m = merged[merged.length - 1];
@@ -1451,6 +1468,7 @@ export class Refiner {
       const p = c?.pts[c.pts.length - 1];
       if (p && p[0] > moves[li].end && p[1] >= LAST_CURVE_DONE && p[1] <= 2 - LAST_CURVE_DONE / 2) this.curveLastEnd = p[0];
     }
+    if (this.turnTimes) return; // 途中の手は、突き合わせた回しの時刻（timeByPair）
     for (const c of mo.curves) {
       if (c.i === 0 || c.i === moves.length - 1) continue;
       const m = moves[c.i];
@@ -1462,13 +1480,14 @@ export class Refiner {
       this.curveTimed++;
     }
   }
+  private turnTimes: (PairTime | null)[] | null = null; // turnMoves で突き合わせた、見えた回しの時刻
   pairTimed = 0; // 層の回しの読みで時刻を直した手
   private pairEnd: number | null = null;
   private pairStart: number | null = null;
   // RefineInput.pairTiming: 手の時刻を、層の回しの読み（layerPair.ts）で見えた回し始めと回し終わりに直す。タイムの端は、今の答えから
   // PAIR_EDGE_MS より離れたら使わない（取り違えた手で端を動かさない）
   private timeByPair(moves: RefinedMove[]): void {
-    const at = pairTimes(moves, turnsOf(this.pairSteps));
+    const at = this.turnTimes ? fitUnseen(moves, this.turnTimes) : pairTimes(moves, turnsOf(this.pairSteps));
     this.pairTimed = at.filter(Boolean).length;
     this.pairStart = this.pairEnd = null;
     moves.forEach((m, i) => {

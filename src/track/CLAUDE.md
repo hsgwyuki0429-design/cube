@@ -14,6 +14,7 @@
 - 回転途中の形の手がかり（`Observation.turns`・`turnHint`）: 量が合わなければ `turnCost`、軸がなければ `turnAxisCost` を足すだけ
 - 結果を整える `simplifyMoves`（`merge.ts`）: 同じ面の手をまとめ、打ち消し合えば除く。層が止まったのをフレームで見た無駄な動きは残す（`separateMotions`）。精密解析は、同じ面の 2 手の間の
   状態を 2 面以上見えた観測がはっきり見ていれば、まとめずに残す（`seenApart`）。高い fps では、間で層が 100ms より長く止まった同じ向きの 2 手（D' D' など）も残す（`sameApart`）。`RefineResult.raw` もまとめた後なので、途中の状態は読みと合わないことがある
+- ネイティブ版の精密解析は、1 手か 2 手か（`U2` と `U U`）・回してすぐ戻した手（`L L'`）を、上の決まりの代わりに `shape/turnMoves.ts` で決める（`RefineInput.turnMoves`）: デコーダの答えと層の回しの読みの並びを突き合わせ、同じだけ状態が変わるいちばん短い区間を見えた回しに置き換える。状態は変えず、最初の手の前・最後の手の後には足さない。手の時刻もその回しから取り、見えなかった手は前後の見えた手の間に収める（`fitUnseen`）。回るのが見えた手は、前後の手も見えていれば推定（`inferred`）にしない。このとき `seenApart`・`sameApart`・`mergeQuickRepeats`・途中の手の `curveTiming`・`firstCurveStart`・`opposite`・`keepLayerOrder` は使わない（層の読みが届かないときだけ）→「1 手か 2 手かを、見えた回しで決める」
 
 ## ライブだけの部品
 

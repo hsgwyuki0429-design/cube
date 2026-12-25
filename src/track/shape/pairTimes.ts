@@ -71,11 +71,23 @@ export function pairTimes(moves: readonly TimedMove[], turns: readonly PairTurn[
     if (Math.abs(mid(x) - mid(moves[i])) > Math.abs(mid(y) - mid(moves[i + 1]))) at[i] = null;
     else at[i + 1] = null;
   }
-  // 見えなかった手は、交わる層を回した前後の見えた手の間に収める（重なっては回せない）
+  return fitUnseen(moves, at);
+}
+/** 見えなかった手は、前後の見えた手の間に収める（交わる層は、前の層が回し終わらないと回せない） */
+export function fitUnseen(moves: readonly TimedMove[], at: readonly (PairTime | null)[]): (PairTime | null)[] {
+  // i から dir の向きに、いちばん近い見えた手。間に交わる層の手がなければ、同時に回せるので使わない
+  const near = (i: number, dir: 1 | -1): PairTime | null => {
+    let crossed = false;
+    for (let j = i + dir; j >= 0 && j < moves.length; j += dir) {
+      crossed ||= !sameAxis(moves[j], moves[i]);
+      if (crossed && at[j]) return at[j];
+    }
+    return null;
+  };
   return at.map((x, i) => {
     if (x) return x;
-    const lo = i > 0 && at[i - 1] && !sameAxis(moves[i - 1], moves[i]) ? at[i - 1]!.end : Number.NEGATIVE_INFINITY;
-    const hi = i + 1 < moves.length && at[i + 1] && !sameAxis(moves[i], moves[i + 1]) ? at[i + 1]!.start : Number.POSITIVE_INFINITY;
+    const lo = near(i, -1)?.end ?? Number.NEGATIVE_INFINITY;
+    const hi = near(i, 1)?.start ?? Number.POSITIVE_INFINITY;
     if (hi - lo < FIT_MS) return null;
     const start = Math.min(Math.max(moves[i].start, lo), hi - FIT_MS);
     const end = Math.max(Math.min(moves[i].end, hi), start + FIT_MS);
