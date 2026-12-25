@@ -3,7 +3,7 @@ import type { MarkerObs, Pose } from "../src/track/shape/fit";
 import { type LatticeTurn, SLOTS, SlotProj, markerKind, projectSlots } from "../src/track/shape/lattice";
 import { FitTrail, type LiveFit, LiveFitter, TurnKeeper } from "../src/track/shape/liveFit";
 import { expRot, mulRR } from "../src/track/shape/fit";
-import { fitBlocks } from "../src/ui/fitShow";
+import { cornersOf, dotsOf, fitBlocks } from "../src/ui/fitShow";
 
 const W = 1280;
 const H = 720;
@@ -53,6 +53,24 @@ describe("映像に重ねるキューブの線", () => {
       const pts = outlinePts(got!);
       for (const [x, y] of outlinePts(fit(turn))) expect(Math.min(...pts.map((p) => Math.hypot(p[0] - x, p[1] - y)))).toBeLessThan(1);
     }
+  });
+
+  it("角の線は辺の一部だけ。点は、読めたマスの真ん中に読めた面の色で出る", () => {
+    const c = cornersOf([[0, 0], [10, 0], [10, 10], [0, 10]]);
+    expect(c).toHaveLength(4);
+    expect(c[0]).toEqual([[0, 2], [0, 0], [2, 0]]);
+    const colors = ["U", "R", "F", "D", "L", "B"];
+    const ms = markers(null);
+    const got = new LiveFitter().step(0, W, H, ms, [])!;
+    const dots = dotsOf(got, colors);
+    expect(dots).toHaveLength(ms.length * 3);
+    ms.forEach((m, i) => {
+      const d = dots[i * 3 + 2];
+      expect(d.color).toBe(colors[Math.floor(m.id / 9)]);
+      const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
+      expect(mean(d.quad.map((p) => p[0]))).toBeCloseTo(mean([0, 2, 4, 6].map((k) => m.corners[k])), 6);
+    });
+    expect(dotsOf(fit(null), colors)).toEqual([]); // 読めたマスが分からなければ点は出さない
   });
 
   it("映っているフレームの撮影時刻にいちばん近い当てはめを出し、離れていれば出さない", () => {

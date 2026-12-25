@@ -14,6 +14,7 @@ export interface LiveFit {
   pose: Pose;
   turn: LatticeTurn | null;
   held: boolean; // このフレームでは合うマーカーが足りず、前の姿勢のまま
+  marks?: MarkerObs[]; // このフレームで読めたマーカー（端末に残す列 fitTape.ts には入れない）
 }
 
 // 当てはめ 1 回分の答えから（見失っていれば null）
@@ -113,7 +114,8 @@ export class TurnKeeper {
 export class FitShow {
   private readonly keeper = new TurnKeeper();
   step(t: number, cam: Camera, out: LatticeOut, markers: MarkerObs[]): LiveFit | null {
-    return this.keeper.step(fitFrom(t, cam, out), (f) => latticeCost(cam, f.pose, f.turn, markers, []).cost);
+    const fit = this.keeper.step(fitFrom(t, cam, out), (f) => latticeCost(cam, f.pose, f.turn, markers, []).cost);
+    return fit && { ...fit, marks: markers };
   }
   /** Swift の読み 1 枚から。四角も使った 2 つ目の当てはめ（見えた通りの 3D 用）があればそちら */
   of(fr: LatFrame): LiveFit | null {
