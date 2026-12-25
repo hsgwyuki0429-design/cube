@@ -7,6 +7,7 @@ import { STICKERS } from "../aruco/design";
 import { type SolveRecording, controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
 import { timerStore } from "../app/timer";
+import { camTrial } from "../app/camLook";
 import { lastPlays } from "../app/clipLog";
 import { BUILD } from "../app/version";
 
@@ -44,6 +45,7 @@ export function recordingMeta(cap: SolveRecording): Record<string, unknown> {
     clipPlays: lastPlays(), // 「動画と比べる」の直近の再生で、動画が飛んだ・止まった所（src/app/clipLog.ts）
     rests: controller.perf.rests.filter((r) => (r.t1 ?? Infinity) >= cap.input.from),
     framePath: controller.framePath(),
+    ...(camTrial().rows.length ? { camTrial: camTrial().rows } : {}), // カメラの撮り方の比べの結果（src/app/camLook.ts）
     nativeLive: nativeLiveMode(), // ライブの読み方（off・thin・team・blend: src/native/nativeReads.ts）
     liveDelay: liveDelayMs(!!controller.native), // 計測中のライブの 3D を遅らせた長さ（ms）
     // 3D に出したもの・見失いの切り替え・前向きの遅れ（src/ui/liveDelay.ts の ShownLog）。このソルブのものだけ

@@ -13,6 +13,7 @@ import { type CameraInfo, CameraSource, cameraErrorMessage, listCameras } from "
 import { type CameraPace, type NativeStream, discardNative, nativeRecStart, nativeRecStop, startNativeStream, useNativeCamera } from "../native/nativeCamera";
 import { type NativeReads, ReadsCollector, jsRecOn, latticeQuadsOn, nativeLiveGap, nativeLiveMode, nativeLiveOn, nativeLiveTeam, nativeReadOn, startNativeReads } from "../native/nativeReads";
 import { type NativeReadStats, isNative } from "../native/highFps";
+import { CAM_LOOKS, type CamLookName, addTrialRow, camLookNow, camTrial, readScore } from "./camLook";
 import { lensFocalOf, nativeCameraNote, requestedFacing } from "./cameraPick";
 import { type Lab, NAMED_COLORS } from "../vision/color";
 import type { PipelineConfig } from "../vision/pipeline";
@@ -282,6 +283,7 @@ class Controller {
   preview = false;
   private closing = 0; // 止めたソルブの録画・読みの残りを受け取っている数
   private pace: CameraPace = "full";
+  private look: CamLookName = "auto"; // カメラの撮り方（src/app/camLook.ts）
   private syncPace(): void {
     const free = this.liveRest.stopped && !this.session && !this.closing;
     // 記録を取っていない間（スクランブル中など）は、撮る速さを半分にして、3D 再生の材料の当てはめも休む（続けて解くと熱で遅くなる）
@@ -292,6 +294,10 @@ class Controller {
     // 映像は iPhone が直接映し、ライブも Swift の読みで回っている間は、JS へは少なく渡す
     const reading = !!this.liveReads && performance.now() - this.liveReadAt < LIVE_READ_STALL_MS;
     this.native?.setPace(pace, this.preview && reading, recording || this.fitOn);
+    // 撮り方は記録を取り始める前に決めて、途中では替えない（明るさが落ち着くまで少しかかる）。ライトは記録を取っている間だけ
+    if (!recording) this.look = camLookNow();
+    const { maxShutter, bias, torch } = CAM_LOOKS[this.look];
+    this.native?.setLook({ maxShutter, bias, torch: recording ? torch : 0 });
     this.liveReads?.setPoll(pace === "rest" ? REST_POLL_MS : this.fitOn ? FIT_POLL_MS : undefined);
   }
 
@@ -1051,6 +1057,7 @@ class Controller {
         ...(nativeRec ? { native: nativeRec.then((rec) => (rec ? { rec, clock: nativeClock } : null)) } : {}),
         ...(session.reads ? { nativeReads: { info: session.reads.info, stats: readStats, client: session.reads.stats(), offsetMs: session.reads.offsetMs(), data: session.collector?.all ?? [], arrived: session.collector?.arrived ?? [], ...(session.ownReads ? {} : { shared: true }) } } : {}),
       };
+      const look = this.look;
       this.lastRecording = cap;
       cap.settled = motionDone;
       const endAt = performance.now();
@@ -1060,7 +1067,10 @@ class Controller {
           cap.waitMs = Math.round(performance.now() - endAt);
           if (quickAt !== undefined) cap.quickMs = Math.round(quickAt - firstAt);
           // 書き出しは 3D の材料がそろってから作る
-          void motionDone.then(() => this.onCaptureSettled?.(cap));
+          void motionDone.then(async () => {
+            await this.noteTrial(cap, look).catch((e) => console.warn("撮り方の比べを残せませんでした", e));
+            this.onCaptureSettled?.(cap);
+          });
         },
         (e) => {
           cap.error = errorText(e);
@@ -1116,6 +1126,18 @@ class Controller {
         },
       );
     });
+  }
+
+  // 撮り方の比べ（src/app/camLook.ts）の途中なら、このソルブの読みを残す
+  private async noteTrial(cap: SolveRecording, look: CamLookName): Promise<void> {
+    if (!camTrial().on || !cap.live || !cap.nativeReads || !cap.native) return;
+    const rec = (await cap.native)?.rec;
+    const { data, offsetMs } = cap.nativeReads;
+    const score = rec?.look ? readScore(data, offsetMs, cap.live.startT, cap.live.endT) : null;
+    if (!rec || !score) return;
+    const done = addTrialRow({ look, at: Date.now(), ...score, shutter: rec.shutter, iso: rec.iso, torch: rec.look?.torch, thermal: rec.thermal?.at(-1) });
+    this.syncPace(); // 次の撮り方に
+    if (done) this.toast("撮り方の比べが終わりました。このソルブを「送る」と、全部の結果が届きます", 8000);
   }
 
   cancelAnalysis(): void {

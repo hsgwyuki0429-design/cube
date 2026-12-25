@@ -1,8 +1,9 @@
 // 設定の「開発・試し用」: 書き出し・スマートキューブ・ネイティブ版の試し（ふだんは触らない）
 import { useState } from "preact/hooks";
+import { CAM_LOOKS, type CamLookName, LOOK_NAMES, TRIAL_SOLVES, type TrialRow, camTrial, chosenLook, setChosenLook, setTrialOn, trialTable } from "../app/camLook";
 import { controller } from "../app/controller";
 import { isNative } from "../native/highFps";
-import { camLockDenom, nativeCamOn, nativeViewOn, setCamLockDenom, setNativeCamOn, setNativeViewOn } from "../native/nativeCamera";
+import { nativeCamOn, nativeViewOn, setNativeCamOn, setNativeViewOn } from "../native/nativeCamera";
 import { type NativeLiveMode, liveDelayMs, nativeLiveMode, setLiveDelayMs, setNativeLiveMode } from "../native/nativeReads";
 import { Card, Field, Switch, Toggle } from "./settingsParts";
 import { SmartCubeCard } from "./SmartCubeCard";
@@ -34,10 +35,14 @@ const restartCamera = () => {
   void controller.startCamera();
 };
 
+const trialText = (rows: TrialRow[]): string =>
+  rows.length ? `。${rows.length} / ${TRIAL_SOLVES} 本済み。1 枚に読めたマスの数: ${trialTable(rows).map((r) => `${CAM_LOOKS[r.look].label} ${r.markers.toFixed(1)}`).join("・")}` : "";
+
 function NativeCards() {
   const [cam, setCam] = useState(nativeCamOn());
   const [view, setView] = useState(nativeViewOn());
-  const [lock, setLock] = useState(camLockDenom());
+  const [look, setLook] = useState(chosenLook());
+  const [trial, setTrial] = useState(camTrial());
   const [live, setLive] = useState(nativeLiveMode());
   const [delay, setDelay] = useState(liveDelayMs());
   return (
@@ -94,21 +99,31 @@ function NativeCards() {
             <option value="500">0.5 秒</option>
           </select>
         </Field>
-        <Field label="カメラの固定" desc="シャッターをこの速さに、ピントと色合いをその時の値で止めます。ぶれは減り、暗い所ではざらつきます">
+        <Field label="カメラの撮り方" desc="ふだんは自動のままに。ライトはインスペクションから止めるまで点きます（照り返しと熱に注意）">
           <select
-            value={String(lock)}
+            value={look}
+            disabled={trial.on}
             onChange={(e) => {
-              const n = Number((e.target as HTMLSelectElement).value);
-              setCamLockDenom(n);
-              setLock(n);
-              restartCamera();
+              const n = (e.target as HTMLSelectElement).value as CamLookName;
+              setChosenLook(n);
+              setLook(n);
             }}
           >
-            <option value="0">しない</option>
-            <option value="500">1/500 秒</option>
-            <option value="1000">1/1000 秒</option>
-            <option value="2000">1/2000 秒</option>
+            {LOOK_NAMES.map((n) => (
+              <option key={n} value={n}>
+                {CAM_LOOKS[n].label}
+              </option>
+            ))}
           </select>
+        </Field>
+        <Field label="撮り方を自動で比べる" desc={`オンにして、いつも通り ${TRIAL_SOLVES} 本解くだけです。ソルブごとに上の 4 つの撮り方を順番に替え（ライトが点く回もあります）、どれだけ読めたかを残します。終わると自動に戻ります${trialText(trial.rows)}`}>
+          <Switch
+            on={trial.on}
+            onChange={(on) => {
+              setTrialOn(on);
+              setTrial(camTrial());
+            }}
+          />
         </Field>
       </Card>
       <UploadCard />

@@ -192,8 +192,9 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     #if targetEnvironment(simulator)
     private let fake = FakeCamera()
     #endif
-    /// カメラの固定（lock）で決めた値。書き出しのメタデータに入る（recStop・stop の lock）
-    private(set) var lockInfo: [String: Any] = [:]
+    // 撮り方（setLook）のシャッターの上限（秒。0 = 撮る fps のまま）と、変えられなかった理由
+    private var maxShutter = 0.0
+    private var lookError: String?
     /// 撮ったフレームごとに呼ぶ（カメラの queue の上で。重い処理は別の queue に回すこと: DetectBench.swift）
     var frameHook: ((CVPixelBuffer, Double) -> Void)?
 
@@ -253,6 +254,10 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         device.activeVideoMinFrameDuration = d
         device.activeVideoMaxFrameDuration = d
         if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+        // 露出と色合いは、前に止めた設定が端末に残ることがある（12/25 の実機: 固定をやめた次のソルブも 1/2000 秒のままだった）ので、いつも自動に戻す
+        if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+        if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { device.whiteBalanceMode = .continuousAutoWhiteBalance }
+        device.setExposureTargetBias(0, completionHandler: nil)
         // 倍率は形式を決めた後に（形式を変えると 1 に戻る）
         let factor = max(device.minAvailableVideoZoomFactor, min(device.maxAvailableVideoZoomFactor, CGFloat(crop)))
         device.videoZoomFactor = factor
@@ -281,45 +286,50 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         session.startRunning()
     }
 
-    /// カメラを固定する（既定は使わない: 設定の「カメラの固定」・?camlock=）。自動の露出・ピント・色合いが落ち着くのを after 秒待ってから:
-    /// - シャッター: shutter 秒（1/1000 など。速い回転のぶれを減らす）。明るさは今の自動の露出と同じになるように ISO を上げる（上限で頭打ち = 暗くなる: dark）
-    /// - ピント・色合い（ホワイトバランス）: その時の値で止める（ソルブ中に手が入っても変わらない）
-    func lock(shutter: Double, focus: Bool, whiteBalance: Bool, after: Double) {
-        queue.asyncAfter(deadline: .now() + after) {
-            guard let d = self.device else { return }
-            var info: [String: Any] = ["requested": ["shutter": shutter, "focus": focus, "whiteBalance": whiteBalance]]
+    /// 撮り方（設定の「カメラの撮り方」・自動の比べ: src/app/camLook.ts）。露出はいつも自動で、その決め方だけを変える:
+    /// - maxShutter: シャッターの上限（秒。0 = 撮る fps のまま）。足りない明るさは iPhone が ISO を上げて補う
+    /// - bias: 明るさの目標（EV。−1 で半分の明るさ。照り返しで白く飛ぶのを減らす）
+    /// - torch: ライトの強さ（0〜1。0 = 消す）。熱いと iPhone が断ることがあるので、実際の強さは recStop の look で見る
+    func setLook(maxShutter: Double, bias: Double, torch: Double, done: @escaping ([String: Any]) -> Void) {
+        queue.async {
+            guard let d = self.device else { return done([:]) }
+            self.maxShutter = maxShutter
+            self.lookError = nil
             do {
                 try d.lockForConfiguration()
-                if shutter > 0, d.isExposureModeSupported(.custom) {
-                    let f = d.activeFormat
-                    let cur = CMTimeGetSeconds(d.exposureDuration)
-                    let curIso = d.iso
-                    let frame = CMTimeGetSeconds(d.activeVideoMinFrameDuration)
-                    let dur = max(CMTimeGetSeconds(f.minExposureDuration), min(min(CMTimeGetSeconds(f.maxExposureDuration), frame), shutter))
-                    let want = curIso * Float(cur / dur)
-                    let iso = max(f.minISO, min(f.maxISO, want))
-                    d.setExposureModeCustom(duration: CMTimeMakeWithSeconds(dur, preferredTimescale: 1_000_000), iso: iso, completionHandler: nil)
-                    info["shutter"] = dur
-                    info["iso"] = Double(iso)
-                    info["autoShutter"] = cur
-                    info["autoIso"] = Double(curIso)
-                    info["dark"] = want > f.maxISO
-                }
-                if focus, d.isFocusModeSupported(.locked) {
-                    d.focusMode = .locked
-                    info["lens"] = Double(d.lensPosition)
-                }
-                if whiteBalance, d.isWhiteBalanceModeSupported(.locked) {
-                    d.whiteBalanceMode = .locked
-                    let g = d.deviceWhiteBalanceGains
-                    info["wb"] = [Double(g.redGain), Double(g.greenGain), Double(g.blueGain)]
-                }
+                self.capShutter(d)
+                d.setExposureTargetBias(max(d.minExposureTargetBias, min(d.maxExposureTargetBias, Float(bias))), completionHandler: nil)
+                NativeCamera.setTorch(d, Float(torch))
                 d.unlockForConfiguration()
             } catch {
-                info["error"] = error.localizedDescription
+                self.lookError = error.localizedDescription
             }
-            self.lockInfo = info
+            done(self.lookNow(d))
         }
+    }
+
+    // シャッターの上限（lockForConfiguration の中で）。形式の出せる範囲の外を渡すと落ちるので、範囲の中のときだけ
+    private func capShutter(_ d: AVCaptureDevice) {
+        let frame = CMTime(value: 1000, timescale: CMTimeScale(chosen.fps * 1000))
+        let top = maxShutter > 0 ? CMTimeMinimum(frame, CMTimeMakeWithSeconds(maxShutter, preferredTimescale: 1_000_000)) : frame
+        if CMTimeCompare(top, d.activeFormat.minExposureDuration) >= 0, CMTimeCompare(top, d.activeFormat.maxExposureDuration) <= 0 { d.activeMaxExposureDuration = top }
+    }
+
+    // ライト（lockForConfiguration の中で）
+    private static func setTorch(_ d: AVCaptureDevice, _ level: Float) {
+        guard d.hasTorch else { return }
+        if level > 0 {
+            if d.isTorchAvailable, d.isTorchModeSupported(.on) { try? d.setTorchModeOn(level: min(1, level)) }
+        } else if d.torchMode != .off, d.isTorchModeSupported(.off) {
+            d.torchMode = .off
+        }
+    }
+
+    // 今の撮り方（頼んだシャッターの上限・明るさの目標・実際に点いているライトの強さ）
+    private func lookNow(_ d: AVCaptureDevice) -> [String: Any] {
+        var r: [String: Any] = ["maxShutter": maxShutter, "bias": Double(d.exposureTargetBias), "torch": d.hasTorch && d.torchMode == .on ? Double(d.torchLevel) : 0]
+        if let e = lookError { r["error"] = e }
+        return r
     }
 
     /// 撮る速さを変える（1 秒 want 枚。形式の出せる範囲と、始めたときの fps まで）。リザルト画面を見ている間など、全部のフレームが要らないときに
@@ -343,8 +353,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         let t = CMTime(value: 1000, timescale: CMTimeScale(fps * 1000))
         // いつも 最小 ≦ 最大 になる順番で
         if fps < now {
-            let top = CMTime(value: 1000, timescale: CMTimeScale(chosen.fps * 1000))
-            if CMTimeCompare(top, d.activeFormat.minExposureDuration) >= 0, CMTimeCompare(top, d.activeFormat.maxExposureDuration) <= 0 { d.activeMaxExposureDuration = top }
+            capShutter(d)
             d.activeVideoMaxFrameDuration = t
             d.activeVideoMinFrameDuration = t
         } else {
@@ -414,9 +423,9 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 r["shutter"] = CMTimeGetSeconds(d.exposureDuration)
                 r["iso"] = Double(d.iso)
                 r["lensPosition"] = Double(d.lensPosition)
+                r["look"] = self.lookNow(d)
             }
             if let k = self.intrinsic { r["intrinsics"] = ["fx": k.fx, "cx": k.cx, "cy": k.cy] }
-            if !self.lockInfo.isEmpty { r["lock"] = self.lockInfo }
             guard self.recStarted, let u = self.recUrl else { return completion(r) }
             i.markAsFinished()
             w.finishWriting {
@@ -431,6 +440,10 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     func stop(completion: @escaping ([String: Any]) -> Void) {
         recStop { rec in
             self.queue.async {
+                if let d = self.device, (try? d.lockForConfiguration()) != nil {
+                    NativeCamera.setTorch(d, 0)
+                    d.unlockForConfiguration()
+                }
                 self.session.stopRunning()
                 #if targetEnvironment(simulator)
                 self.fake.stop()
