@@ -169,3 +169,33 @@ final class MarkerScaleTests: XCTestCase {
         }
     }
 }
+
+final class PlacementTests: XCTestCase {
+    // シールの貼った位置を直す（src/track/shape/placement.ts の straighten と同じ数になる: tests/placement.test.ts）
+    func testStraighten() {
+        let c = LiveDetector.straighten([100, 100, 140, 104, 138, 146, 97, 141], 0.1, -0.2, 0.15)
+        for (a, b) in zip(c, [92.037, 114.843, 132.456, 113.091, 136.036, 154.797, 95.617, 156.549]) { XCTAssertEqual(a, b, accuracy: 0.001) }
+    }
+
+    // 表の、その ID の分だけが直り、表がなければ（ずれが 0 なら）何も変わらない
+    func testPlacedDetect() throws {
+        guard let dir = ProcessInfo.processInfo.environment["CUBEDETECT_FIXTURES"] else { throw XCTSkip("CUBEDETECT_FIXTURES がない") }
+        for f in try loadFixtures(dir) where f.region == nil {
+            let plain = LiveDetector(shrinkSide: .infinity), zero = LiveDetector(shrinkSide: .infinity), placed = LiveDetector(shrinkSide: .infinity)
+            zero.placement = [Double](repeating: 0, count: 162)
+            f.rgba.withUnsafeBufferPointer { p in
+                let img = PackedImage(data: p.baseAddress!, width: f.width, height: f.height, rowBytes: f.width * 4)
+                let a = plain.detect(img), z = zero.detect(img)
+                XCTAssertEqual(a.map(\.corners), z.map(\.corners), f.name)
+                guard let first = a.first else { return }
+                var table = [Double](repeating: 0, count: 162)
+                table[first.id * 3] = 0.1
+                table[first.id * 3 + 2] = 0.05
+                placed.placement = table
+                let b = placed.detect(img)
+                XCTAssertEqual(a.map(\.id), b.map(\.id), f.name)
+                for (m, g) in zip(a, b) { XCTAssertEqual(g.corners, m.id == first.id ? LiveDetector.straighten(m.corners, 0.1, 0, 0.05) : m.corners, f.name) }
+            }
+        }
+    }
+}

@@ -7,6 +7,7 @@ import { isNative } from "../native/highFps";
 import { nativeCamOn, nativeViewOn, setNativeCamOn, setNativeViewOn } from "../native/nativeCamera";
 import { type NativeLiveMode, liveDelayMs, nativeLiveMode, setLiveDelayMs, setNativeLiveMode } from "../native/nativeReads";
 import { Card, Field, Switch, Toggle } from "./settingsParts";
+import { PlaceLearn } from "./PlaceLearn";
 import { SmartCubeCard } from "./SmartCubeCard";
 import { UploadCard } from "./UploadCard";
 
@@ -54,6 +55,7 @@ function StickerCard() {
           ))}
         </select>
       </Field>
+      {isNative() && <PlaceLearn key={size} />}
     </Card>
   );
 }
