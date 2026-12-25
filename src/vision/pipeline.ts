@@ -33,6 +33,8 @@ export interface PipelineConfig {
   arucoRegion?: boolean;
   // ステッカーの中のマーカーの配置（src/aruco/design.ts の key。standard = 今の 1 個。half・third は比べる用）
   arucoDesign?: string;
+  // シールの貼った位置（src/aruco/placed.ts）。精密解析が録画を JS で読むときに、当てはめに渡す四隅を直す（Swift の読みは Swift が直して送る）
+  placement?: number[];
   // 回転途中の形状認識で回している層と角度を求め、追跡の手がかりにする（既定 true。src/aruco/turn.ts）
   arucoTurn?: boolean;
   // 回転途中の形状認識を、層が回っていそうなフレーム（面の格子から外れたマーカーが 2 枚以上か、層を分けた面がある）だけに掛ける。

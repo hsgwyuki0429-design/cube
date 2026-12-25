@@ -4,6 +4,7 @@
 // 解析の設定は書き出しから取る）。映像は端末の外に勝手に送らない: 書き出すのは利用者がボタンを押したときだけ
 import { liveDelayMs, nativeLiveMode } from "../native/nativeReads";
 import { STICKERS } from "../aruco/design";
+import { placementNow } from "../aruco/placed";
 import { type SolveRecording, controller } from "../app/controller";
 import { settingsStore } from "../app/settings";
 import { timerStore } from "../app/timer";
@@ -30,6 +31,7 @@ export function recordingMeta(cap: SolveRecording): Record<string, unknown> {
     url: location.search,
     // ステッカーのマーカーの配置（STICKERS。精密解析の入力の pipeline.arucoDesign と同じ。手元の解析し直しはこれに従う）
     stickers: STICKERS.arucoDesign,
+    ...(placementNow() ? { placement: placementNow() } : {}), // シールの貼った位置（src/aruco/placed.ts。nativeReads の四隅はこれで直した後のもの）
     device: { ua: navigator.userAgent, cores: navigator.hardwareConcurrency ?? 0, dpr: window.devicePixelRatio, screen: [screen.width, screen.height] },
     camera: st.cameraInfo,
     stats: st.stats,

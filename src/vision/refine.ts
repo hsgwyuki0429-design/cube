@@ -39,6 +39,7 @@ import { gridReadFaces } from "../aruco/gridRead";
 import { ARUCO_REFS as GRID_REFS } from "../aruco/palette";
 import { STANDARD_DESIGN, type StickerDesign, designOf, standardSize } from "../aruco/design";
 import type { Marker } from "../aruco/detect";
+import { straightenAll } from "../track/shape/placement";
 import { type DetectHint, detectHint, markersOf, shiftsOf, unreadOf } from "./arucoFrame";
 import { type Mat3, applyH } from "./homography";
 
@@ -634,9 +635,13 @@ export class Refiner {
     return out;
   }
 
-  // シールの大きさ。当てはめに渡すマーカーは今のシールの大きさに直す（standardSize）。Swift の読み（fromNative）は Swift が直して送る
+  // シールの大きさ（Swift の読み（fromNative）は、大きさも貼った位置も Swift が直して送る）
   private get design(): StickerDesign {
     return designOf(this.config.arucoDesign ?? STANDARD_DESIGN.key);
+  }
+  // 当てはめに渡すマーカー: 今のシールの大きさ・マスの真ん中にまっすぐ貼ってあったときの四隅に
+  private fitted<T extends { id: number; corners: number[]; side: number }>(ms: T[]): T[] {
+    return straightenAll(standardSize(ms, this.design), this.config.placement);
   }
   get pipelineConfig(): PipelineConfig {
     return this.config;
@@ -687,12 +692,12 @@ export class Refiner {
         this.input.lattice === "only" && given?.length
           ? () => reconstructFaces(given, img, null, stickerScheme(this.config.stickers), undefined, true, this.design).faces.map((f) => ({ ...f, rot: 0 }))
           : undefined;
-      const sized = given && standardSize(given, this.design);
+      const sized = given && this.fitted(given);
       let m = this.latticeReader.read(img, t, r, sized, focalFaces);
       // 案2: 当てはめた格子の、読めなかったマスを画素で読む（RefineInput.latticeGrid）
       const extra = this.input.latticeGrid && this.input.lattice === "only" && given ? this.gridLattice(img, m, given) : null;
       if (extra) m = extra.r;
-      if (this.input.latticeQuads && this.input.lattice === "only") this.latticeReader.stepMotion(t, [...(sized ?? []), ...standardSize(extra?.markers ?? [], this.design)], standardSize(unreadOf(this.memory), this.design).map((u) => ({ side: u.side, corners: u.corners })));
+      if (this.input.latticeQuads && this.input.lattice === "only") this.latticeReader.stepMotion(t, [...(sized ?? []), ...this.fitted(extra?.markers ?? [])], standardSize(unreadOf(this.memory), this.design).map((u) => ({ side: u.side, corners: u.corners })));
       // 当てはめだけ: 当てはめが作った面は引き継ぎではなく直接の読み。手の時刻のためにマスごとのマーカーのずれを付ける
       if (this.input.lattice === "only") m = { ...m, faces: m.faces.map((f) => ({ ...f, held: false, shift: shiftsOf(f.H, f.ids ?? [], given ?? []) })) };
       // share（ライブの読みを使う）で、ライブの読みを使い始めた後は、録画を読んだフレームでも当てはめを読みに足さない（fromLive と同じ。
@@ -753,7 +758,7 @@ export class Refiner {
   fromLive(t: number, r: FrameResult, markers: MarkerObs[], width: number, height: number, img: PixelSource | null = null): void {
     this.frameSize = [width, height];
     const t1 = performance.now();
-    markers = standardSize(markers, this.design);
+    markers = this.fitted(markers);
     if (this.input.lattice) {
       this.latticeReader ??= new LatticeReader(width, height);
       const m = this.latticeReader.read({ data: NO_PIXELS, width, height }, t, this.input.lattice === "only" ? EMPTY_FRAME : r, markers);
@@ -802,7 +807,7 @@ export class Refiner {
     if (t < this.input.from || t > this.input.to) return;
     const t0 = performance.now();
     processFrame(this.cv, img, t, this.config, this.memory);
-    const markers = standardSize(markersOf(this.memory) ?? [], this.design);
+    const markers = this.fitted(markersOf(this.memory) ?? []);
     // ID の読めない四角（RefineInput.latticeQuads のときだけ。検出の設定に unread を足している）
     const quads = standardSize(unreadOf(this.memory), this.design).map((u) => ({ side: u.side, corners: u.corners }));
     const t1 = performance.now();
