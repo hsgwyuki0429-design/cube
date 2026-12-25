@@ -55,6 +55,7 @@
 
 - 答えが変わる改善は Swift だけに入れる（2026-12-22 に決定）。Swift は 240fps・JS は 60fps なので、同じ仕組みにそろえなくてよい。JS（`src/aruco/quadDetect.ts`・`src/track/shape/lattice.ts`）は、答えを変えない高速化だけ入れてよい（2026-12-23）。
   Web 版と、Swift の読みが使えないときの予備
+- 枠なしのキューブを 1 コマから探す部品 `PatternFind.swift` は、まだどこからも呼んでいない（見失ったときの探し直し用。数字は history の「枠なしのキューブの探し直しを Swift で」）
 - `NativeReader.swift` が 1 フレームごとに読み、`cvframe://localhost/reads` で渡す（受け側は `src/native/nativeReads.ts`、書き方は `src/track/shape/latticeWire.ts`）
 - 層の回しの読み（`LayerPair.swift`）も、記録を取っている間だけ同じ所で進め、同じフレームの欄に入れて送る。JS の `src/track/shape/layerPair.ts` は同じ答えの見本（道具とテストが使う）で、変えるときは両方を
   そろえて `swift test --filter Lattice` で照らす
