@@ -140,10 +140,11 @@ const observerOptions = (s: Settings) => ({ stableMs: s.stableMs, ...ARUCO_OBSER
 // 既定も入力に書く（書き出しを通し直すとき、古い書き出しは前の通り）
 // ?layerredo=0: 見えた通りの 3D で、見えている層だけが速く 90° 回ったのを「その層を回した」と決め直さない（RefineInput.layerRedo。前の通り）
 // ?pairtiming=0: 手の時刻を層の回しの読みで直さない（RefineInput.pairTiming）
+// ?turnmoves=0: 1 手か 2 手かを、層の回しの読みとの突き合わせで決めない（RefineInput.turnMoves）
 // ?curvetiming=0: 手の時刻を当てはめが見た層の回り方で直さない（RefineInput.curveTiming）
 // ?sameapart=0: 高い fps でも、同じ面に同じ向きで続けた 2 手をまとめる（RefineInput.sameApart。前の通り）
 // ?latquads=1: ID の読めない四角もキューブ当てはめに渡す（RefineInput.latticeQuads。Swift の読みも）
-function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways" | "lattice" | "seenApart" | "slotCheck" | "rich" | "layerRedo" | "latticeQuads" | "sameApart" | "bridgeEnough"> {
+function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepMs" | "confirmCheck" | "meetLost" | "firstDeepAlways" | "lattice" | "seenApart" | "slotCheck" | "rich" | "layerRedo" | "latticeQuads" | "sameApart" | "bridgeEnough" | "turnMoves"> {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search);
   const v = q?.get("refinepool") ?? null;
   const p = q?.get("pieces");
@@ -165,6 +166,7 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
     ...(q?.get("sameapart") === "0" ? { sameApart: "off" as const } : {}),
     ...(q?.get("curvetiming") === "0" ? { curveTiming: false } : {}),
     ...(q?.get("pairtiming") === "0" ? { pairTiming: false } : {}),
+    ...(q?.get("turnmoves") === "0" ? { turnMoves: false } : {}),
   };
 }
 

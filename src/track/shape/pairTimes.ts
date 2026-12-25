@@ -71,7 +71,11 @@ export function pairTimes(moves: readonly TimedMove[], turns: readonly PairTurn[
     if (Math.abs(mid(x) - mid(moves[i])) > Math.abs(mid(y) - mid(moves[i + 1]))) at[i] = null;
     else at[i + 1] = null;
   }
-  // 見えなかった手は、交わる層を回した前後の見えた手の間に収める（重なっては回せない）
+  return fitUnseen(moves, at);
+}
+
+/** 見えなかった手は、交わる層を回した前後の見えた手の間に収める（重なっては回せない） */
+export function fitUnseen(moves: readonly TimedMove[], at: readonly (PairTime | null)[]): (PairTime | null)[] {
   return at.map((x, i) => {
     if (x) return x;
     const lo = i > 0 && at[i - 1] && !sameAxis(moves[i - 1], moves[i]) ? at[i - 1]!.end : Number.NEGATIVE_INFINITY;

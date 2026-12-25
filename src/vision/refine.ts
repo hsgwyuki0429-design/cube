@@ -27,7 +27,8 @@ import { DEFAULT_REDO } from "../track/shape/layerRedo";
 import type { MarkerObs } from "../track/shape/fit";
 import { type LatticeOut, LatticeTracker, SWIFT_LATTICE } from "../track/shape/lattice";
 import { type PairStep, turnsOf } from "../track/shape/layerPair";
-import { pairTimes } from "../track/shape/pairTimes";
+import { type PairTime, fitUnseen, pairTimes } from "../track/shape/pairTimes";
+import { movesFromTurns } from "../track/shape/turnMoves";
 import { LatticeReader } from "../track/shape/latticeRead";
 import { FitShow, type LiveFit } from "../track/shape/liveFit";
 import { decodeLat, encodeLat } from "../track/shape/latticeWire";
@@ -140,6 +141,9 @@ export interface RefineInput {
   // 手の時刻を、層の回しの読み（src/track/shape/layerPair.ts。Swift が送る）で見えた回し始めと回し終わりに直す（Refiner.timeByPair）。
   // 省けば、読みが届いていれば直す。false で直さない（?pairtiming=0）
   pairTiming?: boolean;
+  // どの面を何回回したかを、層の回しの読みとの突き合わせで決める（src/track/shape/turnMoves.ts。回してすぐ戻した L L' を残し、U2 を 1 手か 2 手か決める）。
+  // 省けば、読みが届いていれば決める（seenApart・sameApart・mergeQuickRepeats は使わない）。false で前の通り（?turnmoves=0）
+  turnMoves?: boolean;
   // 交わる層の手を挟んで同じ層を 2 回回したとき、後の手の回し始めを間の手の回し終わりより前にしない（keepLayerOrder）。省けば直す。false で前の通り
   layerOrder?: boolean;
   // 2 回目の後ろ向きで評価してよい候補の数（src/track/offline.ts の backwardEvals。省けば DEEP_BACK_EVALS。Infinity で前の通り時間だけ）
@@ -1194,6 +1198,9 @@ export class Refiner {
     const seen1 = apartOpts ? seenApart(moves, startOf, obsLog, apartOpts) : null;
     const sameMs = this.input.sameApart === "off" ? undefined : (this.input.sameApart ?? (this.highFps ? SAME_APART_MS : undefined));
     moves = simplifyMoves(moves, (a, b) => separateMotions(timed0(a), timed0(b), sameMs) || !!seen1?.(a, b));
+    const turned = this.input.turnMoves !== false && this.pairSteps.length ? movesFromTurns(raw, startOf, turnsOf(this.pairSteps)) : null;
+    if (turned) moves = turned.map((x) => x.m);
+    this.turnTimes = turned && turned.map((x) => (x.at?.seen ? x.at : null));
     const timed = moves.map(timeOf);
     // 交わる層の手を挟んだ同じ層の 2 手の時刻の順（keepLayerOrder。RefineInput.layerOrder）
     this.layerOrdered = this.input.layerOrder === false ? 0 : keepLayerOrder(timed, isolatedLead(timed, this.inspectUntil));
@@ -1325,7 +1332,8 @@ export class Refiner {
     if (first) first.start = clampEarlyStart(first.start, first.end, first.exact, this.inspectUntil);
     this.edgeInfo = { startByLayer, endByLayer, endByLooks };
     for (let i = 0; i < lead0; i++) Object.assign(timed[i], { inferred: true, start: first.start, end: first.start, exact: false });
-    const merged = mergeQuickRepeats(timed, undefined, undefined, (a, b) => separateMotions(a, b, sameMs) || !!seen2?.(a, b)).map((m) => ({ move: m.move, orient: m.orient, start: m.start, end: Math.max(m.start, m.end), exact: m.exact, ...(m.inferred ? { inferred: true } : {}) }));
+    const repeats = turned ? timed : mergeQuickRepeats(timed, undefined, undefined, (a, b) => separateMotions(a, b, sameMs) || !!seen2?.(a, b));
+    const merged = repeats.map((m) => ({ move: m.move, orient: m.orient, start: m.start, end: Math.max(m.start, m.end), exact: m.exact, ...(m.inferred ? { inferred: true } : {}) }));
     // confirmCheck: 時刻・手順は変えず、確定の手に推定の印を付ける（all: 全部・fine: 1 回目の前向きの最良と違う区間にかかる手）。端の手に
     // 付けても、端の時刻の確かさは今の流れのまま（画素の差 refineEnd で確かになった端も確かのまま）。edgeTiming（側面のマスで層の動きを
     // 見た）だけで決めると、7 本中 5 本で終わりが不確かになった（docs/history.md の「偽の確定の確かめ」）。調べるために、edgeTiming で
@@ -1464,13 +1472,14 @@ export class Refiner {
       this.curveTimed++;
     }
   }
+  private turnTimes: (PairTime | null)[] | null = null; // turnMoves で突き合わせた、見えた回しの時刻
   pairTimed = 0; // 層の回しの読みで時刻を直した手
   private pairEnd: number | null = null;
   private pairStart: number | null = null;
   // RefineInput.pairTiming: 手の時刻を、層の回しの読み（layerPair.ts）で見えた回し始めと回し終わりに直す。タイムの端は、今の答えから
   // PAIR_EDGE_MS より離れたら使わない（取り違えた手で端を動かさない）
   private timeByPair(moves: RefinedMove[]): void {
-    const at = pairTimes(moves, turnsOf(this.pairSteps));
+    const at = this.turnTimes ? fitUnseen(moves, this.turnTimes) : pairTimes(moves, turnsOf(this.pairSteps));
     this.pairTimed = at.filter(Boolean).length;
     this.pairStart = this.pairEnd = null;
     moves.forEach((m, i) => {
