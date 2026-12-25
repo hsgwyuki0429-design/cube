@@ -14,12 +14,12 @@ afterEach(() => {
 
 describe("設定から消した切り替え", () => {
   it("端末に残った値は使わない", () => {
-    env({ "cv-nativeread": "0", "cv-jsrec": "0", "cv-nativelive": "1" });
-    expect([nativeReadOn(), jsRecOn(), nativeLiveMode()]).toEqual([true, true, "off"]);
+    env({ "cv-nativeread": "0", "cv-jsrec": "1", "cv-nativelive": "1" });
+    expect([nativeReadOn(), jsRecOn(), nativeLiveMode()]).toEqual([true, false, "off"]);
   });
   it("URL ではまだ切り替えられる", () => {
-    env({}, "?nativeread=0&jsrec=0&nativelive=1");
-    expect([nativeReadOn(), jsRecOn(), nativeLiveMode()]).toEqual([false, false, "thin"]);
+    env({}, "?nativeread=0&jsrec=1&nativelive=1");
+    expect([nativeReadOn(), jsRecOn(), nativeLiveMode()]).toEqual([false, true, "thin"]);
   });
   it("ネイティブ版の既定は、精密解析の途中を 0.3 秒遅れで。Swift が読まないカメラと、選んだ値があるときは変えない", () => {
     env({});

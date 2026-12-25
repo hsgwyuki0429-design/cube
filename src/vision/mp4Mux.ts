@@ -99,7 +99,7 @@ export interface MuxedRecording {
 }
 
 // meta: uuid ボックスに入れる JSON（timeOriginUs は自動で足す）。extra: 最後に足す uuid ボックス（uuid は 16 文字）
-// 録画のかたまりがない（JS の録画を撮らなかった: ?jsrec=0）ときは、映像のない入れ物（ftyp と uuid ボックスだけ。timeOriginUs は meta のもの）
+// 録画のかたまりがない（JS の録画を撮らなかった: ネイティブの既定）ときは、映像のない入れ物（ftyp と uuid ボックスだけ。timeOriginUs は meta のもの）
 export function muxRecording(rec: Recording, meta: Record<string, unknown> = {}, extra: { uuid: string; data: Uint8Array }[] = []): MuxedRecording {
   if (!rec.chunks.length && rec.config.codec === "none") {
     const t0 = Number(meta.timeOriginUs ?? 0);

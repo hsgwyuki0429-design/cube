@@ -288,7 +288,7 @@ it("実際のプレイ動画", async () => {
       }
       return;
     }
-    // JS の録画を撮らなかった書き出し（?jsrec=0）: 映像がないので、Swift の読みの時刻だけを進める（REAL_NATIVE_READS=1 で）
+    // JS の録画を撮らなかった書き出し（ネイティブの既定）: 映像がないので、Swift の読みの時刻だけを進める（REAL_NATIVE_READS=1 で）
     if (exp && !exp.recorder.chunks) {
       const reads = loadNativeReads(file);
       if (!reads || process.env.REAL_NATIVE_READS !== "1") throw new Error("映像のない書き出しです（REAL_NATIVE_READS=1 か REAL_NATIVE=…-native240.mov で）");
