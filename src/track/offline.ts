@@ -48,9 +48,9 @@ export interface OfflineOptions {
   // true: 前後がつながらず後ろ向きだけの答えもないとき、隠れた区間の橋渡し・前向きを補う所へ進まずに返す（OfflineResult.resume で
   // 後から続ける）。精密解析は 1 回目がつながらなければ 2 回目に入るので、2 回目が推定なしでつながればこの続きは要らない（refine.ts）
   defer?: boolean;
-  // 前向きが見失い始めた観測（矛盾 LOST_COST 以上が 3 観測続いた最初）より ms 前まで後ろ向きを進めてもつながらなければ、そこで一度橋渡しを
-  // 試し、足した手が enough 以下ならそれを答えにする（後ろ向きを最初の観測まで進めない）。そうでなければ今まで通り続ける。終わり近くで
-  // 隠れた所（指で隠して回した PLL）で、見失った後ろ向きがソルブ全体を戻っていた
+  // 前後とも見失い（lostFromAt）、前向きが見失い始めた観測より ms 前まで後ろ向きを進めてもつながらなければ、そこで一度橋渡しを試し、足した手が
+  // enough 以下ならそれを答えにする（後ろ向きを最初の観測まで進めない）。そうでなければ今まで通り続ける。enough が負なら橋渡しを試さずに
+  // 後ろ向きをやめる。終わり近くで隠れた所（指で隠して回した PLL）で、見失った後ろ向きがソルブ全体を戻っていた
   earlyBridge?: { ms: number; enough: number };
   // 後ろ向きで評価してよい候補の数（MoveDecoder.totalExpanded）。超えたら backwardMs と同じく後ろ向きをそこでやめて、つなぐ・橋渡しへ進む
   // （maxEvals と違って打ち切った答えにはしない）。計算機の速さによらない
@@ -330,15 +330,11 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
   let best: { cost: number; k: number; f: Hypothesis; b: Hypothesis } | null = null;
   const backDeadline = Math.min(performance.now() + (options.backwardMs ?? Infinity), options.deadline ?? Infinity);
   let cut = false; // deadline で後ろ向きを途中でやめた
-  // earlyBridge: 前向きが見失い始めた所の ms 前（それより前の観測に入ったら一度だけ橋渡しを試す）
+  // earlyBridge: 前向きが見失い始めた所の ms 前（後ろ向きも見失っていて、それより前の観測に入ったら一度だけ）
   let earlyAt = Number.NEGATIVE_INFINITY;
   if (options.earlyBridge && options.bridge !== false) {
-    const badF = (k: number) => k < valid.length && (F[k].hyps[0]?.obsCost ?? Infinity) >= LOST_COST;
-    for (let k = 0; k < valid.length; k++)
-      if (badF(k) && badF(k + 1) && badF(k + 2)) {
-        earlyAt = valid[k].t - options.earlyBridge.ms;
-        break;
-      }
+    const k = lostFromAt(F, 0, 1);
+    if (k >= 0) earlyAt = valid[k].t - options.earlyBridge.ms;
   }
   let lostFrom = Number.NaN; // 後ろ向きが見失い続けている区間の始まり（時刻。逆向きに進むので、そこから時刻が下がっていく）
   let lostN = 0;
@@ -353,8 +349,10 @@ export function decodeOffline(obs: Observation[], start: CubeState, end: CubeSta
       if (st) st.searchCut = "back";
       break;
     }
-    if (!best && valid[k].t < earlyAt) {
+    // 後ろ向きがまだ合っている間は試さない: 前向きが別の道に入ってから見失うまでに間があることがあり、待てばその手前でつながる
+    if (!best && valid[k].t < earlyAt && lostFromAt(B, valid.length - 1, -1) >= 0) {
       earlyAt = Number.NEGATIVE_INFINITY;
+      if (options.earlyBridge!.enough < 0) break; // 橋渡しは試さず、ここで後ろ向きをやめる（候補を増やしてやり直す: refine.ts）
       options.onSearch?.({ dir: "bridge" });
       const early = bridge(F, B, valid, options.tick, options.deadline, options.bridgeSteps, st);
       if (early && early.moves.filter((m) => m.inferred).length <= options.earlyBridge!.enough) {
@@ -573,7 +571,21 @@ function tableOf(snap: Snapshot, top: number, reachOf: (s: Uint8Array) => Reach)
 // 探すのは、まず前向きが観測と合わなくなった所と後ろ向きが合わなくなった所の間（隠れていた区間の前後）。見つからなければ残りを、
 // 時間の上限（BRIDGE_MS）まで
 const BRIDGE_MS = 10000; // 結果を出すことを優先して長めに（表は直近の分だけなのでメモリは増えない）。この間も tick で「動いている」と知らせる
-const LOST_COST = 3; // 観測の矛盾がこれ以上の観測が 3 つ続いたら見失っている
+const LOST_COST = 3; // 観測の矛盾がこれ以上の観測が、続く LOST_WINDOW の観測のうち LOST_COUNT 個あれば見失っている（別の道に入っても、
+// 読みの少ない観測は合ってしまうので、続けてとは限らない。正しい道の上では 100 観測に 1 つほど）
+const LOST_COUNT = 3;
+const LOST_WINDOW = 12;
+
+// S が from から dir の向きに見失い始めた観測（なければ −1）。まだ進んでいない観測（NO_SNAPSHOT）で終わり
+function lostFromAt(S: readonly Snapshot[], from: number, dir: 1 | -1): number {
+  const at: number[] = [];
+  for (let k = from; k >= 0 && k < S.length && S[k] !== NO_SNAPSHOT; k += dir) {
+    if ((S[k].hyps[0]?.obsCost ?? Infinity) < LOST_COST) continue;
+    at.push(k);
+    if (at.length >= LOST_COUNT && Math.abs(k - at[at.length - LOST_COUNT]) < LOST_WINDOW) return at[at.length - LOST_COUNT];
+  }
+  return -1;
+}
 
 function bridge(F: Snapshot[], B: Snapshot[], obs: Observation[], tick?: () => void, until = Number.POSITIVE_INFINITY, maxSteps = Number.POSITIVE_INFINITY, st?: OfflineStats): OfflineResult | null {
   const N = obs.length;
@@ -639,11 +651,8 @@ function bridge(F: Snapshot[], B: Snapshot[], obs: Observation[], tick?: () => v
       }
     }
   };
-  const bad = (S: Snapshot[], k: number) => k >= 0 && k < N && (S[k].hyps[0]?.obsCost ?? Infinity) >= LOST_COST;
-  let kA = -1; // 前向きが見失い始めた観測
-  for (let k = 0; k < N && kA < 0; k++) if (bad(F, k) && bad(F, k + 1) && bad(F, k + 2)) kA = k;
-  let kB = -1; // 後ろ向きが（時間を戻る向きに）見失い始めた観測
-  for (let k = N - 1; k >= 0 && kB < 0; k--) if (bad(B, k) && bad(B, k - 1) && bad(B, k - 2)) kB = k;
+  const kA = lostFromAt(F, 0, 1); // 前向きが見失い始めた観測
+  const kB = lostFromAt(B, N - 1, -1); // 後ろ向きが（時間を戻る向きに）見失い始めた観測
   if (kA >= 0 && kB >= 0) {
     const lo = Math.max(1, Math.min(kA, kB) - GAP);
     const hi = Math.min(N - 1, Math.max(kA, kB) + GAP);

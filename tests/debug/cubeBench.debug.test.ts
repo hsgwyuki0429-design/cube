@@ -6,6 +6,7 @@
 //   CB_REFIT=正規表現（名前が合うものは、今の Swift の当てはめ SWIFT_LATTICE でやり直す。前の版で撮った書き出し・.lat 用）
 //   CB_APP=1（解き直さず、書き出しに入ったアプリの答えを比べる）・CB_OUT=ファイル（1 行の JSON で足す）・CB_ANSWERS=フォルダ（答えを書く）
 //   CB_STOP=1（見え方で止めた書き出しの止めた時刻を、今の停止の判定で決め直す: lib/stopAgain.ts。渡さなければアプリが止めた時刻のまま）
+//   CB_THIN=4（読みを 4 つに 1 つに間引いて難しくする）
 //   CB_INPUT='{"meetLost":"off"}'（RefineInput に重ねる）・CB_SHOW=1（合わなかった手・100ms より大きいずれ）
 // タイムの端: スマートキューブは 90° ごとの知らせなので、回し始め = 最初の知らせ − 37ms・回し終わり = 最後の知らせ + 37ms とみる（10 本の
 // 確かな 1/4 回しの真ん中の値。±20ms ほど）。キューブの時計とのずれは、組になった手の時刻の差の真ん中で合わせる
@@ -29,15 +30,16 @@ import { exportPlan, loadExport, loadNativeReads } from "./lib/recording";
 const HALF_QUARTER_MS = 37;
 type Truth = { moves: { move: number; start: number; end: number; cubeT?: number[] }[]; startState: number[] };
 
-function solve(path: string, truth: Truth, refit: boolean): { res: RefineResult; ms: number } {
+function solve(path: string, truth: Truth, refit: boolean): { res: RefineResult; ms: number; feed: number } {
   const meta = path.endsWith(".mp4") ? loadExport(path)! : null;
-  if (process.env.CB_APP === "1" && meta?.analysis.result) return { res: meta.analysis.result, ms: 0 };
+  if (process.env.CB_APP === "1" && meta?.analysis.result) return { res: meta.analysis.result, ms: 0, feed: 0 };
   let lat: LatFrame[];
   if (meta) lat = decodeLat(loadNativeReads(path)!, (meta as unknown as { nativeReads: { offsetMs: number } }).nativeReads.offsetMs);
   else {
     const b = readFileSync(path);
     lat = decodeLat(new Float64Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)));
   }
+  if (process.env.CB_THIN) lat = lat.filter((_, i) => i % Number(process.env.CB_THIN) === 0);
   if (refit) {
     let tr: LatticeTracker | null = null;
     for (const f of lat) {
@@ -71,6 +73,7 @@ function solve(path: string, truth: Truth, refit: boolean): { res: RefineResult;
   const inspectUntil = plan ? plan.inspectUntil : first - 1000;
   if (inspectUntil !== undefined) r.setInspectUntil(inspectUntil);
   let last = -Infinity;
+  const tFeed = performance.now();
   let ended = false;
   const end = () => {
     if (ended || !plan || plan.mode !== "stream") return;
@@ -92,7 +95,7 @@ function solve(path: string, truth: Truth, refit: boolean): { res: RefineResult;
   end();
   const t0 = performance.now();
   const res = r.result()!;
-  return { res, ms: performance.now() - t0 };
+  return { res, ms: performance.now() - t0, feed: t0 - tFeed };
 }
 
 it("正解と比べる", () => {
@@ -103,7 +106,7 @@ it("正解と比べる", () => {
     const [path, rf] = set.split(":");
     const name = basename(path).replace(/^cubevision-/, "").replace(/\.(mp4|lat)$/, "");
     const truth = JSON.parse(readFileSync(rf, "utf8")) as Truth;
-    const { res, ms } = solve(path, truth, !!refit?.test(name));
+    const { res, ms, feed } = solve(path, truth, !!refit?.test(name));
     if (process.env.CB_ANSWERS) writeFileSync(`${process.env.CB_ANSWERS}/${name}.json`, JSON.stringify({ ...res, motion: undefined }));
     const a = quartersOf(truth.moves);
     const b = quartersOf(res.moves);
@@ -131,6 +134,7 @@ it("正解と比べる", () => {
       over100: abs.filter((x) => x > 100).length,
       stage: res.decodeStage,
       ms: Math.round(ms),
+      feed: Math.round(feed), // ソルブ中に進める分（観測づくり・前向き）
     };
     console.log(JSON.stringify(row));
     if (process.env.CB_OUT) appendFileSync(process.env.CB_OUT, `${JSON.stringify(row)}\n`);
