@@ -1,4 +1,4 @@
-// カメラ映像と、その上に重ねる絵: 当てはめたキューブの角の線と読めたマスの点（?debug か設定の「読み取りを表示」のとき。src/ui/fitShow.ts）・スキャン中の隠れたマス・
+// カメラ映像と、その上に重ねる絵: 当てはめたキューブの線と読めたマスの点（?debug か設定の「読み取りを表示」のとき。src/ui/fitShow.ts）・スキャン中の隠れたマス・
 // マーカーの四隅と処理時間の文字（?debug のときだけ）。止めた後にライブが休んでいる間は線を描かない
 import { useEffect, useRef } from "preact/hooks";
 import { controller } from "../app/controller";
@@ -241,7 +241,7 @@ export function CameraView({ crop = false }: { crop?: boolean } = {}) {
       }
       const st = controller.store.get();
       const debug = settingsStore.get().debug;
-      // 当てはめたキューブの角の線と、読めたマスの点（ほかの絵より先に: 隠れる線を消しながら描く）。持ち方を変えた直後の、縦横の違う当てはめは描かない
+      // 当てはめたキューブの線と、読めたマスの点（ほかの絵より先に: 隠れる線を消しながら描く）。持ち方を変えた直後の、縦横の違う当てはめは描かない
       const fit = controller.fitNow();
       if (fit && Math.abs(fit.width * m.height - fit.height * m.width) < m.width * 2) {
         const k = m.width / fit.width;
