@@ -153,7 +153,7 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
     ...(/^\d+(\.\d+)?$/.test(q?.get("deepms") ?? "") ? { deepMs: Number(q!.get("deepms")) * 1000 } : {}),
     ...(q?.get("bridgeenough") === "0" ? { bridgeEnough: false as const } : {}),
     confirmCheck: q?.get("confirmcheck") === "0" ? "off" : "all",
-    meetLost: q?.get("meetlost") === "0" ? "off" : { ms: 1000, run: 1 }, // refine.ts の MEET_LOST と同じ（本体のバンドルに refine.ts を入れない）
+    meetLost: q?.get("meetlost") === "0" ? "off" : { ms: 1000, run: 1, highFpsMs: 300 }, // refine.ts の MEET_LOST と同じ（本体のバンドルに refine.ts を入れない）
     firstDeepAlways: /^\d+$/.test(q?.get("deepalways") ?? "") ? Number(q!.get("deepalways")) : 0, // 0 は refine.ts の FIRST_DEEP_ALWAYS と同じ
     lattice: q?.get("lattice") === "0" ? false : q?.get("lattice") === "1" ? true : q?.get("lattice") === "one" ? ("one" as const) : ("only" as const),
     seenApart: q?.get("seenapart") === "0" ? "off" : { minIds: 6, misses: 1, margin: 3, minObs: 2, minFaces: 2 }, // merge.ts の SEEN_APART と同じ（既定も入力に書く: meetLost と同じ理由）
