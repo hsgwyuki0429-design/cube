@@ -20,6 +20,7 @@ final class NativeReader {
     private var nextSeq = 0
     private var offered = 0
     private var resting = false
+    private var readOnly = false
     private var dropped = 0
     private var reads: [(seq: Int, data: [Double])] = []
     private var lastOffered = 0.0
@@ -54,6 +55,13 @@ final class NativeReader {
     func rest(_ on: Bool) {
         lock.lock()
         resting = on
+        lock.unlock()
+    }
+
+    /// 四角ありの当てはめ（3D 再生の材料。精密解析だけが使う）を休む。また始めるときは新しい当てはめから
+    func skipMotion(_ on: Bool) {
+        lock.lock()
+        readOnly = on
         lock.unlock()
     }
 
@@ -137,7 +145,11 @@ final class NativeReader {
                 v.append(contentsOf: m.corners)
             }
             v.append(contentsOf: encodeOut(out))
-            if quads {
+            lock.lock()
+            let skip = readOnly
+            lock.unlock()
+            if skip { motionTracker = nil }
+            if quads, !skip {
                 if motionTracker == nil {
                     // 3D 用の当てはめには holdBody を入れない（四角ありでは 3D の層の一致が下がった。JS の Refiner.simNative と同じ）
                     var mo = LatticeOptions()

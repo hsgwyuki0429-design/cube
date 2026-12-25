@@ -9,6 +9,7 @@
 // 物差し: 5ms ごとに、そのとき 3D に出ている状態が、300ms 前〜いまの本当の状態のどれかと同じか（liveReplay と同じ決まり。最初の手の回し始め〜最後の手の
 //   回し終わり + 1 秒）。遅らせる案（先 N ms）は、N ms 前の状態を、いままでの読みで決めて出す。許す遅れは同じ 300ms なので、遅らせた分も中に入る
 // LS_REFIT=swift: 今の Swift の当てはめでやり直してから比べる
+// LS_THIN=4: 読みを 4 枚に 1 枚に（カメラを 60fps で回したとき。LS_REFIT=swift と一緒に）
 // LS_SEEDS=5: 読みの 3% を乱数で落として N 回通し、平均と幅を見る。LS_DROP=0.3 で落とす割合（外れは 1 回起きると長く続き、読みが少し違うだけで 1 本の数字が何十ポイントも動く）
 // LS_SHOW=0,100,300,500: 決まった遅れ（ms）でずっと流す形（対戦の相手側に出すライブ 3D）。状態が合う時間・回して見せた手・飛んだ回数
 // 追いつき: 1 フレームの時間（Node）× LS_K（既定 2.5。iPhone の JS の遅さの見込み）を撮った時刻に積んだときの遅れ。物差しの一致には入れていない
@@ -234,6 +235,9 @@ it("比べる", () => {
       start = Uint8Array.from(ref.startState!);
       range = [ref.moves[0].start, ref.moves[ref.moves.length - 1].end];
     }
+    // LS_THIN=4: 読みを N 枚に 1 枚にする（カメラを遅く回したとき。LS_REFIT と一緒に）
+    const thin = Number(process.env.LS_THIN ?? 1);
+    if (thin > 1) lat = lat.filter((_, i) => i % thin === 0);
     // LS_REFIT=swift: 今の Swift の当てはめ（SWIFT_LATTICE）で全フレームをやり直す（材料は撮ったときの版の当てはめ）
     if (process.env.LS_REFIT) {
       let tr: LatticeTracker | null = null;

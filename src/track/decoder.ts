@@ -697,6 +697,8 @@ export class MoveDecoder {
               continue;
             }
             let violated = 0;
+            // どの 1 手でも合わせられない読みの分。これだけでしきい値を超えたら、残りの読みは見ない（子は 1 つも通らない）
+            let hard = floor + rot[oi] - 2e-6;
             fix.fill(0);
             disturb.fill(0);
             const g = where[oi];
@@ -710,11 +712,16 @@ export class MoveDecoder {
               }
               violated += c.lb[k];
               let mask = a < 0 ? 0 : REACH1[a * 54 + f];
+              if (!mask && (hard += c.lb[k]) >= top.threshold) break;
               while (mask) {
                 const bit = 31 - Math.clz32(mask);
                 fix[bit] += c.lb[k];
                 mask ^= 1 << bit;
               }
+            }
+            if (hard >= top.threshold) {
+              pass[oi] = 0;
+              continue;
             }
             const off = oi * NUM_MOVES;
             let min = Infinity;
