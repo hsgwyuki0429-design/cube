@@ -13,6 +13,7 @@ const MAX_MS = 6000; // 仮説が合っていた最後の観測から終わり�
 const MAX_CANDIDATES = 48;
 const MAX_MEAN_COST = 1.2; // 手順で説明した観測の矛盾の平均の上限（1 マスの矛盾が 1.5）
 const LOST_COST = 3; // offline.ts と同じ: 観測の矛盾がこれ以上なら合っていない
+const MIN_MOVE_MS = 30; // 1 手（センター基準）がこれより短くなる手順は、速すぎて回せない（M を使う速い U パームで 70ms ほど）
 const END_OBS = 3; // 終わりのこの数の観測は、完成の状態と合っていること
 
 export interface LastPll {
@@ -119,6 +120,7 @@ export function lastPll(F: { hyps: Hypothesis[]; offset: number }[], obs: Observ
   const N = obs.length;
   if (N < END_OBS + 1) return null;
   const table = beforePll(end);
+  const fits = (k: number, seq: number[]) => obs[N - END_OBS].t - obs[k].t >= seq.length * MIN_MOVE_MS;
   // 終わりの近くで、PLL を回す前の状態にいる仮説（状態ごとに、読みと合っていた最後の観測の一番安いもの）
   const found = new Map<number, { k: number; h: Hypothesis; cost: number; seqs: number[][] }>();
   for (let k = 0; k < N - END_OBS; k++) {
@@ -127,7 +129,7 @@ export function lastPll(F: { hyps: Hypothesis[]; offset: number }[], obs: Observ
       if (h.obsCost >= LOST_COST) continue;
       const key = hash53(h.state);
       const e = table.get(key);
-      if (!e || !statesEqual(e.state, h.state) || statesEqual(h.state, end)) continue;
+      if (!e || !statesEqual(e.state, h.state) || statesEqual(h.state, end) || !e.seqs.some((seq) => fits(k, seq))) continue;
       const was = found.get(key);
       const cost = h.cost + F[k].offset;
       if (!was || was.k < k || cost < was.cost) found.set(key, { k, h, cost, seqs: e.seqs });
@@ -144,6 +146,7 @@ export function lastPll(F: { hyps: Hypothesis[]; offset: number }[], obs: Observ
   for (const { k, h, cost, seqs } of candidates) {
     const rest = Array.from({ length: N - 1 - k }, (_, i) => costerAt(k + 1 + i));
     for (const seq of seqs) {
+      if (!fits(k, seq)) continue;
       const e = explain(h, seq, rest, best ? best.cost - cost : Infinity);
       if (!e) continue;
       if (e.obsCost.reduce((a, b) => a + b, 0) > MAX_MEAN_COST * rest.length) continue;
