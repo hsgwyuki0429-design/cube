@@ -11,7 +11,7 @@ import type { GuidePath } from "../track/relocate";
 import type { EngineOptions, TrackUpdate } from "../track/engine";
 import { type CameraInfo, CameraSource, cameraErrorMessage, listCameras } from "../vision/camera";
 import { type CameraPace, type NativeStream, discardNative, nativeRecStart, nativeRecStop, startNativeStream, useNativeCamera } from "../native/nativeCamera";
-import { type NativeReads, ReadsCollector, jsRecOn, latticeQuadsOn, nativeLiveGap, nativeLiveMode, nativeLiveOn, nativeLiveTeam, nativeReadOn, startNativeReads } from "../native/nativeReads";
+import { type NativeReads, ReadsCollector, answerMotionOn, jsRecOn, latticeQuadsOn, nativeLiveGap, nativeLiveMode, nativeLiveOn, nativeLiveTeam, nativeReadOn, startNativeReads } from "../native/nativeReads";
 import { type NativeReadStats, isNative } from "../native/highFps";
 import { type CamLookName, addTrialRow, camLook, camLookNow, camTrial, readScore } from "./camLook";
 import { lensFocalOf, nativeCameraNote, requestedFacing } from "./cameraPick";
@@ -172,6 +172,7 @@ function refinePool(): Pick<RefineInput, "parallel" | "pieces" | "thin" | "deepM
     ...(q?.get("curvetiming") === "0" ? { curveTiming: false } : {}),
     ...(q?.get("pairtiming") === "0" ? { pairTiming: false } : {}),
     ...(q?.get("turnmoves") === "0" ? { turnMoves: false } : {}),
+    ...(answerMotionOn() ? {} : { answerMotion: false }),
   };
 }
 

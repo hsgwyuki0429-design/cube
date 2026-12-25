@@ -474,7 +474,8 @@ async function analyzeRecordingInner(live: LiveSpan, endT: number): Promise<void
   const pending = await controller.endAnalysis(to, solvedState(), (p) => timerStore.set({ analysisProgress: p }), live.stop, { solveId: id, startT: live.startT, endT, how }, quickOn ? onQuick : undefined, (m) => {
     // 3D の材料の残り（手順とタイムを出した後に届く）。手順を記録に入れた後なら、その時刻の始まりに合わせて差し替える
     late = m;
-    if (motionBegin !== null && timerStore.get().solves.some((x) => x.id === id)) updateSolve(id, { motion: motionOf(m, motionBegin) });
+    const cur = timerStore.get().solves.find((x) => x.id === id);
+    if (motionBegin !== null && cur) updateSolve(id, { motion: motionOf(m, motionBegin), tps: countMoves(cur.moves.length, m.wide) / Math.max(0.001, cur.timeMs / 1000) });
   });
   live.cap = controller.lastRecording;
   // 調査用（E2E テストが読む）

@@ -10,8 +10,10 @@ import { decodeLat, turnLat } from "../track/shape/latticeWire";
 import type { NativeStream } from "./nativeCamera";
 
 const QUADS_KEY = "cv-latquads";
+/** 見えた通りの 3D を、答えの手順を読めたマーカーに合わせて作るか（RefineInput.answerMotion。?answermotion=0 で前の形） */
+export const answerMotionOn = (): boolean => typeof location === "undefined" || new URLSearchParams(location.search).get("answermotion") !== "0";
 /** ID の読めない四角も渡したキューブ当てはめを見えた通りの 3D に使う（案1。?latquads=1・0 か端末の cv-latquads の "1"・"0"）: RefineInput.latticeQuads。
- * Swift の読み（native）では既定でオン: readStart の quads で Swift が 2 つ目の当てはめ（四角あり）を回して送る。録画を JS で読むときは既定でオフ */
+ * 既定はオフ。前の形の 3D（?answermotion=0）のときだけ、Swift の読み（native）で既定でオン: readStart の quads で Swift が 2 つ目の当てはめ（四角あり）を回して送る */
 export const latticeQuadsOn = (native = false): boolean => {
   const q = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("latquads");
   if (q !== null) return q === "1";
@@ -21,7 +23,7 @@ export const latticeQuadsOn = (native = false): boolean => {
   } catch {
     // 端末に覚えられないときは既定
   }
-  return native;
+  return native && !answerMotionOn();
 };
 /** 精密解析を Swift の読みだけで解くか（いつもオン。?nativeread=0 で録画を読む形に）。設定の切り替えは 2026-12-23 に消し、端末に残った値（cv-nativeread）は見ない */
 export const nativeReadOn = (): boolean => {

@@ -22,6 +22,7 @@ import type { Lab } from "./color";
 import { type PatchFrame, facePatch, refineEnd, refineStart } from "./fineTiming";
 import type { CV, PixelSource } from "./image";
 import type { DecodeInfo } from "./videoDecoder";
+import { answerMotion } from "../track/shape/answerMotion";
 import { DEFAULT_MOTION, type MotionOptions, type MotionTrack, buildMotion } from "../track/shape/latticeMotion";
 import { DEFAULT_REDO } from "../track/shape/layerRedo";
 import type { MarkerObs } from "../track/shape/fit";
@@ -94,6 +95,9 @@ export interface RefineInput {
   // （?latquads=1）。Swift の読み（fromNative）では Swift が 2 つ目の当てはめを回して送り（readStart の quads・latticeWire の motion。既定でオン、
   // ?latquads=0 で送らない）、false でなければ使う
   latticeQuads?: boolean;
+  // 見えた通りの 3D（motion）を、答えの手順を読めたマーカーに直接合わせて作る（src/track/shape/answerMotion.ts）。false で、当てはめが見た
+  // 層の回転から作る前の形（?answermotion=0。Swift の 2 つ目の当てはめもこのときだけ）
+  answerMotion?: boolean;
   // 案2（ID なしの追従）: lattice "only" で、当てはめた格子の ID の読めなかったマスを画素で読み、読みに足す（四角ありの 3D の当てはめにも渡す）。
   // 試すときだけ（既定はオフ。realVideo の REAL_LATGRID=1）
   latticeGrid?: boolean;
@@ -306,7 +310,7 @@ export interface RefineResult {
   endApproxMs?: number;
   raw?: { move: number; t0?: number; t: number; start: number; end: number; inferred?: boolean }[]; // まとめる前の手（調査用）
   motion?: MotionTrack; // 見えた通りの 3D 再生の材料（RefineInput.lattice のときだけ: src/track/shape/latticeMotion.ts）
-  motionPending?: boolean; // motion は層の進みを測り直す前のもの。残りは後から届く（Refiner.fullMotion・refine-motion）
+  motionPending?: boolean; // motion は当てはめが見た傾きから作った仮のもの。本物は後から届く（Refiner.fullMotion・refine-motion）
   // 録画を復号した様子と、精密に処理したフレーム（refined）・軽い検査で飛ばしたフレーム（gated）の数（調査用。録画を解析した Worker が足す）
   // stream: ソルブ中から進めた解析のとき、回し始めの知らせ（solvingAt）・止めた知らせ（endAt）が届いたときに最後に来ていたフレームの時刻と、
   // 最後の間引きの境（fullFrom）。手元で同じフレームを同じように処理し直すため（tests/debug/realVideo.debug.test.ts）
@@ -1449,8 +1453,8 @@ export class Refiner {
     return res;
   }
 
-  // 見えた通りの 3D 再生の材料（格子の追跡 RefineInput.lattice があるとき）。止めた後の待ちの 2 割ほどが、層の進みを測り直す所（fillCurve）
-  // なので、deferMotion なら測り直す前の材料で先に返し（motionPending）、残りは後で fullMotion で作る
+  // 見えた通りの 3D 再生の材料（格子の追跡 RefineInput.lattice があるとき）。作るのに PC で 1 本 0.5 秒かかる
+  // なので、deferMotion なら当てはめが見た傾きの仮の材料で先に返し（motionPending）、本物は後で fullMotion で作る
   deferMotion = false;
   private motionArgs: { moves: RefinedMove[]; start: CubeState | number[] } | null = null;
   private motionOf(moves: RefinedMove[], start: CubeState | number[]): Pick<RefineResult, "motion" | "motionPending"> {
@@ -1521,6 +1525,7 @@ export class Refiner {
   }
   fullMotion(): MotionTrack | null {
     const a = this.motionArgs;
+    if (a && this.latticeReader && this.input.answerMotion !== false) return answerMotion(this.latticeReader.log, a.moves, a.start, this.latticeReader.cam);
     return a && this.latticeReader ? buildMotion(this.motionFrames(), a.moves, a.start, this.motionOptions(), this.latticeReader.cam) : null;
   }
 }

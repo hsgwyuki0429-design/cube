@@ -48,7 +48,7 @@
 - 必ず結果を出す: 30 秒（`STALL_MS`）進みが届かなければ Worker を作り直して録画全体をやり直す（設定は軽くしない）。解析中に落ちたら段階を端末に残す（`src/app/crashGuard.ts`）が、
   次からも同じ設定で解析する。端が決まらなければその端だけリアルタイムの時刻で「確定（一部推定）」（`Solve.analysis = "partial"`）。「速報値」（failed）は完成に届かなかったときだけ
 - 止めた後の解き直しを時間で打ち切らない（完成を失う →「止めた後の解き直し全体を時間で打ち切る・タイムを先に出す」）
-- 3D の材料の測り直し（`fillCurve`）は時間がかかるので、タイマーでは手順とタイムを先に返し、`refine-motion` で後から届けて記録に差し替える（`Refiner.deferMotion`・`fullMotion`）
+- 3D の材料（`answerMotion`）は PC でも 1 本 0.5 秒かかるので、タイマーでは手順とタイムを先に返し、`refine-motion` で後から届けて記録に差し替える（`Refiner.deferMotion`・`fullMotion`）
 - メモリ: 復号したフレームは `VideoFrame.copyTo` で YUV のまま取り出す（canvas の getImageData を繰り返すと iPhone で落ちた）。BT.709・全範囲は整数で RGBA にする（WASM SIMD の `yuvSimd`、
   なければ `yuvFast`。どちらも浮動小数の式と同じ画素）。橋渡しの表は直近の観測分だけ持つ。解析が終わったら解析の Worker を閉じる
 - 動画ファイルの解析（`src/ui/VideoAnalysis.tsx`・`controller.analyzeVideo`）: スロー撮影（120・240fps）の動画を同じ `Refiner` に通す。120fps を超える分は間引く。誤ったタイムは記録に足さない

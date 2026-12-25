@@ -44,11 +44,9 @@
 
 - 精密解析の読みの既定（`RefineInput.lattice = "only"`）: 面を組まず（`arucoDetectOnly`）、検出したマーカーを 3D の模型に当てはめた面だけを読みにする。状態は持たない。焦点距離は 30 フレームに
   1 回だけ面を組んで決める。`RefineInput` を直接作る所・ふつうの動画の realVideo は指定したときだけ（`REAL_LATTICE`）→「当てはめだけで読む」
-- 見えた通りの 3D の材料（`RefineResult.motion` → `Solve.motion`）を出す。リザルト画面は向きと 2 層回しに使う。層の回転を見つけられなかった答えの手は、その手の層に絞って角度を測り直す（`fillCurve`）
-- 見えている層だけが 250ms 以内に 90° 回ったのを当てはめが「キューブ全体が回った」と見た区間は、「その層を回した」に決め直す（`layerRedo.ts` →「当てはめの層の取り違え」）
-- それでも層の進みが取れなかった答えの手は、その手の間（前後 60ms。前後の別の層の回転は外す）に当てはめが見た体の回転がその手の層の軸のまわりに手の角度（30° 以内）で、見えているマーカーの多くがその層にあれば、その層を回したことにする（`redoByAnswer`・`MotionOptions.answerRedo`）。1/4 回しの進みは 45° を越えて隣の 1/4 に乗り換えた所でつなぐ（`unwrapTurn`）→「層の一致の残りの外れ」
-- ID の読めない四角も渡した当てはめをもう 1 つ回し、見えた通りの 3D だけに使う（`RefineInput.latticeQuads`・`LatticeReader.stepMotion`。読みと手順は変えない）。Swift の読みでは既定、録画を JS で読むときは `?latquads=1` だけ。
-  このときの決め直しは、当てはめが層を回しているフレームも区間に入れる（`turnFrames`）。2 つ目は Swift が回して送る（`readStart` の `quads`・`LatFrame.motion`）→「ID の読めない四角を当てはめに」
+- 見えた通りの 3D の材料（`RefineResult.motion` → `Solve.motion`）は、答えの手順を読めたマーカーに直接合わせて作る（`src/track/shape/answerMotion.ts`）: フレームごとに「手順がどこまで進んだか」の候補を並べ、
+  候補ごとに傾きを当てはめ、進みが戻らず体がなめらかに動く並びを選ぶ。手順と時刻は変えない。リザルト画面は傾きと 2 層回しに使う（層の進みは記録に残すだけ）→「3D 再生の材料を答えの手順から」
+- 前の形（`buildMotion`・`layerRedo.ts`・ID の読めない四角も渡した 2 つ目の当てはめ `RefineInput.latticeQuads`）は、`?answermotion=0` のときと、手順とタイムを先に返すときの仮の材料・タイムの端の `timeByCurves` にだけ使う
 - 2 層回し・中層回しは当てはめが見た動きと答えの向きで 1 手の組にする（`src/cube/wideMoves.ts`・`MotionTrack.wide` → `Solve.motion.wide`。表示・手数・TPS は組で、状態と手の列はそのまま）
 - 当てはめの改善は Swift（`native/detect` の `Lattice.swift`）に入れ、`lattice.ts` には答えを変えない高速化だけを入れる（`docs/native.md` の「Swift で読む」）。Swift の既定が JS と違う所は、JS では既定オフの設定にして `SWIFT_LATTICE` に書く（今は `holdBody` →「カメラを向いた面の手を体の回転と見ない」）
 

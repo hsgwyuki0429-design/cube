@@ -81,9 +81,8 @@ describe("止めた後の待ちを縮める（後回しにしても結果は同�
     expect(a.moves.map((m) => MOVE_NAMES[m.move]).join(" ")).toBe(SOLVE);
     expect(a.motionPending).toBeUndefined();
     expect(b.motionPending).toBe(true);
-    // 先に返す分にも向きと 2 層回しの組は入っている（リザルト画面の 3D はこれで始められる）
-    expect(b.motion!.poses).toEqual(a.motion!.poses);
-    expect(b.motion!.wide).toEqual(a.motion!.wide);
+    // 先に返す分にも、仮の向きは入っている（リザルト画面の 3D はこれで始められる）
+    expect(b.motion!.poses.length).toBeGreaterThan(100);
     const { motion, ...ra } = a;
     const { motion: _, motionPending: __, ...rb } = b;
     expect(rb).toEqual(ra);
