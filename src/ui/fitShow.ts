@@ -66,26 +66,26 @@ export function fitBlocks(fit: LiveFit): FitBlock[] {
   });
 }
 
-type Path = (pts: Pt[], close: boolean) => void;
-type Paint = (path: () => void, color: string, width: number) => void;
-
-// 塊を奥から順に、手前の塊に隠れる線を消しながら描く。ctx には、ほかの絵より先に描く
-function drawBlocks(ctx: CanvasRenderingContext2D, fit: LiveFit, map: (p: Pt) => Pt, draw: (b: FitBlock, line: Path, stroke: Paint) => void): void {
-  const line: Path = (pts, close) => {
+/** 線だけで描く: 白い太線（黒い縁つき）、回っている層だけ accent。手前の塊に隠れる線は消す。ctx には、ほかの絵より先に描く */
+export function drawFit(ctx: CanvasRenderingContext2D, fit: LiveFit, map: (p: Pt) => Pt, accent: string): void {
+  const line = (pts: Pt[], close: boolean) => {
     pts.forEach((p, i) => (i ? ctx.lineTo(...map(p)) : ctx.moveTo(...map(p))));
     if (close) ctx.closePath();
   };
-  const stroke: Paint = (path, color, width) => {
-    ctx.beginPath();
-    path();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.stroke();
-  };
   ctx.save();
   ctx.lineJoin = "round";
-  const alpha = fit.held ? 0.4 : 1;
+  ctx.globalAlpha = fit.held ? 0.4 : 1;
   for (const b of fitBlocks(fit)) {
+    const outlines = () => b.faces.forEach((f) => line(f.outline, true));
+    const grids = () => b.faces.forEach((f) => f.grid.forEach((g) => line(g, false)));
+    const stroke = (path: () => void, color: string, width: number) => {
+      ctx.beginPath();
+      path();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    };
+    const alpha = ctx.globalAlpha;
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "destination-out";
     for (const f of b.faces) {
@@ -95,31 +95,13 @@ function drawBlocks(ctx: CanvasRenderingContext2D, fit: LiveFit, map: (p: Pt) =>
     }
     ctx.globalCompositeOperation = "source-over";
     ctx.globalAlpha = alpha;
-    draw(b, line, stroke);
-  }
-  ctx.restore();
-}
-
-/** 録画に重ねる線: 白い太線（黒い縁つき）とマスの境目、回っている層だけ accent */
-export function drawFit(ctx: CanvasRenderingContext2D, fit: LiveFit, map: (p: Pt) => Pt, accent: string): void {
-  drawBlocks(ctx, fit, map, (b, line, stroke) => {
-    const outlines = () => b.faces.forEach((f) => line(f.outline, true));
-    const grids = () => b.faces.forEach((f) => f.grid.forEach((g) => line(g, false)));
     const color = b.turning ? accent : "#fff";
     stroke(grids, "#000", 3);
     stroke(outlines, "#000", 6);
     stroke(grids, color, 1.25);
     stroke(outlines, color, 3);
-  });
-}
-
-const CORNER = 0.2; // 角の線の長さ（辺に対する割合）
-
-/** 四角の角ごとの、短い折れ線 */
-export function cornersOf(outline: Pt[]): Pt[][] {
-  const n = outline.length;
-  const toward = (a: Pt, b: Pt): Pt => [a[0] + (b[0] - a[0]) * CORNER, a[1] + (b[1] - a[1]) * CORNER];
-  return outline.map((p, i) => [toward(p, outline[(i + n - 1) % n]), p, toward(p, outline[(i + 1) % n])]);
+  }
+  ctx.restore();
 }
 
 // 点の外側から: 黒い縁・白い縁・読めた色（マーカーの大きさに対する割合）。同じ色のマスの上でも、画面録画の粗い画質でも見えるように
@@ -141,13 +123,9 @@ export function dotsOf(fit: LiveFit, colors: readonly string[]): { quad: Pt[]; c
   });
 }
 
-/** ライブの映像に重ねる印: 見えている面の角だけの線（回っている層だけ accent）と、読めたマスに読めた色の点。キューブをなるべく隠さない */
+/** ライブの映像に重ねる印: 当てはめたキューブの線（drawFit）と、読めたマスに読めた色の点 */
 export function drawMarks(ctx: CanvasRenderingContext2D, fit: LiveFit, map: (p: Pt) => Pt, accent: string, colors: readonly string[]): void {
-  drawBlocks(ctx, fit, map, (b, line, stroke) => {
-    const corners = () => b.faces.forEach((f) => cornersOf(f.outline).forEach((c) => line(c, false)));
-    stroke(corners, "#000", b.turning ? 4 : 3.4);
-    stroke(corners, b.turning ? accent : "#fff", b.turning ? 2.4 : 1.8);
-  });
+  drawFit(ctx, fit, map, accent);
   for (const { quad, color } of dotsOf(fit, colors)) {
     ctx.beginPath();
     quad.forEach((p, i) => (i ? ctx.lineTo(...map(p)) : ctx.moveTo(...map(p))));
