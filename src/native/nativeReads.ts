@@ -28,10 +28,10 @@ export const nativeReadOn = (): boolean => {
 };
 
 /**
- * Swift で全部読むソルブでも JS の 60fps の録画を撮るか（いつも撮る: 読みが途切れたときの解き直し・早送りの画面・書き出しの映像に使う）。
- * ?jsrec=0 で撮らない（比べる用）。設定の切り替えは 2026-12-23 に消し、端末に残った値（cv-jsrec）は見ない
+ * Swift で全部読むソルブでも JS の録画を撮るか（既定は撮らない: iPhone が 240fps の録画を撮っているので、同じ映像を 2 回圧縮することになる）。
+ * ?jsrec=1 で撮る（読みが 0.5 秒より長く途切れたとき録画で解き直せる）。設定の切り替えは 2026-12-23 に消し、端末に残った値（cv-jsrec）は見ない
  */
-export const jsRecOn = (): boolean => (typeof location === "undefined" ? null : new URLSearchParams(location.search).get("jsrec")) !== "0";
+export const jsRecOn = (): boolean => (typeof location === "undefined" ? null : new URLSearchParams(location.search).get("jsrec")) === "1";
 
 const LIVE_KEY = "cv-nativelive";
 /**

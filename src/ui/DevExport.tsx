@@ -47,7 +47,8 @@ export function DevExport() {
   if (lp.length) lines.unshift(`${nativeLiveTeam() ? "ライブ 8 本の多数決" : "ライブ Swift・間引き"} ${Math.round(lp.reduce((s, r) => s + (r.nat ?? 0), 0) / lp.length)} 枚/秒・1 枚 平均 ${(lp.reduce((s, r) => s + (r.natMs ?? 0), 0) / lp.length).toFixed(2)}ms・最大 ${Math.max(...lp.map((r) => r.natMax ?? 0))}ms`);
   // カメラが捨てた枚数と本体の熱（ネイティブの録画）
   const nm = ready ? (cap!.bundle!.native?.meta as Partial<NativeRecording> | undefined) : undefined;
-  if (nm?.drops) lines.unshift(`カメラ 撮れた ${nm.captured} 枚・抜け ${dropsText(nm.drops)}・熱 ${nm.thermal?.join("→") ?? "?"}${nm.lowPower ? "・低電力モード" : ""}`);
+  if (nm?.drops) lines.unshift(`カメラ 撮れた ${nm.captured} 枚・抜け ${dropsText(nm.drops)}・熱 ${nm.thermal?.join("→") ?? "?"}${nm.lowPower ? "・低電力モード" : ""}${nm.load?.battery?.charging ? "・充電中" : ""}`);
+  if (nm?.load?.readMs) lines.unshift(`Swift の 1 枚 検出 ${nm.load.readMs.detect}ms・当てはめ ${nm.load.readMs.fit}ms・使ったコア ${nm.load.cores ?? "?"} 個`);
   return (
     <div class="dev-export">
       <div class="dev-export-head">

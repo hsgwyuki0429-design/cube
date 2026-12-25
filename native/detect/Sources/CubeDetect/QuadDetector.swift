@@ -61,7 +61,37 @@ private let MAX_WIN = 15
 /// JS の Math.round と同じ（.5 は大きい方へ）
 @inline(__always) func jsRound(_ x: Double) -> Double { (x + 0.5).rounded(.down) }
 
-private typealias Pt = (x: Double, y: Double)
+// 四隅（順番つき）と射影変換。候補 1 つごとに何度も作るので、配列（作るたびにメモリを取る）にしない
+private struct Quad {
+    var x = SIMD4<Double>(repeating: 0)
+    var y = SIMD4<Double>(repeating: 0)
+    var cx: Double { (x[0] + x[1] + x[2] + x[3]) / 4 }
+    var cy: Double { (y[0] + y[1] + y[2] + y[3]) / 4 }
+    @inline(__always) func edge(_ k: Int) -> Double { hypot(x[(k + 1) & 3] - x[k], y[(k + 1) & 3] - y[k]) }
+    var side: Double { edge(0) / 4 + edge(1) / 4 + edge(2) / 4 + edge(3) / 4 }
+    func turned(_ rot: Int) -> Quad {
+        var o = Quad()
+        for k in 0..<4 {
+            o.x[k] = x[(k + rot) & 3]
+            o.y[k] = y[(k + rot) & 3]
+        }
+        return o
+    }
+    /// x0,y0..x3,y3
+    var list: [Double] { [x[0], y[0], x[1], y[1], x[2], y[2], x[3], y[3]] }
+}
+
+/// 単位正方形 → 四角（[a b c; d e f; g h 1]）
+private struct Homography { var a, b, c, d, e, f, g, h: Double }
+
+/// 四隅を 0.1 画素に丸めて、マスの点を読んだ様子
+private struct Look {
+    var q: Quad
+    var rgb = (r: 0, g: 0, b: 0)
+    var gray = 0
+    var max = 0
+    var fit = 0.0
+}
 
 private final class Found {
     var m: Marker
@@ -103,11 +133,34 @@ public final class QuadDetector {
     private var unreadRaw: [UnreadQuad] = []
     private var weakList: [Found] = [] // 枠が欠けて読めたマーカー（JS の weak の Set と同じ順）
     private var val = [Int](repeating: 0, count: 25)
+    // 成分の代表のラン（小さい順）と、候補 1 つごとの作業場所（作り直さない）
+    private var roots: [Int32] = []
+    private var idx: [Int] = []
+    private var hullA: [Double] = []
+    /// マスごとに 3 点（中心と ±0.2 マス）の、マーカーの辺を 1 とした位置。15 個
+    private let grid = UnsafeMutablePointer<Double>.allocate(capacity: 15)
+    private let work = UnsafeMutablePointer<Double>.allocate(capacity: 90)
+    private let points = UnsafeMutablePointer<Int32>.allocate(capacity: 450)
+    private let pointMax = UnsafeMutablePointer<Int32>.allocate(capacity: 225)
+    private let pointLight = UnsafeMutablePointer<Bool>.allocate(capacity: 225)
+
+    deinit {
+        grid.deallocate()
+        work.deallocate()
+        points.deallocate()
+        pointMax.deallocate()
+        pointLight.deallocate()
+    }
 
     public init(codes: [Int] = UNIQUE54_CODES, options: QuadOptions = QuadOptions()) {
         precondition(options.windows.allSatisfy { $0 <= MAX_WIN && $0 % 2 == 1 && $0 >= 3 }, "二値化の窓は 3〜15 の奇数")
         self.options = options
         bits = codes.map(markerBits)
+        for c in 0..<5 { for k in 0..<3 { grid[c * 3 + k] = (Double(c) + 0.5 + Double(k - 1) * 0.2) / 5 } }
+        work.initialize(repeating: 0, count: 90)
+        points.initialize(repeating: 0, count: 450)
+        pointMax.initialize(repeating: 0, count: 225)
+        pointLight.initialize(repeating: false, count: 225)
         for (id, code) in codes.enumerated() {
             var x = code
             for rot in 0..<4 {
@@ -165,7 +218,7 @@ public final class QuadDetector {
     }
 
     // 符号は読めないが、マーカーらしい（5×5 の点で、縁が暗く中に明るい点が少しある）四角か（JS の looksLikeMarker と同じ）
-    private func looksLikeMarker<Img: PixelImage>(_ img: Img, _ q: [Pt]) -> Bool {
+    private func looksLikeMarker<Img: PixelImage>(_ img: Img, _ q: Quad) -> Bool {
         guard let H = squareToQuad(q) else { return false }
         let W = img.width
         let Hh = img.height
@@ -174,9 +227,9 @@ public final class QuadDetector {
         for k in 0..<25 {
             let u = (Double(k % 5) + 0.5) / 5
             let vv = (Double(k / 5) + 0.5) / 5
-            let den = H[6] * u + H[7] * vv + 1
-            let xi = JSMath.round((H[0] * u + H[1] * vv + H[2]) / den)
-            let yi = JSMath.round((H[3] * u + H[4] * vv + H[5]) / den)
+            let den = H.g * u + H.h * vv + 1
+            let xi = JSMath.round((H.a * u + H.b * vv + H.c) / den)
+            let yi = JSMath.round((H.d * u + H.e * vv + H.f) / den)
             if xi < 0 || yi < 0 || xi >= Double(W) || yi >= Double(Hh) { return false }
             let c = img.rgb(Int(xi), Int(yi))
             let m = c.r > c.g ? (c.r > c.b ? c.r : c.b) : c.g > c.b ? c.g : c.b
@@ -385,7 +438,9 @@ public final class QuadDetector {
             stat = [Int32](repeating: 0, count: cap * 5)
             next = [Int32](repeating: 0, count: cap)
             tail = [Int32](repeating: 0, count: cap)
+            roots = [Int32](repeating: 0, count: cap)
         }
+        var nRoots = 0
         // ランを連結成分にまとめる（8 近傍）
         parent.withUnsafeMutableBufferPointer { pb in
             let parent = pb.baseAddress!
@@ -427,7 +482,8 @@ public final class QuadDetector {
                         stat.withUnsafeMutableBufferPointer { sb in
                             next.withUnsafeMutableBufferPointer { nb in
                                 tail.withUnsafeMutableBufferPointer { tb in
-                                    let Y = yb.baseAddress!, next = nb.baseAddress!, tail = tb.baseAddress!
+                                    roots.withUnsafeMutableBufferPointer { rootsB in
+                                    let Y = yb.baseAddress!, next = nb.baseAddress!, tail = tb.baseAddress!, roots = rootsB.baseAddress!
                                     for i in 0..<nRuns {
                                         let root = Int(find(Int32(i)))
                                         let s = sb.baseAddress! + root * 5
@@ -440,6 +496,8 @@ public final class QuadDetector {
                                             s[3] = Y[i]
                                             s[4] = Y[i]
                                             tail[root] = Int32(i)
+                                            roots[nRoots] = Int32(i)
+                                            nRoots += 1
                                             continue
                                         }
                                         s[0] += x1 - x0 + 1
@@ -448,6 +506,7 @@ public final class QuadDetector {
                                         s[4] = Y[i]
                                         next[Int(tail[root])] = Int32(i)
                                         tail[root] = Int32(i)
+                                    }
                                     }
                                 }
                             }
@@ -465,9 +524,9 @@ public final class QuadDetector {
         let minSide = options.minSide
         let lo = minSide * 0.6
         let hi = options.maxSide * 1.5
-        for i in 0..<nRuns {
-            if parent[i] != Int32(i) { continue }
-            stats.components += 1
+        stats.components += nRoots
+        for j in 0..<nRoots {
+            let i = Int(roots[j])
             let s = i * 5
             let bw = Double(stat[s + 2] - stat[s + 1] + 1)
             let bh = Double(stat[s + 4] - stat[s + 3] + 1)
@@ -479,15 +538,11 @@ public final class QuadDetector {
             guard let quad = quadOf(i, Int(bh)) else { continue }
             let area = quadArea(quad)
             if area < minSide * minSide * 0.6 || count > area * 1.25 { continue }
-            var longest = 0.0
-            for k in 0..<4 {
-                let d = hypot(quad[(k + 1) % 4].x - quad[k].x, quad[(k + 1) % 4].y - quad[k].y)
-                if d > longest { longest = d }
-            }
+            let longest = max(quad.edge(0), quad.edge(1), quad.edge(2), quad.edge(3))
             if area < longest * minSide * 0.5 { continue }
             let thin = area < longest * minSide
-            let qx = (quad[0].x + quad[1].x + quad[2].x + quad[3].x) / 4 + Double(r.x)
-            let qy = (quad[0].y + quad[1].y + quad[2].y + quad[3].y) / 4 + Double(r.y)
+            let qx = quad.cx + Double(r.x)
+            let qy = quad.cy + Double(r.y)
             var known = false
             var k = 0
             while k < seen.count && !known {
@@ -497,37 +552,31 @@ public final class QuadDetector {
             }
             if known { continue }
             stats.candidates += 1
-            let q = quad.map { Pt($0.x + Double(r.x), $0.y + Double(r.y)) }
+            let q = Quad(x: quad.x + Double(r.x), y: quad.y + Double(r.y))
             guard let hit = decode(img, q) else {
                 if options.unread && !thin && looksLikeMarker(img, q) {
-                    var corners: [Double] = []
-                    for p in q { corners.append(JSMath.round(p.x * 10) / 10); corners.append(JSMath.round(p.y * 10) / 10) }
-                    var side = 0.0
-                    for k in 0..<4 { side += hypot(q[(k + 1) % 4].x - q[k].x, q[(k + 1) % 4].y - q[k].y) / 4 }
-                    unreadRaw.append(UnreadQuad(corners: corners, side: side))
+                    unreadRaw.append(UnreadQuad(corners: q.list.map { JSMath.round($0 * 10) / 10 }, side: q.side))
                 }
                 continue
             }
-            var ordered: [Double] = []
-            for k in 0..<4 { let p = q[(k + hit.rot) % 4]; ordered.append(p.x); ordered.append(p.y) }
-            var m = describe(img, hit.id, ordered)
-            if options.refine, let fine = refine(ordered, Double(m.contrastMax)) {
-                let mf = describe(img, hit.id, fine)
+            var ordered = q.turned(hit.rot)
+            var m = look(img, hit.id, ordered)
+            if options.refine, let fine = refine(ordered, Double(m.max)) {
+                let mf = look(img, hit.id, fine)
                 if mf.fit >= m.fit - options.refineTol && (mf.fit >= options.minFit || m.fit < options.minFit) {
                     m = mf
                     ordered = fine
                 }
             }
             if m.fit < options.minFit { continue }
-            let f = Found(m)
+            let f = Found(marker(hit.id, m))
             if thin || (hit.bad > 0 && m.fit < options.weakFit) { f.weak = true; weakList.append(f) } else if m.fit >= SURE_FIT && seen.count + 3 <= 3 * 512 {
-                seen.append((ordered[0] + ordered[2] + ordered[4] + ordered[6]) / 4)
-                seen.append((ordered[1] + ordered[3] + ordered[5] + ordered[7]) / 4)
+                seen.append(ordered.cx)
+                seen.append(ordered.cy)
                 seen.append(area.squareRoot())
             }
             stats.decoded += 1
-            let cx = (ordered[0] + ordered[2] + ordered[4] + ordered[6]) / 4
-            let cy = (ordered[1] + ordered[3] + ordered[5] + ordered[7]) / 4
+            let cx = ordered.cx, cy = ordered.cy
             if found[hit.id] == nil { found[hit.id] = []; order.append(hit.id) }
             var list = found[hit.id]!
             var dup = -1
@@ -535,7 +584,7 @@ public final class QuadDetector {
                 let o = list[k].m
                 let ox = (o.corners[0] + o.corners[2] + o.corners[4] + o.corners[6]) / 4
                 let oy = (o.corners[1] + o.corners[3] + o.corners[5] + o.corners[7]) / 4
-                if hypot(ox - cx, oy - cy) < max(m.side, o.side) * 0.5 { dup = k }
+                if hypot(ox - cx, oy - cy) < max(f.m.side, o.side) * 0.5 { dup = k }
             }
             if dup < 0 { list.append(f) } else if list[dup].m.fit < m.fit {
                 weakList.removeAll { $0 === list[dup] }
@@ -546,7 +595,7 @@ public final class QuadDetector {
     }
 
     // 成分の四隅: 行ごとの左端・右端の点の凸包から、失う面積のいちばん小さい頂点を除いて 4 つにする。画像の座標で時計回り
-    private func quadOf(_ root: Int, _ rows: Int) -> [Pt]? {
+    private func quadOf(_ root: Int, _ rows: Int) -> Quad? {
         if hx.count < rows * 2 + 4 {
             hx = [Double](repeating: 0, count: rows * 4 + 16)
             hy = [Double](repeating: 0, count: rows * 4 + 16)
@@ -560,23 +609,49 @@ public final class QuadDetector {
         if n < 3 { return nil }
         let m = hull(n)
         if m < 4 { return nil }
-        var idx = Array(0..<m)
-        while idx.count > 4 {
-            var best = -1
-            var bestA = Double.infinity
-            let L = idx.count
-            for k in 0..<L {
-                let a = idx[(k + L - 1) % L], b = idx[k], c = idx[(k + 1) % L]
-                let ar = abs((hx[b] - hx[a]) * (hy[c] - hy[a]) - (hy[b] - hy[a]) * (hx[c] - hx[a]))
-                if ar < bestA {
-                    bestA = ar
-                    best = k
+        if idx.count < m {
+            idx = [Int](repeating: 0, count: m * 2)
+            hullA = [Double](repeating: 0, count: m * 2)
+        }
+        var q = Quad()
+        hx.withUnsafeBufferPointer { hx in
+            hy.withUnsafeBufferPointer { hy in
+                idx.withUnsafeMutableBufferPointer { idx in
+                    hullA.withUnsafeMutableBufferPointer { ar in
+                        for k in 0..<m { idx[k] = k }
+                        // 除くと失う面積。1 つ除いたら、変わるのは両隣だけ
+                        var L = m
+                        @inline(__always) func lost(_ k: Int) -> Double {
+                            let a = idx[k == 0 ? L - 1 : k - 1], b = idx[k], c = idx[k == L - 1 ? 0 : k + 1]
+                            return abs((hx[b] - hx[a]) * (hy[c] - hy[a]) - (hy[b] - hy[a]) * (hx[c] - hx[a]))
+                        }
+                        for k in 0..<L { ar[k] = lost(k) }
+                        while L > 4 {
+                            var best = 0
+                            for k in 1..<L where ar[k] < ar[best] { best = k }
+                            L -= 1
+                            for k in best..<L {
+                                idx[k] = idx[k + 1]
+                                ar[k] = ar[k + 1]
+                            }
+                            let after = best == L ? 0 : best
+                            let before = after == 0 ? L - 1 : after - 1
+                            ar[after] = lost(after)
+                            ar[before] = lost(before)
+                        }
+                        for k in 0..<4 {
+                            q.x[k] = hx[idx[k]]
+                            q.y[k] = hy[idx[k]]
+                        }
+                    }
                 }
             }
-            idx.remove(at: best)
         }
-        let q = idx.map { Pt(hx[$0], hy[$0]) }
-        return quadArea(q) < 0 ? [q[0], q[3], q[2], q[1]] : q
+        if quadArea(q) < 0 {
+            (q.x[1], q.x[3]) = (q.x[3], q.x[1])
+            (q.y[1], q.y[3]) = (q.y[3], q.y[1])
+        }
+        return q
     }
 
     // 成分の行ごとの左端・右端（ys・lx・rx）。行の数を返す
@@ -643,22 +718,46 @@ public final class QuadDetector {
         }
     }
 
+    // マーカーの辺を 1 とした位置 grid の 15×15 点が、画像のどの画素か（points に x・y の順。画像の外は x = -1）
+    @inline(__always)
+    private func project(_ H: Homography, _ W: Int, _ Hh: Int) {
+        let grid = self.grid, pts = points, top = work, left = work + 15, low = work + 30
+        for i in 0..<15 {
+            top[i] = H.a * grid[i]
+            left[i] = H.d * grid[i]
+            low[i] = H.g * grid[i]
+        }
+        let w = Double(W), h = Double(Hh)
+        for j in 0..<15 {
+            let v = grid[j]
+            let b = H.b * v, e = H.e * v, k = H.h * v
+            let row = pts + j * 30
+            for i in 0..<15 {
+                // 0 以上なので、切り捨てで JS の Math.round と同じ
+                let den = low[i] + k + 1
+                let x = (top[i] + b + H.c) / den + 0.5
+                let y = (left[i] + e + H.f) / den + 0.5
+                let inside = x >= 0 && y >= 0 && x < w && y < h
+                row[2 * i] = inside ? Int32(x) : -1
+                row[2 * i + 1] = inside ? Int32(y) : 0
+            }
+        }
+    }
+
     // 5×5 のマスの中心付近を読み、枠が黒く、中の 3×3 が辞書のどれかに一致すれば ID と回転
-    private func decode<Img: PixelImage>(_ img: Img, _ q: [Pt]) -> (id: Int, rot: Int, bad: Int)? {
+    private func decode<Img: PixelImage>(_ img: Img, _ q: Quad) -> (id: Int, rot: Int, bad: Int)? {
         guard let H = squareToQuad(q) else { return nil }
         let W = img.width, Hh = img.height
-        var val = [Float](repeating: 0, count: 25)
-        @inline(__always) func at(_ u: Double, _ vv: Double) -> (Int, Int) {
-            let den = H[6] * u + H[7] * vv + 1
-            return (Int(jsRound((H[0] * u + H[1] * vv + H[2]) / den)), Int(jsRound((H[3] * u + H[4] * vv + H[5]) / den)))
-        }
+        let val = work + 60
         var lo = 255.0, hi = 0.0
         for k in 0..<25 {
-            let (xi, yi) = at((Double(k % 5) + 0.5) / 5, (Double(k / 5) + 0.5) / 5)
+            let u = grid[(k % 5) * 3 + 1], vv = grid[(k / 5) * 3 + 1]
+            let den = H.g * u + H.h * vv + 1
+            let xi = Int(jsRound((H.a * u + H.b * vv + H.c) / den)), yi = Int(jsRound((H.d * u + H.e * vv + H.f) / den))
             if xi < 0 || yi < 0 || xi >= W || yi >= Hh { return nil }
             let p = img.rgb(xi, yi)
             let m = Double(max(p.r, max(p.g, p.b)))
-            val[k] = Float(m)
+            val[k] = m
             if m < lo { lo = m }
             if m > hi { hi = m }
         }
@@ -668,33 +767,30 @@ public final class QuadDetector {
             var bright = 0
             for k in 0..<25 {
                 let rr = k / 5, cc = k % 5
-                if (rr == 0 || cc == 0 || rr == 4 || cc == 4) && Double(val[k]) > thr0 { bright += 1 }
+                if (rr == 0 || cc == 0 || rr == 4 || cc == 4) && val[k] > thr0 { bright += 1 }
             }
             if bright > options.borderErrors + 2 { return nil }
         }
+        project(H, W, Hh)
         lo = 255
         hi = 0
         for r in 0..<5 {
             for c in 0..<5 {
-                var sum = 0.0
+                var sum = 0
                 var cnt = 0
-                var dy = -0.2
-                while dy <= 0.21 {
-                    var dx = -0.2
-                    while dx <= 0.21 {
-                        let (xi, yi) = at((Double(c) + 0.5 + dx) / 5, (Double(r) + 0.5 + dy) / 5)
-                        if !(xi < 0 || yi < 0 || xi >= W || yi >= Hh) {
-                            let p = img.rgb(xi, yi)
-                            sum += Double(max(p.r, max(p.g, p.b)))
-                            cnt += 1
-                        }
-                        dx += 0.2
+                for iy in 0..<3 {
+                    let row = points + (r * 3 + iy) * 30 + c * 6
+                    for ix in 0..<3 {
+                        let xi = Int(row[2 * ix])
+                        if xi < 0 { continue }
+                        let p = img.rgb(xi, Int(row[2 * ix + 1]))
+                        sum += max(p.r, max(p.g, p.b))
+                        cnt += 1
                     }
-                    dy += 0.2
                 }
                 if cnt == 0 { return nil }
-                let m = sum / Double(cnt)
-                val[r * 5 + c] = Float(m)
+                let m = Double(sum) / Double(cnt)
+                val[r * 5 + c] = Double(Float(m)) // JS は Float32Array に置いてから比べる
                 if m < lo { lo = m }
                 if m > hi { hi = m }
             }
@@ -703,31 +799,30 @@ public final class QuadDetector {
         let thr = (lo + hi) / 2
         var bad = 0
         for r in 0..<5 {
-            for c in 0..<5 where (r == 0 || c == 0 || r == 4 || c == 4) && Double(val[r * 5 + c]) > thr {
+            for c in 0..<5 where (r == 0 || c == 0 || r == 4 || c == 4) && val[r * 5 + c] > thr {
                 bad += 1
                 if bad > options.borderErrors { return nil }
             }
         }
         var code = 0
-        for r in 0..<3 { for c in 0..<3 where Double(val[(r + 1) * 5 + c + 1]) > thr { code |= 1 << (r * 3 + c) } }
+        for r in 0..<3 { for c in 0..<3 where val[(r + 1) * 5 + c + 1] > thr { code |= 1 << (r * 3 + c) } }
         let hit = table[code]
         return hit >= 0 ? (Int(hit) / 4, Int(hit) % 4, bad) : nil
     }
 
     // 四隅を明暗の境目に合わせ直す（src/aruco/quadDetect.ts の refine と同じ）
-    private func refine(_ c: [Double], _ contrast: Double) -> [Double]? {
+    private func refine(_ c: Quad, _ contrast: Double) -> Quad? {
         let w = reg.w, h = reg.h, vs = self.vs
         let gmin = max(10, contrast * 0.2)
         var cur = c
-        let cx0 = (c[0] + c[2] + c[4] + c[6]) / 4
-        let cy0 = (c[1] + c[3] + c[5] + c[7]) / 4
-        var L = [Double](repeating: 0, count: 16)
-        var fx = [Double](repeating: 0, count: 16), fy = [Double](repeating: 0, count: 16), fw = [Double](repeating: 0, count: 16)
+        let cx0 = c.cx, cy0 = c.cy
+        // 辺ごとの直線（通る点・向き）と、辺の上の点
+        let L = work, fx = work + 16, fy = work + 32, fw = work + 48
         for pass in 0..<2 {
             var fitted = 0
             for k in 0..<4 {
-                let ax = cur[k * 2], ay = cur[k * 2 + 1]
-                let bx = cur[((k + 1) & 3) * 2], by = cur[((k + 1) & 3) * 2 + 1]
+                let ax = cur.x[k], ay = cur.y[k]
+                let bx = cur.x[(k + 1) & 3], by = cur.y[(k + 1) & 3]
                 let len = hypot(bx - ax, by - ay)
                 let dx = (bx - ax) / (len == 0 ? 1 : len)
                 let dy = (by - ay) / (len == 0 ? 1 : len)
@@ -741,8 +836,8 @@ public final class QuadDetector {
                     nx = -nx
                     ny = -ny
                 }
-                let ox = (cur[((k + 2) & 3) * 2] + cur[((k + 3) & 3) * 2]) / 2
-                let oy = (cur[((k + 2) & 3) * 2 + 1] + cur[((k + 3) & 3) * 2 + 1]) / 2
+                let ox = (cur.x[(k + 2) & 3] + cur.x[(k + 3) & 3]) / 2
+                let oy = (cur.y[(k + 2) & 3] + cur.y[(k + 3) & 3]) / 2
                 let cell = abs(nx * (ox - ax) + ny * (oy - ay)) / 5
                 let R = pass == 0 ? max(1, min(3, Int(jsRound(cell * 0.6)))) : 1
                 let K = len >= 20 ? 10 : (len >= 12 ? 6 : 4)
@@ -848,97 +943,98 @@ public final class QuadDetector {
                 fitted += 1
             }
             if fitted == 0 { return pass > 0 ? cur : nil }
-            var out = [Double](repeating: 0, count: 8)
+            var out = Quad()
             for k in 0..<4 {
                 let a = ((k + 3) & 3) * 4, b = k * 4
                 let det = L[a + 2] * L[b + 3] - L[a + 3] * L[b + 2]
                 if abs(det) < 0.05 { return pass > 0 ? cur : nil }
                 let t = ((L[b] - L[a]) * L[b + 3] - (L[b + 1] - L[a + 1]) * L[b + 2]) / det
                 let x = L[a] + L[a + 2] * t, y = L[a + 1] + L[a + 3] * t
-                if hypot(x - c[k * 2], y - c[k * 2 + 1]) > 9 { return pass > 0 ? cur : nil }
-                out[k * 2] = x
-                out[k * 2 + 1] = y
+                if hypot(x - c.x[k], y - c.y[k]) > 9 { return pass > 0 ? cur : nil }
+                out.x[k] = x
+                out.y[k] = y
             }
             cur = out
         }
         return cur
     }
 
-    private func describe<Img: PixelImage>(_ img: Img, _ id: Int, _ c0: [Double]) -> Marker {
-        let c = c0.map { jsRound($0 * 10) / 10 }
-        var side = 0.0
-        for i in 0..<4 { side += hypot(c[((i + 1) % 4) * 2] - c[i * 2], c[((i + 1) % 4) * 2 + 1] - c[i * 2 + 1]) / 4 }
-        let angle = atan2(c[3] - c[1], c[2] - c[0]) * 180 / Double.pi
-        let m = measure(img, [Pt(c[0], c[1]), Pt(c[2], c[3]), Pt(c[4], c[5]), Pt(c[6], c[7])], bits[id])
-        return Marker(id: id, corners: c, side: side, angle: angle, rgb: m.rgb, contrastGray: m.gray, contrastMax: m.max, fit: m.fit)
+    private func marker(_ id: Int, _ l: Look) -> Marker {
+        let q = l.q
+        let angle = atan2(q.y[1] - q.y[0], q.x[1] - q.x[0]) * 180 / Double.pi
+        return Marker(id: id, corners: q.list, side: q.side, angle: angle, rgb: [l.rgb.r, l.rgb.g, l.rgb.b], contrastGray: l.gray, contrastMax: l.max, fit: l.fit)
     }
 
     // マスの中心付近（3×3 点）を読み、明るいマスの色・明るいマス − 黒いマスの差・明暗が符号どおりの割合
-    private func measure<Img: PixelImage>(_ img: Img, _ pts: [Pt], _ bits: [UInt8]) -> (rgb: [Int], gray: Int, max: Int, fit: Double) {
-        guard let H = squareToQuad(pts) else { return ([0, 0, 0], 0, 0, 0) }
-        let W = img.width, Hh = img.height
-        var sv = [Int](repeating: 0, count: 225)
-        var sl = [Bool](repeating: false, count: 225)
-        var lr = 0.0, lg = 0.0, lb = 0.0, lgray = 0.0, lmax = 0.0, nl = 0.0
-        var dgray = 0.0, dmax = 0.0, nd = 0.0
+    private func look<Img: PixelImage>(_ img: Img, _ id: Int, _ c0: Quad) -> Look {
+        var out = Look(q: c0)
+        for k in 0..<4 {
+            out.q.x[k] = jsRound(c0.x[k] * 10) / 10
+            out.q.y[k] = jsRound(c0.y[k] * 10) / 10
+        }
+        guard let H = squareToQuad(out.q) else { return out }
+        project(H, img.width, img.height)
+        let points = self.points, sv = pointMax, sl = pointLight
+        var lr = 0, lg = 0, lb = 0, lmax = 0, nl = 0, dmax = 0, nd = 0
+        var lgray = 0.0, dgray = 0.0
         var n = 0
-        for r in 0..<5 {
-            for c in 0..<5 {
-                let light = bits[r * 5 + c] > 0
-                for iy in -1...1 {
-                    for ix in -1...1 {
-                        let u = (Double(c) + 0.5 + Double(ix) * 0.2) / 5
-                        let vv = (Double(r) + 0.5 + Double(iy) * 0.2) / 5
-                        let den = H[6] * u + H[7] * vv + 1
-                        let xi = Int(jsRound((H[0] * u + H[1] * vv + H[2]) / den))
-                        let yi = Int(jsRound((H[3] * u + H[4] * vv + H[5]) / den))
-                        if xi < 0 || yi < 0 || xi >= W || yi >= Hh { continue }
-                        let p = img.rgb(xi, yi)
-                        let mx = max(p.r, max(p.g, p.b))
-                        let gray = 0.299 * Double(p.r) + 0.587 * Double(p.g) + 0.114 * Double(p.b)
-                        sv[n] = mx
-                        sl[n] = light
-                        n += 1
-                        if light {
-                            lr += Double(p.r); lg += Double(p.g); lb += Double(p.b); lgray += gray; lmax += Double(mx); nl += 1
-                        } else {
-                            dgray += gray; dmax += Double(mx); nd += 1
+        bits[id].withUnsafeBufferPointer { bits in
+            for r in 0..<5 {
+                for c in 0..<5 {
+                    let light = bits[r * 5 + c] > 0
+                    for iy in 0..<3 {
+                        let row = points + (r * 3 + iy) * 30 + c * 6
+                        for ix in 0..<3 {
+                            let xi = Int(row[2 * ix])
+                            if xi < 0 { continue }
+                            let p = img.rgb(xi, Int(row[2 * ix + 1]))
+                            let mx = max(p.r, max(p.g, p.b))
+                            let gray = 0.299 * Double(p.r) + 0.587 * Double(p.g) + 0.114 * Double(p.b)
+                            sv[n] = Int32(mx)
+                            sl[n] = light
+                            n += 1
+                            if light {
+                                lr += p.r; lg += p.g; lb += p.b; lgray += gray; lmax += mx; nl += 1
+                            } else {
+                                dgray += gray; dmax += mx; nd += 1
+                            }
                         }
                     }
                 }
             }
         }
-        let L = max(1, nl), D = max(1, nd)
-        let mid = (lmax / L + dmax / D) / 2
+        let L = Double(max(1, nl)), D = Double(max(1, nd))
+        let light = Double(lmax) / L, dark = Double(dmax) / D
+        let mid = (light + dark) / 2
         var ok = 0
         for k in 0..<n where (Double(sv[k]) > mid) == sl[k] { ok += 1 }
-        let both = nl > 0 && nd > 0
-        return (
-            [Int(jsRound(lr / L)), Int(jsRound(lg / L)), Int(jsRound(lb / L))],
-            both ? Int(jsRound(lgray / L - dgray / D)) : 0,
-            both ? Int(jsRound(lmax / L - dmax / D)) : 0,
-            n > 0 ? Double(ok) / Double(n) : 0
-        )
+        out.rgb = (Int(jsRound(Double(lr) / L)), Int(jsRound(Double(lg) / L)), Int(jsRound(Double(lb) / L)))
+        if nl > 0 && nd > 0 {
+            out.gray = Int(jsRound(lgray / L - dgray / D))
+            out.max = Int(jsRound(light - dark))
+        }
+        out.fit = n > 0 ? Double(ok) / Double(n) : 0
+        return out
     }
 }
 
-private func quadArea(_ q: [Pt]) -> Double {
+private func quadArea(_ q: Quad) -> Double {
     var a = 0.0
     for i in 0..<4 {
-        let p = q[i], n = q[(i + 1) % 4]
-        a += p.x * n.y - n.x * p.y
+        let n = (i + 1) & 3
+        a += q.x[i] * q.y[n] - q.x[n] * q.y[i]
     }
     return a / 2
 }
 
-// 単位正方形 → 四角 q の射影変換（[a b c; d e f; g h 1] の 8 つ。Heckbert の式）
-private func squareToQuad(_ q: [Pt]) -> [Double]? {
-    let (x0, y0) = q[0], (x1, y1) = q[1], (x2, y2) = q[2], (x3, y3) = q[3]
+// 単位正方形 → 四角 q の射影変換（Heckbert の式）
+private func squareToQuad(_ q: Quad) -> Homography? {
+    let (x0, y0) = (q.x[0], q.y[0]), (x1, y1) = (q.x[1], q.y[1]), (x2, y2) = (q.x[2], q.y[2]), (x3, y3) = (q.x[3], q.y[3])
     let dx1 = x1 - x2, dx2 = x3 - x2, sx = x0 - x1 + x2 - x3
     let dy1 = y1 - y2, dy2 = y3 - y2, sy = y0 - y1 + y2 - y3
     let den = dx1 * dy2 - dx2 * dy1
     if abs(den) < 1e-9 { return nil }
     let g = (sx * dy2 - dx2 * sy) / den
     let h = (dx1 * sy - sx * dy1) / den
-    return [x1 - x0 + g * x1, x3 - x0 + h * x3, x0, y1 - y0 + g * y1, y3 - y0 + h * y3, y0, g, h]
+    return Homography(a: x1 - x0 + g * x1, b: x3 - x0 + h * x3, c: x0, d: y1 - y0 + g * y1, e: y3 - y0 + h * y3, f: y0, g: g, h: h)
 }

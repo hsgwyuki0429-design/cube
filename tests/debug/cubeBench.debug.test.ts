@@ -7,11 +7,12 @@
 //   CB_APP=1（解き直さず、書き出しに入ったアプリの答えを比べる）・CB_OUT=ファイル（1 行の JSON で足す）・CB_ANSWERS=フォルダ（答えを書く）
 //   CB_STOP=1（見え方で止めた書き出しの止めた時刻を、今の停止の判定で決め直す: lib/stopAgain.ts。渡さなければアプリが止めた時刻のまま）
 //   CB_THIN=4（読みを 4 つに 1 つに間引いて難しくする）
+//   CB_READS=フォルダ（書き出しと同じ名前の .lat を、入っている読みの代わりに使う。検出を変えて動画から読み直したとき）
 //   CB_INPUT='{"meetLost":"off"}'（RefineInput に重ねる）・CB_SHOW=1（合わなかった手・100ms より大きいずれ）
 // タイムの端: スマートキューブは 90° ごとの知らせなので、回し始め = 最初の知らせ − 37ms・回し終わり = 最後の知らせ + 37ms とみる（10 本の
 // 確かな 1/4 回しの真ん中の値。±20ms ほど）。キューブの時計とのずれは、組になった手の時刻の差の真ん中で合わせる
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { it } from "vitest";
 import { ARUCO_REFS } from "../../src/aruco/palette";
 import { MOVE_NAMES } from "../../src/cube/model";
@@ -34,7 +35,9 @@ function solve(path: string, truth: Truth, refit: boolean): { res: RefineResult;
   const meta = path.endsWith(".mp4") ? loadExport(path)! : null;
   if (process.env.CB_APP === "1" && meta?.analysis.result) return { res: meta.analysis.result, ms: 0, feed: 0 };
   let lat: LatFrame[];
-  if (meta) lat = decodeLat(loadNativeReads(path)!, (meta as unknown as { nativeReads: { offsetMs: number } }).nativeReads.offsetMs);
+  // CB_READS: 書き出しに入った読みの代わりに使う（検出を変えて読み直したもの）
+  const other = process.env.CB_READS ? join(process.env.CB_READS, `${basename(path, ".mp4")}.lat`) : "";
+  if (meta) lat = decodeLat(other ? new Float64Array(new Uint8Array(readFileSync(other)).buffer) : loadNativeReads(path)!, (meta as unknown as { nativeReads: { offsetMs: number } }).nativeReads.offsetMs);
   else {
     const b = readFileSync(path);
     lat = decodeLat(new Float64Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)));

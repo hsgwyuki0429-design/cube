@@ -1106,9 +1106,19 @@ public final class LatticeTracker {
             let score = cost.cost + (r.turn != nil ? o.freePenalty + (fresh ? o.startPenalty : 0) : 0)
             cands.append(C(pose: r.pose.pose, turn: r.turn, cost: cost, score: score))
         }
+        // 層が回っているとする候補の点は、全部の観測がぴったり合っても floor + ペナルティより小さくならない。もうそれより良い候補があれば、
+        // 当てはめても選ばれないので飛ばす（止まっている間は 9 通りの層を全部飛ばせる。答えは同じ）
+        let floor = -o.fit.quadWeight * Double(quads.count) - 1e-9
+        let beaten = { (penalty: Double) -> Bool in
+            cands.contains { c in
+                // 体が速く回った候補には、後で holdPenalty が足されることがある
+                let more = o.holdBody > 0 && t > prevT && rotDeg(cur.R, c.pose.R) / (t - prevT) > o.holdBody ? o.holdPenalty : 0
+                return c.score + more < floor + penalty
+            }
+        }
         add(nil, 0, false)
-        if let tr = turn { add(LatticeTurn(axis: tr.axis, layer: tr.layer, angle: tr.angle), QUARTER / 2, false) }
-        for h in HYPS {
+        if let tr = turn, !beaten(o.freePenalty) { add(LatticeTurn(axis: tr.axis, layer: tr.layer, angle: tr.angle), QUARTER / 2, false) }
+        for h in HYPS where !beaten(o.freePenalty + o.startPenalty) {
             if let tr = turn, h.axis == tr.axis, h.layer == tr.layer { continue }
             add(LatticeTurn(axis: h.axis, layer: h.layer, angle: 0), QUARTER / 2, true)
         }
