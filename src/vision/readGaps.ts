@@ -1,5 +1,5 @@
 // Swift の読み（RefineInput.native）が途切れていないかを、同じ間の JS の録画と比べて確かめる。途切れていたら、解析の Worker は答えを出さずに
-// 失敗にし、本体が録画全体で解き直す（controller.endAnalysis の again）。録画も途切れていた・録画がない（?jsrec=0）ときは、解き直しても
+// 失敗にし、本体が録画全体で解き直す（controller.endAnalysis の again）。録画も途切れていた・録画がない（ネイティブの既定。?jsrec=1 で撮る）ときは、解き直しても
 // よくならないので途切れとみなさない
 export const READ_GAP_MS = 500; // 読みがこれより長く来ない（実機の 240fps では、ソルブ中いちばん長くて 21ms）
 const GAP_REC_FRAMES = 10; // その間に録画がこの枚数以上ある

@@ -50,7 +50,7 @@ export function recordingMeta(cap: SolveRecording): Record<string, unknown> {
     liveDelay: liveDelayMs(!!controller.native), // 計測中のライブの 3D を遅らせた長さ（ms）
     // 3D に出したもの・見失いの切り替え・前向きの遅れ（src/ui/liveDelay.ts の ShownLog）。このソルブのものだけ
     ...(controller.liveShown && controller.liveShown.from >= cap.input.from ? { liveShown: controller.liveShown } : {}),
-    // 録画を撮らなかった（?jsrec=0）: 時刻の基準は解析の始まり（録画があれば muxRecording が最初のフレームの時刻を入れる）
+    // 録画を撮らなかった（Swift の読みで解いた）: 時刻の基準は解析の始まり（録画があれば muxRecording が最初のフレームの時刻を入れる）
     ...(chunks.length ? {} : { timeOriginUs: Math.round(cap.input.from * 1000) }),
   };
 }

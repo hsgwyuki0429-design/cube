@@ -59,7 +59,7 @@
 - 層の回しの読み（`LayerPair.swift`）も、記録を取っている間だけ同じ所で進め、同じフレームの欄に入れて送る。JS の `src/track/shape/layerPair.ts` は同じ答えの見本（道具とテストが使う）で、変えるときは両方を
   そろえて `swift test --filter Lattice` で照らす
 - 精密解析（ネイティブのカメラのタイマーの既定。外すのは `?nativeread=0`）: 録画は読まず、この読みだけで解く（Worker の `stream-native` → `Refiner.fromNative`）。読みを始められない・録画はあるのに
-  読みが 0.5 秒より長く途切れた（`src/vision/readGaps.ts`）なら録画で解き直す。JS の録画はそのため・240fps の動画が開けないときの控え・書き出しのために撮る（`?jsrec=0` で撮らずに比べられる）
+  JS の録画は、読みを始められたら撮らない（`?jsrec=1` で撮り、読みが 0.5 秒より長く途切れたら（`src/vision/readGaps.ts`）録画で解き直す）。解析の Worker が落ちたら、受け取った読みの写しで最初から解き直す
 - ライブ（設定の「ライブも Swift で読む」）: カメラのフレームは Worker に渡さず、読みを 15ms 以上あけて使う（間引きは応急処置）。当てはめが層の回転を見ているフレームは使わない（`NativeLive.skipTurn`）。
   `controller.startLiveReads` → `VisionClient.submitNative` → Worker の `native-live` → `src/track/shape/nativeLive.ts`。精密解析も Swift で読むなら同じ読みを分けて使う（`ReadsCollector`）
 - どちらで読んだかは、止めた後の画面と要約の先頭に出る。ネイティブのカメラが動いていなければ、設定がオンでも 60fps の録画を読む
@@ -87,7 +87,7 @@ iOS では WebView の getUserMedia とネイティブの AVCaptureSession が�
   端末の持ち方に合わせて 90° ずつ回して（`turnOf`: 縦持ちは時計回りに 1 回。横持ちは映像も横長になる）canvas に描き、`canvas.captureStream()` を今までのカメラ（`CameraSource.attach`）に渡す → ライブ・JS の録画・精密解析は今のまま
 - **映像は iPhone が直接映す**（既定。`?nativeview=0` か設定で前の形）: プレイ画面で切り抜いて映す間、`CameraPreview.swift` が撮ったフレームを 60fps に間引き、撮ってから 90ms 後（`PREVIEW_DELAY_MS`。
   重ねる線が Swift の読みに間に合う長さ）に、ページの印 `.native-cam` の中に映す（`src/ui/nativeView.ts`。印に合わせて WebKit が作るスクロールの部品の中に入れるので、重なり・切り抜き・ずらしはページのまま）。
-  JS の映像は下に敷いたままで、映せなければそれが見える。ライブも Swift の読みで回っていれば、JS に渡すのは 30fps（JS の録画の控えも 30fps になる）。重ねる線は、映っているフレームの撮影時刻を
+  JS の映像は下に敷いたままで、映せなければそれが見える。ライブも Swift の読みで回っていれば、JS に渡すのは 5fps（つながっているかの確かめだけ。JS の録画を撮っている間と、映せなかったときは減らさない）。重ねる線は、映っているフレームの撮影時刻を
   ホストの時計から出して合わせる。CI の `simulator` が偽のカメラ（`FakeCamera.swift`）で画面まで通す
 - **働き方**（`CameraPace`・`camPace`）: 解析の待ち・リザルトの再生中は 30fps で撮って読まない、リザルトを止めて見ている間は 60fps、記録を取っていない間（スクランブル中など）は 120fps で、3D 再生の材料の当てはめ（四角あり）は休む。
   インスペクション〜止めた後の受け取りとスキャンは 240fps（`controller.syncPace`。熱を減らすため →「画面のラグ」「続けて解くと遅くなるのを軽くする」）
@@ -166,12 +166,12 @@ GitHub のリリースにそのまま上げる（`src/native/upload.ts`・`nativ
   フレーム）→ `cd native/detect && CUBEDETECT_FIXTURES=フォルダ swift test`・`swift run -c release cubedetect-bench フォルダ`（1 枚の時間と段ごと）。速さを変えるときは
   実物の動画で前の版と時間・答えを比べる（`cubedetect-bench nv12`。使い方は `main.swift` の先頭）。CI は
   `.github/workflows/detect.yml`（Linux）。手元に Swift がなければ `docker run -v $PWD/native/detect:/src -w /src swift:6.0-noble swift test`
-- 実機で測る: 開発用の書き出しの要約に、読めた枚数/秒・1 枚の時間・抜けた枚数・熱が出る。設定の「Swift の検出を測る」は 2026-12-23 に消した（Swift の受け口 `DetectBench.swift` は残っている）
+- 実機で測る: 開発用の書き出しの要約に、読めた枚数/秒・1 枚の時間・抜けた枚数・熱が出る。書き出しの `native.load` に、録画の間の検出と当てはめの平均（`readMs`）・アプリが使ったコアの数（`cores`。WebView は別のプロセスなので入らない）・充電中か（`battery`）が入る。設定の「Swift の検出を測る」は 2026-12-23 に消した（Swift の受け口 `DetectBench.swift` は残っている）
 - **精密解析を Swift の読みだけで**（ネイティブのカメラのタイマーの既定で、外すのは `?nativeread=0`）: インスペクションの始まりから、Swift がカメラの全フレームを
   検出（`LiveDetector`。縮めない）→ 撮った順にキューブ当てはめ（`LatticeTracker`。JS と 1 ビットまで同じ）に通し（`NativeReader.swift`。検出は queue 2 本で並べ、
   途中のフレームが 6 枚を超えたら読まずに数える）、`cvframe://localhost/reads?after=通し番号` で出す（書き方は `src/track/shape/latticeWire.ts`）。JS は 50ms ごとに
   受け取り（`src/native/nativeReads.ts`）、精密解析の Worker が録画を読まずに `Refiner.fromNative` に入れる（`stream-native`。インスペクションの間は録画と同じく
-  3 秒遅らせて 60ms に 1 枚）。時刻は撮影時刻 + 描いた時刻との差のいちばん小さい値。JS の録画はやり直しの解析（読みを始められない・0.5 秒より長く途切れた）と書き出しのために撮り、`?jsrec=0` で撮らずに比べられる。開発用の書き出しに
+  3 秒遅らせて 60ms に 1 枚）。時刻は撮影時刻 + 描いた時刻との差のいちばん小さい値。JS の録画は撮らない（読みを始められなかったときだけ撮る）。開発用の書き出しに
   読みが入り（uuid `cubevision-nrd01`）、手元では `REAL_VIDEO=書き出し REAL_NATIVE_READS=1` で同じ読みから解析し直せる。焦点距離は形式の画角から（決めたまま）
 - **ライブも Swift の読みで**（設定の「ライブの読み方」か `?nativelive=team`・`blend`・`1`（1 は URL だけ）。既定は `blend`・0.3 秒遅れ）: ネイティブのカメラを始めたら、時刻の組が 0.5 秒分そろうのを待って Swift の読みを始め（カメラの間ずっと。
   読みからライブの結果が 1 秒出なければ、今まで通りカメラのフレームを読む）、

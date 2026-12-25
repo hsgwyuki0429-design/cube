@@ -527,6 +527,16 @@ export class RefineClient {
     this.worker?.postMessage({ type: "stream-native", id, data, offsetMs } satisfies ToWorker, [data.buffer]);
   }
 
+  // 取っておいた Swift の読みで、新しい解析を最初から始める（Worker が落ちた後）。reads は写して渡すので、呼んだ側で使い続けられる。続けて endStream で結果をもらう
+  async replayNative(empty: Recording, input: RefineInput, solvingFrom: number | undefined, reads: readonly Float64Array[], offsetMs: number): Promise<number> {
+    const id = await this.startStream(() => {});
+    if (id === null) throw new Error("解析の Worker を作り直せませんでした");
+    this.feed(id, empty, input, true);
+    if (solvingFrom !== undefined) this.solving(id, solvingFrom);
+    for (const d of reads) this.feedNative(id, d.slice(), offsetMs);
+    return id;
+  }
+
   setDuty(id: number, duty: number): void {
     this.worker?.postMessage({ type: "stream-duty", id, duty } satisfies ToWorker);
   }
