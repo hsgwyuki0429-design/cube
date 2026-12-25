@@ -9,7 +9,7 @@ URL の `?名前=値`。ネイティブ版は URL を付けられないので、
 |---|---|---|
 | `?nativeread=0` | オン（ネイティブのカメラのタイマーだけ） | 録画を読む形に戻す。オンなら、Swift が 240fps の全フレームを検出・当てはめした読みだけで解く |
 | `?jsrec=0` | 撮る | JS の録画を撮らず、ライブが速くなるかを比べる（早送りは 2D のキューブ・書き出しは映像なし・読みが途切れても解き直せない） |
-| `?nativelive=1`・`team`・`blend`（`cv-nativelive`・設定「ライブの読み方」。1 は URL だけ） | ネイティブ版 `blend`・Web 版 オフ | ライブも Swift の読みで回す。1 = 間引く・team = 全部のフレームを 8 本の追跡に配って多数決（`src/track/liveTeam.ts`）・blend = 精密解析の前向きの途中を出し、見失ったときだけ team（`src/ui/liveBlend.ts`） |
+| `?nativelive=1`・`team`・`blend`（`cv-nativelive`・設定「ライブの読み方」。1 は URL だけ） | ネイティブ版 `blend`・Web 版 オフ | ライブも Swift の読みで回す。1 = 間引く・team = 10ms おきのフレームを 8 本の追跡に配って多数決（`src/track/liveTeam.ts`）・blend = 精密解析の前向きの途中を出し、見失ったときだけ team（`src/ui/liveBlend.ts`） |
 | `?livedelay=100`・`500`・`300`（`cv-livedelay`・設定「ライブの 3D の遅れ」） | 300（`blend` で Swift が読んでいるとき。ほかは 0 = なし） | 計測中の 3D（状態と傾き）をこの ms だけ遅らせて流す（`src/ui/liveDelay.ts`）。`?nativelive=team`・`blend` と合わせて使う。100 = 自分用・500 = 対戦の相手側の見え方 |
 | `?nativelivegap=` | 15 | 上の読みを何 ms 以上あけて使うか |
 | `?nativecam=0`（設定「ネイティブのカメラを使う」） | オン | WebView のカメラに戻す |

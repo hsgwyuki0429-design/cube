@@ -587,21 +587,23 @@ function scanTurn(cam: Camera, pose: Pose, axis: number, layer: number, around: 
 }
 
 // 姿勢 → カメラから見たマス（デコーダのカメラフレームの facelet 番号: +x 右・+y 上・+z カメラ側）。格子をいちばん近い 24 通りの向きにそろえる
+// 返す表は向きごとに使い回す（書き換えない）
+const SLOTS_AT = ORIENTATIONS.map((Q) => Uint8Array.from(SLOTS, (sl) => faceletAt(apply(Q, sl.pos), apply(Q, sl.n))));
 export function cameraSlots(pose: Pose): Uint8Array {
   // 画像処理の向き（y 下・z 奥）→ デコーダのカメラフレーム（y 上・z 手前）
   const M = [pose.R[0], pose.R[1], pose.R[2], -pose.R[3], -pose.R[4], -pose.R[5], -pose.R[6], -pose.R[7], -pose.R[8]];
   let best = 0;
   let bt = -Infinity;
-  ORIENTATIONS.forEach((Q, i) => {
+  for (let i = 0; i < ORIENTATIONS.length; i++) {
+    const Q = ORIENTATIONS[i];
     let tr = 0;
     for (let k = 0; k < 9; k++) tr += Q[k] * M[k];
     if (tr > bt) {
       bt = tr;
       best = i;
     }
-  });
-  const Q = ORIENTATIONS[best];
-  return Uint8Array.from(SLOTS, (sl) => faceletAt(apply(Q, sl.pos), apply(Q, sl.n)));
+  }
+  return SLOTS_AT[best];
 }
 
 export interface LatticeOptions {

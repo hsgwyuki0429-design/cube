@@ -105,11 +105,12 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    /// 撮る速さと、読むかどうかを変える（fps・read）。リザルト画面を見ている間は休ませて熱を減らす。今の fps と熱を返す
+    /// 撮る速さと、読むかどうか・四角ありの当てはめもするか（fps・read・motion）を変える。ソルブの記録を取っていない間は休ませて熱を減らす。今の fps と熱を返す
     @objc func camPace(_ call: CAPPluginCall) {
         guard let c = camera else { return call.resolve([:]) }
         let read = call.getBool("read") ?? true
         if !read { FrameServer.shared.reader?.rest(true) }
+        FrameServer.shared.reader?.skipMotion(!(call.getBool("motion") ?? true))
         c.setPace(call.getDouble("fps") ?? 240) { fps in
             if read { FrameServer.shared.reader?.rest(false) }
             call.resolve(["fps": fps, "thermal": NativeCamera.thermalName()])

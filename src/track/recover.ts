@@ -78,7 +78,9 @@ const FACE_DIST = (() => {
   return d;
 })();
 
-const hashOf = (buf: Uint8Array, off: number, m: number): number => {
+// 位置の組（m バイト）の番号。2 つの 32 ビットのうち y は下 21 ビットだけを使う（組の比べもこの 53 ビットで）
+const hash = { x: 0, y: 0 };
+function hashOf(buf: Uint8Array, off: number, m: number): void {
   let x = 0x811c9dc5;
   let y = 0x1b873593;
   for (let i = 0; i < m; i++) {
@@ -86,46 +88,83 @@ const hashOf = (buf: Uint8Array, off: number, m: number): number => {
     x = Math.imul(x ^ v, 0x01000193);
     y = Math.imul(y + v, 0x85ebca6b) ^ (y >>> 13);
   }
-  return (x >>> 0) * 0x200000 + ((y >>> 0) & 0x1fffff);
-};
-
-interface Layer {
-  pos: Uint8Array; // 節点ごとに m バイト
-  parent: Int32Array;
-  move: Int8Array;
-  depth: Uint8Array;
-  count: number;
-  index: Map<number, number>;
+  hash.x = x | 0;
+  hash.y = y & 0x1fffff;
 }
+
+// 広げた組の並びと、番号 → 組の表（空きを順に探す）。前向き・後ろ向きの 2 つを使い回す（探すたびに作ると、作るだけで時間がかかる）
+class Layer {
+  pos = new Uint8Array(0); // 節点ごとに m バイト
+  parent = new Int32Array(0);
+  move = new Int8Array(0);
+  depth = new Uint8Array(0);
+  count = 0;
+  private hx = new Int32Array(0);
+  private hy = new Int32Array(0);
+  private slots = new Int32Array(0); // 節点の番号 + 1（0 = 空き）
+  reset(cap: number, m: number): void {
+    if (this.parent.length < cap) {
+      this.parent = new Int32Array(cap);
+      this.move = new Int8Array(cap);
+      this.depth = new Uint8Array(cap);
+      this.hx = new Int32Array(cap);
+      this.hy = new Int32Array(cap);
+      let size = 1;
+      while (size < cap * 3) size <<= 1;
+      this.slots = new Int32Array(size);
+    } else this.slots.fill(0);
+    if (this.pos.length < cap * m) this.pos = new Uint8Array(cap * m);
+    this.count = 0;
+  }
+  /** 今の hash の組の節点（なければ -1 − 空きの場所） */
+  find(): number {
+    const mask = this.slots.length - 1;
+    let q = (hash.x ^ (hash.x >>> 15) ^ hash.y) & mask;
+    for (let i = this.slots[q]; i; i = this.slots[(q = (q + 1) & mask)]) if (this.hx[i - 1] === hash.x && this.hy[i - 1] === hash.y) return i - 1;
+    return -1 - q;
+  }
+  /** 今の hash の組を次の節点に（at: find の答え） */
+  add(at: number, parent: number, move: number, depth: number): void {
+    const i = this.count++;
+    this.hx[i] = hash.x;
+    this.hy[i] = hash.y;
+    this.slots[-1 - at] = i + 1;
+    this.parent[i] = parent;
+    this.move[i] = move;
+    this.depth[i] = depth;
+  }
+}
+const LAYERS = [new Layer(), new Layer()];
 
 // 位置の組 start から、手で広げる（backward なら逆向き: その手を回すと親の組になる位置の組）。other: 反対側の端（前向きなら目的、
 // 後ろ向きなら始まり）。どれかのステッカーが、残りの手（total − いまの深さ）では other の位置に届かない組は広げない
 function expand(start: Uint8Array, m: number, depth: number, cap: number, backward: boolean, other: Uint8Array, total: number): Layer {
-  const L: Layer = { pos: new Uint8Array(cap * m), parent: new Int32Array(cap), move: new Int8Array(cap), depth: new Uint8Array(cap), count: 1, index: new Map() };
-  L.pos.set(start);
-  L.parent[0] = -1;
-  L.move[0] = -1;
-  L.index.set(hashOf(L.pos, 0, m), 0);
+  const L = LAYERS[backward ? 1 : 0];
+  L.reset(cap, m);
+  const pos = L.pos;
+  pos.set(start);
+  hashOf(pos, 0, m);
+  L.add(L.find(), -1, -1, 0);
   for (let i = 0; i < L.count && L.depth[i] < depth; i++) {
     const last = L.move[i] < 0 ? -1 : moveFace(L.move[i]);
+    const left = total - L.depth[i] - 1;
+    const from = i * m;
     for (let mv = 0; mv < 18 && L.count < cap; mv++) {
       const x = moveFace(mv);
       // 同じ面は続けない・反対の面は決まった順（前向きは番号の小さい方が先。後ろ向きはたどる向きが逆なので大きい方が先）
       if (x === last || (last >= 0 && OPPOSITE[x] === last && (backward ? x > last : x < last))) continue;
-      const D = backward ? MOVE_DEST[inverseMove(mv)] : MOVE_DEST[mv];
+      const D = MOVE_DEST[backward ? inverseMove(mv) : mv];
       const o = L.count * m;
-      for (let k = 0; k < m; k++) L.pos[o + k] = D[L.pos[i * m + k]];
-      const left = total - L.depth[i] - 1;
-      let far = false;
-      for (let k = 0; k < m && !far; k++) far = (backward ? FACE_DIST[other[k] * 54 + L.pos[o + k]] : FACE_DIST[L.pos[o + k] * 54 + other[k]]) > left;
-      if (far) continue;
-      const key = hashOf(L.pos, o, m);
-      if (L.index.has(key)) continue;
-      L.index.set(key, L.count);
-      L.parent[L.count] = i;
-      L.move[L.count] = mv;
-      L.depth[L.count] = L.depth[i] + 1;
-      L.count++;
+      let k = 0;
+      for (; k < m; k++) {
+        const p = D[pos[from + k]];
+        if ((backward ? FACE_DIST[other[k] * 54 + p] : FACE_DIST[p * 54 + other[k]]) > left) break;
+        pos[o + k] = p;
+      }
+      if (k < m) continue;
+      hashOf(pos, o, m);
+      const at = L.find();
+      if (at < 0) L.add(at, i, mv, L.depth[i] + 1);
     }
   }
   return L;
@@ -155,8 +194,9 @@ export function recoverFrom(anchor: CubeState, obs: Observation, orients: number
     let best = Infinity;
     const hits: [number, number][] = [];
     for (let i = 0; i < F.count; i++) {
-      const j = B.index.get(hashOf(F.pos, i * m, m));
-      if (j === undefined) continue;
+      hashOf(F.pos, i * m, m);
+      const j = B.find();
+      if (j < 0) continue;
       const len = F.depth[i] + B.depth[j];
       if (len > best) continue;
       if (len < best) {

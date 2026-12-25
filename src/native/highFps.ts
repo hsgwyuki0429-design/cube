@@ -25,7 +25,7 @@ interface HighFpsPlugin {
   camStart(options: { fps: number; zoom?: number; minWidth?: number; lockShutter?: number; lockFocus?: boolean; lockWb?: boolean; lockAfter?: number }): Promise<{ width: number; height: number; fps: number; lens?: NativeLens }>;
   camStop(): Promise<Record<string, unknown>>;
   /** 撮る速さ（1 秒の枚数）と、Swift で読むかどうか */
-  camPace(options: { fps: number; read: boolean }): Promise<{ fps?: number; thermal?: string }>;
+  camPace(options: { fps: number; read: boolean; motion: boolean }): Promise<{ fps?: number; thermal?: string }>;
   /** ページの印（.native-cam）の中に、カメラの映像を直接映す。delayMs: 撮ってから映すまで。何度呼んでもよい */
   previewAttach(options: { width: number; height: number; turn: number; delayMs: number }): Promise<{ ok: boolean; shown?: number; thermal?: string }>;
   previewDetach(): Promise<void>;

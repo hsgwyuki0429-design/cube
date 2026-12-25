@@ -33,16 +33,16 @@ describe("NativeLive", () => {
     expect(ts).toEqual([1010, 1025]);
     expect(new NativeLive(15, false, false).read(frames.map((f, i) => ({ ...f, out: outs[i] }))).map((f) => f.t)).toEqual([1000, 1015, 1030]);
   });
-  it("all（8 本の多数決）では全部のフレームを出し、間引きで残らない分に extra・回転を見ている分に turning を付ける", () => {
+  it("all（8 本の多数決）では 10ms おきまで足し、gapMs で残らない分に extra・回転を見ている分に turning を付ける", () => {
     const cam = { f: 1000, cx: 360, cy: 640 };
     const tr = new LatticeTracker(cam);
     const frames = Array.from({ length: 8 }, (_, i) => ({ t: 1000 + i * 5, cam, markers: [], quads: [] }));
     const outs = frames.map((f) => tr.step(f.t, [], []));
-    outs[4].turn = { axis: 0, layer: 1, angle: 0.3 };
+    outs[5].turn = { axis: 0, layer: 1, angle: 0.3 };
     const got = new NativeLive(15).read(frames.map((f, i) => ({ ...f, out: outs[i] })), true);
-    expect(got.length).toBe(8);
+    expect(got.map((f) => f.t)).toEqual([1000, 1010, 1015, 1025, 1030]);
     expect(got.filter((f) => !f.extra).map((f) => f.t)).toEqual([1000, 1015, 1030]);
-    expect(got.filter((f) => f.turning).map((f) => f.t)).toEqual([1020]);
+    expect(got.filter((f) => f.turning).map((f) => f.t)).toEqual([1025]);
   });
 });
 
