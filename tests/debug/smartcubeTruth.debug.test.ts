@@ -11,7 +11,7 @@
 // 面の名前がアプリと違う（キューブの白・緑の向きとマーカーの貼り方が違う）ときは 24 通りの付け替えから合うものを選ぶ
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { it } from "vitest";
-import { type CubeState, MOVE_NAMES, NUM_ORIENTATIONS, applyMoves, isSolved, moveFace, relativeMove, statesEqual } from "../../src/cube/model";
+import { type CubeState, MOVE_NAMES, NUM_ORIENTATIONS, applyMoves, invertMoves, isSolved, moveFace, relativeMove, solvedState, statesEqual } from "../../src/cube/model";
 import { type SmartCubeLog, decodeLog, fitClock, moveTimes } from "../../src/smartcube/record";
 import { contradictions, stableFrames } from "../../src/track/startCheck";
 import { canonicalMoves } from "./lib/exact";
@@ -70,6 +70,22 @@ it("スマートキューブの正解", () => {
       cs = applyMoves(cs, m.moves);
       if (statesEqual(cs, start0)) from = i + 1;
     });
+  }
+  // キューブの状態が本物とずれていても（眠っている間に回した手は届かない）、手は合っている: 揃った所から手を逆に戻して、映像の始まりの状態になる所を探す
+  if (from < 0) {
+    for (let e = dec.moves.length - 1; e >= 0 && from < 0; e--) {
+      const te = ts[e];
+      if (te === undefined || te > t1 + 300) continue;
+      if (te < t0) break;
+      let cs: CubeState = solvedState();
+      for (let i = e; i >= 0 && from < 0; i--) {
+        cs = applyMoves(cs, invertMoves(dec.moves[i].moves));
+        const t = ts[i];
+        if (t === undefined || t < t0 - 3000) break;
+        if (statesEqual(cs, start0)) from = i;
+      }
+    }
+    if (from >= 0) out.push("  キューブが思っている状態は本物とずれている（眠っている間の手など）。揃った所から逆に戻して始まりを見つけた");
   }
   const qs: Q[] = [];
   dec.moves.forEach((m, i) => {
@@ -159,8 +175,10 @@ it("スマートキューブの正解", () => {
       const paired = new Set(al.pairs.map(([, j]) => j));
       const wrongConfirmed = a.filter((m: { inferred?: boolean }, j: number) => !paired.has(j) && !m.inferred).length;
       const canonSame = canonicalMoves(moves.map((m) => m.move)).join() === canonicalMoves(a.map((m: { move: number }) => m.move)).join();
-      const dStart = a.length ? a[0].start - moves[0].start : NaN;
-      const dEnd = a.length ? a[a.length - 1].end - moves[moves.length - 1].end : NaN;
+      // キューブが 90° ごとに知らせた時刻と比べる（正解の start・end は読みの間の範囲なので、最後の手が隠れると 1 秒以上広い）。始めは回し切るまでの分だけ負になる
+      const last = moves[moves.length - 1];
+      const dStart = a.length ? a[0].start - (moves[0].cubeT?.[0] ?? moves[0].start) : NaN;
+      const dEnd = a.length ? a[a.length - 1].end - (last.cubeT?.[last.cubeT.length - 1] ?? last.end) : NaN;
       out.push(`  アプリ: ${a.length} 手・手順が同じ ${canonSame ? "はい" : "いいえ"}（違い ${al.dist}・正解にない確定の手 ${wrongConfirmed}）・回し始めの差 ${dStart.toFixed(0)}ms・回し終わりの差 ${dEnd.toFixed(0)}ms`);
       if (!canonSame && process.env.SC_SHOW) out.push(`  正解 ${moves.map((m) => MOVE_NAMES[m.move]).join(" ")}\n  アプリ ${a.map((m: { move: number; inferred?: boolean }) => `${MOVE_NAMES[m.move]}${m.inferred ? "?" : ""}`).join(" ")}`);
       Object.assign(row, { appMoves: a.length, canonSame, editDist: al.dist, wrongConfirmed, startDiffMs: dStart, endDiffMs: dEnd });

@@ -99,7 +99,7 @@ export interface RefineInput {
   // 省くか "light" は THIN_LIGHT（既定）、true は THIN_OFFLINE（URL の ?thin=1）、false は広げない（前の通り: ?thin=0）。オブジェクトは THIN_OFFLINE に上書き）
   thin?: boolean | "light" | Partial<ThinOptions>;
   // 読みの多い観測だけ、後ろ向き（止めた後の待ちのほとんど）の候補を絞る（OfflineOptions.rich。省くか true は RICH（既定）、
-  // false は絞らない: 前の通り。URL の ?rich=0）。1 回目の解き直しだけで、つながらなければ絞らずに 1 回目をやり直す（2 回目の深い解き直しは絞らない）
+  // false は絞らない: 前の通り。URL の ?rich=0）。1 回目の解き直しだけで、つながらなければ候補を増やして 1 回目をやり直す（2 回目の深い解き直しは絞らない）
   // → docs/history.md の「止めた後の待ちを縮める（後ろ向きを絞る）」
   rich?: boolean | RichOptions;
   // false: 1 回目でつながらなくても 2 回目の深い解き直し（DEEP_DECODER）をしない（調査用: 比べるとき。省けば今まで通りする）
@@ -451,6 +451,8 @@ const DEEP_MS = Number.POSITIVE_INFINITY;
 export const BRIDGE_ENOUGH = 8;
 // 1 回目の後ろ向きを、前向きが見失い始めた所のこれだけ前まで進めてもつながらなければ、一度橋渡しを試す（OfflineOptions.earlyBridge）
 const EARLY_BRIDGE_MS = 3000;
+// 1 回目がつながらなかったときのやり直しの候補の数（1 回目は 128。初めから 256 だと、ソルブ中に進める前向きが 1.7 倍重い）
+const WIDE_BEAM = 256;
 
 // 精密解析の読みに、同じ時刻のライブの読みで足りないマスを足す（RefineInput.liveFeed の lagMs）。同じスロットの面は ID が食い違わなければ
 // 空いたマスを、精密解析にないスロットの面は ID がほかの面と重ならなければ面ごと。どちらにもない ID だけ足す。
@@ -956,7 +958,7 @@ export class Refiner {
   stopTried = ""; // 調査用: 止めた時刻での打ち切りを試した結果（"" = 試さない・prefix・decode・decode-rejected: 理由）
   deepTimedOut = false; // 調査用: 2 回目が時間の上限で打ち切られた
   // 調査用: 1 回目・2 回目の解き直しの結果の形と、つないだ観測の時刻（meet: つないだ観測・bridge: 隠れた区間の始まり）
-  passes: { first: string; firstJoinT: number | null; richRetry?: boolean; deep?: string; deepJoinT?: number | null } = { first: "", firstJoinT: null };
+  passes: { first: string; firstJoinT: number | null; wide?: boolean; deep?: string; deepJoinT?: number | null } = { first: "", firstJoinT: null };
   // 調査用: 1 回目・2 回目の段ごとの時間と仕事の量（評価した候補・橋渡しで調べた観測）
   stats: { first: OfflineStats; deep?: OfflineStats } = { first: { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 } };
   // 調査用: 解き直しが終わりまで届かなかったときの答え（"" = 届いた・forward = リアルタイムと同じ前向き・finishDeep = 見えなかった手を足した）
@@ -1015,39 +1017,32 @@ export class Refiner {
     // 2 回目に入るなら、1 回目の橋渡し・前向きを補う所は 2 回目の後に回す（defer。2 回目が推定なしでつながれば省く）
     const deepOn = !pieces && !!target && this.input.deep !== false;
     const defer = deepOn && this.input.defer !== false;
-    // 1 回目の橋渡しで完成までつながり、足した手が少なければ、絞らずのやり直しにも 2 回目にも入らない（RefineInput.bridgeEnough）
+    // 1 回目の橋渡しで完成までつながり、足した手が少なければ、2 回目に入らない（RefineInput.bridgeEnough）
     const enough = this.input.bridgeEnough === false ? -1 : (this.input.bridgeEnough ?? BRIDGE_ENOUGH);
-    const early = deepOn && enough >= 0 ? { earlyBridge: { ms: EARLY_BRIDGE_MS, enough } } : {};
-    const knownPll = deepOn && this.input.knownPll !== false;
-    let off: OfflineResult = pieces ?? decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...this.offlineOptions(), tick, stats: this.stats.first, ...this.searchHook("first"), ...(defer ? { defer: true } : {}), ...early, knownPll }, this.forward ?? undefined);
+    const base = this.offlineOptions();
+    const first = (o: Partial<OfflineOptions>, pre?: OfflineForward) =>
+      decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...base, tick, stats: this.stats.first, ...this.searchHook("first"), ...(defer ? { defer: true } : {}), ...o }, pre);
+    const early = (n: number) => (deepOn && enough >= 0 ? { earlyBridge: { ms: EARLY_BRIDGE_MS, enough: n } } : {});
+    let off: OfflineResult = pieces ?? first(early(-1), this.forward ?? undefined);
     const joined = (r: OfflineResult) => r.method === "meet" || r.method === "backward";
     const joinT = (r: OfflineResult) => (r.method === "meet" || r.method === "bridge") && r.meetAt >= 0 ? (this.engine.observationLog.filter((o) => o.faces.length)[r.meetAt]?.t ?? null) : null;
-    // 後に回した橋渡し（resume）をここで進める
+    // つながらなければ、候補を増やして 1 回目をやり直す: 速い所で正しい手順が候補から消えただけのことが多く、橋渡し（手が全部推定になる）より
+    // 先に試す。それでも前後とも見失えば、早めにやめて橋渡し（earlyBridge）
+    const knownPll = deepOn && this.input.knownPll !== false;
+    let wide = false;
     let bridged = false;
-    const isEnough = (x: OfflineResult) => x.reachedEnd && x.method === "bridge" && (!!x.knownPll || x.moves.filter((m) => m.inferred).length <= enough);
-    const tryBridge = (r: OfflineResult): OfflineResult => {
-      if (!deepOn || !target || (enough < 0 && !r.knownPll) || joined(r)) return r;
-      if (!r.resume) {
-        bridged = isEnough(r);
-        return r;
+    if (!pieces && target && !joined(off)) {
+      wide = true;
+      off = first({ ...early(enough), knownPll, decoder: { ...base.decoder, beamWidth: WIDE_BEAM } });
+      // 後に回した橋渡し（resume）をここで進める
+      if (deepOn && (enough >= 0 || off.knownPll) && !joined(off)) {
+        if (off.resume) off = off.resume();
+        bridged = off.reachedEnd && off.method === "bridge" && (!!off.knownPll || off.moves.filter((m) => m.inferred).length <= enough);
       }
-      const x = r.resume();
-      bridged = isEnough(x);
-      return x;
-    };
-    off = tryBridge(off);
-    // 読みの多い観測で候補を絞った（rich）1 回目がつながらなければ、絞らずに 1 回目をやり直してから 2 回目へ（絞ったせいで 2 回目に
-    // 入らないように: 実機 201953 で 2.1 → 22.9 秒になった）。前向きは絞らないので使い回す
-    let richRetry = false;
-    if (!pieces && target && this.offlineOptions().rich && !joined(off) && !bridged) {
-      richRetry = true;
-      off = decodeOffline(this.engine.observationLog, Uint8Array.from(this.input.state), target, this.lastT, { ...this.offlineOptions(), rich: undefined, tick, stats: this.stats.first, ...this.searchHook("first"), ...(defer ? { defer: true } : {}), ...early, knownPll }, this.forward ?? undefined);
-      off = tryBridge(off);
     }
-    this.passes = { first: off.resume ? "deferred" : off.method, firstJoinT: joinT(off), ...(richRetry ? { richRetry } : {}), ...(bridged ? { deep: "skipped" } : {}) };
+    this.passes = { first: off.resume ? "deferred" : off.method, firstJoinT: joinT(off), ...(wide ? { wide } : {}), ...(bridged ? { deep: "skipped" } : {}) };
     if (deepOn && target && off.method !== "meet" && off.method !== "backward" && !bridged) {
       if (onQuick) onQuick(this.finish(off, stage, null, target, tick, undefined, true));
-      const base = this.offlineOptions();
       const verdict = this.startVerdict as StartVerdict | null; // 1 回目の解き直しの中で書き換わる
       const rejected = verdict !== null && !verdict.ok;
       this.stats.deep = { fwdMs: 0, backMs: 0, bridgeMs: 0, finishMs: 0, backStop: 0 };

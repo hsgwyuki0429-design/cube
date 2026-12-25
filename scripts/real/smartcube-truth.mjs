@@ -77,7 +77,7 @@ await Promise.all(
 const rows = readFileSync(rowsFile, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).sort((a, b) => (a.name < b.name ? -1 : 1));
 const f = (x, d = 0) => (x === undefined || x === null || Number.isNaN(x) ? "-" : Number(x).toFixed(d));
 const md = [
-  "| 書き出し | キューブ | 手 | 抜け | 合う | 食い違い | ずらし ms | 範囲に入る | アプリ: 同じ手順 | 違い | 正解にない確定の手 | 始めの差 ms | 終わりの差 ms |",
+  "| 書き出し | キューブ | 手 | 抜け | 合う | 食い違い | ずらし ms | 範囲に入る | アプリ: 同じ手順 | 違い | 正解にない確定の手 | 始めの差 ms（キューブの知らせと） | 終わりの差 ms（同） |",
   "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
   ...rows.map(
     (r) =>
