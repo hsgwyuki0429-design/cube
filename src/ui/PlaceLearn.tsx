@@ -1,5 +1,5 @@
 // 設定の「貼った位置を覚える」: キューブをゆっくり全部の面が見えるように見せてもらい、シールごとの、マスの真ん中からのずれと傾きを覚える
-// （src/track/shape/placement.ts。残すのは src/aruco/placed.ts）。ネイティブのカメラ（Swift の読み）のときだけ。覚えるのは押したときだけで、
+// （src/track/shape/placement.ts。残すのは src/aruco/placed.ts）。Swift の読みのとき（iPhone アプリと、Web 版の枠なしのシール）だけ。覚えるのは押したときだけで、
 // 解いている間に勝手に覚え直すことはしない
 import { useEffect, useRef, useState } from "preact/hooks";
 import { controller } from "../app/controller";
@@ -8,6 +8,7 @@ import { chosenSticker, designOf } from "../aruco/design";
 import { type Placed, savePlacement, savedPlacement } from "../aruco/placed";
 import { decodeLat } from "../track/shape/latticeWire";
 import { LEARN_NEED, type LearnFrame, PlacementCollector, learnPlacement } from "../track/shape/placement";
+import { isNative } from "../native/highFps";
 import { Field } from "./settingsParts";
 
 const MIN_READY = 40; // ここまで集まれば、途中で終えてよい
@@ -80,7 +81,7 @@ export function PlaceLearn() {
     const raw = await controller.rawReads();
     if (!raw) {
       if (run.current === r) run.current = null;
-      if (r.live) setStep({ at: "idle", note: "始められませんでした。背面カメラ（240fps）が動いていて、前のソルブの解析が終わっているときに押してください" });
+      if (r.live) setStep({ at: "idle", note: `始められませんでした。${isNative() ? "背面カメラ（240fps）" : "カメラ"}が動いていて、前のソルブの解析が終わっているときに押してください` });
       return;
     }
     // 待っている間にやめた

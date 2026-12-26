@@ -1,7 +1,7 @@
 // 設定の「開発・試し用」: 書き出し・スマートキューブ・ネイティブ版の試し（ふだんは触らない）
 import { useState } from "preact/hooks";
 import { LIGHTS, type Light, SHOTS, type Shot, TRIAL_LOOKS, TRIAL_SOLVES, type TrialRow, camTrial, chosenLook, lookLabel, lookName, lookParts, setChosenLook, setTrialOn, trialTable } from "../app/camLook";
-import { SMALL_DESIGNS, chosenSticker, setChosenSticker } from "../aruco/design";
+import { SMALL_DESIGNS, chosenSticker, setChosenSticker, designOf } from "../aruco/design";
 import { controller } from "../app/controller";
 import { isNative } from "../native/highFps";
 import { nativeCamOn, nativeViewOn, setNativeCamOn, setNativeViewOn } from "../native/nativeCamera";
@@ -55,7 +55,7 @@ function StickerCard() {
           ))}
         </select>
       </Field>
-      {isNative() && <PlaceLearn key={size} />}
+      {(isNative() || designOf(size).bare) && <PlaceLearn key={size} />}
     </Card>
   );
 }

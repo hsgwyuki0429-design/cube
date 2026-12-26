@@ -1,0 +1,32 @@
+# Web 版の枠なしのシールの読み（native/detect の Swift を WebAssembly にしたもの。native/web/build.sh）を作り、cube-read という名前で渡す。
+# ci.yml と pages.yml が使う。Swift が前と同じなら作り直さない
+name: Web read
+
+on:
+  workflow_call:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: public/cube-read.wasm
+          key: cube-read-${{ hashFiles('native/detect/Sources/CubeDetect/**', 'native/detect/Package.swift', 'native/web/Sources/**', 'native/web/Package.swift', 'native/web/build.sh', '.github/workflows/web-read.yml') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: docker run --rm -v "$PWD:/w" swift:6.1-noble /w/native/web/build.sh
+      # --all-features にすると、まだ対応していないブラウザがある書き方になる
+      - name: 小さくする（7.6MB → 3.8MB）
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo chown -R "$USER" public
+          npx -y -p binaryen@134.0.0 wasm-opt -O3 --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue --strip-debug --strip-producers public/cube-read.wasm -o small.wasm
+          mv small.wasm public/cube-read.wasm
+          ls -l public/cube-read.wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cube-read
+          path: public/cube-read.wasm

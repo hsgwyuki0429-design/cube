@@ -3,8 +3,11 @@
 // - ピースはマスに決まった向きでしか入らないので、比べる見本は 1 マスに 24 通り（角どうし・辺どうし）だけ
 // - ぶれは、前のコマからの動きの分だけ見本もぼかして比べる
 // - 読めた場所は模様そのものの位置から決める（予測のまま返さない。層の回し始めを見つけるのは、このずれ）
-import Dispatch
+#if os(WASI)
+import WASILibc
+#else
 import Foundation
+#endif
 
 public struct PatternOptions {
     /// 模様の 1 マスの大きさ（マスの間隔 = 1）

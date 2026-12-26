@@ -1,6 +1,10 @@
 // ライブの検出のしかた（src/vision/arucoFrame.ts の liveMarkers の検出の部分）: 直前のフレームのマーカーの範囲を広げた切り出しで検出し、
 // マーカーが大きく映っていれば切り出しを縦横半分に縮めてから。切り出しの縁の近くにマーカーがある・何も見つからなければ全体でやり直す
+#if os(WASI)
+import WASILibc
+#else
 import Foundation
+#endif
 
 public final class LiveDetector {
     public let det: QuadDetector

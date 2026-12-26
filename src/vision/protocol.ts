@@ -125,6 +125,9 @@ export type FromWorker =
   | { type: "perf"; id: number; perf: import("../app/perfLog").WorkerPerf }
   // 受け取った VideoFrame を描けなかった（そのフレームは frame-skipped も送る。本体は以後 VideoFrame を使わない）
   | { type: "vframe-failed"; message: string }
+  // 枠なしのシール（Web 版。src/aruco/bareRead.ts）: 貼った位置を覚える間の読み・読みを読み込めなかった
+  | { type: "bare-reads"; data: Float64Array }
+  | { type: "bare-failed"; message: string }
   // VideoFrame を描く向きを変えた（時計回りの 90° の数。src/vision/frameTurn.ts）
   | { type: "vframe-turn"; turn: number }
   | { type: "refine-progress"; id: number; done: number; total: number }

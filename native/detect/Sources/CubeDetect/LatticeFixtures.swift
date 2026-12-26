@@ -1,4 +1,5 @@
 // 照合用の材料（tests/debug/nativeLattice.debug.test.ts が書き出す 名前.lat・math.f64・tables.f64）を読む。テストと時間の道具で使う
+#if !os(WASI)
 import Foundation
 
 public func readF64(_ path: String) throws -> [Double] {
@@ -40,6 +41,8 @@ public func readLat(_ path: String) throws -> [LatFrame] {
     }
     return frames
 }
+
+#endif
 
 // Swift の答えを JS と同じ並びにする
 public func encodeOut(_ o: LatticeOut) -> [Double] {

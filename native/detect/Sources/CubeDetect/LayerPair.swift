@@ -1,6 +1,10 @@
 // 層の回しの読み（src/track/shape/layerPair.ts の LayerPair を Swift に移したもの。しくみはそちらの先頭）。同じ入力なら JS と 1 ビットまで同じ答えにする
 // （tests/debug/nativeLattice.debug.test.ts → swift test --filter LayerPair）ので、足し算・掛け算の順番は JS のまま
+#if os(WASI)
+import WASILibc
+#else
 import Foundation
+#endif
 
 /// 1 フレームの決まった答え。JS へは答えの「回し終わり」の欄で送る（latticeWire.ts）
 public struct PairStep: Equatable {

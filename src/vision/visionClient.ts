@@ -134,6 +134,10 @@ export class VisionClient {
           while (this.procTimes.length && now - this.procTimes[0] > 1000) this.procTimes.shift();
           this.procFps = this.procTimes.length;
           for (const l of this.listeners) l(m);
+        } else if (m.type === "bare-reads") {
+          this.onBareReads?.(m.data);
+        } else if (m.type === "bare-failed") {
+          this.onBareFailed?.(m.message);
         } else if (m.type === "live-show") {
           this.onShow?.(m.track);
         } else if (m.type === "track-snapshot") {
@@ -251,7 +255,7 @@ export class VisionClient {
   async submit(video: HTMLVideoElement, t: number): Promise<boolean> {
     if (!this.isReady || !video.videoWidth) return false;
     // 送り先: 補助の Worker があれば、送って結果の来ていない数の少ない方（同じなら主）
-    const both = this.helperReady && !!this.helper && this.useHelper;
+    const both = this.helperReady && !!this.helper && this.useHelper && !this.bare;
     const toHelper = both && this.helperInflight < this.inflight && this.helperInflight < MAX_INFLIGHT_EACH;
     if (!toHelper && this.inflight >= (both ? MAX_INFLIGHT_EACH : MAX_INFLIGHT)) {
       this.onStat?.("full");
@@ -317,9 +321,16 @@ export class VisionClient {
     }
   }
 
+  // 枠なしのシール（Web 版。src/aruco/bareRead.ts）: 前のフレームの続きで読むので、補助の Worker には送らない
+  private bare = false;
+  /** 貼った位置を覚える間の読み（PipelineConfig.bare の learn。src/track/shape/latticeWire.ts の書き方） */
+  onBareReads: ((data: Float64Array) => void) | null = null;
+  onBareFailed: ((message: string) => void) | null = null;
+
   setConfig(config: Partial<PipelineConfig>): void {
+    this.bare = !!config.bare;
     this.post({ type: "config", config });
-    this.helper?.postMessage({ type: "config", config } satisfies ToWorker);
+    this.helper?.postMessage({ type: "config", config: { ...config, bare: undefined } } satisfies ToWorker);
   }
 
   startTracking(state: ArrayLike<number>, refs: Lab[], options: Partial<EngineOptions>, orients?: number[]): void {

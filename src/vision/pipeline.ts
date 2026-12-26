@@ -62,6 +62,8 @@ export interface PipelineConfig {
   arucoDetectOnly?: boolean;
   // 専用の検出（src/aruco/quadDetect.ts。OpenCV を使わない）。true か、その設定
   arucoQuad?: boolean | Partial<import("../aruco/quadDetect").QuadOptions>;
+  // 枠なしのシール（design.bare）を Web 版で読む（src/aruco/bareRead.ts）。あれば上の検出・面の組み立ては使わない
+  bare?: import("../aruco/bareRead").BareConfig;
 }
 
 export const DEFAULT_PIPELINE: PipelineConfig = { stickers: "unique54" };

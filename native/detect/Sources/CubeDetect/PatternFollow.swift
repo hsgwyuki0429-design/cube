@@ -1,7 +1,10 @@
 // 枠なしのシールの読みを、撮った順に 1 コマずつ続ける: 次のコマの姿勢と層を予測して読み（PatternRead.swift）、外れたら別の姿勢で読み直し、
 // 見失ったら 1 コマから探し直す（PatternFind.swift）
-import Dispatch
+#if os(WASI)
+import WASILibc
+#else
 import Foundation
+#endif
 
 /// 枠ありのマーカー → 枠なしの模様も読んで足す（撮った順に 1 コマずつ）。姿勢の予測は、足した後の読みで回す自分の当てはめから
 public final class PatternFollower {
@@ -166,7 +169,7 @@ public final class PatternFollower {
 
     /// 戻り: 枠ありのマーカー（枠のない ID への読み違いは捨てる）+ 読めた模様
     public func step(_ t: Double, _ img: YUVImage, _ markers: [LatticeMarker], rotated: Bool = false) -> [LatticeMarker] {
-        let t0 = DispatchTime.now().uptimeNanoseconds
+        let t0 = nowMs()
         let sure = markers.filter { framed.contains($0.id) }
         let f = Frame(t: t, img: img, sure: sure, rotated: rotated)
         var got = Got(), from: (pose: LatticePose, turn: LatticeTurn?)?
@@ -223,8 +226,8 @@ public final class PatternFollower {
             let wide = near == nil || bad && (misses > 60 || misses % 12 == 10)
             if !bad || best.count < 4 && misses % (misses > 300 ? 24 : misses > 60 ? 12 : near == nil ? 6 : 3) == 1 {
                 finds += 1
-                let t1 = DispatchTime.now().uptimeNanoseconds
-                defer { findMs += Double(DispatchTime.now().uptimeNanoseconds - t1) / 1e6 }
+                let t1 = nowMs()
+                defer { findMs += nowMs() - t1 }
                 let at = wide ? nil : near
                 for p in finder.poses(img, tracker.cam, pitch: at?.pitch, near: at.map { ($0.x, $0.y) }, rotated: rotated, keep: bad ? 6 : 1) where best.count < 6 || !bad { look(p) }
             }
@@ -239,7 +242,7 @@ public final class PatternFollower {
             }
         }
         if !bad { misses = 0 }
-        readMs += Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
+        readMs += nowMs() - t0
         let ms = sure + got.marks
         let r = tracker.step(t, ms, [])
         out = r
