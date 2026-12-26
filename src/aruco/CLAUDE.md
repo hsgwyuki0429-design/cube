@@ -34,7 +34,7 @@ JS の読み取り。答えが変わる改善は Swift（`native/detect`）に�
 小さいシールを選んでいるときだけ、Swift の検出の明るさに青みを足す（`LiveDetector.blueBody`）。本体の青は黒い枠と同じ暗さに写るので、足さないとふちのない青が読めない。13.4mm では青が減るので入れない →「ふちのない青を読む」
 印刷は `node scripts/aruco-stickers.mjs small`（6.7mm を 6 色ともふちごと切る 1 ページは `small-rim`）→「小さいシールを試せるように」
 枠なし（3×3 の模様だけ・6.7mm。`design.bare`）: `mm67c` はセンターだけ枠あり、`mm67n` は全部枠なし。符号は `BARE54_CODES`（ID は同じ facelet 番号）。読むのは Swift の `PatternFollower` だけで、JS では読めない。前のコマの姿勢から
-予測した所だけを見て、見失ったら `PatternFinder` が 1 コマから探す。印刷は `node scripts/aruco-stickers.mjs small-bare` →「枠なしのシール」
+予測した所だけを見て、見失ったら `PatternFinder` が 1 コマから探す。印刷は `node scripts/aruco-stickers.mjs small-bare` →「枠なしのシール」。「貼った位置を覚える」は使えない（決まった向きの見本とだけ比べるので、角度が分からない）
 貼った位置（設定の「貼った位置を覚える」・`src/ui/PlaceLearn.tsx`・`placed.ts`）: ID ごとの、マスの真ん中からのずれと、正しい向きからの角度（−180〜180°。センターは正しい向きが決まらないので 90° ごとの違いは見ない）。大きさの直しのすぐ後で、四隅を「真ん中にまっすぐ貼ってあったら写る所」に直す（決め方・覚え方は
 `src/track/shape/placement.ts`、Swift は `LiveDetector.placement`）。当てはめから後はずれを知らない。覚えていなければ何も変えない。覚えるのは押したときだけ。別のマスに貼ったものは扱わない →「シールの貼った位置を覚える」
 ほかの符号（`aruco12`・`aruco`）と 1 個の大きさ違い（`half`・`third`）はテスト・比較用（`PipelineConfig.stickers`・`arucoDesign`・`stickerPipelineOf`）。
