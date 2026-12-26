@@ -9,6 +9,7 @@
 // 物差し: 5ms ごとに、そのとき 3D に出ている状態が、300ms 前〜いまの本当の状態のどれかと同じか（liveReplay と同じ決まり。最初の手の回し始め〜最後の手の
 //   回し終わり + 1 秒）。遅らせる案（先 N ms）は、N ms 前の状態を、いままでの読みで決めて出す。許す遅れは同じ 300ms なので、遅らせた分も中に入る
 // LS_REFIT=swift: 今の Swift の当てはめでやり直してから比べる
+// LS_READS=フォルダ: 書き出しと同じ名前の .lat を、入っている読みの代わりに使う（動画から読み直したとき）
 // LS_THIN=4: 読みを 4 枚に 1 枚に（カメラを 60fps で回したとき。LS_REFIT=swift と一緒に）
 // LS_LOSE=v9: 速く動くマーカーほど消す（小さいシールの見込み。lib/lose.ts。LS_REFIT=swift と一緒に）
 // LS_SEEDS=5: 読みの 3% を乱数で落として N 回通し、平均と幅を見る。LS_DROP=0.3 で落とす割合（外れは 1 回起きると長く続き、読みが少し違うだけで 1 本の数字が何十ポイントも動く）
@@ -224,7 +225,9 @@ it("比べる", () => {
     let range: [number, number];
     if (exp) {
       const meta = loadExport(path)! as unknown as { nativeReads: { offsetMs: number }; analysis: { input: { state: number[] }; result: RefineResult } };
-      lat = decodeLat(loadNativeReads(path)!, meta.nativeReads.offsetMs);
+      // LS_READS: 書き出しに入った読みの代わりに使う（cubeBench の CB_READS と同じ）
+      const other = process.env.LS_READS ? readFileSync(`${process.env.LS_READS}/${path.split("/").pop()!.replace(/\.mp4$/, "")}.lat`) : null;
+      lat = decodeLat(other ? new Float64Array(new Uint8Array(other).buffer) : loadNativeReads(path)!, meta.nativeReads.offsetMs);
       const log = loadBundleLive(path)!;
       js = (log.log.segments as { readings: Reading[] }[]).flatMap((s) => s.readings).map((r) => ((r as { dropped?: boolean }).dropped ? { ...r, faces: [] } : r));
       if (!ref && process.env.LS_APPREF === "1") ref = meta.analysis.result;
