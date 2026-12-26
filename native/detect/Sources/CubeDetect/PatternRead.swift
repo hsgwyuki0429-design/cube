@@ -42,7 +42,6 @@ public final class PatternReader {
     static let SUB = 3
     /// 1 点おきに探したときの合い方がこれより低ければ、ない（指・別のもの）
     static let rough: Float = 0.5
-    private var gray: [UInt8] = []
     // 1 マスの作業場（作り直さない）
     private var pts = [Float](repeating: 0, count: 48 * 48) // 写した点（行の幅 48）
     private var box = [Float](repeating: 0, count: 48 * 48) // 点を模様の 1 マス（SUB × SUB）ずつ足したもの
@@ -53,7 +52,6 @@ public final class PatternReader {
     private var spotOf = [(dx: Int, dy: Int, contrast: Float)](repeating: (0, 0, 0), count: 24)
     /// マス s に looks[s][ci] があるとき、同じピースのほかのマスに来る ID の、そのマスの looks での番号
     private var mates: [[(s: Int, ci: [Int])]] = []
-    private var region = Region(x: 0, y: 0, w: 0, h: 0)
     private let proj = SlotProj()
     private let before = SlotProj()
     /// 調べる用: 最後の read で比べたマス（マス・一番の ID・合い方・2 番との差・明暗の差）
@@ -156,17 +154,19 @@ public final class PatternReader {
             let c = Int((u / cell + 1.5).rounded(.down)), r = Int((v / cell + 1.5).rounded(.down))
             return c >= 0 && c < 3 && r >= 0 && r < 3 && (code >> (r * 3 + c)) & 1 == 0 ? 1 : 0
         }
-        // 点の数でずらした見本は、広めに 1 回だけ描いたものから切り出す
-        let step = cell / Double(SUB), half = 2.5 * Double(SUB) - 0.5, wide = 5 * SUB + 2 * K
-        var big = [Float](repeating: 0, count: wide * wide)
-        for j in 0..<wide { for i in 0..<wide { big[j * wide + i] = dark((Double(i - K) - half) * step, (Double(j - K) - half) * step) } }
+        // 点の数でずらした見本は、広めに 1 回だけ描き、1 マス（SUB × SUB 点）ずつ足しておいたものから拾う
+        let step = cell / Double(SUB), half = 2.5 * Double(SUB) - 0.5 + Double(K), wide = 5 * SUB + 2 * K
+        var sums = [Float](repeating: 0, count: wide * wide)
+        for j in 0..<wide { for i in 0..<wide where dark((Double(i) - half) * step, (Double(j) - half) * step) > 0 {
+            for y in max(0, j - SUB + 1)...j { for x in max(0, i - SUB + 1)...i { sums[y * wide + x] += 1 } }
+        } }
         p.coarse.reserveCapacity((2 * K + 1) * (2 * K + 1) * 4)
         for dy in -K...K { for dx in -K...K {
             var t = [Float](repeating: 0, count: 32)
-            for j in 0..<(5 * SUB) { for i in 0..<(5 * SUB) { t[(j / SUB) * 5 + i / SUB] += big[(j - dy + K) * wide + i - dx + K] } }
             var m: Float = 0, gx: Float = 0, gy: Float = 0
             for j in 0..<5 { for i in 0..<5 {
-                let q = t[j * 5 + i]
+                let q = sums[(j * SUB - dy + K) * wide + i * SUB - dx + K]
+                t[j * 5 + i] = q
                 m += q / 25
                 gx += q * Float(i - 2) / 50
                 gy += q * Float(j - 2) / 50
@@ -228,24 +228,28 @@ public final class PatternReader {
         return axis == 0 ? [1, 0, 0, 0, c, -s, 0, s, c] : axis == 1 ? [c, 0, s, 0, 1, 0, -s, 0, c] : [c, -s, 0, s, c, 0, 0, 0, 1]
     }
 
-    /// 平面 pl の格子の点（x = x0 + i·step・y = y0 + j·step。nx × ny、nx は 8 の倍数に切り上げて書く）の明るさを out（行の幅 row）に。
-    /// 点ごとに写して、まわりの 4 画素から求める（8 点ずつ）
-    private func sample(_ g: UnsafePointer<UInt8>, _ pl: Plane, _ x0: Double, _ y0: Double, _ step: Double, _ nx: Int, _ ny: Int, rotated: Bool, _ bh: Double,
-                        _ out: UnsafeMutablePointer<Float>, _ row: Int) {
+    /// 0 以上の小数の切り捨て（大きな数を足して整数のビットにする）
+    @inline(__always) private static func floor(_ x: SIMD8<Float>) -> (whole: SIMD8<Float>, bits: SIMD8<UInt32>) {
+        let big: Float = 8_388_608
+        var n = (x + big) - big
+        n.replace(with: n - 1, where: n .> x)
+        return (n, unsafeBitCast(n + big, to: SIMD8<UInt32>.self) & 0x7F_FFFF)
+    }
+
+    /// 平面 pl の格子の点（x = x0 + i·step・y = y0 + j·step。nx × ny、nx は 8 の倍数に切り上げて書く）の明るさ max(R, G) を out（行の幅 row）に。
+    /// 点ごとに写して、Y はまわりの 4 画素から、色は点のある 2×2 画素から求める（8 点ずつ）。青は入れない: 青い面は暗い青に白い模様なので、入れると本体も白も同じ明るさになる
+    private func sample(_ img: YUVImage, _ pl: Plane, _ x0: Double, _ y0: Double, _ step: Double, _ nx: Int, _ ny: Int, rotated: Bool, _ out: UnsafeMutablePointer<Float>, _ row: Int) {
         typealias V = SIMD8<Float>
-        let raw = UnsafeRawPointer(g), w = region.w
+        let luma = UnsafeRawPointer(img.y), chroma = UnsafeRawPointer(img.uv)
         let lane = V(0, 1, 2, 3, 4, 5, 6, 7)
         let da = pl.a * step, f = Float(pl.f)
         let dx = Float(da.x), dy = Float(da.y), dz = Float(da.z)
-        let ou = Float(rotated ? pl.cy - Double(region.x) : pl.cx - Double(region.x)), ov = Float(rotated ? bh - pl.cx - Double(region.y) : pl.cy - Double(region.y))
-        let zero = V(), endU = V(repeating: Float(region.w) - 1.001), endV = V(repeating: Float(region.h) - 1.001)
-        let big: Float = 8_388_608
-        let one = V(repeating: 1), low = SIMD8<UInt32>(repeating: 255), whole = SIMD8<UInt32>(repeating: 0x4B00_0000)
+        let ou = Float(rotated ? pl.cy : pl.cx), ov = Float(rotated ? Double(img.height - 1) - pl.cx : pl.cy)
+        let zero = V(), endU = V(repeating: Float(img.width) - 1.001), endV = V(repeating: Float(img.height) - 1.001)
         for j in 0..<ny {
             let p = pl.o + x0 * pl.a + (y0 + Double(j) * step) * pl.b
             let px = Float(p.x), py = Float(p.y), pz = Float(p.z)
-            var i = 0
-            while i < nx {
+            for i in stride(from: 0, to: nx, by: 8) {
                 let k = lane + Float(i)
                 let z = f / (pz + k * dz)
                 let X = (px + k * dx) * z, Y = (py + k * dy) * z
@@ -254,44 +258,43 @@ public final class PatternReader {
                 u.replace(with: endU, where: u .> endU)
                 v.replace(with: zero, where: v .< zero)
                 v.replace(with: endV, where: v .> endV)
-                // 切り捨て（0 以上なので、大きな数を足して整数のビットにする）
-                let ub = u + big, vb = v + big
-                var un = ub - big, vn = vb - big
-                un.replace(with: un - one, where: un .> u)
-                vn.replace(with: vn - one, where: vn .> v)
-                let iu = unsafeBitCast(un + big, to: SIMD8<UInt32>.self) & 0x7F_FFFF, iv = unsafeBitCast(vn + big, to: SIMD8<UInt32>.self) & 0x7F_FFFF
-                let at = iv &* UInt32(truncatingIfNeeded: w) &+ iu
-                var q = SIMD8<UInt32>()
+                let (un, iu) = PatternReader.floor(u), (vn, iv) = PatternReader.floor(v)
+                let at = iv &* UInt32(truncatingIfNeeded: img.yRow) &+ iu
+                // 色の画素の真ん中は、Y の画素 2 つの間
+                let cu = PatternReader.floor((u + 0.5) * 0.5).bits, cv = PatternReader.floor((v + 0.5) * 0.5).bits
+                let cat = cv &* UInt32(truncatingIfNeeded: img.uvRow) &+ cu &* 2
+                var q = SIMD8<UInt32>(), c = SIMD8<UInt32>()
                 for l in 0..<8 {
                     let a = Int(at[l])
-                    q[l] = UInt32(raw.loadUnaligned(fromByteOffset: a, as: UInt16.self)) | UInt32(raw.loadUnaligned(fromByteOffset: a + w, as: UInt16.self)) << 16
+                    q[l] = UInt32(luma.loadUnaligned(fromByteOffset: a, as: UInt16.self)) | UInt32(luma.loadUnaligned(fromByteOffset: a + img.yRow, as: UInt16.self)) << 16
+                    c[l] = UInt32(chroma.loadUnaligned(fromByteOffset: Int(cat[l]), as: UInt16.self))
                 }
-                @inline(__always) func part(_ x: SIMD8<UInt32>) -> V { unsafeBitCast((x & low) | whole, to: V.self) - big }
+                @inline(__always) func part(_ x: SIMD8<UInt32>) -> V { unsafeBitCast((x & 255) | 0x4B00_0000, to: V.self) - 8_388_608 }
                 let a = u - un, b = v - vn
                 let p0 = part(q), p1 = part(q &>> 8), q0 = part(q &>> 16), q1 = part(q &>> 24)
                 let t0 = p0 + (p1 - p0) * a, t1 = q0 + (q1 - q0) * a
-                UnsafeMutableRawPointer(out + j * row + i).storeBytes(of: t0 + (t1 - t0) * b, as: V.self)
-                i += 8
+                let cb = part(c) - 128, cr = part(c &>> 8) - 128
+                let R = cr * 1.5748, G = cb * -0.1873 - cr * 0.4681
+                var m = t0 + (t1 - t0) * b + R.replacing(with: G, where: G .> R)
+                m.replace(with: zero, where: m .< zero)
+                m.replace(with: V(repeating: 255), where: m .> V(repeating: 255))
+                UnsafeMutableRawPointer(out + j * row + i).storeBytes(of: m, as: V.self)
             }
         }
     }
 
     /// 予測した姿勢 (pose, turn) のマスのうち、taken（読めた枠ありのマーカー）が占めていない所の模様を読む。
-    /// last: 1 つ前のコマの姿勢と層（ぶれの向きと長さに使う）。only: 見るマス（ビット）。known: マスごとの、少し前にそこで読めた ID（−1 = ない）。toImage: 当てはめの座標 → 画像の画素（ネイティブ版は横のバッファを縦に直して当てはめる）
-    public func read(_ image: PixelImage, _ cam: LatticeCamera, _ pose: LatticePose, _ turn: LatticeTurn?, last: (pose: LatticePose, turn: LatticeTurn?)?,
+    /// last: 1 つ前のコマの姿勢と層（ぶれの向きと長さに使う）。only: 見るマス（ビット）。known: マスごとの、少し前にそこで読めた ID（−1 = ない）。rotated: 当てはめの (x, y) = 画像の (高さ − 1 − y', x')（ネイティブ版は横のバッファを縦に直して当てはめる）
+    public func read(_ img: YUVImage, _ cam: LatticeCamera, _ pose: LatticePose, _ turn: LatticeTurn?, last: (pose: LatticePose, turn: LatticeTurn?)?,
                      taken: [LatticeMarker], rotated: Bool = false, only: UInt64 = .max, known: [Int]? = nil) -> [LatticeMarker] {
         trace.removeAll(keepingCapacity: true)
         looked.removeAll(keepingCapacity: true)
         spots.removeAll(keepingCapacity: true)
-        var img = image
-        img.blue = false // 青い面は暗い青に白い模様。青を入れると、本体も白も同じ明るさになる
         let o = options, SUB = PatternReader.SUB, reach = o.reach
         proj.project(cam, Rigid(pose), turn)
         if let l = last { before.project(cam, Rigid(l.pose), l.turn) }
         // 見るマス
         var slots: [Int] = []
-        var x0 = Double.infinity, y0 = Double.infinity, x1 = -Double.infinity, y1 = -Double.infinity
-        let bh = Double(img.height - 1) // rotated: 当てはめの (x, y) = 画像の (y, bh − x)
         let W = rotated ? img.height : img.width, H = rotated ? img.width : img.height
         for q in 0..<proj.seenN[3] {
             let s = proj.seen[3 * 54 + q]
@@ -314,62 +317,46 @@ public final class PatternReader {
             // 斜めの面ではとなりのマスがつぶれた向きに近づくので、短い方の辺で比べる
             if taken.contains(where: { hypot(($0.corners[0] + $0.corners[4]) / 2 - c.0, ($0.corners[1] + $0.corners[5]) / 2 - c.1) < 0.5 * area / long / MARKER_SIDE }) { continue }
             slots.append(s)
-            x0 = min(x0, c.0 - half); x1 = max(x1, c.0 + half)
-            y0 = min(y0, c.1 - half); y1 = max(y1, c.1 + half)
         }
         guard !slots.isEmpty else { return [] }
         looked = slots
-        // 明るさの面（当てはめの座標の範囲 → 画像の範囲）
-        if rotated {
-            let (a, b, c, d) = (y0, bh - x1, y1, bh - x0)
-            (x0, y0, x1, y1) = (a, b, c, d)
-        }
-        let rx = max(0, Int(x0) - 2), ry = max(0, Int(y0) - 2)
-        region = Region(x: rx, y: ry, w: min(img.width, Int(x1) + 3) - rx, h: min(img.height, Int(y1) + 3) - ry)
-        if region.w < 8 || region.h < 8 { return [] }
-        if gray.count < region.w * region.h { gray = [UInt8](repeating: 0, count: region.w * region.h) }
-        gray.withUnsafeMutableBufferPointer { img.fillMax($0.baseAddress!, vs: region.w, region: region) }
-
         let P = 5 * SUB + 2 * reach // 広めに取った点
         let half = Double(P) / 2, step = o.cell / Double(SUB)
         precondition(P <= 40)
         var found: [(m: LatticeMarker, score: Double, slot: Int, at: (Double, Double))] = []
         // 別の ID が似た見え方になることがあるので、マスごとには決めず、色とピースと前のコマで見分ける（resolve）
         var seen: [Seen] = []
-        gray.withUnsafeBufferPointer { gb in
-            let g = gb.baseAddress!
-            for s in slots {
-                let pl = PatternReader.plane(s, cam, pose, turn)
-                // 動き（点の数）: 前のコマの真ん中 → 今の真ん中を、マスの平面の向きで
-                var mu = 0.0, mv = 0.0
-                if last != nil, before.ok[s] != 0 {
-                    let dx = (proj.p[s * 10] - before.p[s * 10]) * o.shutter, dy = (proj.p[s * 10 + 1] - before.p[s * 10 + 1]) * o.shutter
-                    let c = pl.at(0, 0), e = pl.at(step, 0), h = pl.at(0, step)
-                    let a = e.0 - c.0, b = h.0 - c.0, p = e.1 - c.1, q = h.1 - c.1, det = a * q - b * p
-                    if abs(det) > 1e-9 {
-                        mu = (dx * q - b * dy) / det
-                        mv = (a * dy - dx * p) / det
-                        let l = max(abs(mu), abs(mv))
-                        if l > 12 { mu *= 12 / l; mv *= 12 / l }
-                    }
+        for s in slots {
+            let pl = PatternReader.plane(s, cam, pose, turn)
+            // 動き（点の数）: 前のコマの真ん中 → 今の真ん中を、マスの平面の向きで
+            var mu = 0.0, mv = 0.0
+            if last != nil, before.ok[s] != 0 {
+                let dx = (proj.p[s * 10] - before.p[s * 10]) * o.shutter, dy = (proj.p[s * 10 + 1] - before.p[s * 10 + 1]) * o.shutter
+                let c = pl.at(0, 0), e = pl.at(step, 0), h = pl.at(0, step)
+                let a = e.0 - c.0, b = h.0 - c.0, p = e.1 - c.1, q = h.1 - c.1, det = a * q - b * p
+                if abs(det) > 1e-9 {
+                    mu = (dx * q - b * dy) / det
+                    mv = (a * dy - dx * p) / det
+                    let l = max(abs(mu), abs(mv))
+                    if l > 12 { mu *= 12 / l; mv *= 12 / l }
                 }
-                let cand = looks[s], paths = PatternReader.path(mu, mv)
-                blur(cand, paths)
-                pts.withUnsafeMutableBufferPointer { sample(g, pl, (0.5 - half) * step, (0.5 - half) * step, step, P, P, rotated: rotated, bh, $0.baseAddress!, 48) }
-                sumCells(P)
-                // 少し前に読めた ID があれば、まずそれだけで場所を探す。だめなら全部で
-                let ci = known.flatMap { k in k[s] < 0 ? nil : cand.firstIndex { $0.id == k[s] } }
-                var top = ci.map { find(cand, $0..<($0 + 1)) } ?? Top()
-                if !good(top) { top = find(cand, cand.indices) }
-                if top.ci < 0 { continue }
-                seen.append(Seen(s: s, plane: pl, paths: paths, fit: Array(most[0..<cand.count]), at: Array(spotOf[0..<cand.count]), may: colorsMay(img, pl, rotated: rotated)))
             }
-            for r in resolve(seen, known) {
-                let q = seen[r.at]
-                let c = looks[q.s][r.ci]
-                let o = q.at[r.ci]
-                if let (m, at) = marker(c.id, c.rot, q.plane, q.paths, o.dx, o.dy, g, rotated, bh) { found.append((m, r.fit, q.s, at)) }
-            }
+            let cand = looks[s], paths = PatternReader.path(mu, mv)
+            blur(cand, paths)
+            pts.withUnsafeMutableBufferPointer { sample(img, pl, (0.5 - half) * step, (0.5 - half) * step, step, P, P, rotated: rotated, $0.baseAddress!, 48) }
+            sumCells(P)
+            // 少し前に読めた ID があれば、まずそれだけで場所を探す。だめなら全部で
+            let ci = known.flatMap { k in k[s] < 0 ? nil : cand.firstIndex { $0.id == k[s] } }
+            var top = ci.map { find(cand, $0..<($0 + 1)) } ?? Top()
+            if !good(top) { top = find(cand, cand.indices) }
+            if top.ci < 0 { continue }
+            seen.append(Seen(s: s, plane: pl, paths: paths, fit: Array(most[0..<cand.count]), at: Array(spotOf[0..<cand.count]), may: colorsMay(img, pl, rotated: rotated)))
+        }
+        for r in resolve(seen, known) {
+            let q = seen[r.at]
+            let c = looks[q.s][r.ci]
+            let o = q.at[r.ci]
+            if let (m, at) = marker(c.id, c.rot, q.plane, q.paths, o.dx, o.dy, img, rotated) { found.append((m, r.fit, q.s, at)) }
         }
         // 同じ ID が 2 か所なら、よく合う方
         var out: [LatticeMarker] = []
@@ -531,7 +518,7 @@ public final class PatternReader {
     }
 
     /// 面の色ごとに、マスの本体の色として明らかに違わないか（赤と橙・橙と黄のように近い色どうしは外さない）
-    private func colorsMay(_ img: PixelImage, _ pl: Plane, rotated: Bool) -> [Bool] {
+    private func colorsMay(_ img: YUVImage, _ pl: Plane, rotated: Bool) -> [Bool] {
         let k = 6.8 / 19.05, bh = Double(img.height - 1)
         var c: [[Int]] = [[], [], []]
         for (x, y) in [(-k, -k), (0, -k), (k, -k), (k, 0), (k, k), (0, k), (-k, k), (-k, 0)] {
@@ -579,9 +566,9 @@ public final class PatternReader {
     }
 
     /// 読めた模様 → マーカー（場所を細かく決めてから、今のシールの四隅で）
-    private func marker(_ id: Int, _ rot: Int, _ pl: Plane, _ paths: [(Double, Double)], _ ox: Int, _ oy: Int, _ g: UnsafePointer<UInt8>, _ rotated: Bool, _ bh: Double) -> (LatticeMarker, at: (Double, Double))? {
+    private func marker(_ id: Int, _ rot: Int, _ pl: Plane, _ paths: [(Double, Double)], _ ox: Int, _ oy: Int, _ img: YUVImage, _ rotated: Bool) -> (LatticeMarker, at: (Double, Double))? {
         let step = options.cell / Double(PatternReader.SUB)
-        guard let (dx, dy) = settle(print(id, rot), paths, Double(ox) * step, Double(oy) * step, g, pl, rotated, bh) else { return nil }
+        guard let (dx, dy) = settle(print(id, rot), paths, Double(ox) * step, Double(oy) * step, img, pl, rotated) else { return nil }
         // 印刷した左上から（向き rot のときの今のシールの四隅）
         let h = MARKER_SIDE / 2
         let base = [(-h, -h), (h, -h), (h, h), (-h, h)]
@@ -637,7 +624,7 @@ public final class PatternReader {
     }
 
     /// 模様の場所を細かく決める: 写り = 明るさ + 傾き + 暗さ × 見本 をずれについて直線で近似して解く（3 回まで）
-    private func settle(_ p: Print, _ paths: [(Double, Double)], _ dx0: Double, _ dy0: Double, _ g: UnsafePointer<UInt8>, _ pl: Plane, _ rotated: Bool, _ bh: Double) -> (Double, Double)? {
+    private func settle(_ p: Print, _ paths: [(Double, Double)], _ dx0: Double, _ dy0: Double, _ img: YUVImage, _ pl: Plane, _ rotated: Bool) -> (Double, Double)? {
         let sub = PatternReader.FINE, n = 5 * sub, N = n * PatternReader.ROW / 8
         let step = options.cell / Double(sub), half = Double(n) / 2 - 0.5
         let still = paths.count == 1
@@ -647,7 +634,7 @@ public final class PatternReader {
         for _ in 0..<3 {
             var b = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
             pts.withUnsafeMutableBufferPointer { q in
-                sample(g, pl, dx - half * step, dy - half * step, step, n, n, rotated: rotated, bh, q.baseAddress!, PatternReader.ROW)
+                sample(img, pl, dx - half * step, dy - half * step, step, n, n, rotated: rotated, q.baseAddress!, PatternReader.ROW)
                 let raw = UnsafeRawPointer(q.baseAddress!)
                 sl.t.withUnsafeBufferPointer { t in
                     var s = (SIMD8<Float>(), SIMD8<Float>(), SIMD8<Float>(), SIMD8<Float>(), SIMD8<Float>(), SIMD8<Float>())

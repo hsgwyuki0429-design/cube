@@ -51,7 +51,7 @@ public final class PatternFollower {
 
     private struct Frame {
         var t: Double
-        var img: PixelImage
+        var img: YUVImage
         var sure: [LatticeMarker]
         var rotated: Bool
     }
@@ -165,7 +165,7 @@ public final class PatternFollower {
     }
 
     /// 戻り: 枠ありのマーカー（枠のない ID への読み違いは捨てる）+ 読めた模様
-    public func step(_ t: Double, _ img: PixelImage, _ markers: [LatticeMarker], rotated: Bool = false) -> [LatticeMarker] {
+    public func step(_ t: Double, _ img: YUVImage, _ markers: [LatticeMarker], rotated: Bool = false) -> [LatticeMarker] {
         let t0 = DispatchTime.now().uptimeNanoseconds
         let sure = markers.filter { framed.contains($0.id) }
         let f = Frame(t: t, img: img, sure: sure, rotated: rotated)
@@ -201,10 +201,11 @@ public final class PatternFollower {
                 fresh = PatternGuess(t, p, b.turn, c.spots, tracker.cam)
             }
         }
-        // 見失っている、または見えるはずの模様がほとんど読めない（姿勢が違う）: 姿勢を作り直して、模様が 2 枚以上多く読めたものに替える
+        // 見失っている: 姿勢を作り直して、模様が 2 枚以上多く読めたものに替える
         let seeable = got.looked.nonzeroBitCount - got.framed
-        let bad = tracker.lost(t) || sure.count + got.count < 4 || 4 * got.count < seeable
-        // 半分も読めないまま続く: 1 マスずれた・傾きの違う姿勢のまま、たまたま合う所だけを読んでいるかもしれない。ときどき探して比べる
+        let bad = tracker.lost(t) || sure.count + got.count < 4
+        // 4 枚は読めているが、見えるはずの半分に届かないまま続く: たいていは指で隠れているだけ。まれに、1 マスずれた・傾きの違う姿勢のまま、
+        // たまたま合う所だけを読んでいるので、ときどき探して、いちばん良い 1 つとだけ比べる
         poor = 2 * got.count < seeable ? poor + 1 : 0
         if bad || poor % 12 == 8 {
             var best = Got()
@@ -225,7 +226,7 @@ public final class PatternFollower {
                 let t1 = DispatchTime.now().uptimeNanoseconds
                 defer { findMs += Double(DispatchTime.now().uptimeNanoseconds - t1) / 1e6 }
                 let at = wide ? nil : near
-                for p in finder.poses(img, tracker.cam, pitch: at?.pitch, near: at.map { ($0.x, $0.y) }, rotated: rotated) where best.count < 6 || !bad { look(p) }
+                for p in finder.poses(img, tracker.cam, pitch: at?.pitch, near: at.map { ($0.x, $0.y) }, rotated: rotated, keep: bad ? 6 : 1) where best.count < 6 || !bad { look(p) }
             }
             if best.count >= got.count + (bad ? 2 : 3) && sure.count + best.count >= 4 {
                 got = best
