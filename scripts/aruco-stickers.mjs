@@ -10,6 +10,7 @@
 // small-rim（6.7mm・6 色とも 0.8mm のふちごと切る 1 ページ。すぐ使う用）: node scripts/aruco-stickers.mjs small-rim
 // small-bare（枠なし = 模様だけ。1 ページ目はセンターだけ枠あり、2 ページ目は全部枠なし。6.7mm・帯に切ってから 1 枚ずつ）: node scripts/aruco-stickers.mjs small-bare
 // small-all54（枠なし・54 枚とも違う模様で、向きは自由）: node scripts/aruco-stickers.mjs small-all54
+// color-chart（刷った色を本体に合わせるための色見本）: node scripts/aruco-stickers.mjs color-chart
 // designs（マーカーの配置の候補。src/aruco/design.ts）: 1 ページ目は全案の見本（U 面の 9 枚ずつ）、2 ページ目から 1 案 1 ページ（unique54 の 54 枚・16mm）。
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -580,6 +581,40 @@ function all54Page() {
   return out + text(16, 270, PRINT_NOTE, 2.8) + ruler(16, 280);
 }
 
+// 印刷の色見本: プリンターで色がずれるので、番号つきで刷って本体に当て、いちばん近い番号の色でシールを刷り直す。
+// 帯の上の端（1〜8）と下の端（9〜16）が見本。1 は今の BODY。白は 1 が紙のまま・2 が今の色
+const TRY = [
+  ["none", "#fffff6", "#ffffee", "#fffdeb", "#fcfaf0", "#f8f8f4", "#fafafa", "#f5f5ee"],
+  [BODY[1], "#aa1414", "#d71e19", "#eb190f", "#ff0000", "#ff2319", "#ff3c32", "#ff554b", "#b42d00", "#c83200", "#dc2d00", "#f02800", "#ff2d00", "#ff4114", "#ff501e", "#ff6432"],
+  [BODY[2], "#00b43c", "#00d750", "#00eb5a", "#00ff64", "#28ff6e", "#50ff82", "#78ff96", "#00c800", "#00e100", "#00ff00", "#32ff00", "#50ff28", "#6eff50", "#8cff64", "#3cdc00"],
+  [BODY[3], "#f0f000", "#fff500", "#ffe800", "#ffdc00", "#ffff32", "#ffff5a", "#ffff82", "#f5ff00", "#ebff00", "#e1ff00", "#f0ff28", "#e6ff3c", "#fff828", "#ffee28", "#ffe128"],
+  [BODY[4], "#ff8200", "#ff9600", "#ffa000", "#ffaa00", "#ffb400", "#ff9b28", "#ffaa46", "#ff7800", "#ff6e00", "#ff6400", "#ff5500", "#ff641e", "#ff731e", "#ff7d32", "#ff8c3c"],
+  [BODY[5], "#004691", "#004ba5", "#0050b9", "#0055cd", "#005ae1", "#005fff", "#003cc8", "#005a96", "#0064aa", "#006ebe", "#0078d2", "#0082e6", "#008cff", "#0078b4", "#1e78c8"],
+];
+function chartPage() {
+  const x0 = 18, w = 22.5, h = 11, mid = 'text-anchor="middle"', bleed = 1.5;
+  let out = text(8, 14, "色見本（本体のマスに当てて、いちばん近い番号を選ぶ）", 5, 'font-weight="bold"');
+  [
+    "1. シールと同じ紙・同じ設定で刷って、少し乾かす　　2. 細い横の線で切って、6 本の帯にする",
+    "3. 帯の端をマスに当てて、色ごとにいちばん近い番号を 1 つ選ぶ（例: 赤 5・緑 11）。いつも解く部屋の明かりで見る。",
+    "ぴったりがなければ「緑 11 と 12 の間」「緑 11 だけどもっと明るく」のように教えてください。",
+  ].forEach((t, i) => (out += text(8, 21 + i * 5, t, 3)));
+  let y = 40;
+  TRY.forEach((colors, f) => {
+    const two = colors.length > 8, tall = two ? 35 : 19;
+    out += text(12, y + tall / 2 + 2, COLOR_NAMES[f], 6, `${mid} font-weight="bold"`);
+    colors.forEach((c, i) => {
+      const x = x0 + (i % 8) * w, low = i >= 8;
+      const at = low ? y + tall - h : y - bleed;
+      if (c !== "none") out += `<rect x="${x}" y="${at}" width="${w}" height="${h + bleed}" fill="${c}"/>`;
+      out += text(x + w / 2, low ? y + tall - h - 1.6 : y + h + 3.9, `${two ? (low ? "▼ " : "▲ ") : ""}${i + 1}${f && i === 0 ? "（今）" : f === 0 && i < 2 ? ["（紙）", "（今）"][i] : ""}`, 3.6, mid);
+    });
+    for (const line of [y, y + tall]) out += `<line x1="6" y1="${line}" x2="204" y2="${line}" stroke="#777" stroke-width="0.12"/>`;
+    y += tall + 5;
+  });
+  return out + text(8, y + 6, "大きさは合わせなくてよい（縮んで刷れても大丈夫）", 2.8);
+}
+
 function page(content) {
   return `<section><svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">${content}</svg></section>`;
 }
@@ -597,6 +632,8 @@ export function html(scheme = "aruco12", args = []) {
         ? [barePage(false), barePage(true)]
       : scheme === "small-all54"
         ? [all54Page()]
+      : scheme === "color-chart"
+        ? [chartPage()]
       : scheme === "unique54"
         ? [uniquePage(STICKER_MM, 2), uniquePage(15, 2), uniqueGuide()]
         : [stickerPage(18, 2), stickerPage(15, 2), testPage()];
@@ -617,12 +654,13 @@ export const OUT = {
   "small-rim": "docs/stickers/cubevision_small_67_rim.pdf",
   "small-bare": "docs/stickers/cubevision_small_bare.pdf",
   "small-all54": "docs/stickers/cubevision_small_all54.pdf",
+  "color-chart": "docs/stickers/cubevision_color_chart.pdf",
 };
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const flags = process.argv.slice(2).filter((a) => a.startsWith("--"));
   const [only, to] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
-  const schemes = only ? [only] : ["unique54", "aruco12", "designs", "small", "small-rim", "small-bare", "small-all54"];
+  const schemes = only ? [only] : ["unique54", "aruco12", "designs", "small", "small-rim", "small-bare", "small-all54", "color-chart"];
   const CHROME = process.env.CHROME_PATH ?? (existsSync("/opt/pw-browsers/chromium") ? "/opt/pw-browsers/chromium" : undefined);
   const browser = await chromium.launch({ executablePath: CHROME });
   for (const scheme of schemes) {
