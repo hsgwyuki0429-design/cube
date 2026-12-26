@@ -266,13 +266,13 @@ final class PatternTests: XCTestCase {
         return (BARE54_CODES[s] >> (v * 3 + u)) & 1 == 1 ? face : s / 9 == 5 ? 235 : 40
     }
 
-    /// 刷ったシールの地の色が、本体の色と違う（実物の写真の比。緑と赤は暗く、青は明るい）。シールは模様より少し大きい
-    private var printed = false
-    private let ground: [UInt8] = [200, 155, 104, 182, 163, 134]
     /// 貼った位置と角度（ID ごとに 右・下・時計回り）。nil なら真ん中にまっすぐ
     private var table: [Double]?
     /// 面の色（U R F D L B の CbCr）
     private let tint: [(UInt8, UInt8)] = [(128, 128), (110, 200), (100, 70), (30, 140), (50, 175), (190, 100)]
+    /// 刷ったシールの地の色が、本体の色と違う（実物の写真の比。緑と赤は暗く、青は明るい）。シールは模様より少し大きい
+    private var printed = false
+    private let ground: [UInt8] = [200, 155, 104, 182, 163, 134]
 
     /// 画像（rotated: ネイティブ版と同じ横のバッファ）と、枠ありのマーカー
     private func shoot(_ pose: LatticePose, _ turn: LatticeTurn?, rotated: Bool) -> (y: [UInt8], uv: [UInt8], markers: [LatticeMarker], truth: [Int: [Double]]) {
