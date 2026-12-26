@@ -49,3 +49,9 @@ export function stopCut(start: CubeState, moves: readonly { move: number }[], st
   }
   return best;
 }
+
+// 最後の手の層が回って止まるのをフレームで見た。見ていない手 = 推定の手・観測の終わり（lastT）に足しただけの手・回し終わりが分からない手。
+// ライブは揃う 0.1〜0.5 秒前に止めることがあり、そこまでの観測だけで解き直すと、まだ回していない手を最後の観測の時刻に足して完成にする
+export function endSeen(m: { t: number; inferred?: boolean }, tm: { moved: boolean; exact: boolean; endExact: boolean } | null | undefined, lastT: number): boolean {
+  return !m.inferred && !!tm?.moved && tm.endExact && (m.t < lastT || tm.exact);
+}

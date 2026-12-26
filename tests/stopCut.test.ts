@@ -1,7 +1,7 @@
 // 精密解析の終わりを、ライブが揃ったと判断して止めた時刻で打ち切る（src/track/stopCut.ts）
 import { describe, expect, it } from "vitest";
 import { applyMoves, invertMoves, parseMoves, solvedState } from "../src/cube/model";
-import { STOP_AFTER_MS, STOP_BEFORE_MS, stopCut } from "../src/track/stopCut";
+import { STOP_AFTER_MS, STOP_BEFORE_MS, endSeen, stopCut } from "../src/track/stopCut";
 
 // 手順と時刻（回し始め・回し終わり）から、stopCut に渡す形を作る
 function plan(spec: [string, number, number][]) {
@@ -55,5 +55,20 @@ describe("stopCut", () => {
     // 揃い（1.8 秒）の後の U を止める前（2.25 秒）に回し終え、U' は止めた後
     const { moves, at } = plan([...solveSpec, ["U", 2100, 2200], ["U'", 2370, 2450]]);
     expect(stopCut(start, moves, 2250, at)).toBeNull();
+  });
+});
+
+describe("最後の手の回し終わりをフレームで見たか（endSeen）", () => {
+  const tm = { moved: true, exact: true, endExact: true };
+  it("回って止まるのを見た手は見た", () => {
+    expect(endSeen({ t: 900 }, tm, 1000)).toBe(true);
+    expect(endSeen({ t: 1000 }, tm, 1000)).toBe(true); // 回し始めも見ていれば、観測の終わりでもよい
+  });
+  it("推定の手・動くのを見ていない手・観測の終わりに足しただけの手は見ていない", () => {
+    expect(endSeen({ t: 900, inferred: true }, tm, 1000)).toBe(false);
+    expect(endSeen({ t: 900 }, { ...tm, moved: false }, 1000)).toBe(false);
+    expect(endSeen({ t: 900 }, { ...tm, endExact: false }, 1000)).toBe(false);
+    expect(endSeen({ t: 900 }, null, 1000)).toBe(false);
+    expect(endSeen({ t: 1000 }, { ...tm, exact: false }, 1000)).toBe(false);
   });
 });
