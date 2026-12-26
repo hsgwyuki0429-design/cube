@@ -33,20 +33,19 @@ struct PatternGuess {
     static let keepCost = 2.0, startCost = 8.0, loneKeep = 6.0, loneStart = 14.0
     /// 読めた模様がこれより少ないコマでは、層が回り始めたとするもう 1 つの予測も（減点なしで rival より合うとき）
     static let few = 6, rival = 1.0
-    /// 回っている層か体のどちらかの模様が読めなくても、そのまま回っているとしておく長さ（ms）
+    /// 体の模様が読めなくても、層が回っているとしておく長さ（ms）
     static let hold = 25.0
 
     private(set) var t: Double
     private(set) var pose: LatticePose
     private(set) var turn: LatticeTurn?
-    private var held: Double, rested: Double // 回っている層の模様・層のほかの模様を、最後に読めた時刻
+    private var rested: Double // 回っている層のほかの模様を、最後に読めた時刻
     private var w = [0.0, 0.0, 0.0], v = [0.0, 0.0, 0.0], spin = 0.0 // 1 ms あたりの動き
 
     init(_ t: Double, _ pose: LatticePose, _ turn: LatticeTurn?) {
         self.t = t
         self.pose = pose
         self.turn = turn
-        held = t
         rested = t
     }
 
@@ -62,11 +61,10 @@ struct PatternGuess {
     }
 
     /// 読めた模様に合わせた姿勢と層から始める
-    init(_ t: Double, _ pose: LatticePose, _ turn: LatticeTurn?, spin: Double, _ spots: [PatternSpot], _ cam: LatticeCamera) {
+    init(_ t: Double, _ pose: LatticePose, _ turn: LatticeTurn?, _ spots: [PatternSpot], _ cam: LatticeCamera) {
         self.init(t, pose, turn)
         guard let b = PatternGuess.fit(spots, cam, pose, turn, 0.3, 3, 0) else { return }
         (self.pose, self.turn) = (b.pose, b.turn)
-        self.spin = turn == nil ? 0 : spin
     }
 
     /// 時刻 at の姿勢と層（動きをそのまま伸ばす）
@@ -104,12 +102,7 @@ struct PatternGuess {
         let add = { (f: Fit?) in if let f, best == nil || f.score < best!.score { best = f } }
         let flat = p.turn.map { $0.angle - q * ($0.angle / q).rounded() } ?? 0
         let own = p.turn.map { tr in spots.filter { SLOTS[$0.s].pos[tr.axis] == tr.layer }.count } ?? 0
-        if own > 0 { held = at }
         if own < spots.count { rested = at }
-        // 層の模様が 1 つも読めない間は、少しの間だけ回り続けているとする
-        if let tr = p.turn, own == 0, at - held < PatternGuess.hold, let b = PatternGuess.fit(spots, cam, p.pose, nil, 0, k, -1) {
-            add(Fit(pose: b.pose, turn: tr, score: b.score))
-        }
         if let tr = p.turn { add(PatternGuess.fit(spots, cam, p.pose, tr, PatternGuess.spinChange * k, k, free ? 0 : own == 1 ? PatternGuess.loneKeep : PatternGuess.keepCost)) }
         // 90° の近くでは、そこで止まったか、ほかの層が回り始めたことも（マスは、いまの場所の番号で呼び直す）
         let weak = p.turn != nil && own < 2
