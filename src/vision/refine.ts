@@ -14,7 +14,7 @@ import { PERM, TOUCH, piecesOf } from "../track/pieces/model";
 import { type TableOptions as PiecesTableOptions, buildTable } from "../track/pieces/table";
 import { type SightFrame, sightFrame } from "../track/sight";
 import { SureLog, type StartVerdict, judgeBackwardStart } from "../track/startCheck";
-import { type LiveStop, STOP_AFTER_MS, STOP_BEFORE_MS, stopCut } from "../track/stopCut";
+import { type LiveStop, STOP_AFTER_MS, STOP_BEFORE_MS, endSeen, stopCut } from "../track/stopCut";
 import { edgeTiming } from "../track/timing";
 import { slotsPlausible } from "../track/slotCheck";
 import type { DecodedMove, TrackStatus } from "../track/types";
@@ -1126,6 +1126,7 @@ export class Refiner {
     //   2) なければ、止めると決めたフレームまで（揃って見えていた所まで）の観測だけで、完成を終わりとして解き直す。止めた後の往復
     //      （IMG_5049 の上の層の D'・D）を、前の手とまとめて最後の手として読んでいると、手順の途中に揃いが出てこない。前後がつながり、
     //      推定の手が増えず、最後の手が止めた時点の近くで回し終わるときだけ使う
+    //      揃った所をフレームで見ていない打ち切りで、今の答えの終わりは見ているなら使わない（endSeen）
     //   どちらもだめなら今のまま（ライブの誤判定に引きずられない）
     let stopCutInfo: RefineResult["stopCut"];
     this.stopTried = "";
@@ -1168,7 +1169,11 @@ export class Refiner {
           if (again.reachedEnd && again.method === "meet" && !again.startState && again.moves.length && guessed(again.moves) <= guessed(moves.slice(k))) {
             const a2 = timesOf(again.moves);
             const end = a2(again.moves.length - 1).end;
-            if (end <= stop.at + STOP_AFTER_MS && end >= stop.at - STOP_BEFORE_MS) {
+            // 揃った所をフレームで見ていない打ち切りより、見て確かめた今の答えを取る（ライブが揃う前に止めた）
+            const seenEnd = (m: DecodedMove, lastT: number) => endSeen(m, this.engine.timing(m), lastT);
+            const guess = !seenEnd(again.moves[again.moves.length - 1], until) && seenEnd(moves[moves.length - 1], this.lastT);
+            if (guess) this.stopTried = "decode-rejected: 揃う前に止めた";
+            if (!guess && end <= stop.at + STOP_AFTER_MS && end >= stop.at - STOP_BEFORE_MS) {
               stopCutInfo = { how: "decode", dropped: after };
               this.stopTried = "decode";
               moves = [...head, ...again.moves];
