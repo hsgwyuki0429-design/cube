@@ -261,11 +261,14 @@ final class PatternTests: XCTestCase {
             (x, y) = (cs * dx + sn * dy, cs * dy - sn * dx)
         }
         let u = Int(((x / side + 0.5) * 3).rounded(.down)), v = Int(((y / side + 0.5) * 3).rounded(.down))
-        let face: UInt8 = s / 9 == 5 ? 110 : 200
+        let body: UInt8 = s / 9 == 5 ? 110 : 200, face = printed && max(abs(x), abs(y)) < 0.59 * side ? ground[s / 9] : body
         guard u >= 0, u < 3, v >= 0, v < 3 else { return face }
         return (BARE54_CODES[s] >> (v * 3 + u)) & 1 == 1 ? face : s / 9 == 5 ? 235 : 40
     }
 
+    /// 刷ったシールの地の色が、本体の色と違う（実物の写真の比。緑と赤は暗く、青は明るい）。シールは模様より少し大きい
+    private var printed = false
+    private let ground: [UInt8] = [200, 155, 104, 182, 163, 134]
     /// 貼った位置と角度（ID ごとに 右・下・時計回り）。nil なら真ん中にまっすぐ
     private var table: [Double]?
     /// 面の色（U R F D L B の CbCr）
@@ -352,6 +355,11 @@ final class PatternTests: XCTestCase {
     func testRotatedBuffer() { run(rotated: true, turning: 0) }
     func testTurning() { run(rotated: false, turning: 0.12) }
     func testNoFrames() { run(rotated: true, turning: 0.12, centers: true) }
+    func testPrintedColors() {
+        printed = true
+        run(rotated: true, turning: 0.12, centers: true)
+        testAnyAngle()
+    }
 
     /// 1 コマずつ通して、読めた割合（斜めすぎないマスのうち）。pose が nil のコマは何も写っていない
     private func follow(_ frames: [(pose: LatticePose?, turn: LatticeTurn?)]) -> [Double] {
