@@ -89,11 +89,10 @@ public final class PatternLearner {
 
     // ---- マス 1 つ ----
 
-    private struct Patch {
-        var v: [Float] // N × N の明るさ
-        var dark: (x: Double, y: Double)? // 黒いかたまりの重心（マスの間隔 = 1）
-        var white: (x: Double, y: Double)? // 白いかたまり（青い面の模様）
-    }
+    /// v: N × N の明るさ。(x, y): 模様のかたまりの重心（マスの間隔 = 1）
+    private typealias Look = (v: [Float], x: Double, y: Double)
+    /// dark: 黒い模様として見たとき。white: 白い模様として見たとき（青い面）
+    private typealias Patch = (dark: Look?, white: Look?)
 
     @inline(__always) private func sample(_ g: UnsafePointer<UInt8>, _ x: Double, _ y: Double) -> Float {
         let (u, v) = rotated ? (y, Double(H - 1) - x) : (x, y)
@@ -112,13 +111,17 @@ public final class PatternLearner {
                 v[j * N + i] = sample(g.baseAddress!, x, y)
             } }
         }
-        // 本体の明るさ = 真ん中の値。模様は、それより暗い（青い面では明るい）かたまり
-        let s = v.sorted(), body = s[s.count / 2], lo = s[s.count / 40], hi = s[s.count - 1 - s.count / 40]
-        let blob = { (edge: Float, sign: Float) -> (x: Double, y: Double)? in
+        // 模様の地の明るさは、シールの真ん中の 5mm 四方から取る（刷った色は、本体の色と違うことがある）。まわりの本体が地より明るい（white: 暗い）ときは、地の明るさにそろえる
+        let all = v.sorted(), n = all.count, half = 5
+        let mid = (-half...half).flatMap { j in (-half...half).map { v[(c + j) * N + c + $0] } }.sorted()
+        func look(_ white: Bool) -> Look? {
+            let ground = white ? mid[mid.count / 8] : mid[mid.count - 1 - mid.count / 8], ink = white ? all[n - 1 - n / 40] : all[n / 40]
+            if abs(ground - ink) < 25 { return nil }
+            let v = v.map { white ? max($0, ground) : min($0, ground) }, edge = (ground + ink) / 2
             var x = 0.0, y = 0.0, r = 14.5
             for _ in 0..<4 {
                 var (n, sx, sy) = (0.0, 0.0, 0.0)
-                for j in 0..<N { for i in 0..<N where (v[j * N + i] - edge) * sign > 0 {
+                for j in 0..<N { for i in 0..<N where white ? v[j * N + i] > edge : v[j * N + i] < edge {
                     let dx = Double(i - c) - x, dy = Double(j - c) - y
                     if dx * dx + dy * dy > r * r { continue }
                     n += 1; sx += dx; sy += dy
@@ -128,9 +131,9 @@ public final class PatternLearner {
                 y += sy / n
                 r = 10
             }
-            return (x * MM, y * MM)
+            return (v, x * MM, y * MM)
         }
-        return Patch(v: v, dark: body - lo > 25 ? blob((body + lo) / 2, -1) : nil, white: hi - body > 25 ? blob((body + hi) / 2, 1) : nil)
+        return (look(false), look(true))
     }
 
     /// 見本 (id, k) との合い方（相関の 2 乗）。(x, y) = 模様の真ん中（点の数。マスの真ん中から）
@@ -161,10 +164,10 @@ public final class PatternLearner {
         for k in 0..<n {
             let a = Double(k) * 2 * Double.pi / Double(PatternLearner.TURNS), cs = cos(a), sn = sin(a)
             let x = Int(((b.x - cs * heart[id].x + sn * heart[id].y) / PatternLearner.MM).rounded()), y = Int(((b.y - sn * heart[id].x - cs * heart[id].y) / PatternLearner.MM).rounded())
-            var f = match(p.v, id, k, x, y), at = (x, y)
+            var f = match(b.v, id, k, x, y), at = (x, y)
             if turns != nil {
                 for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                    let g = match(p.v, id, k, x + dx, y + dy)
+                    let g = match(b.v, id, k, x + dx, y + dy)
                     if g > f { (f, at) = (g, (x + dx, y + dy)) }
                 }
             }
@@ -297,14 +300,14 @@ public final class PatternLearner {
             let k = top + d, a = Double(k) * 2 * Double.pi / Double(T), cs = cos(a), sn = sin(a)
             let x = Int(((b.x - cs * heart[id].x + sn * heart[id].y) / PatternLearner.MM).rounded()), y = Int(((b.y - sn * heart[id].x - cs * heart[id].y) / PatternLearner.MM).rounded())
             for dy in -1...1 { for dx in -1...1 {
-                let f = match(p.v, id, ((k % T) + T) % T, x + dx, y + dy)
+                let f = match(b.v, id, ((k % T) + T) % T, x + dx, y + dy)
                 if f > m.fit { m = (f, k, x + dx, y + dy) }
             } }
         }
         if m.fit < 0.7 { return nil }
         // 角度・横・縦それぞれ、前後の合い方から放物線で
         let mid = { (a: Float, c: Float) -> Double in let q = a + c - 2 * m.fit; return q < 0 ? Double(min(0.5, max(-0.5, (a - c) / (2 * q)))) : 0 }
-        let at = { (k: Int, x: Int, y: Int) in self.match(p.v, id, ((k % T) + T) % T, x, y) }
+        let at = { (k: Int, x: Int, y: Int) in self.match(b.v, id, ((k % T) + T) % T, x, y) }
         var a = (Double(m.k) + mid(at(m.k - 1, m.x, m.y), at(m.k + 1, m.x, m.y))) * 2 * Double.pi / Double(T)
         let x = (Double(m.x) + mid(at(m.k, m.x - 1, m.y), at(m.k, m.x + 1, m.y))) * PatternLearner.MM
         let y = (Double(m.y) + mid(at(m.k, m.x, m.y - 1), at(m.k, m.x, m.y + 1))) * PatternLearner.MM

@@ -392,10 +392,10 @@ final class PatternFinder {
                         }
                     }
                     let white = whiteOnBlue && hi - m > m - lo
-                    let gap = white ? hi - m : m - lo
+                    // 模様の地も中の点から取る（刷った色は、まわりの本体の色と違うことがある）
                     var code = 0
-                    if gap > max(16, m / 6) {
-                        let th = white ? (m + hi) / 2 : (m + lo) / 2
+                    if hi - lo > max(16, m / 6) {
+                        let th = (hi + lo) / 2
                         withUnsafeBytes(of: &inner) { raw in
                             let q = raw.bindMemory(to: Int.self)
                             for i in 0..<9 where white ? q[i] > th : q[i] < th { code |= 1 << i }
