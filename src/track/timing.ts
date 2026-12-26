@@ -198,6 +198,9 @@ export function edgeTiming(m: DecodedMove, side: "start" | "end", timing: (m: De
   return { tm, sure: !!tm && tm.moved && (side === "start" ? tm.exact : tm.endExact) };
 }
 
+// 1 手で層が動いて見える長さの上限
+const turnMs = (m: DecodedMove, opts: TimingOptions) => opts.faceTurnMs ?? (m.move % 3 === 1 ? 320 : 200);
+
 export function moveTiming(frames: LoggedFrame[], m: DecodedMove, opts: TimingOptions = DEFAULT_TIMING): MoveTiming {
   const t0 = m.t0 ?? m.t;
   const fallback = { start: t0, end: m.t, exact: false, endExact: false, moved: false };
@@ -260,21 +263,23 @@ export function moveTiming(frames: LoggedFrame[], m: DecodedMove, opts: TimingOp
     // 変わり、次に比べられるフレームでも変わったままのときだけ動き出しとする。
     // 変わった = 読めない・色が動いた・ばらつきが静止時から大きく変わった（映り込みのあるセルは静止時から大きい）
     const need = ref.size >= 2 ? 2 : 1;
-    const changedAt = (k: number): { changed: number; compared: number } | null => {
+    const changedAt = (k: number): { changed: number; compared: number; read: number } | null => {
       let changed = 0;
       let compared = 0;
+      let read = 0;
       for (const f of frames[k].faces)
         for (let cell = 0; cell < 9; cell++) {
           const r = ref.get(`${f.slot}:${cell}`);
           if (!r || f.masked?.[cell]) continue;
           compared++;
+          if (f.shift ? f.shift[cell] : f.valid[cell]) read++;
           const s = f.spread?.[cell] ?? 0;
           // マーカーの位置のずれが両方で分かるマスは、ずれで決める（cellState と同じ）
           const byShift = !!f.shift?.[cell] && !!r.shift;
           const spreadMoved = !byShift && (s > Math.max(opts.restSpread, r.spread + opts.restSpread / 2) || s < r.spread - opts.restSpread / 2);
           if (!f.valid[cell] || spreadMoved || shiftMoved(f.shift?.[cell], r.shift, opts, frames[k].t - base.t) || labDist(f.labs[cell], r.lab) > opts.onsetDelta) changed++;
         }
-      return compared ? { changed, compared } : null;
+      return compared ? { changed, compared, read } : null;
     };
     // n 個以上（比べられたマスが n より少なければその全部）変わったか。比べられなければ null（指で隠れたマスは比べない）
     const enough = (k: number, n: number): boolean | null => {
@@ -291,7 +296,11 @@ export function moveTiming(frames: LoggedFrame[], m: DecodedMove, opts: TimingOp
       onset = k;
       break;
     }
-    if (onset > 0) {
+    // 止まっていた最後のフレームの後、1 手より長く層のマーカーが 1 枚も読めなければ、指で隠れただけかもしれず、いつ動いたかは分からない
+    let again = restIdx + 1;
+    while (again < frames.length && frames[again].t <= m.t && !changedAt(again)?.read) again++;
+    const hidden = again < frames.length && frames[again].t - base.t > turnMs(m, opts);
+    if (onset > 0 && !hidden) {
       // 回り始めの 1〜2 フレームは、変わるセルが 1 つだけのことがある（少し回っただけ）。確かめた動き出しから、
       // 層が見えるフレームを 2 つまで遡り、1 つでも変わっていればそこを動き出しとする。マーカーの位置で見るときは、層は
       // 一緒に動くので動き出しと同じ数（遠い・斜めの面のマーカーは 1 つだけなら止まっていても揺れる）
@@ -307,7 +316,7 @@ export function moveTiming(frames: LoggedFrame[], m: DecodedMove, opts: TimingOp
       start = (frames[Math.max(prev, restIdx)].t + frames[onset].t) / 2;
       exact = true;
       moved = true;
-    } else if (restIdx + 1 < frames.length) {
+    } else if (restIdx + 1 < frames.length && !hidden) {
       start = (frames[restIdx].t + frames[restIdx + 1].t) / 2;
       exact = true;
     }
@@ -385,7 +394,7 @@ export function faceTurnTiming(frames: LoggedFrame[], m: DecodedMove, opts: Timi
   const GAP = opts.faceGapMs ?? 50;
   // 1 つの手で面が動いて見える長さの上限。画質が低いと止まった面もマーカーが読めず「はっきり動いている」に見えるので、前にキューブ全体を
   // 傾けた所から本当の回し始めまでがつながって見える（IMG_5047 の 1.5Mbps: 動き出しから回した後の並びまで 260ms 以上）
-  const TURN = opts.faceTurnMs ?? (m.move % 3 === 1 ? 320 : 200);
+  const TURN = turnMs(m, opts);
   const from = Math.max(0, indexAtOrBefore(frames, t0 - opts.onsetWindowMs));
   let to = from;
   while (to + 1 < frames.length && frames[to + 1].t <= m.t + opts.searchMs) to++;

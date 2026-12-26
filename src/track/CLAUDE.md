@@ -48,11 +48,11 @@
   候補ごとに傾きを当てはめ、進みが戻らず体がなめらかに動く並びを選ぶ。手順と時刻は変えない。リザルト画面は傾きと 2 層回しに使う（層の進みは記録に残すだけ）→「3D 再生の材料を答えの手順から」
 - 前の形（`buildMotion`・`layerRedo.ts`・ID の読めない四角も渡した 2 つ目の当てはめ `RefineInput.latticeQuads`）は、`?answermotion=0` のときと、手順とタイムを先に返すときの仮の材料・タイムの端の `timeByCurves` にだけ使う
 - 2 層回し・中層回しは当てはめが見た動きと答えの向きで 1 手の組にする（`src/cube/wideMoves.ts`・`MotionTrack.wide` → `Solve.motion.wide`。表示・手数・TPS は組で、状態と手の列はそのまま）
-- 当てはめの改善は Swift（`native/detect` の `Lattice.swift`）に入れ、`lattice.ts` には答えを変えない高速化だけを入れる（`docs/native.md` の「Swift で読む」）。Swift の既定が JS と違う所は、JS では既定オフの設定にして `SWIFT_LATTICE` に書く（今は `holdBody` →「カメラを向いた面の手を体の回転と見ない」）
+- 当てはめの改善は Swift（`native/detect` の `Lattice.swift`）に入れ、`lattice.ts` には答えを変えない高速化だけを入れる（`docs/native.md` の「Swift で読む」）。Swift の既定が JS と違う所は、JS では既定オフの設定にして `SWIFT_LATTICE` に書く（今は `holdBody` →「カメラを向いた面の手を体の回転と見ない」・`turnedSight` →「90° 近くまで回った層の札を、回した先のマスに置く」）
 
 ## 手の時刻とタイムの端
 
-- 手の時刻（`timing.ts`）: 回した層の側面のマーカーの位置のずれ（`cellShifts`）で動き出し・止まりを決める。読めないセル（指）は使わない。タイムの両端は `src/vision/fineTiming.ts` で画素レベルに詰める
+- 手の時刻（`timing.ts`）: 回した層の側面のマーカーの位置のずれ（`cellShifts`）で動き出し・止まりを決める。読めないセル（指）は使わない。止まって見えた後、1 手より長く層が 1 枚も読めなければ、動き出しは決めない。タイムの両端は `src/vision/fineTiming.ts` で画素レベルに詰める
 - 精密解析だけ、カメラを向いた面を回す手は面そのものの回り方でも決める（`faceTurnTiming`・`REFINE_TIMING`）: 面のマーカーが 5 枚以上読めて格子の向き（`FaceReading.spin`）が止まったフレームと、
   ぶれ・向きが変わったフレームの境で、1 手の長さ以内。側面から決まらなかった端と、側面の回し始めより面の回し始めが後のときに使う →「タイムの端」
 - 高い fps では、キューブ当てはめがその手の層の回転を見た所（見えた通りの 3D の層の進み・測り直す前の材料）の終わりを回し終わりに、カメラを向いた面（法線のカメラ向きの成分 0.5 より大）の手は始めも回し始めにする（`RefineInput.curveTiming`・`Refiner.timeByCurves`・`MotionOptions.facing`）。最初の手と、最後の手の回し始めはふだんは変えない。最後の手は回し終わりの後 300ms まで層の回転を見て、回り切ったのが答えより後ならタイムの終わりも遅らせる（`lastPad`）。最初の手の回し始めがフレームから決まらなかったときだけ、その前から途切れずに見えた層の回転の始まりにする（`firstPad`・`firstCurveStart`）→「カメラを向いた面の手の時刻」「タイムの終わりを最後の手の層の回転で」「タイムの始まりを最初の手の層の回転で」
