@@ -248,7 +248,7 @@ final class BlueBodyTests: XCTestCase {
     }
 }
 
-/// 枠なしのシール（PatternRead.swift・PatternFind.swift）: 揃ったキューブを描いて読む
+/// 枠なしのシール（PatternRead.swift・PatternFollow.swift・PatternFind.swift）: 揃ったキューブを描いて読む
 final class PatternTests: XCTestCase {
     let W = 640, H = 480
     lazy var cam = LatticeCamera(f: 900, cx: 320, cy: 240)
@@ -351,6 +351,92 @@ final class PatternTests: XCTestCase {
     func testRotatedBuffer() { run(rotated: true, turning: 0) }
     func testTurning() { run(rotated: false, turning: 0.12) }
     func testNoFrames() { run(rotated: true, turning: 0.12, centers: true) }
+
+    /// 1 コマずつ通して、読めた割合（斜めすぎないマスのうち）。pose が nil のコマは何も写っていない
+    private func follow(_ frames: [(pose: LatticePose?, turn: LatticeTurn?)]) -> [Double] {
+        var o = PatternOptions()
+        o.cell = side / 3
+        let follower = PatternFollower(cam: cam, reader: PatternReader(centers: true, options: o))
+        let uv = [UInt8](repeating: 128, count: W * H / 2)
+        return frames.enumerated().map { k, f in
+            let s = f.pose.map { shoot($0, f.turn, rotated: false) }
+            let y = s?.y ?? [UInt8](repeating: 30, count: W * H)
+            let ms = y.withUnsafeBufferPointer { y in uv.withUnsafeBufferPointer { c in
+                follower.step(Double(k) * 1000 / 240, YUVImage(y: y.baseAddress!, yRow: W, uv: c.baseAddress!, uvRow: W, width: W, height: H), [])
+            } }
+            guard let s, let p = f.pose else { XCTAssertTrue(ms.isEmpty, "\(k)"); return 0 }
+            // 正面を向いたマス（読めるはず）
+            let all = s.truth.keys.filter { id in
+                let sl = SLOTS[id], spun = f.turn.map { sl.pos[$0.axis] == $0.layer ? PatternReader.axisRot($0.axis, $0.angle) : nil } ?? nil
+                let n = mulRV(p.R, spun.map { mulRV($0, sl.n) } ?? sl.n), c = mulRV(p.R, spun.map { mulRV($0, sl.c) } ?? sl.c), v = (0..<3).map { c[$0] + p.t[$0] }
+                return -(n[0] * v[0] + n[1] * v[1] + n[2] * v[2]) / (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).squareRoot() > 0.4
+            }
+            for m in ms {
+                guard let c = s.truth[m.id] else { XCTFail("\(k): 見えない \(m.id) を読んだ"); continue }
+                for i in 0..<2 { XCTAssertEqual((m.corners[i] + m.corners[i + 4]) / 2, (c[i] + c[i + 4]) / 2, accuracy: 3, "\(k) \(m.id)") }
+            }
+            return Double(all.filter { id in ms.contains { $0.id == id } }.count) / Double(all.count)
+        }
+    }
+
+    /// 1 コマ目から見つかる（いろいろな向き・大きさ・場所）
+    func testFindsAtOnce() {
+        for (k, w) in [[0.5, 0.6, 0.15], [0.6, -0.7, 0], [-0.55, 0.5, 0.8], [0.4, 0.75, -0.5], [0.62, 0.62, 2.2]].enumerated() {
+            let r = follow([(LatticePose(R: orthonormal(expRot(w)), t: [0.4 - 0.3 * Double(k), 0.2 * Double(k) - 0.4, 10 + 1.5 * Double(k)]), nil)])
+            XCTAssertGreaterThan(r[0], 0.8, "\(k)")
+        }
+    }
+
+    /// 0.1 秒隠れて、少し動いた所に、層が回っている途中で出てきても、すぐ読める
+    func testComesBack() {
+        let R0 = expRot([0.5, 0.6, 0.15]), a = LatticePose(R: orthonormal(R0), t: [0, 0, 11]), b = LatticePose(R: orthonormal(mulRR(expRot([0.1, 0.25, 0.1]), R0)), t: [1.2, -0.5, 11.5])
+        let r = follow([(a, nil), (a, nil), (a, nil)] + (0..<24).map { _ in (nil, nil) } + (0..<12).map { (b, LatticeTurn(axis: 1, layer: 1, angle: 0.3 + 0.03 * Double($0))) })
+        XCTAssertGreaterThan(r[2], 0.8)
+        XCTAssertGreaterThan(r[27 + 8], 0.8)
+        XCTAssertGreaterThan(r[27 + 11], 0.8)
+    }
+
+    /// 層が 1 コマに 7° ずつ急に回り始めても見失わない（横の層と縦の層）
+    func testFastTurns() {
+        let p = LatticePose(R: orthonormal(expRot([0.5, 0.6, 0.15])), t: [0, 0, 11]), q = Double.pi / 2
+        // shoot の ID は回す前のマスの番号なので、回り終わりの手前まで
+        var f: [(pose: LatticePose?, turn: LatticeTurn?)] = [(p, nil), (p, nil), (p, nil)]
+        for k in 1...12 { f.append((p, LatticeTurn(axis: 1, layer: 1, angle: min(0.12 * Double(k), q - 0.05)))) }
+        for (k, r) in follow(f).enumerated() { XCTAssertGreaterThan(r, 0.7, "\(k)") }
+        f = [(p, nil), (p, nil), (p, nil)]
+        for k in 1...12 { f.append((p, LatticeTurn(axis: 0, layer: 1, angle: -min(0.12 * Double(k), q - 0.05)))) }
+        for (k, r) in follow(f).enumerated() { XCTAssertGreaterThan(r, 0.7, "\(k)") }
+    }
+
+    /// でたらめな映像・いろいろな大きさでも止まらない
+    func testNoise() {
+        var seed: UInt64 = 7
+        let rnd = { () -> Double in
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Double(seed >> 40) / Double(1 << 24)
+        }
+        var o = PatternOptions()
+        o.cell = side / 3
+        let reader = PatternReader(centers: true, options: o), p = LatticePose(R: orthonormal(expRot([0.5, 0.6, 0.15])), t: [0, 0, 11])
+        let cube = shoot(p, nil, rotated: false).y, uv = [UInt8](repeating: 128, count: W * H / 2)
+        for round in 0..<6 {
+            let follower = PatternFollower(cam: cam, reader: reader)
+            var t = 0.0
+            for k in 0..<30 {
+                var y = k % 7 == 0 ? cube : [UInt8](repeating: 180, count: W * H)
+                // 模様くらいの大きさの、白と黒の点
+                for _ in 0..<(40 * round) {
+                    let r = 2 + Int(rnd() * 16), x0 = Int(rnd() * Double(W - r)), y0 = Int(rnd() * Double(H - r)), c: UInt8 = rnd() < 0.5 ? 20 : 250
+                    for j in 0..<r { for i in 0..<r where rnd() < 0.8 { y[(y0 + j) * W + x0 + i] = c } }
+                }
+                t += rnd() < 0.1 ? rnd() * 400 - 50 : 4.17
+                let w = 120 + 2 * Int(rnd() * 260), h = 100 + 2 * Int(rnd() * 190)
+                _ = y.withUnsafeBufferPointer { y in uv.withUnsafeBufferPointer { c in
+                    follower.step(t, YUVImage(y: y.baseAddress!, yRow: W, uv: c.baseAddress!, uvRow: W, width: k % 3 == 0 ? W : w, height: k % 3 == 0 ? H : h), [], rotated: k % 5 == 4)
+                } }
+            }
+        }
+    }
 
     /// ばらばらの角度に貼ったシール: 揃えたキューブを見せると写ったままの四隅が読め、その位置と角度を渡せば、ふだんの読みでも読める
     func testAnyAngle() {
