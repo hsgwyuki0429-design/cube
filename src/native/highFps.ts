@@ -40,7 +40,7 @@ interface HighFpsPlugin {
   /** 残した録画のうち keep にないものを消す */
   pruneKept(options: { keep: string[] }): Promise<void>;
   frameServer(): Promise<{ port: number; error?: string }>;
-  readStart(options: { threads?: number; maxInflight?: number; focal?: number; quads?: boolean; markerScale?: number; blueBody?: boolean; bare?: "but-centers" | "all"; placement?: number[]; learn?: boolean }): Promise<{ focal: number; fov: number; focalByFov?: number; intrinsics?: { fx: number; cx: number; cy: number }; width: number; height: number; fps: number }>;
+  readStart(options: { threads?: number; maxInflight?: number; focal?: number; quads?: boolean; markerScale?: number; blueBody?: boolean; bare?: "but-centers" | "all" | "all54"; placement?: number[]; learn?: boolean }): Promise<{ focal: number; fov: number; focalByFov?: number; intrinsics?: { fx: number; cx: number; cy: number }; width: number; height: number; fps: number }>;
   readStop(): Promise<NativeReadStats | Record<string, never>>;
 }
 

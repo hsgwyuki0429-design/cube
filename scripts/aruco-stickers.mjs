@@ -9,6 +9,7 @@
 //   （--light は明るい所の色: 白・本体・#rrggbb。「色:」を付けるとその面だけ。--rim は枠の外に刷る明るいふちの幅 mm）
 // small-rim（6.7mm・6 色とも 0.8mm のふちごと切る 1 ページ。すぐ使う用）: node scripts/aruco-stickers.mjs small-rim
 // small-bare（枠なし = 模様だけ。1 ページ目はセンターだけ枠あり、2 ページ目は全部枠なし。6.7mm・帯に切ってから 1 枚ずつ）: node scripts/aruco-stickers.mjs small-bare
+// small-all54（枠なし・54 枚とも違う模様で、向きは自由）: node scripts/aruco-stickers.mjs small-all54
 // designs（マーカーの配置の候補。src/aruco/design.ts）: 1 ページ目は全案の見本（U 面の 9 枚ずつ）、2 ページ目から 1 案 1 ページ（unique54 の 54 枚・16mm）。
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -460,9 +461,18 @@ export const CODES_BARE = [
   [362, 366, 368, 432, 31, 203, 368, 135, 83],
   [500, 27, 311, 221, 92, 47, 500, 27, 473],
 ].flat();
+// 54 枚とも、回しても違う形の符号（向きを気にせず貼る用）
+export const CODES_ALL54 = [
+  [107, 374, 31, 437, 349, 432, 372, 387, 238],
+  [344, 345, 235, 341, 340, 113, 198, 304, 473],
+  [339, 112, 433, 86, 63, 106, 273, 425, 19],
+  [419, 142, 424, 360, 161, 489, 354, 82, 170],
+  [285, 92, 368, 398, 78, 233, 426, 168, 232],
+  [366, 81, 429, 417, 55, 105, 134, 459, 386],
+].flat();
 // 枠なしの模様（左上が x, y・一辺 mm）: 暗いマスだけを刷る。青は本体が暗いので、暗いマスを白で刷る
-function bareMarker(id, x, y, mm) {
-  const code = CODES_BARE[id];
+function bareMarker(id, x, y, mm, codes = CODES_BARE) {
+  const code = codes[id];
   const c = mm / 3;
   let d = "";
   for (let r = 0; r < 3; r++)
@@ -509,7 +519,8 @@ function rimPage() {
 // 6 面を横 1 列に並べ、紙の端から端までの線 4 本で「段」の帯に分けてから、1 枚ずつ切る（帯のままなら、どの面のどのマスかと上の向きが分かる）
 export const BARE_MM = 6.7; // src/aruco/design.ts の BARE_MM と同じ
 const STRIP = { x: 17, step: 31.5, bleed: 2, from: 6, to: 204 }; // 左端の面・面と面の間隔・外側の塗り足し・長い線の両端
-function bareSet(y, name, all) {
+// free: どの向きに貼ってもよい模様（CODES_ALL54）。向きの印の代わりに、どの段かを書く
+function bareSet(y, name, all, free = false) {
   const p = BARE_MM + 2 * RIM;
   const w = 3 * p;
   const { x: x0, step, bleed, from, to } = STRIP;
@@ -523,12 +534,12 @@ function bareSet(y, name, all) {
   for (let f = 0; f < 6; f++) {
     const x = x0 + f * step;
     const box = (l, t, a, b, fill, extra = "") => `<rect x="${l}" y="${t}" width="${a}" height="${b}" fill="${fill}" ${extra}/>`;
-    labels += text(x + w / 2, y - 9.4, `${COLOR_NAMES[f]}の面`, 3, `${mid} font-weight="bold"`) + text(x + w / 2, y - 6.2, `↑ ${COLOR_NAMES[UP_SIDE[f]]}の面の側`, 2.3, mid);
+    labels += text(x + w / 2, y - 9.4, `${COLOR_NAMES[f]}の面`, 3, `${mid} font-weight="bold"`) + text(x + w / 2, y - 6.2, free ? `上の段 = ${COLOR_NAMES[UP_SIDE[f]]}の面の側` : `↑ ${COLOR_NAMES[UP_SIDE[f]]}の面の側`, 2.3, mid);
     out += box(x - bleed, y - bleed, w + 2 * bleed, w + 2 * bleed, BODY[f], f === 0 ? 'stroke="#ccc" stroke-width="0.1"' : "");
     for (let k = 0; k < 9; k++) {
       const [l, t] = [x + (k % 3) * p, y + Math.floor(k / 3) * p];
       if (all || k !== 4) {
-        out += bareMarker(f * 9 + k, l + RIM, t + RIM, BARE_MM);
+        out += bareMarker(f * 9 + k, l + RIM, t + RIM, BARE_MM, free ? CODES_ALL54 : CODES_BARE);
         continue;
       }
       const light = f === 5 ? BRIGHT_BLUE : BODY[f];
@@ -542,7 +553,7 @@ function bareSet(y, name, all) {
     }
     tone += `<path d="${inner}" stroke="${f === 1 || f === 5 ? "#fff" : "#000"}" stroke-opacity="0.55" stroke-width="0.1" fill="none"/>`;
     // 帯に切った後も分かるように、面の左に色と上の向き
-    for (let r = 0; r < 3; r++) labels += text(x - 3.3, y + r * p + 3.8, COLOR_NAMES[f], 2.2, `${mid} font-weight="bold"`) + text(x - 3.3, y + r * p + 6.8, "↑", 2.6, mid);
+    for (let r = 0; r < 3; r++) labels += text(x - 3.3, y + r * p + 3.8, COLOR_NAMES[f], 2.2, `${mid} font-weight="bold"`) + (free ? text(x - 3.3, y + r * p + 6.6, "上中下"[r], 2.2, mid) : text(x - 3.3, y + r * p + 6.8, "↑", 2.6, mid));
   }
   ["上", "中", "下"].forEach((t, r) => (labels += text(from + 2, y + r * p + 5.4, t, 3, `${mid} font-weight="bold"`)));
   return `<path d="${long}" stroke="#222" stroke-width="0.18" fill="none"/>${out}${tone}<path d="${short}" stroke="#222" stroke-width="0.18" fill="none"/>${labels}`;
@@ -554,6 +565,18 @@ function barePage(all) {
     `アプリの「シールの大きさ」は「${BARE_MM}mm・${all ? "枠なし" : "枠はセンターだけ"}」。1 組で 1 個ぶん。1 組は切らずに残すと、貼る場所の見本になります。`,
   ].forEach((t, i) => (out += text(STRIP.from, 19.4 + i * 4.8, t, 2.9)));
   for (let set = 0; set < 3; set++) out += bareSet(52 + set * 70, `${set + 1} 組目`, all);
+  return out + text(16, 270, PRINT_NOTE, 2.8) + ruler(16, 280);
+}
+
+// 54 枚とも違う模様（全部枠なし）。向きは自由で、マスだけ守る
+function all54Page() {
+  let out = text(STRIP.from, 13, `枠なしのシール ${BARE_MM}mm【54 枚ぜんぶ違う模様】`, 4.8, 'font-weight="bold"');
+  [
+    "1. 横の長い線 4 本を切って、3 本の帯にする　　2. 帯を縦の線で 1 枚ずつ切りながら、そのマスに貼る",
+    "向きは自由（横向き・さかさまも OK）。どのマスに貼るかだけ守ります。前の模様のシールとは混ぜられません。",
+    "1 組で 1 個ぶん。1 組は切らずに残すと、貼る場所の見本になります。",
+  ].forEach((t, i) => (out += text(STRIP.from, 19.4 + i * 4.8, t, 2.9)));
+  for (let set = 0; set < 3; set++) out += bareSet(54 + set * 70, `${set + 1} 組目【ぜんぶ違う模様】`, true, true);
   return out + text(16, 270, PRINT_NOTE, 2.8) + ruler(16, 280);
 }
 
@@ -572,6 +595,8 @@ export function html(scheme = "aruco12", args = []) {
         ? [rimPage()]
       : scheme === "small-bare"
         ? [barePage(false), barePage(true)]
+      : scheme === "small-all54"
+        ? [all54Page()]
       : scheme === "unique54"
         ? [uniquePage(STICKER_MM, 2), uniquePage(15, 2), uniqueGuide()]
         : [stickerPage(18, 2), stickerPage(15, 2), testPage()];
@@ -591,12 +616,13 @@ export const OUT = {
   small: "docs/stickers/cubevision_small_stickers.pdf",
   "small-rim": "docs/stickers/cubevision_small_67_rim.pdf",
   "small-bare": "docs/stickers/cubevision_small_bare.pdf",
+  "small-all54": "docs/stickers/cubevision_small_all54.pdf",
 };
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const flags = process.argv.slice(2).filter((a) => a.startsWith("--"));
   const [only, to] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
-  const schemes = only ? [only] : ["unique54", "aruco12", "designs", "small", "small-rim", "small-bare"];
+  const schemes = only ? [only] : ["unique54", "aruco12", "designs", "small", "small-rim", "small-bare", "small-all54"];
   const CHROME = process.env.CHROME_PATH ?? (existsSync("/opt/pw-browsers/chromium") ? "/opt/pw-browsers/chromium" : undefined);
   const browser = await chromium.launch({ executablePath: CHROME });
   for (const scheme of schemes) {
