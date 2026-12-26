@@ -34,7 +34,7 @@ public final class PatternReader {
     private let placement: [Double]?
     // マスの種類ごとの ID・マスごとの見本（SUB 倍に細かい 5×5 マスの暗さ）
     private var idsOf: [[Int]] = [[], [], []]
-    private var turnOf = [Int](repeating: 0, count: 54 * 54) // turnOf[マス * 54 + ID]: そのマスにあるときの印刷の向き（0〜3）
+    private var looks: [[(id: Int, rot: Int)]] = [] // マスごとの、比べる ID と、そのマスにあるときの印刷の向き（0〜3）
     static let SUB = 3
     private var gray: [UInt8] = []
     // 1 マスの作業場（作り直さない）
@@ -55,16 +55,15 @@ public final class PatternReader {
         self.placement = placement?.count == 162 ? placement : nil
         for id in ids { idsOf[markerKind(id)].append(id) }
         for s in 0..<54 {
-            for id in ids where markerKind(id) == SLOTS[s].kind { turnOf[s * 54 + id] = PatternReader.pieceTurn(id, s) }
+            let k = SLOTS[s].kind
+            // センターの向きはピースから決まらないので、4 つとも比べる
+            looks.append(idsOf[k].flatMap { id in k == 2 ? (0..<4).map { (id, $0) } : [(id, PatternReader.pieceTurn(id, s))] })
         }
     }
 
-    /// 角だけ枠なし（BARE_CORNER_CODES）
-    public convenience init(corners options: PatternOptions, placement: [Double]? = nil) {
-        let ids = (0..<54).filter { markerKind($0) == 0 }
-        var codes = UNIQUE54_CODES
-        for (k, id) in ids.enumerated() { codes[id] = BARE_CORNER_CODES[k] }
-        self.init(ids: ids, codes: codes, options: options, placement: placement)
+    /// センターだけ枠あり（centers: false）か、全部枠なし（true）
+    public convenience init(centers: Bool, options: PatternOptions, placement: [Double]? = nil) {
+        self.init(ids: (0..<54).filter { centers || markerKind($0) != 2 }, codes: BARE54_CODES, options: options, placement: placement)
     }
 
     /// マス s に ID のシールがあるときの印刷の向き（マスの四隅の番号で何回ずれるか）。センターは決まらないので 0
@@ -195,9 +194,11 @@ public final class PatternReader {
 
     /// 予測した姿勢 (pose, turn) のマスのうち、taken（読めた枠ありのマーカー）が占めていない所の模様を読む。
     /// last: 1 つ前のコマの姿勢と層（ぶれの向きと長さに使う）。toImage: 当てはめの座標 → 画像の画素（ネイティブ版は横のバッファを縦に直して当てはめる）
-    public func read(_ img: PixelImage, _ cam: LatticeCamera, _ pose: LatticePose, _ turn: LatticeTurn?, last: (pose: LatticePose, turn: LatticeTurn?)?,
+    public func read(_ image: PixelImage, _ cam: LatticeCamera, _ pose: LatticePose, _ turn: LatticeTurn?, last: (pose: LatticePose, turn: LatticeTurn?)?,
                      taken: [LatticeMarker], rotated: Bool = false) -> [LatticeMarker] {
         trace.removeAll(keepingCapacity: true)
+        var img = image
+        img.blue = false // 青い面は暗い青に白い模様。青を入れると、本体も白も同じ明るさになる
         let o = options, SUB = PatternReader.SUB, reach = o.reach
         proj.project(cam, Rigid(pose), turn)
         if let l = last { before.project(cam, Rigid(l.pose), l.turn) }
@@ -269,11 +270,11 @@ public final class PatternReader {
                     }
                 }
                 // 点を写して、左上からの合計にする
-                let cand = idsOf[SLOTS[s].kind], paths = PatternReader.path(mu, mv), K = PatternReader.SHIFT
+                let cand = looks[s], paths = PatternReader.path(mu, mv), K = PatternReader.SHIFT
                 T.removeAll(keepingCapacity: true)
                 norm.removeAll(keepingCapacity: true)
-                for id in cand {
-                    let p = print(id, turnOf[s * 54 + id])
+                for (id, rot) in cand {
+                    let p = print(id, rot)
                     var t = (SIMD8<Float>(), SIMD8<Float>(), SIMD8<Float>(), SIMD8<Float>())
                     for (dx, dy) in paths {
                         let at = ((Int(dy.rounded()) + K) * (2 * K + 1) + Int(dx.rounded()) + K) * 4
@@ -328,7 +329,7 @@ public final class PatternReader {
                                 let t = tb.baseAddress! + ci * 4
                                 let d = (t[0] * S.0 + t[1] * S.1 + t[2] * S.2 + t[3] * S.3).sum()
                                 // 暗い模様は負・青の白い模様は正
-                                if (d > 0) != (o.whiteOnBlue && cand[ci] >= 45) { continue }
+                                if (d > 0) != (o.whiteOnBlue && cand[ci].id >= 45) { continue }
                                 let r = d * d / (n * nb[ci]) - less
                                 if r > bo[ci] { bo[ci] = r }
                                 if r > top.fit { top = (r, ci, ox - reach, oy - reach, abs(d) / nb[ci]) }
@@ -340,7 +341,7 @@ public final class PatternReader {
                 var second: Float = 0
                 for ci in 0..<cand.count where ci != top.ci { second = max(second, bestOf[ci]) }
                 let fit = Double(top.fit), gap = Double(top.fit - second), contrast = Double(top.contrast)
-                let id = cand[top.ci], rot = turnOf[s * 54 + id]
+                let (id, rot) = cand[top.ci]
                 trace.append((s, id, fit, gap, contrast, hypot(Double(top.dx), Double(top.dy))))
                 if fit < o.fit || gap < o.margin || contrast < o.contrast { continue }
                 guard let (dx, dy) = settle(print(id, rot), paths, Double(top.dx) * step, Double(top.dy) * step, { look(pl, $0, $1) }) else { continue }
@@ -416,6 +417,14 @@ public final class PatternFollower {
     private let framed: Set<Int>
     public let tracker: LatticeTracker
     private var hist: [(t: Double, pose: LatticePose, turn: LatticeTurn?, start: Double)] = []
+    private let finder: PatternFinder
+    private var near: (x: Double, y: Double, pitch: Double)? // 最後に追えていたときの、キューブの真ん中とマスの間隔（画素）
+    private var misses = 0
+    /// かたまりから探した回数
+    public private(set) var finds = 0
+    /// 探すのにかかった時間の合計（ms）
+    public private(set) var findMs = 0.0
+    private var before = 0 // 1 つ前のコマで読めた枚数
     /// 最後の step の当てはめ
     public private(set) var out = LatticeOut(t: 0)
     /// 模様を読むのにかかった時間の合計（ms。当てはめは入らない）
@@ -425,6 +434,7 @@ public final class PatternFollower {
         self.reader = reader
         framed = Set(0..<54).subtracting(reader.ids)
         tracker = LatticeTracker(cam: cam)
+        finder = PatternFinder(side: 3 * reader.options.cell)
     }
 
     /// このコマの姿勢と層の予測（2 コマの動きを伸ばす）
@@ -461,26 +471,46 @@ public final class PatternFollower {
             let l = hist.last!
             bare = reader.read(img, tracker.cam, p.pose, p.turn, last: (l.pose, l.turn), taken: sure, rotated: rotated)
             seen = reader.trace.count
-        }
-        // 見失っている、または見えるはずの模様がほとんど読めない（姿勢が違う）: 枠あり 1 枚ずつの姿勢から、まわりの模様を探し直す
-        if tracker.lost(t) || Double(bare.count) < 0.25 * Double(seen) {
-            var best: [LatticeMarker] = []
-            for m in sure {
-                for p in posesFromMarker(tracker.cam, m).prefix(m.id % 9 == 4 ? 1 : 4) {
-                    let q = reader.read(img, tracker.cam, p, nil, last: nil, taken: sure, rotated: rotated)
-                    if q.count > best.count { best = q }
+            // 急に読めなくなった: 動きの伸ばし方が違う（当てはめが「層の回り」と「体の回り」を取り替えたコマの後など）。動かないとした場所でも読む
+            if 2 * (sure.count + bare.count) < before {
+                let still = reader.read(img, tracker.cam, l.pose, l.turn, last: nil, taken: sure, rotated: rotated)
+                if still.count > bare.count {
+                    bare = still
+                    seen = reader.trace.count
                 }
             }
-            if best.count >= bare.count + 2 {
+        }
+        // 見失っている、または見えるはずの模様がほとんど読めない（姿勢が違う）: 姿勢を作り直して、模様が 2 枚以上多く読めたものに替える
+        if tracker.lost(t) || sure.count + bare.count < 4 || Double(bare.count) < 0.25 * Double(seen) {
+            var best: [LatticeMarker] = []
+            let look = { (p: LatticePose) in
+                let q = self.reader.read(img, self.tracker.cam, p, nil, last: nil, taken: sure, rotated: rotated)
+                if q.count > best.count { best = q }
+            }
+            // 枠あり 1 枚ずつの姿勢から
+            for m in sure { for p in posesFromMarker(tracker.cam, m).prefix(m.id % 9 == 4 ? 1 : 4) { look(p) } }
+            // だめなら、かたまりの並びから（重いので 3 コマに 1 回。しばらく見つからなければ 48 コマに 1 回、大きさも決めずに）
+            misses += 1
+            if misses == 60 { near = nil }
+            if best.count < 4 && misses % (misses < 60 ? 3 : 48) == 1 {
+                finds += 1
+                let t1 = DispatchTime.now().uptimeNanoseconds
+                defer { findMs += Double(DispatchTime.now().uptimeNanoseconds - t1) / 1e6 }
+                for p in finder.poses(img, tracker.cam, pitch: near?.pitch, near: near.map { ($0.x, $0.y) }, rotated: rotated) where best.count < 6 { look(p) }
+            }
+            if best.count >= bare.count + 2 && sure.count + best.count >= 4 {
                 bare = best
                 tracker.forget()
             }
-        }
+        } else { misses = 0 }
         readMs += Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
         let ms = sure + bare
         let r = tracker.step(t, ms, [])
         out = r
+        before = ms.count
         if r.status == .track, let p = r.pose {
+            let z = p.t[2], c = tracker.cam
+            near = (c.cx + c.f * p.t[0] / z, c.cy + c.f * p.t[1] / z, c.f / z)
             hist.append((t, p, r.turn, r.turnStart))
             if hist.count > 2 { hist.removeFirst() }
         } else if r.status == .lost { hist.removeAll() }

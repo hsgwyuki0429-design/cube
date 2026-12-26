@@ -911,7 +911,7 @@ func posesFromMarker(_ cam: LatticeCamera, _ m: LatticeMarker) -> [LatticePose] 
     return out
 }
 
-private func planePose(_ cam: LatticeCamera, _ X: [[Double]], _ uv: [Double]) -> LatticePose? {
+func planePose(_ cam: LatticeCamera, _ X: [[Double]], _ uv: [Double]) -> LatticePose? {
     let c = [(X[0][0] + X[2][0]) / 2, (X[0][1] + X[2][1]) / 2, (X[0][2] + X[2][2]) / 2]
     let ux = [X[1][0] - X[0][0], X[1][1] - X[0][1], X[1][2] - X[0][2]]
     let vx = [X[3][0] - X[0][0], X[3][1] - X[0][1], X[3][2] - X[0][2]]

@@ -1,7 +1,7 @@
 // 小さいシール（src/aruco/design.ts の SMALL_DESIGNS。黒い枠の外に余白なし・まわりは本体の色）: 当てはめに渡す前に今のシールの大きさに直す
 // （standardSize）。明るいマスが白でも明るめの青でも、キューブ当てはめ（主な読み方）と面の組み立て（予備）が正しい ID を出すこと
 import { beforeAll, describe, expect, it } from "vitest";
-import { BARE_CORNER_CODES, distance3, isCorner } from "../src/aruco/codes";
+import { BARE54_CODES } from "../src/aruco/codes";
 import { BARE_MM, SMALL_DESIGNS, SMALL_MM, STANDARD_DESIGN, STICKERS, designOf, markerScale, standardSize, stickerPipelineOf } from "../src/aruco/design";
 import { QuadDetector } from "../src/aruco/quadDetect";
 import { LatticeTracker, cameraSlots } from "../src/track/shape/lattice";
@@ -47,8 +47,8 @@ describe("小さいシール", () => {
     // @ts-expect-error 型のないスクリプト
     const sheet = await import("../scripts/aruco-stickers.mjs");
     expect(sheet.SMALL_MM).toEqual([...SMALL_MM]);
-    expect([...sheet.BARE_MM].sort()).toEqual([...BARE_MM].sort());
-    expect(sheet.BARE_CORNERS).toEqual(BARE_CORNER_CODES);
+    expect(sheet.BARE_MM).toBe(BARE_MM);
+    expect(sheet.CODES_BARE).toEqual(BARE54_CODES);
   });
 
   it("広げた四隅は、今のシールの四隅とほぼ同じ所に来る（近くて強い遠近でも、辺の 3% 以内）", () => {
@@ -60,15 +60,14 @@ describe("小さいシール", () => {
     grown.forEach((m, k) => m.corners.forEach((v, i) => expect(Math.abs(v - now[k].corners[i])).toBeLessThan(0.03 * Math.hypot(now[k].corners[2] - now[k].corners[0], now[k].corners[3] - now[k].corners[1]))));
   });
 
-  it("角だけ枠なし: 角は 24 枚。符号は、回しても別の角と 2 マス以上違う", () => {
-    expect(Array.from({ length: 54 }, (_, id) => id).filter(isCorner).map((id) => id % 9)).toEqual(Array.from({ length: 6 }, () => [0, 2, 6, 8]).flat());
-    expect(BARE_CORNER_CODES.length).toBe(24);
-    BARE_CORNER_CODES.forEach((a, i) => BARE_CORNER_CODES.slice(i + 1).forEach((b) => expect(distance3(a, b)).toBeGreaterThanOrEqual(2)));
-    expect(designOf("mm67p").side).toBe(designOf("mm67").side);
+  it("枠なし: 54 個とも黒いマスは 3〜5 個。大きさは枠ありの 6.7mm と同じ", () => {
+    expect(BARE54_CODES.length).toBe(54);
+    for (const c of BARE54_CODES) expect([3, 4, 5]).toContain(9 - c.toString(2).replace(/0/g, "").length);
+    for (const key of ["mm67c", "mm67n"]) expect(designOf(key).side).toBe(designOf("mm67").side);
   });
 
-  // 角の模様だけのシールは Swift だけが読む（native/detect の PatternTests）
-  for (const d of SMALL_DESIGNS.filter((x) => !x.bareCorners))
+  // 模様だけのシールは Swift だけが読む（native/detect の PatternTests）
+  for (const d of SMALL_DESIGNS.filter((x) => !x.bare))
     for (const [name, light] of Object.entries(LIGHTS))
       it(`${d.label}・明るい所が${name}: 当てはめと面の組み立てが正しい ID を出す`, () => {
         const img = scene(d.key, light);

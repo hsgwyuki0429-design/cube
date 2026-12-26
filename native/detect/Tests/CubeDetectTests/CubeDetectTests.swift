@@ -248,7 +248,7 @@ final class BlueBodyTests: XCTestCase {
     }
 }
 
-/// 枠なしの角（PatternRead.swift）: 揃ったキューブを描いて読む
+/// 枠なしのシール（PatternRead.swift・PatternFind.swift）: 揃ったキューブを描いて読む
 final class PatternTests: XCTestCase {
     let W = 640, H = 480
     lazy var cam = LatticeCamera(f: 900, cx: 320, cy: 240)
@@ -257,9 +257,8 @@ final class PatternTests: XCTestCase {
     private func ink(_ s: Int, _ x: Double, _ y: Double) -> UInt8 {
         let u = Int(((x / side + 0.5) * 3).rounded(.down)), v = Int(((y / side + 0.5) * 3).rounded(.down))
         let face: UInt8 = s / 9 == 5 ? 110 : 200
-        guard markerKind(s) == 0, u >= 0, u < 3, v >= 0, v < 3 else { return face }
-        let k = (0..<54).filter { markerKind($0) == 0 }.firstIndex(of: s)!
-        return (BARE_CORNER_CODES[k] >> (v * 3 + u)) & 1 == 1 ? face : s / 9 == 5 ? 235 : 40
+        guard u >= 0, u < 3, v >= 0, v < 3 else { return face }
+        return (BARE54_CODES[s] >> (v * 3 + u)) & 1 == 1 ? face : s / 9 == 5 ? 235 : 40
     }
 
     /// 画像（rotated: ネイティブ版と同じ横のバッファ）と、枠ありのマーカー
@@ -275,7 +274,7 @@ final class PatternTests: XCTestCase {
             XCTAssertTrue(P.corners(s))
             let c = (0..<8).map { P.p[s * 10 + 2 + $0] }
             truth[s] = c
-            if markerKind(s) != 0 { ms.append(LatticeMarker(id: s, corners: c, side: hypot(c[2] - c[0], c[3] - c[1]))) }
+            ms.append(LatticeMarker(id: s, corners: c, side: hypot(c[2] - c[0], c[3] - c[1])))
             // マスの面を細かく分けて塗る（四隅から。遠近は射影のまま 3 次元で）
             let sl = SLOTS[s], b = sl.corners[0], n = 170
             for j in 0..<n { for i in 0..<n {
@@ -297,8 +296,11 @@ final class PatternTests: XCTestCase {
         return (Y, ms, truth)
     }
 
-    private func run(rotated: Bool, turning: Double) {
-        let follower = PatternFollower(cam: cam, reader: PatternReader(corners: { var o = PatternOptions(); o.cell = side / 3; return o }()))
+    /// centers: センターも枠なし（枠ありのマーカーは 1 枚もないので、最初の姿勢はかたまりの並びから）
+    private func run(rotated: Bool, turning: Double, centers: Bool = false) {
+        var o = PatternOptions()
+        o.cell = side / 3
+        let follower = PatternFollower(cam: cam, reader: PatternReader(centers: centers, options: o))
         let R0 = expRot([0.5, 0.6, 0.15])
         var got = 0, all = 0
         for k in 0..<6 {
@@ -308,18 +310,18 @@ final class PatternTests: XCTestCase {
             let w = rotated ? H : W, h = rotated ? W : H
             let uv = [UInt8](repeating: 128, count: w * h / 2)
             let ms = s.y.withUnsafeBufferPointer { y in uv.withUnsafeBufferPointer { c in
-                follower.step(Double(k) * 1000 / 240, YUVImage(y: y.baseAddress!, yRow: w, uv: c.baseAddress!, uvRow: w, width: w, height: h), s.markers, rotated: rotated)
+                follower.step(Double(k) * 1000 / 240, YUVImage(y: y.baseAddress!, yRow: w, uv: c.baseAddress!, uvRow: w, width: w, height: h), s.markers.filter { !centers && markerKind($0.id) == 2 }, rotated: rotated)
             } }
             if k == 0 { continue }
-            for m in ms where markerKind(m.id) == 0 {
+            for m in ms where centers || markerKind(m.id) != 2 {
                 guard let c = s.truth[m.id] else { XCTFail("見えない \(m.id) を読んだ"); continue }
                 // 真ん中は模様から。四隅の向きと大きさは予測した姿勢のまま
-                for i in 0..<2 { XCTAssertEqual((m.corners[i] + m.corners[i + 4]) / 2, (c[i] + c[i + 4]) / 2, accuracy: 1, "\(k) \(m.id)") }
+                for i in 0..<2 { XCTAssertEqual((m.corners[i] + m.corners[i + 4]) / 2, (c[i] + c[i + 4]) / 2, accuracy: turn == nil ? 1 : 1.5, "\(k) \(m.id)") }
                 for i in 0..<8 { XCTAssertEqual(m.corners[i], c[i], accuracy: turn == nil ? 1.5 : 5, "\(k) \(m.id)") }
                 got += 1
             }
-            // 斜めすぎない角だけ数える
-            for (id, c) in s.truth where markerKind(id) == 0 {
+            // 斜めすぎないものだけ数える
+            for (id, c) in s.truth where centers || markerKind(id) != 2 {
                 var area = 0.0, long = 0.0
                 for i in 0..<4 {
                     let a = 2 * i, b = (2 * i + 2) % 8
@@ -336,6 +338,7 @@ final class PatternTests: XCTestCase {
     func testStill() { run(rotated: false, turning: 0) }
     func testRotatedBuffer() { run(rotated: true, turning: 0) }
     func testTurning() { run(rotated: false, turning: 0.12) }
+    func testNoFrames() { run(rotated: true, turning: 0.12, centers: true) }
 
     func testPieceTurnHome() {
         for s in 0..<54 where markerKind(s) != 2 { XCTAssertEqual(PatternReader.pieceTurn(s, s), 0) }

@@ -8,7 +8,7 @@
 //   node scripts/aruco-stickers.mjs small [出力先] [--mm=7.7,6.7] [--light=白] [--light=青:#5b88d2] [--rim=青:0.8]
 //   （--light は明るい所の色: 白・本体・#rrggbb。「色:」を付けるとその面だけ。--rim は枠の外に刷る明るいふちの幅 mm）
 // small-rim（6.7mm・6 色とも 0.8mm のふちごと切る 1 ページ。すぐ使う用）: node scripts/aruco-stickers.mjs small-rim
-// small-bare（角だけ枠なし = 模様だけ。6.7mm と 7.7mm を 1 組ずつ）: node scripts/aruco-stickers.mjs small-bare
+// small-bare（枠なし = 模様だけ。1 ページ目はセンターだけ枠あり、2 ページ目は全部枠なし。6.7mm）: node scripts/aruco-stickers.mjs small-bare
 // designs（マーカーの配置の候補。src/aruco/design.ts）: 1 ページ目は全案の見本（U 面の 9 枚ずつ）、2 ページ目から 1 案 1 ページ（unique54 の 54 枚・16mm）。
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -451,12 +451,18 @@ function smallPage(mm, looks) {
 export const RIM_MM = 6.7;
 const RIM = 0.8;
 const BLEED = 1; // ブロックの外側へ塗り足す幅（外に切りずれても白い紙が出ない）
-// 角だけ枠なし（模様だけ）の版の角の符号（src/aruco/codes.ts の BARE_CORNER_CODES と同じ。tests/smallSticker.test.ts で照合）
-export const BARE_CORNERS = [23, 51, 106, 215, 43, 86, 126, 27, 53, 113, 222, 45, 92, 142, 29, 58, 114, 229, 46, 103, 205, 30, 85, 125];
-const CORNER_AT = [0, 2, 6, 8];
+// 枠なし（模様だけ）の符号（src/aruco/codes.ts の BARE54_CODES と同じ。tests/smallSticker.test.ts で照合）
+export const CODES_BARE = [
+  [238, 113, 170, 340, 206, 277, 238, 426, 118],
+  [118, 149, 220, 284, 343, 171, 173, 85, 433],
+  [227, 277, 398, 149, 106, 426, 209, 171, 344],
+  [368, 374, 83, 27, 86, 437, 344, 462, 341],
+  [362, 366, 368, 432, 31, 203, 368, 135, 83],
+  [500, 27, 311, 221, 92, 47, 500, 27, 473],
+].flat();
 // 枠なしの模様（左上が x, y・一辺 mm）: 暗いマスだけを刷る。青は本体が暗いので、暗いマスを白で刷る
-function bareMarker(face, k, x, y, mm) {
-  const code = BARE_CORNERS[face * 4 + k];
+function bareMarker(id, x, y, mm) {
+  const code = CODES_BARE[id];
   const c = mm / 3;
   let d = "";
   for (let r = 0; r < 3; r++)
@@ -466,10 +472,11 @@ function bareMarker(face, k, x, y, mm) {
       const h = c + (r < 2 && !((code >> ((r + 1) * 3 + col)) & 1) ? 0.05 : 0);
       d += `M${(x + col * c).toFixed(3)} ${(y + r * c).toFixed(3)}h${w.toFixed(3)}v${h.toFixed(3)}h${(-w).toFixed(3)}z`;
     }
-  return `<path d="${d}" fill="${face === 5 ? WHITE : DARK}"/>`;
+  return `<path d="${d}" fill="${id >= 45 ? WHITE : DARK}"/>`;
 }
 // 1 面ぶん（9 枚）。となりとふちどうしがくっついているので、線は縦横 4 本ずつ
-function rimBlock(face, light, x, y, title, mm = RIM_MM, bare = false) {
+// bare: 模様だけにするマスか（面の中の番号 → 真偽）
+function rimBlock(face, light, x, y, title, mm = RIM_MM, bare = () => false) {
   const p = mm + 2 * RIM;
   const w = 3 * p;
   let out = text(x, y - 8.6, title, 3, 'font-weight="bold"') + text(x, y - 5.1, `↑ ${COLOR_NAMES[UP_SIDE[face]]}の面の側`, 2.5);
@@ -483,15 +490,16 @@ function rimBlock(face, light, x, y, title, mm = RIM_MM, bare = false) {
   out += `<g stroke="#333" stroke-width="0.12" fill="none">${marks}</g>`;
   for (let r = 0; r < 3; r++)
     for (let c = 0; c < 3; c++) {
-      const corner = CORNER_AT.indexOf(r * 3 + c);
-      if (!bare || corner < 0) {
-        out += smallMarker(CODES_U54[face * 9 + r * 3 + c], light, x + c * p + RIM, y + r * p + RIM, mm);
+      const k = r * 3 + c;
+      if (!bare(k)) {
+        out += smallMarker(CODES_U54[face * 9 + k], light, x + c * p + RIM, y + r * p + RIM, mm);
         continue;
       }
-      // 青の角は、白い模様が目立つように地を本体の暗い青にする（外側の塗り足しまで）
+      // 青は、白い模様が目立つように地を本体の暗い青にする（外側の塗り足しまで）
       const [l, t] = [c === 0 ? BLEED : 0, r === 0 ? BLEED : 0];
-      if (light !== BODY[face]) out += `<rect x="${x + c * p - l}" y="${y + r * p - t}" width="${p + BLEED}" height="${p + BLEED}" fill="${BODY[face]}"/>`;
-      out += bareMarker(face, corner, x + c * p + RIM, y + r * p + RIM, mm);
+      const [right, down] = [c === 2 ? BLEED : 0, r === 2 ? BLEED : 0];
+      if (light !== BODY[face]) out += `<rect x="${x + c * p - l}" y="${y + r * p - t}" width="${p + l + right}" height="${p + t + down}" fill="${BODY[face]}"/>`;
+      out += bareMarker(face * 9 + k, x + c * p + RIM, y + r * p + RIM, mm);
     }
   return out;
 }
@@ -507,19 +515,19 @@ function rimPage() {
     "まわりの短い線どうしを定規で結んで切ります。となりとふちがつながっているので、1 本の線で両側が切れます。",
     "ブロックの並びのまま、上を「↑」の面の側に向けて、マスの真ん中に貼ります。1 組で 1 個ぶん、下の組は予備です。",
   ].forEach((t, i) => (out += text(16, 19.2 + i * 4.7, t, 2.8)));
-  for (let set = 0; set < 2; set++) out += rimSet(40 + set * 112, set ? "予備" : "1 組目", RIM_MM, false);
+  for (let set = 0; set < 2; set++) out += rimSet(40 + set * 112, set ? "予備" : "1 組目", RIM_MM);
   return out + text(16, 270, PRINT_NOTE, 2.8) + ruler(16, 280);
 }
-// 角だけ枠なし（センターと辺は枠あり）。1 組ずつ 6.7mm と 7.7mm
-export const BARE_MM = [6.7, 7.7]; // src/aruco/design.ts の BARE_MM と同じ大きさ
-function barePage() {
-  let out = text(16, 13, "小さいシール・角は枠なし（模様だけ）", 4.8, 'font-weight="bold"');
+// 枠なし（模様だけ）。1 ページ目はセンターだけ枠あり、2 ページ目は全部枠なし。どちらも 2 組
+export const BARE_MM = 6.7; // src/aruco/design.ts の BARE_MM と同じ
+function barePage(all) {
+  let out = text(16, 13, all ? "小さいシール・枠なし（全部が模様だけ）" : "小さいシール・枠はセンターだけ（辺と角は模様だけ）", 4.8, 'font-weight="bold"');
   [
-    "角のシールは黒い枠がなく、模様だけです（青の角は白い模様）。センターと辺は枠ありです。読めるのは iPhone アプリだけです。",
-    "まわりの短い線どうしを定規で結んで切ります。1 本の線で両側が切れます。上の組か下の組の、どちらか 1 つを使います。",
-    "ブロックの並びのまま、上を「↑」の面の側に向けて、マスの真ん中に貼ります。角のシールは、まっすぐ（傾き 10° まで）に貼ってください。",
+    `アプリの「シールの大きさ」は「${BARE_MM}mm・${all ? "枠なし" : "枠はセンターだけ"}」に。読めるのは iPhone アプリだけです。1 枚は ${(BARE_MM + 2 * RIM).toFixed(1)}mm 角。`,
+    "まわりの短い線どうしを定規で結んで切ります。1 本の線で両側が切れます。青の面は、暗い青に白い模様です。",
+    "ブロックの並びのまま、上を「↑」の面の側に向けて、マスの真ん中にまっすぐ（傾き 10° まで）貼ります。1 組で 1 個ぶんです。",
   ].forEach((t, i) => (out += text(16, 19.2 + i * 4.7, t, 2.8)));
-  BARE_MM.forEach((mm, k) => (out += rimSet(40 + k * 112, `${mm}mm（1 枚 ${(mm + 2 * RIM).toFixed(1)}mm 角）: アプリの「シールの大きさ」は「${mm}mm・角は枠なし」に`, mm, true)));
+  for (let set = 0; set < 2; set++) out += rimSet(40 + set * 112, set ? "予備" : "1 組目", BARE_MM, (k) => all || k !== 4);
   return out + text(16, 270, PRINT_NOTE, 2.8) + ruler(16, 280);
 }
 
@@ -537,7 +545,7 @@ export function html(scheme = "aruco12", args = []) {
       : scheme === "small-rim"
         ? [rimPage()]
       : scheme === "small-bare"
-        ? [barePage()]
+        ? [barePage(false), barePage(true)]
       : scheme === "unique54"
         ? [uniquePage(STICKER_MM, 2), uniquePage(15, 2), uniqueGuide()]
         : [stickerPage(18, 2), stickerPage(15, 2), testPage()];
