@@ -31,4 +31,5 @@ export function savePlacement(p: Placed | null): void {
 // 覚えている間は、前に覚えた位置で直さない（写ったままの四隅から覚える）
 let paused = false;
 export const pausePlacement = (on: boolean): void => void (paused = on);
+export const placementPaused = (): boolean => paused;
 export const placementNow = (): number[] | undefined => (paused ? undefined : savedPlacement()?.table);

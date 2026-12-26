@@ -58,7 +58,7 @@ describe("startNativeReads", () => {
       vi.spyOn(STICKERS, "arucoDesign", "get").mockReturnValue(design);
       started.length = 0;
       await (await startNativeReads(ns))!.stop();
-      return started[0] as { markerScale?: number; blueBody?: boolean; bare?: string };
+      return started[0] as { markerScale?: number; blueBody?: boolean; bare?: string; learn?: boolean };
     };
     expect((await ask("standard")).blueBody).toBeUndefined();
     const small = await ask("mm67");
@@ -70,5 +70,12 @@ describe("startNativeReads", () => {
     const bare = await ask("mm67c");
     expect(bare.bare).toBe("but-centers");
     expect(bare.markerScale).toBeCloseTo(13.44 / 6.7, 5);
+    // 「貼った位置を覚える」間だけ、枠なしは角度を限らない読みに替える
+    expect(bare.learn).toBeUndefined();
+    const { pausePlacement } = await import("../src/aruco/placed");
+    pausePlacement(true);
+    expect((await ask("mm67n")).learn).toBe(true);
+    expect((await ask("mm67")).learn).toBeUndefined();
+    pausePlacement(false);
   });
 });
