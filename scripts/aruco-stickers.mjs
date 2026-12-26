@@ -8,7 +8,7 @@
 //   node scripts/aruco-stickers.mjs small [出力先] [--mm=7.7,6.7] [--light=白] [--light=青:#5b88d2] [--rim=青:0.8]
 //   （--light は明るい所の色: 白・本体・#rrggbb。「色:」を付けるとその面だけ。--rim は枠の外に刷る明るいふちの幅 mm）
 // small-rim（6.7mm・6 色とも 0.8mm のふちごと切る 1 ページ。すぐ使う用）: node scripts/aruco-stickers.mjs small-rim
-// small-bare（枠なし = 模様だけ。1 ページ目はセンターだけ枠あり、2 ページ目は全部枠なし。6.7mm）: node scripts/aruco-stickers.mjs small-bare
+// small-bare（枠なし = 模様だけ。1 ページ目はセンターだけ枠あり、2 ページ目は全部枠なし。6.7mm・帯に切ってから 1 枚ずつ）: node scripts/aruco-stickers.mjs small-bare
 // designs（マーカーの配置の候補。src/aruco/design.ts）: 1 ページ目は全案の見本（U 面の 9 枚ずつ）、2 ページ目から 1 案 1 ページ（unique54 の 54 枚・16mm）。
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -475,9 +475,8 @@ function bareMarker(id, x, y, mm) {
   return `<path d="${d}" fill="${id >= 45 ? WHITE : DARK}"/>`;
 }
 // 1 面ぶん（9 枚）。となりとふちどうしがくっついているので、線は縦横 4 本ずつ
-// bare: 模様だけにするマスか（面の中の番号 → 真偽）
-function rimBlock(face, light, x, y, title, mm = RIM_MM, bare = () => false) {
-  const p = mm + 2 * RIM;
+function rimBlock(face, light, x, y, title) {
+  const p = RIM_MM + 2 * RIM;
   const w = 3 * p;
   let out = text(x, y - 8.6, title, 3, 'font-weight="bold"') + text(x, y - 5.1, `↑ ${COLOR_NAMES[UP_SIDE[face]]}の面の側`, 2.5);
   out += `<rect x="${x - BLEED}" y="${y - BLEED}" width="${w + 2 * BLEED}" height="${w + 2 * BLEED}" fill="${light}"${face === 0 ? ' stroke="#ccc" stroke-width="0.1"' : ""}/>`;
@@ -488,24 +487,12 @@ function rimBlock(face, light, x, y, title, mm = RIM_MM, bare = () => false) {
     marks += `<path d="M${x + e} ${y - b}V${y - a}M${x + e} ${y + w + a}V${y + w + b}M${x - b} ${y + e}H${x - a}M${x + w + a} ${y + e}H${x + w + b}"/>`;
   }
   out += `<g stroke="#333" stroke-width="0.12" fill="none">${marks}</g>`;
-  for (let r = 0; r < 3; r++)
-    for (let c = 0; c < 3; c++) {
-      const k = r * 3 + c;
-      if (!bare(k)) {
-        out += smallMarker(CODES_U54[face * 9 + k], light, x + c * p + RIM, y + r * p + RIM, mm);
-        continue;
-      }
-      // 青は、白い模様が目立つように地を本体の暗い青にする（外側の塗り足しまで）
-      const [l, t] = [c === 0 ? BLEED : 0, r === 0 ? BLEED : 0];
-      const [right, down] = [c === 2 ? BLEED : 0, r === 2 ? BLEED : 0];
-      if (light !== BODY[face]) out += `<rect x="${x + c * p - l}" y="${y + r * p - t}" width="${p + l + right}" height="${p + t + down}" fill="${BODY[face]}"/>`;
-      out += bareMarker(face * 9 + k, x + c * p + RIM, y + r * p + RIM, mm);
-    }
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) out += smallMarker(CODES_U54[face * 9 + r * 3 + c], light, x + c * p + RIM, y + r * p + RIM, RIM_MM);
   return out;
 }
-const rimSet = (y0, name, mm, bare) => {
+const rimSet = (y0, name) => {
   let out = text(16, y0 + 1, name, 3.6, 'font-weight="bold"');
-  for (let f = 0; f < 6; f++) out += rimBlock(f, f === 5 ? BRIGHT_BLUE : BODY[f], 20 + (f % 3) * 62, y0 + 14 + Math.floor(f / 3) * 47, `${COLOR_NAMES[f]}の面`, mm, bare);
+  for (let f = 0; f < 6; f++) out += rimBlock(f, f === 5 ? BRIGHT_BLUE : BODY[f], 20 + (f % 3) * 62, y0 + 14 + Math.floor(f / 3) * 47, `${COLOR_NAMES[f]}の面`);
   return out;
 };
 function rimPage() {
@@ -515,19 +502,58 @@ function rimPage() {
     "まわりの短い線どうしを定規で結んで切ります。となりとふちがつながっているので、1 本の線で両側が切れます。",
     "ブロックの並びのまま、上を「↑」の面の側に向けて、マスの真ん中に貼ります。1 組で 1 個ぶん、下の組は予備です。",
   ].forEach((t, i) => (out += text(16, 19.2 + i * 4.7, t, 2.8)));
-  for (let set = 0; set < 2; set++) out += rimSet(40 + set * 112, set ? "予備" : "1 組目", RIM_MM);
+  for (let set = 0; set < 2; set++) out += rimSet(40 + set * 112, set ? "予備" : "1 組目");
   return out + text(16, 270, PRINT_NOTE, 2.8) + ruler(16, 280);
 }
-// 枠なし（模様だけ）。1 ページ目はセンターだけ枠あり、2 ページ目は全部枠なし。どちらも 2 組
+// 枠なし（模様だけ）。1 ページ目はセンターだけ枠あり、2 ページ目は全部枠なし。どちらも 3 組
+// 6 面を横 1 列に並べ、紙の端から端までの線 4 本で「段」の帯に分けてから、1 枚ずつ切る（帯のままなら、どの面のどのマスかと上の向きが分かる）
 export const BARE_MM = 6.7; // src/aruco/design.ts の BARE_MM と同じ
+const STRIP = { x: 17, step: 31.5, bleed: 2, from: 6, to: 204 }; // 左端の面・面と面の間隔・外側の塗り足し・長い線の両端
+function bareSet(y, name, all) {
+  const p = BARE_MM + 2 * RIM;
+  const w = 3 * p;
+  const { x: x0, step, bleed, from, to } = STRIP;
+  const mid = 'text-anchor="middle"';
+  let out = text(from, y - 14.5, name, 3.4, 'font-weight="bold"');
+  let long = "";
+  let short = "";
+  for (let i = 0; i <= 3; i++) long += `M${from} ${y + i * p}H${to}`;
+  let tone = "";
+  let labels = "";
+  for (let f = 0; f < 6; f++) {
+    const x = x0 + f * step;
+    const box = (l, t, a, b, fill, extra = "") => `<rect x="${l}" y="${t}" width="${a}" height="${b}" fill="${fill}" ${extra}/>`;
+    labels += text(x + w / 2, y - 9.4, `${COLOR_NAMES[f]}の面`, 3, `${mid} font-weight="bold"`) + text(x + w / 2, y - 6.2, `↑ ${COLOR_NAMES[UP_SIDE[f]]}の面の側`, 2.3, mid);
+    out += box(x - bleed, y - bleed, w + 2 * bleed, w + 2 * bleed, BODY[f], f === 0 ? 'stroke="#ccc" stroke-width="0.1"' : "");
+    for (let k = 0; k < 9; k++) {
+      const [l, t] = [x + (k % 3) * p, y + Math.floor(k / 3) * p];
+      if (all || k !== 4) {
+        out += bareMarker(f * 9 + k, l + RIM, t + RIM, BARE_MM);
+        continue;
+      }
+      const light = f === 5 ? BRIGHT_BLUE : BODY[f];
+      out += box(l, t, p, p, light) + smallMarker(CODES_U54[f * 9 + k], light, l + RIM, t + RIM, BARE_MM);
+    }
+    // 切る線: 色の中は細く薄く（切った後に残っても目立たない）、白い所は濃く
+    let inner = "";
+    for (let i = 0; i <= 3; i++) {
+      inner += `M${x + i * p} ${y - bleed}v${w + 2 * bleed}M${x - bleed} ${y + i * p}h${w + 2 * bleed}`;
+      short += `M${x + i * p} ${y - bleed - 3}v3M${x + i * p} ${y + w + bleed}v3`;
+    }
+    tone += `<path d="${inner}" stroke="${f === 1 || f === 5 ? "#fff" : "#000"}" stroke-opacity="0.55" stroke-width="0.1" fill="none"/>`;
+    // 帯に切った後も分かるように、面の左に色と上の向き
+    for (let r = 0; r < 3; r++) labels += text(x - 3.3, y + r * p + 3.8, COLOR_NAMES[f], 2.2, `${mid} font-weight="bold"`) + text(x - 3.3, y + r * p + 6.8, "↑", 2.6, mid);
+  }
+  ["上", "中", "下"].forEach((t, r) => (labels += text(from + 2, y + r * p + 5.4, t, 3, `${mid} font-weight="bold"`)));
+  return `<path d="${long}" stroke="#222" stroke-width="0.18" fill="none"/>${out}${tone}<path d="${short}" stroke="#222" stroke-width="0.18" fill="none"/>${labels}`;
+}
 function barePage(all) {
-  let out = text(16, 13, all ? "小さいシール・枠なし（全部が模様だけ）" : "小さいシール・枠はセンターだけ（辺と角は模様だけ）", 4.8, 'font-weight="bold"');
+  let out = text(STRIP.from, 13, `枠なしのシール ${BARE_MM}mm${all ? "" : "（センターだけ枠あり）"}`, 4.8, 'font-weight="bold"');
   [
-    `アプリの「シールの大きさ」は「${BARE_MM}mm・${all ? "枠なし" : "枠はセンターだけ"}」に。読めるのは iPhone アプリだけです。1 枚は ${(BARE_MM + 2 * RIM).toFixed(1)}mm 角。`,
-    "まわりの短い線どうしを定規で結んで切ります。1 本の線で両側が切れます。青の面は、暗い青に白い模様です。",
-    "ブロックの並びのまま、上を「↑」の面の側に向けて、マスの真ん中にまっすぐ（傾き 10° まで）貼ります。1 組で 1 個ぶんです。",
-  ].forEach((t, i) => (out += text(16, 19.2 + i * 4.7, t, 2.8)));
-  for (let set = 0; set < 2; set++) out += rimSet(40 + set * 112, set ? "予備" : "1 組目", BARE_MM, (k) => all || k !== 4);
+    "1. 横の長い線 4 本を切って、3 本の帯にする　　2. 帯を縦の線で 1 枚ずつ切りながら、「↑」を上にして貼る",
+    `アプリの「シールの大きさ」は「${BARE_MM}mm・${all ? "枠なし" : "枠はセンターだけ"}」。1 組で 1 個ぶん。1 組は切らずに残すと、貼る場所の見本になります。`,
+  ].forEach((t, i) => (out += text(STRIP.from, 19.4 + i * 4.8, t, 2.9)));
+  for (let set = 0; set < 3; set++) out += bareSet(52 + set * 70, `${set + 1} 組目`, all);
   return out + text(16, 270, PRINT_NOTE, 2.8) + ruler(16, 280);
 }
 
