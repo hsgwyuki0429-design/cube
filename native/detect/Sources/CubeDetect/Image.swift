@@ -15,6 +15,8 @@ public struct Region: Equatable {
 public protocol PixelImage {
     var width: Int { get }
     var height: Int { get }
+    /// fillMax の明るさに青も入れるか（既定 true）。入れないと、青い本体が暗く、白が明るいまま写る（枠なしの模様の読みが使う）
+    var blue: Bool { get set }
     /// 切り出し region の明るさ max(R, G, B) を dst（行の幅 vs。region.w より右は 0）に書く
     func fillMax(_ dst: UnsafeMutablePointer<UInt8>, vs: Int, region: Region)
     /// 画素 (x, y) の色（範囲の中であること）
@@ -32,6 +34,7 @@ public struct PackedImage: PixelImage {
     let ro: Int
     let go: Int
     let bo: Int
+    public var blue = true
     /// bgra: カメラの kCVPixelFormatType_32BGRA
     public init(data: UnsafePointer<UInt8>, width: Int, height: Int, rowBytes: Int, bgra: Bool = false) {
         self.data = data
@@ -48,7 +51,7 @@ public struct PackedImage: PixelImage {
             var s = data + (r.y + y) * rowBytes + r.x * 4
             let o = dst + y * vs
             for x in 0..<r.w {
-                let R = s[ro], G = s[go], B = s[bo]
+                let R = s[ro], G = s[go], B = blue ? s[bo] : 0
                 o[x] = R > G ? (R > B ? R : B) : (G > B ? G : B)
                 s += 4
             }
@@ -92,6 +95,7 @@ public struct YUVImage: PixelImage {
     /// B + (B − R) / 2 + blueLift も max に入れる。blueLift は印刷の黒がちょうど元の明るさになる足し分（LiveDetector が読めたマーカーの黒から決める）。
     /// 青みのない所（ほかの面・黒）は元の max のまま。既定（off）は入れない
     public var blueLift = YUVImage.off
+    public var blue = true
     public static let off = -10_000
     public init(y: UnsafePointer<UInt8>, yRow: Int, uv: UnsafePointer<UInt8>, uvRow: Int, width: Int, height: Int) {
         self.y = y
@@ -114,7 +118,7 @@ public struct YUVImage: PixelImage {
         let c0 = r.x >> 1
         let nc = ((r.x + r.w - 1) >> 1) - c0 + 1
         let skip = r.x & 1
-        let lift = Int32(blueLift)
+        let lift = Int32(blueLift), useBlue = blue
         withUnsafeTemporaryAllocation(of: Int16.self, capacity: nc * 2) { ab in
             let add = ab.baseAddress!
             for row in 0..<r.h {
@@ -125,7 +129,7 @@ public struct YUVImage: PixelImage {
                     for c in 0..<nc {
                         let u = Int32(us[c * 2]) &- 128, v = Int32(us[c * 2 + 1]) &- 128
                         let R = (1613 &* v) &>> 10, G = (-192 &* u &- 479 &* v) &>> 10, B = (1900 &* u) &>> 10
-                        let m = Int16(truncatingIfNeeded: max(max(R, B &+ ((B &- R) &>> 1) &+ lift), max(G, B)))
+                        let m = Int16(truncatingIfNeeded: useBlue ? max(max(R, B &+ ((B &- R) &>> 1) &+ lift), max(G, B)) : max(R, G))
                         add[c * 2] = m
                         add[c * 2 + 1] = m
                     }

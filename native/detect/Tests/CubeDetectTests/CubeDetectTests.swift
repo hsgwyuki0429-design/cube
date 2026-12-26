@@ -247,3 +247,100 @@ final class BlueBodyTests: XCTestCase {
         XCTAssertEqual(LiveDetector.lift([45, 45, 45]), 0)
     }
 }
+
+/// 枠なしのシール（PatternRead.swift・PatternFind.swift）: 揃ったキューブを描いて読む
+final class PatternTests: XCTestCase {
+    let W = 640, H = 480
+    lazy var cam = LatticeCamera(f: 900, cx: 320, cy: 240)
+    let side = MARKER_SIDE / 2 // 6.7mm
+    // マス s（シールの ID も s）の暗さを、点 (x, y)（真ん中から・マスの間隔 = 1）で
+    private func ink(_ s: Int, _ x: Double, _ y: Double) -> UInt8 {
+        let u = Int(((x / side + 0.5) * 3).rounded(.down)), v = Int(((y / side + 0.5) * 3).rounded(.down))
+        let face: UInt8 = s / 9 == 5 ? 110 : 200
+        guard u >= 0, u < 3, v >= 0, v < 3 else { return face }
+        return (BARE54_CODES[s] >> (v * 3 + u)) & 1 == 1 ? face : s / 9 == 5 ? 235 : 40
+    }
+
+    /// 画像（rotated: ネイティブ版と同じ横のバッファ）と、枠ありのマーカー
+    private func shoot(_ pose: LatticePose, _ turn: LatticeTurn?, rotated: Bool) -> (y: [UInt8], markers: [LatticeMarker], truth: [Int: [Double]]) {
+        let w = rotated ? H : W, h = rotated ? W : H
+        var Y = [UInt8](repeating: 30, count: w * h)
+        let P = SlotProj()
+        P.project(cam, Rigid(pose), turn)
+        var ms: [LatticeMarker] = []
+        var truth: [Int: [Double]] = [:]
+        for q in 0..<P.seenN[3] {
+            let s = P.seen[3 * 54 + q]
+            XCTAssertTrue(P.corners(s))
+            let c = (0..<8).map { P.p[s * 10 + 2 + $0] }
+            truth[s] = c
+            ms.append(LatticeMarker(id: s, corners: c, side: hypot(c[2] - c[0], c[3] - c[1])))
+            // マスの面を細かく分けて塗る（四隅から。遠近は射影のまま 3 次元で）
+            let sl = SLOTS[s], b = sl.corners[0], n = 170
+            for j in 0..<n { for i in 0..<n {
+                let x = (Double(i) + 0.5) / Double(n) - 0.5, y = (Double(j) + 0.5) / Double(n) - 0.5
+                if max(abs(x), abs(y)) > 0.47 { continue }
+                var p = sl.c
+                for a in 0..<3 {
+                    let dx: Double = b[1][a] - b[0][a], dy: Double = b[3][a] - b[0][a]
+                    p[a] += (x * dx + y * dy) / MARKER_SIDE
+                }
+                if let t = turn, sl.pos[t.axis] == t.layer { p = mulRV(PatternReader.axisRot(t.axis, t.angle), p) }
+                let r = mulRV(pose.R, p), z = r[2] + pose.t[2]
+                let u = Int((cam.cx + cam.f * (r[0] + pose.t[0]) / z).rounded()), v = Int((cam.cy + cam.f * (r[1] + pose.t[1]) / z).rounded())
+                if u < 0 || v < 0 || u >= W || v >= H { continue }
+                // 当てはめの (u, v) = バッファの (v, 高さ − 1 − u)
+                Y[rotated ? (h - 1 - u) * w + v : v * w + u] = ink(s, x, y)
+            } }
+        }
+        return (Y, ms, truth)
+    }
+
+    /// centers: センターも枠なし（枠ありのマーカーは 1 枚もないので、最初の姿勢はかたまりの並びから）
+    private func run(rotated: Bool, turning: Double, centers: Bool = false) {
+        var o = PatternOptions()
+        o.cell = side / 3
+        let follower = PatternFollower(cam: cam, reader: PatternReader(centers: centers, options: o))
+        let R0 = expRot([0.5, 0.6, 0.15])
+        var got = 0, all = 0
+        for k in 0..<6 {
+            let pose = LatticePose(R: orthonormal(mulRR(expRot([0.004 * Double(k), 0.006 * Double(k), 0]), R0)), t: [0.1 + 0.01 * Double(k), 0, 11])
+            let turn = turning == 0 || k < 3 ? nil : LatticeTurn(axis: 1, layer: 1, angle: turning * Double((k - 2) * (k - 2)) / 5)
+            let s = shoot(pose, turn, rotated: rotated)
+            let w = rotated ? H : W, h = rotated ? W : H
+            let uv = [UInt8](repeating: 128, count: w * h / 2)
+            let ms = s.y.withUnsafeBufferPointer { y in uv.withUnsafeBufferPointer { c in
+                follower.step(Double(k) * 1000 / 240, YUVImage(y: y.baseAddress!, yRow: w, uv: c.baseAddress!, uvRow: w, width: w, height: h), s.markers.filter { !centers && markerKind($0.id) == 2 }, rotated: rotated)
+            } }
+            if k == 0 { continue }
+            for m in ms where centers || markerKind(m.id) != 2 {
+                guard let c = s.truth[m.id] else { XCTFail("見えない \(m.id) を読んだ"); continue }
+                // 真ん中は模様から。四隅の向きと大きさは予測した姿勢のまま
+                for i in 0..<2 { XCTAssertEqual((m.corners[i] + m.corners[i + 4]) / 2, (c[i] + c[i + 4]) / 2, accuracy: turn == nil ? 1 : 1.5, "\(k) \(m.id)") }
+                for i in 0..<8 { XCTAssertEqual(m.corners[i], c[i], accuracy: turn == nil ? 1.5 : 5, "\(k) \(m.id)") }
+                got += 1
+            }
+            // 斜めすぎないものだけ数える
+            for (id, c) in s.truth where centers || markerKind(id) != 2 {
+                var area = 0.0, long = 0.0
+                for i in 0..<4 {
+                    let a = 2 * i, b = (2 * i + 2) % 8
+                    area += (c[a] * c[b + 1] - c[b] * c[a + 1]) / 2
+                    long = max(long, hypot(c[b] - c[a], c[b + 1] - c[a + 1]))
+                }
+                if abs(area) > 0.3 * long * long { all += 1 }
+            }
+        }
+        XCTAssertGreaterThan(all, 30)
+        XCTAssertGreaterThan(Double(got), 0.95 * Double(all))
+    }
+
+    func testStill() { run(rotated: false, turning: 0) }
+    func testRotatedBuffer() { run(rotated: true, turning: 0) }
+    func testTurning() { run(rotated: false, turning: 0.12) }
+    func testNoFrames() { run(rotated: true, turning: 0.12, centers: true) }
+
+    func testPieceTurnHome() {
+        for s in 0..<54 where markerKind(s) != 2 { XCTAssertEqual(PatternReader.pieceTurn(s, s), 0) }
+    }
+}

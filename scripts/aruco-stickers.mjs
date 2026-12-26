@@ -8,6 +8,7 @@
 //   node scripts/aruco-stickers.mjs small [出力先] [--mm=7.7,6.7] [--light=白] [--light=青:#5b88d2] [--rim=青:0.8]
 //   （--light は明るい所の色: 白・本体・#rrggbb。「色:」を付けるとその面だけ。--rim は枠の外に刷る明るいふちの幅 mm）
 // small-rim（6.7mm・6 色とも 0.8mm のふちごと切る 1 ページ。すぐ使う用）: node scripts/aruco-stickers.mjs small-rim
+// small-bare（枠なし = 模様だけ。1 ページ目はセンターだけ枠あり、2 ページ目は全部枠なし。6.7mm）: node scripts/aruco-stickers.mjs small-bare
 // designs（マーカーの配置の候補。src/aruco/design.ts）: 1 ページ目は全案の見本（U 面の 9 枚ずつ）、2 ページ目から 1 案 1 ページ（unique54 の 54 枚・16mm）。
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -450,9 +451,33 @@ function smallPage(mm, looks) {
 export const RIM_MM = 6.7;
 const RIM = 0.8;
 const BLEED = 1; // ブロックの外側へ塗り足す幅（外に切りずれても白い紙が出ない）
+// 枠なし（模様だけ）の符号（src/aruco/codes.ts の BARE54_CODES と同じ。tests/smallSticker.test.ts で照合）
+export const CODES_BARE = [
+  [238, 113, 170, 340, 206, 277, 238, 426, 118],
+  [118, 149, 220, 284, 343, 171, 173, 85, 433],
+  [227, 277, 398, 149, 106, 426, 209, 171, 344],
+  [368, 374, 83, 27, 86, 437, 344, 462, 341],
+  [362, 366, 368, 432, 31, 203, 368, 135, 83],
+  [500, 27, 311, 221, 92, 47, 500, 27, 473],
+].flat();
+// 枠なしの模様（左上が x, y・一辺 mm）: 暗いマスだけを刷る。青は本体が暗いので、暗いマスを白で刷る
+function bareMarker(id, x, y, mm) {
+  const code = CODES_BARE[id];
+  const c = mm / 3;
+  let d = "";
+  for (let r = 0; r < 3; r++)
+    for (let col = 0; col < 3; col++) {
+      if ((code >> (r * 3 + col)) & 1) continue;
+      const w = c + (col < 2 && !((code >> (r * 3 + col + 1)) & 1) ? 0.05 : 0);
+      const h = c + (r < 2 && !((code >> ((r + 1) * 3 + col)) & 1) ? 0.05 : 0);
+      d += `M${(x + col * c).toFixed(3)} ${(y + r * c).toFixed(3)}h${w.toFixed(3)}v${h.toFixed(3)}h${(-w).toFixed(3)}z`;
+    }
+  return `<path d="${d}" fill="${id >= 45 ? WHITE : DARK}"/>`;
+}
 // 1 面ぶん（9 枚）。となりとふちどうしがくっついているので、線は縦横 4 本ずつ
-function rimBlock(face, light, x, y, title) {
-  const p = RIM_MM + 2 * RIM;
+// bare: 模様だけにするマスか（面の中の番号 → 真偽）
+function rimBlock(face, light, x, y, title, mm = RIM_MM, bare = () => false) {
+  const p = mm + 2 * RIM;
   const w = 3 * p;
   let out = text(x, y - 8.6, title, 3, 'font-weight="bold"') + text(x, y - 5.1, `↑ ${COLOR_NAMES[UP_SIDE[face]]}の面の側`, 2.5);
   out += `<rect x="${x - BLEED}" y="${y - BLEED}" width="${w + 2 * BLEED}" height="${w + 2 * BLEED}" fill="${light}"${face === 0 ? ' stroke="#ccc" stroke-width="0.1"' : ""}/>`;
@@ -463,9 +488,26 @@ function rimBlock(face, light, x, y, title) {
     marks += `<path d="M${x + e} ${y - b}V${y - a}M${x + e} ${y + w + a}V${y + w + b}M${x - b} ${y + e}H${x - a}M${x + w + a} ${y + e}H${x + w + b}"/>`;
   }
   out += `<g stroke="#333" stroke-width="0.12" fill="none">${marks}</g>`;
-  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) out += smallMarker(CODES_U54[face * 9 + r * 3 + c], light, x + c * p + RIM, y + r * p + RIM, RIM_MM);
+  for (let r = 0; r < 3; r++)
+    for (let c = 0; c < 3; c++) {
+      const k = r * 3 + c;
+      if (!bare(k)) {
+        out += smallMarker(CODES_U54[face * 9 + k], light, x + c * p + RIM, y + r * p + RIM, mm);
+        continue;
+      }
+      // 青は、白い模様が目立つように地を本体の暗い青にする（外側の塗り足しまで）
+      const [l, t] = [c === 0 ? BLEED : 0, r === 0 ? BLEED : 0];
+      const [right, down] = [c === 2 ? BLEED : 0, r === 2 ? BLEED : 0];
+      if (light !== BODY[face]) out += `<rect x="${x + c * p - l}" y="${y + r * p - t}" width="${p + l + right}" height="${p + t + down}" fill="${BODY[face]}"/>`;
+      out += bareMarker(face * 9 + k, x + c * p + RIM, y + r * p + RIM, mm);
+    }
   return out;
 }
+const rimSet = (y0, name, mm, bare) => {
+  let out = text(16, y0 + 1, name, 3.6, 'font-weight="bold"');
+  for (let f = 0; f < 6; f++) out += rimBlock(f, f === 5 ? BRIGHT_BLUE : BODY[f], 20 + (f % 3) * 62, y0 + 14 + Math.floor(f / 3) * 47, `${COLOR_NAMES[f]}の面`, mm, bare);
+  return out;
+};
 function rimPage() {
   let out = text(16, 13, `小さいシール ${RIM_MM}mm・6 色ともふちごと切る`, 4.8, 'font-weight="bold"');
   [
@@ -473,11 +515,19 @@ function rimPage() {
     "まわりの短い線どうしを定規で結んで切ります。となりとふちがつながっているので、1 本の線で両側が切れます。",
     "ブロックの並びのまま、上を「↑」の面の側に向けて、マスの真ん中に貼ります。1 組で 1 個ぶん、下の組は予備です。",
   ].forEach((t, i) => (out += text(16, 19.2 + i * 4.7, t, 2.8)));
-  for (let set = 0; set < 2; set++) {
-    const y0 = 40 + set * 112;
-    out += text(16, y0 + 1, set ? "予備" : "1 組目", 3.6, 'font-weight="bold"');
-    for (let f = 0; f < 6; f++) out += rimBlock(f, f === 5 ? BRIGHT_BLUE : BODY[f], 20 + (f % 3) * 62, y0 + 14 + Math.floor(f / 3) * 47, `${COLOR_NAMES[f]}の面`);
-  }
+  for (let set = 0; set < 2; set++) out += rimSet(40 + set * 112, set ? "予備" : "1 組目", RIM_MM);
+  return out + text(16, 270, PRINT_NOTE, 2.8) + ruler(16, 280);
+}
+// 枠なし（模様だけ）。1 ページ目はセンターだけ枠あり、2 ページ目は全部枠なし。どちらも 2 組
+export const BARE_MM = 6.7; // src/aruco/design.ts の BARE_MM と同じ
+function barePage(all) {
+  let out = text(16, 13, all ? "小さいシール・枠なし（全部が模様だけ）" : "小さいシール・枠はセンターだけ（辺と角は模様だけ）", 4.8, 'font-weight="bold"');
+  [
+    `アプリの「シールの大きさ」は「${BARE_MM}mm・${all ? "枠なし" : "枠はセンターだけ"}」に。読めるのは iPhone アプリだけです。1 枚は ${(BARE_MM + 2 * RIM).toFixed(1)}mm 角。`,
+    "まわりの短い線どうしを定規で結んで切ります。1 本の線で両側が切れます。青の面は、暗い青に白い模様です。",
+    "ブロックの並びのまま、上を「↑」の面の側に向けて、マスの真ん中にまっすぐ（傾き 10° まで）貼ります。1 組で 1 個ぶんです。",
+  ].forEach((t, i) => (out += text(16, 19.2 + i * 4.7, t, 2.8)));
+  for (let set = 0; set < 2; set++) out += rimSet(40 + set * 112, set ? "予備" : "1 組目", BARE_MM, (k) => all || k !== 4);
   return out + text(16, 270, PRINT_NOTE, 2.8) + ruler(16, 280);
 }
 
@@ -494,6 +544,8 @@ export function html(scheme = "aruco12", args = []) {
       ? [designsOverview(), ...DESIGNS.map(designPage)]
       : scheme === "small-rim"
         ? [rimPage()]
+      : scheme === "small-bare"
+        ? [barePage(false), barePage(true)]
       : scheme === "unique54"
         ? [uniquePage(STICKER_MM, 2), uniquePage(15, 2), uniqueGuide()]
         : [stickerPage(18, 2), stickerPage(15, 2), testPage()];
@@ -512,12 +564,13 @@ export const OUT = {
   designs: "docs/stickers/cubevision_unique54_designs.pdf",
   small: "docs/stickers/cubevision_small_stickers.pdf",
   "small-rim": "docs/stickers/cubevision_small_67_rim.pdf",
+  "small-bare": "docs/stickers/cubevision_small_bare.pdf",
 };
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const flags = process.argv.slice(2).filter((a) => a.startsWith("--"));
   const [only, to] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
-  const schemes = only ? [only] : ["unique54", "aruco12", "designs", "small", "small-rim"];
+  const schemes = only ? [only] : ["unique54", "aruco12", "designs", "small", "small-rim", "small-bare"];
   const CHROME = process.env.CHROME_PATH ?? (existsSync("/opt/pw-browsers/chromium") ? "/opt/pw-browsers/chromium" : undefined);
   const browser = await chromium.launch({ executablePath: CHROME });
   for (const scheme of schemes) {
