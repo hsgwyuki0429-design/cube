@@ -12,6 +12,7 @@ public final class PatternLearner {
     private let finder: PatternFinder
     // マスを写し取る点: MM ごとに N × N（真ん中がマスの真ん中）。見本は真ん中の M × M
     private static let MM = 0.5 / 19.05, N = 31, M = 21, TURNS = 36
+    private static let CLEAR: Float = 1.35 // 2 番目の向きは、合わない分がこの何倍より多いこと
     private static let mask: [Bool] = (0..<(M * M)).map { let x = Double($0 % M) - Double(M / 2), y = Double($0 / M) - Double(M / 2); return x * x + y * y <= 110 }
     private var prints: [[Float]?] // ID・角度（10° おき）ごとの見本（平均 0・大きさ 1）
     private var heart: [(x: Double, y: Double)] = [] // 模様の真ん中から見た、黒いマスの重心
@@ -203,8 +204,9 @@ public final class PatternLearner {
             }
             return n < 8 ? 0 : a / n
         }
-        let o = sum.indices.sorted { sum[$0] > sum[$1] }
-        return sum[o[0]] > 0.5 && sum[o[0]] - sum[o[1]] > 0.12 ? o[0] : nil
+        // 合い方の差でなく、合わない分（1 − 合い方）の比で比べる。カメラのぼけで違う模様も似て見え、差は縮むため（本物の動画で 0.09。塗り替えた動画は 0.22）
+        let o = sum.indices.sorted { sum[$0] > sum[$1] }, (top, second) = (sum[o[0]], sum[o[1]])
+        return top > 0.5 && 1 - second > PatternLearner.CLEAR * (1 - top) ? o[0] : nil
     }
 
     /// 揃ったキューブの姿勢 p で、見えるシールの真ん中と合い方を取り、姿勢を合わせ直す
