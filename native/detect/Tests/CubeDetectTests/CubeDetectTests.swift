@@ -515,6 +515,55 @@ final class PatternTests: XCTestCase {
         XCTAssertGreaterThan(Double(read), 0.7 * Double(all))
     }
 
+    /// 1 つの面しか見えず、カメラのぼけで模様がにじんでいても、覚える間の読みが始まる（6 面とも）
+    func testLearnsFromOneFace() { oneFace() }
+    func testLearnsFromOneFaceAll54() {
+        codes = ALL54_CODES
+        defer { codes = BARE54_CODES }
+        oneFace()
+    }
+    /// 縦横 ±r の平均を 2 回
+    private func blur(_ y: [UInt8], _ w: Int, _ r: Int) -> [UInt8] {
+        var y = y
+        for step in [1, w, 1, w] {
+            var out = y
+            for i in (r * step)..<(y.count - r * step) {
+                var a = 0
+                for k in -r...r { a += Int(y[i + k * step]) }
+                out[i] = UInt8(a / (2 * r + 1))
+            }
+            y = out
+        }
+        return y
+    }
+    private func oneFace() {
+        var t: [Double] = []
+        for id in 0..<54 {
+            let x = Double(id)
+            t += [0.02 * sin(x * 7), 0.02 * cos(x * 5), 0.1 * sin(x * 3)]
+        }
+        table = t
+        defer { table = nil }
+        let q = Double.pi / 2
+        for (f, w) in [[q, 0, 0], [0, -q, 0], [0, 0, 0], [-q, 0, 0], [0, q, 0], [0, 2 * q, 0]].enumerated() {
+            let learner = PatternLearner(centers: true, codes: codes, cell: side / 3)
+            var read = Set<Int>()
+            for k in 0..<8 {
+                let pose = LatticePose(R: orthonormal(mulRR(expRot([0.08 + 0.01 * Double(k), 0.06, 0.05]), expRot(w))), t: [0.1, 0.02 * Double(k), 11])
+                let s = shoot(pose, nil, rotated: true)
+                let ms = blur(s.y, H, 4).withUnsafeBufferPointer { y in s.uv.withUnsafeBufferPointer { c in
+                    learner.step(Double(k) * 40, YUVImage(y: y.baseAddress!, yRow: H, uv: c.baseAddress!, uvRow: H, width: H, height: W), cam, [], rotated: true)
+                } }
+                for m in ms {
+                    guard let c = s.truth[m.id] else { XCTFail("見えない \(m.id) を読んだ"); continue }
+                    for i in 0..<2 { XCTAssertEqual((m.corners[i] + m.corners[i + 4]) / 2, (c[i] + c[i + 4]) / 2, accuracy: 4, "\(k) \(m.id)") }
+                    read.insert(m.id)
+                }
+            }
+            XCTAssertGreaterThanOrEqual(read.count, 8, "\(f) の面: \(read.sorted())")
+        }
+    }
+
     /// 本体の外側の四角から、少し違う姿勢を合わせ直す
     func testBodyEdge() {
         table = [Double](repeating: 0, count: 162)
