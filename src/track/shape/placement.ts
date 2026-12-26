@@ -181,6 +181,7 @@ export interface LearnFrame {
   t: number;
   cam: Camera;
   markers: MarkerObs[]; // 直していない四隅
+  body?: Pose; // 揃ったキューブの本体の形（面の外側の四角）から決めた姿勢（native/detect の BodyEdge.swift）
 }
 export interface Learned {
   placement: Placement;
@@ -214,6 +215,38 @@ function* measure(frames: LearnFrame[], placement: Placement, wide: number): Gen
     }
   }
   return { got, used, hits };
+}
+
+// シールの並びから決めた姿勢は、1 つの面のシールがそろって同じ向きにずれていると、その分だけ傾くので、面ごとの共通のずれと回りは決めきれない。
+// 本体の形から決めた姿勢（揃ったキューブなので、シール id はマス id にある）で測ったずれとの差を、面ごとに 1 つの動きにして足す
+const BODY_NEED = 3; // シールごとのフレームの数
+const BODY_IDS = 5; // 面ごとの、使えるシールの数
+function anchorToBody(frames: LearnFrame[], placement: Placement): void {
+  const got: Offset[][] = Array.from({ length: 54 }, () => []);
+  for (const f of frames)
+    for (const m of f.body ? f.markers : []) {
+      const o = offsetOf(f.cam, f.body!, m);
+      if (o && markerKind(m.id) !== 2) got[m.id].push([o[0] - placement[m.id * 3], o[1] - placement[m.id * 3 + 1], wrap(o[2] - placement[m.id * 3 + 2])]);
+    }
+  for (let f = 0; f < 6; f++) {
+    const ids = [0, 1, 2, 3, 5, 6, 7, 8].map((k) => f * 9 + k).filter((id) => got[id].length >= BODY_NEED);
+    if (ids.length < BODY_IDS) continue;
+    const d = ids.map((id) => [0, 1, 2].map((j) => medianOf(got[id].map((x) => x[j]))));
+    const at = ids.map((id) => [(id % 3) - 1, Math.floor((id % 9) / 3) - 1]); // 面の真ん中から見たマス（右・下）
+    // 右・下・回り（時計回り）: 動きを仮に決めて、残りの真ん中の値を足していく
+    let [x, y, a] = [0, 0, 0];
+    for (let k = 0; k < 20; k++) {
+      a += medianOf(d.flatMap(([u, v, w], i) => [w - a, w - a, ...(at[i][0] ? [(v - y) / at[i][0] - a] : []), ...(at[i][1] ? [-(u - x) / at[i][1] - a] : [])]));
+      x += medianOf(d.map(([u], i) => u - x + a * at[i][1]));
+      y += medianOf(d.map(([, v], i) => v - y - a * at[i][0]));
+    }
+    for (let k = 0; k < 9; k++) {
+      const o = (f * 9 + k) * 3;
+      placement[o] += x - a * (Math.floor(k / 3) - 1);
+      placement[o + 1] += y + a * ((k % 3) - 1);
+      placement[o + 2] = wrap(placement[o + 2] + a);
+    }
+  }
 }
 
 // 集めたフレームから、姿勢とずれを交互に決める（画面を塞がないように、少しずつ yield する。値は進み 0〜1）。最初は、まっすぐ貼ってあるとしたときと、
@@ -258,6 +291,7 @@ export function* learnPlacement(frames: LearnFrame[], rounds = 6): Generator<num
       placement[o + 1] = b + sn * dx + cs * dy;
       placement[o + 2] = wrap(placement[o + 2] + th);
     }
+    anchorToBody(frames, placement);
     if (k === rounds - 1) return { placement, seen, used: used / Math.max(1, frames.length) };
     now = yield* run(placement, k + 1, k + 2);
   }
