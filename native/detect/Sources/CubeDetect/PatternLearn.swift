@@ -4,8 +4,8 @@
 import Foundation
 
 public final class PatternLearner {
-    /// 当てはめの答えの代わり（覚える間は当てはめないので、いつも「見失っている」）
-    public let out = LatticeOut(t: 0)
+    /// 当てはめの答えの代わり（覚える間は当てはめないので、いつも「見失っている」）。辺がはっきり見えたコマは、pose に本体の形から決めた姿勢（BodyEdge）
+    public private(set) var out = LatticeOut(t: 0)
     private let codes: [Int]
     private let bare: [Bool]
     private let cell: Double
@@ -24,6 +24,7 @@ public final class PatternLearner {
     private var last: (t: Double, pose: LatticePose)?
     private var before: (t: Double, pose: LatticePose)?
     private var tried = -1e9
+    public private(set) var sizes: [Double] = [] // 本体の大きさ（BodyEdge.HALF が 1）
     private var missed = 0
     // ID ごと・角度ごとの、合い方の合計
     private var votes = [Float](repeating: 0, count: 54 * TURNS)
@@ -222,6 +223,7 @@ public final class PatternLearner {
 
     /// 揃ったキューブを見せている 1 コマ。戻り: 読めたシールの、写ったままの四隅（印刷の左上から。大きさは今のシール）
     public func step(_ t: Double, _ image: PixelImage, _ cam: LatticeCamera, _ markers: [LatticeMarker], rotated: Bool = false) -> [LatticeMarker] {
+        out = LatticeOut(t: t)
         // 角度を限らずに比べるのは重いので、間を空ける
         if t - tried < 30 { return [] }
         tried = t
@@ -263,9 +265,15 @@ public final class PatternLearner {
         missed = 0
         before = last
         last = (t, g.pose)
-        var out = markers.filter { !bare[$0.id] }
-        for h in g.hits { if let m = read(h.id, h.patch, h.plane) { out.append(m) } }
-        return out
+        var ms = markers.filter { !bare[$0.id] }
+        for h in g.hits { if let m = read(h.id, h.patch, h.plane) { ms.append(m) } }
+        if ms.isEmpty { return ms }
+        // キューブの大きさは変わらないので、何コマか測った真ん中の値に決めてから、姿勢を出す
+        if sizes.count < 60, let a = BodyEdge.fit(image, cam, g.pose, size: nil, rotated: rotated) { sizes.append(a.size) }
+        if sizes.count >= 10, let a = BodyEdge.fit(image, cam, g.pose, size: sizes.sorted()[sizes.count / 2], rotated: rotated) {
+            out.pose = a.pose
+        }
+        return ms
     }
 
     /// 角度を多数決で決めて（似た見え方の角度と、コマごとに入れ替わらないように）、その近くで細かく合わせる

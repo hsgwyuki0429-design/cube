@@ -54,6 +54,10 @@ public final class PatternReader {
     private var bestAt: [(dx: Int, dy: Int, contrast: Float)] = []
     /// 貼った角度がばらばらのとき（placement）: マス s に looks[s][ci] があるとき、同じピースのほかのマスに来る ID の、そのマスの looks での番号
     private var mates: [[(s: Int, ci: [Int])]] = []
+    /// 前のコマまでに、どこに（当てはめの座標）どの ID があったか（placement があるとき。age: 続けて読めていないコマの数）と、最後の read で引き継いだもの
+    private var was: [(x: Double, y: Double, id: Int, age: Int)] = []
+    private var kept: [(x: Double, y: Double, id: Int, age: Int)] = []
+    private static let KEEP = 24
     private var region = Region(x: 0, y: 0, w: 0, h: 0)
     private let proj = SlotProj()
     private let before = SlotProj()
@@ -384,7 +388,7 @@ public final class PatternReader {
                     expect[s] = top.ci
                 }
             }
-            for r in resolve(seen) {
+            for r in resolve(seen, moving: last != nil) {
                 let q = seen[r.at]
                 let c = looks[q.s][r.ci]
                 let o = q.at[r.ci]
@@ -580,25 +584,64 @@ public final class PatternReader {
         return [sat < 0.5, can(-30, 25, 0.25), can(40, 170, 0.2), can(35, 80, 0.3), can(5, 45, 0.35), true]
     }
 
-    /// マスごとの合い方から、どの ID かを決める: 色の合わない ID を外し、同じピースのほかのマスの合い方も足して、2 番目との差を見る
-    private func resolve(_ seen: [Seen]) -> [(at: Int, ci: Int, fit: Double)] {
+    /// マスごとの合い方から、どの ID かを決める: 色の合わない ID を外し、同じピースのほかのマスの合い方も足して、2 番目との差を見る。
+    /// 貼った角度によっては、同じ色の別の ID とそっくりになる。差が足りないときは、前のコマでそこにあった ID がまだ合うなら、それにする
+    private func resolve(_ seen: [Seen], moving: Bool) -> [(at: Int, ci: Int, fit: Double)] {
         var at = [Int](repeating: -1, count: 54)
         for (i, q) in seen.enumerated() { at[q.s] = i }
         let own = { (q: Seen, ci: Int) -> Float in q.may[self.looks[q.s][ci].id / 9] ? q.fit[ci] : 0 }
-        var out: [(at: Int, ci: Int, fit: Double)] = []
-        for (n, q) in seen.enumerated() {
-            let sums = looks[q.s].indices.map { ci in
+        var sums = seen.map { q in
+            looks[q.s].indices.map { ci in
                 mates[q.s].reduce(own(q, ci)) { sum, m in at[m.s] < 0 || m.ci[ci] < 0 ? sum : sum + own(seen[at[m.s]], m.ci[ci]) }
             }
-            let ci = sums.indices.max { sums[$0] < sums[$1] }!
+        }
+        let top = { (a: [Float]) -> (ci: Int, gap: Double) in
+            let ci = a.indices.max { a[$0] < a[$1] }!
             var second: Float = 0
-            for i in sums.indices where i != ci { second = max(second, sums[i]) }
-            let fit = Double(own(q, ci)), gap = Double(sums[ci] - second), contrast = Double(q.at[ci].contrast)
+            for i in a.indices where i != ci { second = max(second, a[i]) }
+            return (ci, Double(a[ci] - second))
+        }
+        // はっきり読めた ID は、ほかのマスにはない
+        let clear = 0.2, tops = sums.map(top)
+        let sure = Set(seen.indices.compactMap { n -> Int? in
+            let q = seen[n], ci = tops[n].ci
+            return tops[n].gap >= clear && Double(own(q, ci)) >= options.fit && Double(q.at[ci].contrast) >= options.contrast ? looks[q.s][ci].id : nil
+        })
+        for n in seen.indices where tops[n].gap < clear {
+            for (i, l) in looks[seen[n].s].enumerated() where sure.contains(l.id) { sums[n][i] = 0 }
+        }
+        var out: [(at: Int, ci: Int, fit: Double)] = []
+        if moving { kept.removeAll(keepingCapacity: true) }
+        for (n, q) in seen.enumerated() {
+            var (ci, gap) = top(sums[n])
+            if moving, let w = here(q.s) {
+                kept.append((proj.p[q.s * 10], proj.p[q.s * 10 + 1], w.id, w.age + 1))
+                if gap < options.margin {
+                    let same = looks[q.s].indices.filter { looks[q.s][$0].id == w.id }.max { sums[n][$0] < sums[n][$1] }
+                    if let i = same, Double(sums[n][ci] - sums[n][i]) < options.margin, Double(own(q, i)) >= options.fit { (ci, gap) = (i, options.margin) }
+                }
+            }
+            let fit = Double(own(q, ci)), contrast = Double(q.at[ci].contrast)
             trace.append((q.s, looks[q.s][ci].id, fit, gap, contrast, hypot(Double(q.at[ci].dx), Double(q.at[ci].dy))))
             if fit < options.fit || gap < options.margin || contrast < options.contrast { continue }
             out.append((n, ci, fit))
         }
         return out
+    }
+
+    /// 1 つ前のコマで、マス s が写っていた所にあった ID
+    private func here(_ s: Int) -> (x: Double, y: Double, id: Int, age: Int)? {
+        if before.ok[s] == 0 { return nil }
+        let p = proj.p + s * 10, x = before.p[s * 10], y = before.p[s * 10 + 1]
+        let near = 0.3 * max(hypot(p[4] - p[2], p[5] - p[3]), hypot(p[6] - p[4], p[7] - p[5])) / MARKER_SIDE
+        return was.first { hypot($0.x - x, $0.y - y) < near }
+    }
+
+    /// このコマで使うことにした読み（次のコマの「前にそこにあった ID」になる）。読めなかったマスの分は、しばらく引き継ぐ
+    func saw(_ ms: [LatticeMarker]) {
+        if placement == nil { return }
+        was = ms.map { ((($0.corners[0] + $0.corners[4]) / 2, ($0.corners[1] + $0.corners[5]) / 2, $0.id, 0)) }
+            + kept.filter { k in k.age < PatternReader.KEEP && !ms.contains { $0.id == k.id } }
     }
 
     /// 読めた模様 → マーカー（場所を細かく決めてから、今のシールの四隅で）

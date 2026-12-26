@@ -267,6 +267,7 @@ public final class PatternFollower {
         if !bad { misses = 0 }
         readMs += Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
         let ms = sure + got.marks
+        reader.saw(ms)
         let r = tracker.step(t, ms, [])
         out = r
         before = ms.count

@@ -5,6 +5,7 @@ import { LEARN_NEED, PlacementCollector, learnPlacement, noPlacement, straighten
 import { LatticeTracker } from "../src/track/shape/lattice";
 import { MARKER_SIDE, solvedShape, stickerCorners, turnSlice } from "../src/track/shape/model";
 import type { Vec3 } from "../src/cube/model";
+import type { Pose } from "../src/track/shape/fit";
 
 const rng = (s: number) => () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 const cam = { f: 1000, cx: 360, cy: 640 };
@@ -17,14 +18,15 @@ function scrambled(seed: number): Vec3[][] {
   for (let k = 0; k < 40; k++) shape = turnSlice(shape, Math.floor(r() * 3), r() < 0.5 ? -1 : 1, 1 + Math.floor(r() * 3));
   return Array.from({ length: 54 }, (_, id) => stickerCorners(shape, id));
 }
+// カメラから見たキューブの姿勢
+const viewOf = (yaw: number, pitch: number): Pose => {
+  const [cy, sy, cp, sp] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
+  return { R: [cy, 0, sy, sp * sy, cp, -sp * cy, -cp * sy, sp, cp * cy], t: [0.2, -0.3, 9] };
+};
 // ずれた貼り方で写る四隅（見えているものだけ）
 function shoot(cube: Vec3[][], off: ArrayLike<number>, yaw: number, pitch: number, noise: () => number) {
-  const [cy, sy, cp, sp] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
-  const turn = (v: Vec3): Vec3 => {
-    const a = [cy * v[0] + sy * v[2], v[1], -sy * v[0] + cy * v[2]];
-    return [a[0], cp * a[1] - sp * a[2], sp * a[1] + cp * a[2]];
-  };
-  const t = [0.2, -0.3, 9];
+  const { R, t } = viewOf(yaw, pitch);
+  const turn = (v: Vec3): Vec3 => [0, 3, 6].map((k) => R[k] * v[0] + R[k + 1] * v[1] + R[k + 2] * v[2]) as Vec3;
   return cube.flatMap((q, id) => {
     const at = (w: number[]) => [0, 1, 2].map((k) => w.reduce((v, x, i) => v + x * q[i][k], 0)) as Vec3;
     const mid = at([0.25, 0.25, 0.25, 0.25]);
@@ -123,6 +125,23 @@ describe("シールの貼った位置", () => {
         }
       });
     });
+
+  it("揃ったキューブの本体の形から決めた姿勢があれば、面のシールがそろってずれていても、ずれが戻る", () => {
+    const off = offsets(3, 0.04, 3);
+    for (let id = 0; id < 54; id++) {
+      const a = 1 + 2 * Math.floor(id / 9);
+      off[id * 3] += 0.11 * Math.cos(a);
+      off[id * 3 + 1] += 0.11 * Math.sin(a);
+    }
+    const cube = Array.from({ length: 54 }, (_, id) => stickerCorners(solvedShape(), id));
+    const frames = show(cube, off);
+    const worst = (fs: LearnFrame[]) => {
+      const p = learn(fs).placement;
+      return Math.max(...Array.from({ length: 54 }, (_, id) => (id % 9 === 4 ? 0 : Math.hypot(p[id * 3] - off[id * 3], p[id * 3 + 1] - off[id * 3 + 1]))));
+    };
+    expect(worst(frames)).toBeGreaterThan(0.08);
+    expect(worst(frames.map((f, i) => ({ ...f, body: viewOf((i / 240) * Math.PI * 6, 0.75 * Math.sin((i / 240) * Math.PI * 2 + 0.3)) })))).toBeLessThan(0.03);
+  });
 
   it("止まったまま・足りている ID ばかりのフレームは集めない", () => {
     const frames = show(scrambled(2), noPlacement());

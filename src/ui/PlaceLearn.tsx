@@ -89,7 +89,7 @@ export function PlaceLearn() {
     const unread = raw.reads.subscribe((d) => {
       if (run.current !== r) return; // 決めている間は足さない
       const fs = decodeLat(d, raw.reads.offsetMs());
-      for (const f of fs) r.got.add({ t: f.t, cam: { ...f.cam }, markers: f.markers });
+      for (const f of fs) r.got.add({ t: f.t, cam: { ...f.cam }, markers: f.markers, ...(bareNow() && f.out.pose ? { body: f.out.pose } : {}) });
       const now = performance.now();
       const seen = fs.findLast((f) => f.markers.length); // 枠なしの読みは間を空けるので、読んでいないフレームが混じる
       if (now - shown < 60 || !seen || !canvas.current) return;
