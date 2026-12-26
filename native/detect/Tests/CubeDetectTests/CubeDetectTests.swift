@@ -410,6 +410,24 @@ final class PatternTests: XCTestCase {
         XCTAssertGreaterThan(Double(read), 0.7 * Double(all))
     }
 
+    /// 本体の外側の四角から、少し違う姿勢を合わせ直す
+    func testBodyEdge() {
+        table = [Double](repeating: 0, count: 162)
+        defer { table = nil }
+        for (k, w) in [[0.6, 0, 0], [0.5, 0.1, 0.4]].enumerated() {
+            let pose = LatticePose(R: orthonormal(mulRR(expRot(w), expRot([0, 0.75, 0]))), t: [0.1, 0, 11])
+            let from = LatticePose(R: orthonormal(mulRR(expRot([0.03, -0.02, 0.02]), pose.R)), t: [0.15, -0.04, 11])
+            let s = shoot(pose, nil, rotated: true)
+            let p = s.y.withUnsafeBufferPointer { y in s.uv.withUnsafeBufferPointer { c in
+                BodyEdge.fit(YUVImage(y: y.baseAddress!, yRow: H, uv: c.baseAddress!, uvRow: H, width: H, height: W), cam, from, size: nil, rotated: true)
+            } }
+            guard let p else { XCTFail("辺が見つからない \(k)"); continue }
+            XCTAssertEqual(p.size, 1, accuracy: 0.03)
+            for i in 0..<9 { XCTAssertEqual(p.pose.R[i], pose.R[i], accuracy: 0.008) }
+            for i in 0..<2 { XCTAssertEqual(p.pose.t[i], pose.t[i], accuracy: 0.015) }
+        }
+    }
+
     func testPieceTurnHome() {
         for s in 0..<54 where markerKind(s) != 2 { XCTAssertEqual(PatternReader.pieceTurn(s, s), 0) }
     }
