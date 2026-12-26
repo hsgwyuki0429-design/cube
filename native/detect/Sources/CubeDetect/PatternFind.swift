@@ -308,15 +308,15 @@ final class PatternFinder {
         return hyp.isEmpty ? [] : pick(B, hyp, keep)
     }
 
-    /// 前の姿勢を少し傾けて、いちばん多くのマスがかたまりに重なるように平行に動かしたもの
+    /// 前の姿勢を、キューブの 3 つの軸のまわりに ±45° まで回して（読めるのが回っている途中の層だけのこともある）、いちばん多くのマスがかたまりに重なるように平行に動かしたもの
     private func moved(_ p: Pose, _ B: [Blob]) -> [Pose] {
         var out: [Pose] = []
         if p.t.z < 1 { return out }
         let N = 21, pitch = f / p.t.z, bin = 0.3 * pitch // ずれ ±3 マスまでを 0.3 マスの目で
         var votes = [(n: Double, x: Double, y: Double)](repeating: (0, 0, 0), count: N * N)
-        for w in [V(0, 0, 0), V(0.25, 0, 0), V(-0.25, 0, 0), V(0, 0.25, 0), V(0, -0.25, 0), V(0, 0, 0.25), V(0, 0, -0.25)] {
-            let a = expRot([w.x, w.y, w.z]), turn = { (e: V) in V(a[0] * e.x + a[1] * e.y + a[2] * e.z, a[3] * e.x + a[4] * e.y + a[5] * e.z, a[6] * e.x + a[7] * e.y + a[8] * e.z) }
-            var q = Pose(x: turn(p.x), y: turn(p.y), z: turn(p.z), t: p.t)
+        for w in 0..<19 {
+            let a = PatternReader.axisRot(w / 6 % 3, w == 18 ? 0 : 0.25 * Double(w % 6 < 3 ? w % 6 - 3 : w % 6 - 2))
+            var q = Pose(x: p.rot(V(a[0], a[3], a[6])), y: p.rot(V(a[1], a[4], a[7])), z: p.rot(V(a[2], a[5], a[8])), t: p.t)
             for i in votes.indices { votes[i] = (0, 0, 0) }
             for s in 0..<54 where bare[s] {
                 let c = q.rot(slots[s].c) + q.t, cos = -Self.dot(q.rot(slots[s].n), c) / Self.len(c)
