@@ -514,6 +514,28 @@ final class PatternTests: XCTestCase {
         }
     }
 
+    /// 右の層が少しずれて「回っている」と見ているときに、左の層が回り始めた（見える模様は 1 つだけ）: 左の層の予測も並べて出す
+    func testOtherLayerStarts() {
+        let pose = LatticePose(R: expRot([0.6, 0, 0]), t: [0, 0, 11]), slip = LatticeTurn(axis: 0, layer: 1, angle: -0.08)
+        // 見えているマス。左の層は 1 つだけ
+        let seen = (0..<54).filter { s in
+            let c = mulRV(pose.R, SLOTS[s].c), n = mulRV(pose.R, SLOTS[s].n)
+            return n[0] * c[0] + n[1] * c[1] + n[2] * (c[2] + 11) < -2 && SLOTS[s].pos[0] >= 0
+        }
+        guard let lone = (0..<54).first(where: { SLOTS[$0].pos == [-1, 0, -1] && SLOTS[$0].n[2] < -0.5 }) else { return XCTFail("マスがない") }
+        let shot = { (left: Double) -> [PatternSpot] in (seen + [lone]).map { s in
+            let x = SLOTS[s].pos[0], c = mulRV(pose.R, x == 0 ? SLOTS[s].c : mulRV(PatternReader.axisRot(0, x > 0 ? slip.angle : left), SLOTS[s].c))
+            return PatternSpot(s: s, id: s, u: self.cam.cx + self.cam.f * c[0] / (c[2] + 11), v: self.cam.cy + self.cam.f * c[1] / (c[2] + 11), again: true)
+        } }
+        XCTAssertGreaterThan(seen.count, 5)
+        var g = PatternGuess(0, pose, slip)
+        XCTAssertNil(g.update(4.17, shot(0), cam))
+        let r = g.update(8.34, shot(0.15), cam)
+        XCTAssertEqual(r?.turn?.axis, 0)
+        XCTAssertEqual(r?.turn?.layer, -1)
+        XCTAssertEqual(r?.turn?.angle ?? 0, 0.15, accuracy: 0.06)
+    }
+
     func testPieceTurnHome() {
         for s in 0..<54 where markerKind(s) != 2 { XCTAssertEqual(PatternReader.pieceTurn(s, s), 0) }
     }

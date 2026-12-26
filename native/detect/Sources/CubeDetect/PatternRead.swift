@@ -25,8 +25,8 @@ public struct PatternOptions {
     public init() {}
 }
 
-/// 読めた模様（マス s・ID・真ん中の画像の点）
-struct PatternSpot { var s: Int, id: Int, u: Double, v: Double }
+/// 読めた模様（マス s・ID・真ん中の画像の点）。again: 少し前にも、そのマスで同じ ID が読めた
+struct PatternSpot { var s: Int, id: Int, u: Double, v: Double, again = false }
 
 public final class PatternReader {
     public var options: PatternOptions
@@ -362,7 +362,7 @@ public final class PatternReader {
         var out: [LatticeMarker] = []
         for (i, f) in found.enumerated() where !found.enumerated().contains(where: { j, e in e.m.id == f.m.id && (e.score > f.score || (e.score == f.score && j < i)) }) {
             out.append(f.m)
-            spots.append(PatternSpot(s: f.slot, id: f.m.id, u: f.at.0, v: f.at.1))
+            spots.append(PatternSpot(s: f.slot, id: f.m.id, u: f.at.0, v: f.at.1, again: known?[f.slot] == f.m.id))
         }
         return out
     }
