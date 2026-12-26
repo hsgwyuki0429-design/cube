@@ -15,7 +15,7 @@ public struct Region: Equatable {
 public protocol PixelImage {
     var width: Int { get }
     var height: Int { get }
-    /// fillMax の明るさに青も入れるか（既定 true）。入れないと、青い本体が暗く、白が明るいまま写る（枠なしの模様の読みが使う）
+    /// fillMax の明るさに青も入れるか（既定 true）。入れないと、青い本体が暗く、白が明るいまま写る（枠なしのシールを探す・覚える所が使う）
     var blue: Bool { get set }
     /// 切り出し region の明るさ max(R, G, B) を dst（行の幅 vs。region.w より右は 0）に書く
     func fillMax(_ dst: UnsafeMutablePointer<UInt8>, vs: Int, region: Region)

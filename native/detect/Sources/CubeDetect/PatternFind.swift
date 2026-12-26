@@ -451,7 +451,7 @@ final class PatternFinder {
     private func pick(_ B: [Blob], _ hyp: [Pose], _ keep: Int) -> [(Pose, Seen)] {
         // まず、見えるはずのマスの真ん中にかたまりがあるかだけで選び、残ったものを画像で比べる
         mark(B)
-        let first = hyp.map(hits).enumerated().sorted { $0.element > $1.element }.prefix(300)
+        let first = hyp.map(hits).enumerated().sorted { $0.element > $1.element }.prefix(100)
         let order = first.map { ($0.offset, look(hyp[$0.offset], rough: true).score) }.sorted { $0.1 > $1.1 }
         // もう見た姿勢（24 通りの向きの違いは同じとみる: マスの真ん中が全部近い）か
         func fresh(_ p: Pose, _ seen: inout [[V]]) -> Bool {
@@ -462,8 +462,8 @@ final class PatternFinder {
         }
         var tried: [[V]] = [], kept: [[V]] = []
         var cand: [(Pose, Double)] = []
-        for (i, _) in order.prefix(150) {
-            if cand.count >= 24 { break }
+        for (i, _) in order {
+            if cand.count == 8 { break }
             guard fresh(hyp[i], &tried), let p = settle(B, hyp[i], [0.35, 0.28, 0.2]), fresh(p, &kept) else { continue }
             cand.append((p, look(p, rough: true).score))
         }
@@ -472,7 +472,7 @@ final class PatternFinder {
         var pool: [(Pose, Seen, Double)] = [] // 最後は、合わせたかたまりとのずれ（マスの間隔 = 1。合わせ直していないものは大きめ）
         for (n, c) in cand.enumerated() {
             pool.append((c.0, look(c.0, rough: false), 0.08))
-            if n >= 8 { continue }
+            if n >= 3 { continue }
             // 1 列ずれ・傾きの裏返し・少しのずれも比べる
             for d in [V(1, 0, 0), V(-1, 0, 0), V(0, 1, 0), V(0, -1, 0), V(0, 0, 1), V(0, 0, -1)] {
                 var p = c.0
