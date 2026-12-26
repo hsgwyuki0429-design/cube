@@ -4,6 +4,8 @@
 import Foundation
 
 public final class PatternLearner {
+    /// 当てはめの答えの代わり（覚える間は当てはめないので、いつも「見失っている」）
+    public let out = LatticeOut(t: 0)
     private let codes: [Int]
     private let bare: [Bool]
     private let cell: Double

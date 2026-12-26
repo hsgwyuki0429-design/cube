@@ -186,7 +186,7 @@ final class NativeReader {
                 NativeReader.withImage(buf) { p.markers = learner.step(p.t, $0, tr.cam, p.markers, rotated: true) }
                 p.buf = nil
                 done()
-                out = LatticeOut(t: p.t)
+                out = learner.out
             } else if let bare, let buf = p.buf {
                 if follower == nil { follower = PatternFollower(cam: tr.cam, reader: bare) }
                 let f = follower!
