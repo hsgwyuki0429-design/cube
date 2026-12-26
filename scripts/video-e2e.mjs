@@ -5,6 +5,7 @@
 //   フリー: ARUCO_SCHEME=unique54 ARUCO_DESIGN=standard ARUCO_VIDEO=tperm.mp4（揃った状態から T-perm 2 回、240fps）
 //   タイマー: ARUCO_SCHEME=unique54 ARUCO_DESIGN=standard ARUCO_START="R U F' L D2 B" ARUCO_ALG="B' D2 L' F U' R'" ARUCO_FILE_FPS=30 ARUCO_VIDEO=timer.mp4
 //   （240fps で撮って 30fps の再生に書き出した動画。撮影した fps に 240 を入れて実際の時間に直す）
+//   VIDEO_QUERY="?sticker=mm67n"（URL に足す。枠なしのシールなど）・VIDEO_FPS=60（撮影した fps。ふだんは 240）
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { createServer } from "node:net";
@@ -47,7 +48,7 @@ async function open() {
   const logs = [];
   page.on("console", (m) => logs.push(`[${m.type()}] ${m.text()}`));
   page.on("pageerror", (e) => logs.push(`[pageerror] ${e.message}`));
-  await page.goto(`http://localhost:${PORT}/`);
+  await page.goto(`http://localhost:${PORT}/${process.env.VIDEO_QUERY ?? ""}`);
   await page.waitForFunction(() => !!window.__cubevision, null, { timeout: 60000 });
   // 揃った状態から（ArUco はスキャンなしで始められる）
   await page.evaluate(() => window.__cubevision.startFromSolved());
@@ -91,7 +92,7 @@ try {
     }, TIMER_SCRAMBLE);
     // 解析の画面の「スロー動画から記録」
     await page.evaluate(() => window.__cubevision.store.set({ screen: "analyze", analyzeTab: "timer-video" }));
-    const r = await analyze(page, TIMER, 240);
+    const r = await analyze(page, TIMER, Number(process.env.VIDEO_FPS ?? 240));
     await page.screenshot({ path: `${OUT}/timer.png`, fullPage: true });
     const solve = await page.evaluate(() => window.__cubevisionTimer.get().solves[0]);
     const err = solve ? solve.timeMs - TIMER_TRUTH_MS : NaN;

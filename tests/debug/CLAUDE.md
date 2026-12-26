@@ -26,6 +26,7 @@
 | 遅らせて流すライブの 3D の見せ方（遅れ・手の長さ）を 8 秒で比べる | `liveSwift` の `LS_DUMP=` で書き出し → `livePace`（`PACE_DIR=`・`PACE='{"名前":{"delay":300}}'`） |
 | 実機のライブの記録を通し直す | `liveLog`（`LIVE_LOG=`。`scripts/real/README.md`） |
 | 読めた ID がどこで減るか | `idFunnel`（`REAL_FUNNEL`・`LIVE_FUNNEL`） |
+| Web 版の枠なしの読み（塗り替えた動画を 60fps で） | `bareRead`（`BR_LAT` → `cubeBench` の `CB_READS`） |
 | タイムの端 | `edgeTable`（`REAL_EDGES_OUT`・`REAL_EDGE_VARIANTS` → `scripts/bench/edgesum.py`） |
 | fps を落として比べる | `scripts/fps/`（`REAL_REFINE_FPS`・`REAL_CAPTURE_FPS`・`seqBench` の `FPS`） |
 | 3D 再生 | `solveShow`・`easyView`・`stages` |

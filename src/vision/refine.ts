@@ -38,6 +38,7 @@ import { type FaceLayer, cellH, reconstructFaces } from "../aruco/cube";
 import { stickerScheme } from "../aruco/codes";
 import { gridReadFaces } from "../aruco/gridRead";
 import { ARUCO_REFS as GRID_REFS } from "../aruco/palette";
+import { BareReader } from "../aruco/bareRead";
 import { STANDARD_DESIGN, type StickerDesign, designOf, standardSize } from "../aruco/design";
 import type { Marker } from "../aruco/detect";
 import { straightenAll } from "../track/shape/placement";
@@ -684,6 +685,7 @@ export class Refiner {
 
   // 精密に処理する。detected: 別の Worker で検出しておいたマーカー
   full(img: PixelSource, t: number, detected?: Marker[]): void {
+    if (this.config.bare) return this.fullBare(img, t);
     this.frameSize = [img.width, img.height];
     const t0 = performance.now();
     let r = processFrame(this.cv, img, t, this.config, this.memory, detected);
@@ -776,12 +778,24 @@ export class Refiner {
     st.lattice += t2 - t1;
     st.track += performance.now() - t2;
   }
+  // 枠なしのシールの録画（Web 版。src/aruco/bareRead.ts）: Swift の読みを WebAssembly で動かし、答えは下の fromNative に通す
+  private bareReader: BareReader | null = null;
+  private fullBare(img: PixelSource, t: number): void {
+    const t0 = performance.now();
+    this.bareReader ??= new BareReader(img.width, img.height, { design: this.design.key, placement: this.config.placement, lens: this.config.lensFocal });
+    const f = this.bareReader.step(img, t);
+    this.stageMs.recognize += performance.now() - t0;
+    if (!f) return;
+    if (f.pair) this.addPair(f.pair);
+    this.fromNative(t, f.markers, f.out, img.width, img.height, f.cam.f, undefined, img);
+  }
   // Swift が読んだフレーム（全部 Swift の 240fps で読む: native/detect の検出とキューブ当てはめ）を通す。録画の画素は使わない（認識もしない）。
   // markers: Swift が検出したマーカー・out: Swift のキューブ当てはめの結果（JS の LatticeTracker と 1 ビットまで同じ）。focal: 当てはめに使った焦点距離
   // 当てはめだけで読む（lattice "only"）と同じく、当てはめた面だけを読みにする
   // motion: 2 つ目の当てはめ（ID の読めない四角も渡したもの。Swift の readStart の quads。Swift の読みでは既定で送る）の答え。見えた通りの 3D だけに
   // 使う（latticeQuads が false のときは使わない）
-  fromNative(t: number, markers: MarkerObs[], out: LatticeOut, width: number, height: number, focal: number, motion?: LatticeOut): void {
+  // img: 録画のこのフレームの画素（Web 版の枠なしのシールだけ。タイムの端を画素で詰めるパッチ・軽い検査の基準を作る）
+  fromNative(t: number, markers: MarkerObs[], out: LatticeOut, width: number, height: number, focal: number, motion?: LatticeOut, img: PixelSource | null = null): void {
     if (t < this.input.from || t > this.input.to) return;
     this.frameSize = [width, height];
     const t1 = performance.now();
@@ -791,7 +805,7 @@ export class Refiner {
     if (motion && this.input.latticeQuads !== false) this.latticeReader.useMotion(t, markers, motion);
     const r = { ...m, faces: m.faces.map((f) => ({ ...f, held: false, shift: shiftsOf(f.H, f.ids ?? [], markers) })) };
     const t2 = performance.now();
-    this.take(t, r, null);
+    this.take(t, r, img);
     const st = this.liveStageMs;
     st.frames++;
     st.lattice += t2 - t1;

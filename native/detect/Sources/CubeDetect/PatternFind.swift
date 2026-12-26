@@ -6,7 +6,11 @@
 // 4. 良いものを、かたまりの真ん中（読めた模様の片寄りを直す）に合わせ直し、点の高い順に返す
 // 向きは格子の 24 通りのどれか（格子はどれも同じ形なので、当てはめ（Lattice.swift）はどれから始めてもよい）。答えが正しいかは、その姿勢で模様が
 // 読めるかで確かめる。経緯と数字は docs/history.md の「枠なし 3×3・1/4 のキューブを 1 コマだけで探す」
+#if os(WASI)
+import WASILibc
+#else
 import Foundation
+#endif
 
 final class PatternFinder {
     private let cell: Double // 模様の 1 マスの大きさ（マスの間隔 = 1）

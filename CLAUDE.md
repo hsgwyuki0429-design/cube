@@ -42,6 +42,7 @@
 
 読み取りは JS（60fps）と Swift（240fps。`native/detect`）の 2 つがある。読み取り（検出・キューブ当てはめ）の答えが変わる改善は Swift だけに入れる。JS の読み取りは、
 Web 版と、Swift の読みが使えないときの予備で、答えを変えない高速化だけ入れてよい。2 つを同じ結果にそろえる必要はない（`docs/native.md` の「Swift で読む」）。
+枠なしのシールだけは、Web 版も Swift の読みを WebAssembly にして動かす（`src/aruco/bareRead.ts`・`native/web`）。
 
 ピース方式の解き直し（`src/track/pieces`）はお蔵入りで、再開しない（同じ表をライブの状態の推定が使うので、コードは残す）。
 古い方式の部品を消すのは、スマートキューブの正解で比べてから。

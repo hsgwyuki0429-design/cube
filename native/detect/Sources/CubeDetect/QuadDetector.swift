@@ -4,7 +4,11 @@
 //   2. 暗い画素を行ごとの連なり（ラン）にして連結成分をまとめる
 //   3. 大きさの合う成分の縁から四隅を決め、マスの中心の明暗を直接読んで符号を照らす
 // 結果は JS と同じ（tests/debug/nativeDetect.debug.test.ts の書き出した画像で、Tests/CubeDetectTests が照合する）
+#if os(WASI)
+import WASILibc
+#else
 import Foundation
+#endif
 
 public struct Marker {
     public var id: Int
@@ -52,7 +56,11 @@ public struct QuadStats {
     public var msCand = 0.0
 }
 
+#if os(WASI)
+@inline(__always) func nowMs() -> Double { 0 } // Web 版（native/web）では測らない（JS の側で測る）
+#else
 @inline(__always) func nowMs() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
+#endif
 
 private let SHARP = 0.4
 private let SURE_FIT = 0.97

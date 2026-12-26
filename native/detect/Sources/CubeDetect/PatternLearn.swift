@@ -1,7 +1,11 @@
 // 枠なしのシールの「貼った位置を覚える」間だけ使う読み。ふだんの読み（PatternRead.swift）は決まった角度の見本とだけ比べるので、ばらばらの角度に
 // 貼ったシールは、覚えるまで読めない。ここでは、揃えたキューブを見せてもらい（どのマスにどのシールがあるかが分かる）、角度を限らずに比べる。
 // 出すのは、写ったままの四隅（枠ありのシールの読みと同じ形）。位置と角度の表は、枠ありと同じく src/track/shape/placement.ts が決める
+#if os(WASI)
+import WASILibc
+#else
 import Foundation
+#endif
 
 public final class PatternLearner {
     /// 当てはめの答えの代わり（覚える間は当てはめないので、いつも「見失っている」）。辺がはっきり見えたコマは、pose に本体の形から決めた姿勢（BodyEdge）

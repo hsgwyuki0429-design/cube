@@ -30,8 +30,9 @@ import { REFINE_TIMING } from "../track/timing";
 import { ARUCO_NAMES, ARUCO_REFS } from "../aruco/palette";
 import { type Settings, facingOf, settingsStore } from "./settings";
 import { TurnSound } from "./turnSound";
-import { STICKERS, stickerPipeline } from "../aruco/design";
-import { pausePlacement, placementNow } from "../aruco/placed";
+import { STICKERS, designOf, stickerPipeline } from "../aruco/design";
+import { pausePlacement, placementNow, placementPaused } from "../aruco/placed";
+import { BUILD } from "./version";
 import { createStore } from "./store";
 import { markPhase } from "./crashGuard";
 import { PerfLog, summarizePerf } from "./perfLog";
@@ -224,6 +225,10 @@ export const PREVIEW_DELAY_MS = 90;
 const LINE_LEAD_MS = 16;
 // カメラと読みが休んでいる間（リザルトの再生など）に問い合わせる間隔（ms）
 const REST_POLL_MS = 200;
+
+// 枠なしのシールを Web 版で読む（src/aruco/bareRead.ts）。iPhone アプリは Swift がそのまま読む
+const webBare = (): PipelineConfig["bare"] =>
+  !isNative() && designOf(STICKERS.arucoDesign).bare ? { url: new URL(`cube-read.wasm?v=${BUILD.sha}`, document.baseURI).href } : undefined;
 
 class Controller {
   readonly store = createStore<AppState>({
@@ -439,6 +444,7 @@ class Controller {
       this.onFrame(m);
       this.perf.addMs("msgMs", performance.now() - a);
     });
+    this.vision.onBareFailed = () => this.toast("枠なしのシールの読みを読み込めませんでした。電波のある所で、開き直してください。", 8000);
     this.vision.onShow = (track) => this.store.set({ track });
     this.refiner.onForward = (id, show) => {
       if (this.session?.id === id && this.session.input) this.onForward?.(show, this.session.input.state);
@@ -520,10 +526,11 @@ class Controller {
 
   /**
    * シールの貼った位置を覚える（src/ui/PlaceLearn.tsx）間の、直していない Swift の読み。前に覚えた位置を外してカメラを始め直す。
-   * 使い終えたら end（覚えた位置を使って始め直す）。解析中・ネイティブのカメラでないときは null
+   * 使い終えたら end（覚えた位置を使って始め直す）。解析中・読みを受け取れないときは null
    */
-  async rawReads(): Promise<{ reads: NativeReads; end: () => void } | null> {
+  async rawReads(): Promise<{ reads: Pick<NativeReads, "subscribe" | "offsetMs">; end: () => void } | null> {
     if (this.session || this.closing || this.liveRest.resting) return null;
+    if (webBare()) return this.webRawReads();
     pausePlacement(true);
     await this.startCamera();
     const native = this.native;
@@ -543,6 +550,22 @@ class Controller {
     return null;
   }
 
+  // Web 版の枠なしのシール: ライブの Worker の読みを、覚える間の読みに替える（PipelineConfig.bare の learn）
+  private async webRawReads(): Promise<{ reads: Pick<NativeReads, "subscribe" | "offsetMs">; end: () => void } | null> {
+    if (this.store.get().camera !== "on") await this.startCamera();
+    const v = this.vision;
+    if (!v || this.store.get().camera !== "on") return null;
+    pausePlacement(true);
+    this.applyStickers();
+    return {
+      reads: { subscribe: (fn) => ((v.onBareReads = fn), () => (v.onBareReads = null)), offsetMs: () => 0 },
+      end: () => {
+        pausePlacement(false);
+        this.applyStickers();
+      },
+    };
+  }
+
   private applySettings(s: Settings): void {
     if (!this.vision) return;
     this.vision.workWidth = s.workWidth;
@@ -558,7 +581,7 @@ class Controller {
   // 認識の設定（ステッカーの符号・マーカーの配置は STICKERS だけ: 1 枚に 1 個）。ライブも直前の
   // マーカーの周りだけで検出する（arucoRegion）。ライブ・精密解析・スキャン・開始と停止の判定はどれもこの設定の認識の結果を使う
   pipelineConfig(): Partial<PipelineConfig> {
-    return { ...stickerPipeline(), placement: placementNow(), arucoRegion: true, arucoTrack: true, lensFocal: lensFocalOf(this.camera.info) };
+    return { ...stickerPipeline(), bare: webBare(), placement: placementNow(), arucoRegion: true, arucoTrack: true, lensFocal: lensFocalOf(this.camera.info) };
   }
 
   // ライブの認識: 面の格子で追う（arucoGrid。src/vision/arucoFrame.ts の liveMarkers）。回転途中の形（arucoTurn）は使わない。
@@ -571,7 +594,8 @@ class Controller {
     // arucoGridTrack: false（毎フレーム直前の範囲で検出し、組み立てた面を格子で読む）: 格子で読めたら検出を省くと、新しく見えた面と回し終えた層の
     // マスを読み落とした（実機の書き出し 8 本で精密解析が読めたマスの 23% → 11%・同じマスで違う ID 557 → 220、1 フレームの時間はほぼ同じ）
     // arucoSlotJump "ordered": 面の割り当ての入れ替わりは撮った順に主の Worker で見る（8 本でライブの 3D 65.9 → 69.3%）
-    return { ...this.pipelineConfig(), arucoTurn: false, arucoGrid: true, arucoGridTrack: LIVE_GRID, arucoSlotJump: LIVE_JUMP_OLD ? true : "ordered", arucoColorFill: false, arucoUnslotted: UNSLOTTED };
+    const bare = webBare();
+    return { ...this.pipelineConfig(), bare: bare && { ...bare, learn: placementPaused() }, arucoTurn: false, arucoGrid: true, arucoGridTrack: LIVE_GRID, arucoSlotJump: LIVE_JUMP_OLD ? true : "ordered", arucoColorFill: false, arucoUnslotted: UNSLOTTED };
   }
 
   // ライブの追跡: 見えているキューブに従う。手順の知識（PLL など）は使わない（精密解析では使う）。

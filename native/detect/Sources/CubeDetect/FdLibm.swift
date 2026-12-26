@@ -1,7 +1,15 @@
 // JS（V8）の Math.sin・Math.cos・Math.acos と 1 ビットまで同じ値を出す（V8 の src/base/ieee754.cc = fdlibm 5.3 の移植）。
 // iOS・Linux の libm はまれに 1 ビット違う値を出し、キューブ当てはめの答えがフレームのつながりでずれていくので、当てはめはこれを使う。
 // 引数の小さい範囲（|x| ≤ 2^19·π/2）だけ移した。それより大きい角度は libm に任せる（当てはめでは出ない）
+#if os(WASI)
+import WASILibc
+#else
 import Foundation
+#endif
+
+// 型の中の sin・cos と名前が重なるので、libm の方を別の名前で
+private func libmSin(_ x: Double) -> Double { sin(x) }
+private func libmCos(_ x: Double) -> Double { cos(x) }
 
 enum FdLibm {
     @inline(__always) private static func hi(_ x: Double) -> Int32 { Int32(truncatingIfNeeded: x.bitPattern >> 32) }
@@ -119,7 +127,7 @@ enum FdLibm {
         let ix = hi(x) & 0x7fff_ffff
         if ix <= 0x3fe9_21fb { return kernelSin(x, 0, 0) }
         if ix >= 0x7ff0_0000 { return x - x }
-        guard let (n, y0, y1) = remPio2(x) else { return Foundation.sin(x) }
+        guard let (n, y0, y1) = remPio2(x) else { return libmSin(x) }
         switch n & 3 {
         case 0: return kernelSin(y0, y1, 1)
         case 1: return kernelCos(y0, y1)
@@ -132,7 +140,7 @@ enum FdLibm {
         let ix = hi(x) & 0x7fff_ffff
         if ix <= 0x3fe9_21fb { return kernelCos(x, 0) }
         if ix >= 0x7ff0_0000 { return x - x }
-        guard let (n, y0, y1) = remPio2(x) else { return Foundation.cos(x) }
+        guard let (n, y0, y1) = remPio2(x) else { return libmCos(x) }
         switch n & 3 {
         case 0: return kernelCos(y0, y1)
         case 1: return -kernelSin(y0, y1, 1)

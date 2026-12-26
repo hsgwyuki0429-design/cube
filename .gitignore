@@ -8,3 +8,4 @@ e2e-output/
 # Swift のパッケージの作り物
 .build/
 .swiftpm/
+public/cube-read.wasm

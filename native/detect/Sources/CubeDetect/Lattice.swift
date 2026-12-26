@@ -2,7 +2,11 @@
 // 読めたマーカーと ID の読めない四角が全部いちばんよく合う傾き・場所・回っている層の角度を探す。出すものも JS と同じ（姿勢・層・読み・回し終わり）。
 // 同じ設定なら JS と 1 ビットまで同じ答えにする（tests/debug/nativeLattice.debug.test.ts → swift test --filter Lattice）。そのため足し算・掛け算の
 // 順番は JS のままにし、軽くするのは、使わない計算を飛ばす・同じ計算を使い回す所だけ。Math.hypot・Math.round・Math.max は JS と同じ値になる形で書く（JSMath）
+#if os(WASI)
+import WASILibc
+#else
 import Foundation
+#endif
 
 public struct LatticeCamera {
     public var f: Double

@@ -1,4 +1,5 @@
 // 照合用の画像（tests/debug/nativeDetect.debug.test.ts が書き出す: 名前.rgba と 名前.json）を読む。テストと時間の道具で使う
+#if !os(WASI) // Web 版（native/web）には要らない
 import Foundation
 
 public struct Fixture {
@@ -56,3 +57,4 @@ public func compare(_ js: [Marker], _ sw: [Marker]) -> Comparison {
     c.swiftOnly = rest.map(\.id)
     return c
 }
+#endif

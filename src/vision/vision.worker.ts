@@ -1,5 +1,6 @@
 // 認識 Worker: OpenCV.js（約13MB）の読み込み、1フレームの処理、追跡エンジンの実行。
 // メインスレッドは描画と UI だけを受け持つ。
+import { BareReader, bareLoaded, loadBare } from "../aruco/bareRead";
 import { sightFrame } from "../track/sight";
 import { brightness, viewMetrics } from "./captureMetrics";
 import { slotsPlausible } from "../track/slotCheck";
@@ -342,6 +343,7 @@ const poolFor = (input: RefineInput): number => (input.parallel === false ? 0 : 
 async function parallelFeeder(refiner: Refiner, n = poolSize()): Promise<{ pool: DetectPool; feeder: ParallelFeeder } | null> {
   if (!n || typeof Worker === "undefined") return null;
   const cfg = refiner.pipelineConfig;
+  if (cfg.bare) return null; // 枠なしのシールは、前のフレームの続きで読む
   let pool: DetectPool | null = null;
   try {
     pool = new DetectPool(n, { scheme: stickerScheme(cfg.stickers), design: cfg.arucoDesign ?? "standard", thorough: cfg.arucoFineWindows ?? !!cfg.arucoThorough, quad: cfg.arucoQuad });
@@ -447,6 +449,7 @@ function motionOf(bitmap: ImageBitmap | VideoFrame): number {
 
 function pickFrame(): QueuedFrame | null {
   if (!queue.length) return null;
+  if (config.bare) return queue.shift()!; // 枠なしのシールは続きで読むので、撮った順に全部
   if (queue.length > 1) for (const f of queue) f.motion ??= motionOf(f.bitmap);
   let best = queue[queue.length - 1];
   for (const f of queue) if (f.motion !== undefined && best.motion !== undefined && f.motion < best.motion * STILLER) best = f;
@@ -547,6 +550,10 @@ function processLiveFrame(msg: QueuedFrame): void {
   const img = ctx!.getImageData(0, 0, w, h);
   if (vframe && msg.ref && frameTurn.update(msg.ref, sampleGray(img.data, w, h))) post({ type: "vframe-turn", turn: frameTurn.turn });
   const t1 = performance.now();
+  if (config.bare) {
+    liveBare(msg, img, t0, t1);
+    return;
+  }
   const result: FrameResult = cv || !wantCv ? processFrame(cv as CV, img, msg.t, focus?.length ? { ...config, focus } : config, memory) : { faces: [], quads: [] };
   const t2 = performance.now();
   const procMs = t2 - t0;
@@ -566,6 +573,40 @@ function processLiveFrame(msg: QueuedFrame): void {
     return;
   }
   deliver(msg.seq, { id: msg.id, t: msg.t, width: w, height: h, result, procMs, foreign: false, light, markers: liveMarkerList() });
+}
+
+// 枠なしのシール（Web 版。src/aruco/bareRead.ts）: 前のフレームの続きで読むので、補助の Worker には分けない（visionClient.ts）。読みは
+// Swift の読みと同じ形なので、下の processNativeLive と同じ決まりで面にする。使わないフレーム（層が回っている途中など）は、処理しなかったとして返す
+let bareLive: { key: string; reader: BareReader; live: NativeLive } | null = null;
+function liveBare(msg: QueuedFrame, img: ImageData, t0: number, t1: number): void {
+  const { width: w, height: h } = img;
+  let got: NativeLiveFrame | undefined;
+  if (bareLoaded()) {
+    const opts = { design: config.arucoDesign!, placement: config.placement, learn: config.bare!.learn, lens: config.lensFocal };
+    const key = JSON.stringify([w, h, opts]);
+    if (bareLive?.key !== key) bareLive = { key, reader: new BareReader(w, h, opts), live: new NativeLive(0) };
+    const d = bareLive.reader.stepRaw(img, msg.t);
+    if (d && opts.learn) post({ type: "bare-reads", data: d });
+    else if (d) got = bareLive.live.read(decodeLat(d))[0];
+  }
+  const t2 = performance.now();
+  const procMs = t2 - t0;
+  perf.busyMs += procMs;
+  perf.grabMs += t1 - t0;
+  perf.recMs += t2 - t1;
+  perf.frames++;
+  if (!got) {
+    post({ type: "frame-skipped", id: msg.id, seq: msg.seq });
+    if (msg.seq !== undefined) skipSeq(msg.seq);
+    return;
+  }
+  let light: { cube: number; frame: number } | undefined;
+  if (msg.t - lastLight >= LIGHT_EVERY_MS) {
+    lastLight = msg.t;
+    light = brightness(img, viewMetrics(got.result.faces.length ? sightFrame(msg.t, got.result) : undefined, w, h).box, 32);
+  }
+  const markers = got.markers.map((mk) => ({ id: mk.id, corners: mk.corners, side: mk.side }));
+  deliver(msg.seq, { id: msg.id, t: msg.t, width: w, height: h, result: got.result, procMs, foreign: false, light, markers });
 }
 
 // ライブも Swift の読みで回す（?nativelive=1。controller.startLiveReads → native-live）: 間引いて当てはめた面を読みにする（src/track/shape/nativeLive.ts）。
@@ -666,8 +707,20 @@ function trackInner(r: Recognized): void {
   post({ type: "frame", id: r.id, t: r.t, width: w, height: h, faces: result.faces, quads: result.quads, procMs: r.procMs, track, sight, pose, ...(r.foreign ? { foreign: true } : {}), ...(r.native ? { native: true } : {}), ...(dropped ? { dropped: true } : {}), ...(r.light ? { light: r.light } : {}), ...(r.markers ? { markers: r.markers } : {}), ...(fit !== undefined ? { fit } : {}) });
 }
 
-self.onmessage = async (event: MessageEvent<ToWorker>) => {
+// 枠なしのシールを読む解析は、読み（WebAssembly）を読み込んでから始める。その間に届いたメッセージも、届いた順のまま待たせる
+let bareWait: Promise<void> | null = null;
+self.onmessage = (event: MessageEvent<ToWorker>) => {
   const msg = event.data;
+  const bare = "input" in msg ? msg.input?.pipeline?.bare : undefined;
+  if (bare && !bareLoaded() && !bareWait)
+    bareWait = loadBare(bare.url)
+      .catch((e) => console.warn(e)) // 読み込めなければ、解析が理由つきで失敗する
+      .finally(() => (bareWait = null));
+  if (bareWait) void bareWait.then(() => handle(msg));
+  else void handle(msg);
+};
+
+const handle = async (msg: ToWorker) => {
   try {
     switch (msg.type) {
       case "init": {
@@ -686,6 +739,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
       }
       case "config":
         config = { ...config, ...msg.config };
+        if (config.bare && !bareLoaded()) loadBare(config.bare.url).catch((e) => post({ type: "bare-failed", message: errorMessage(e) }));
         return;
       case "live-fit":
         liveFit = msg.on ? (liveFit ?? new LiveFitter()) : null;
