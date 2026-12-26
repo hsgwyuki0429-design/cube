@@ -13,7 +13,7 @@ private final class Reader {
     var pair: LayerPair
     var out: [Double] = []
 
-    init(_ w: Int, _ h: Int, focal: Double, centers: Bool, markerScale: Double, shutter: Double, placement: [Double]?, learn: Bool) {
+    init(_ w: Int, _ h: Int, focal: Double, centers: Bool, codes: [Int], markerScale: Double, shutter: Double, placement: [Double]?, learn: Bool) {
         self.w = w
         self.h = h
         rgba = .allocate(capacity: w * h * 4)
@@ -23,8 +23,8 @@ private final class Reader {
         o.cell = MARKER_SIDE / markerScale / 3
         o.shutter = shutter
         let cam = LatticeCamera(f: focal, cx: Double(w) / 2, cy: Double(h) / 2)
-        follower = PatternFollower(cam: cam, reader: PatternReader(centers: centers, options: o, placement: placement))
-        learner = learn ? PatternLearner(centers: centers, cell: o.cell) : nil
+        follower = PatternFollower(cam: cam, reader: PatternReader(centers: centers, codes: codes, options: o, placement: placement))
+        learner = learn ? PatternLearner(centers: centers, codes: codes, cell: o.cell) : nil
         pair = LayerPair(cam: cam)
         if centers { detector = nil } else {
             let d = LiveDetector(shrinkSide: .infinity)
@@ -99,9 +99,9 @@ nonisolated(unsafe) private let table = UnsafeMutablePointer<Double>.allocate(ca
 /// 貼った位置の表（54 × 3）を書く所。start の前に書く
 @_expose(wasm, "placement") public func placementAt() -> UnsafeMutablePointer<Double> { table }
 
-/// 読み始める。戻り: 画像（RGBA。w × h × 4 バイト）を書く所
-@_expose(wasm, "start") public func start(_ w: Int32, _ h: Int32, _ focal: Double, _ centers: Int32, _ markerScale: Double, _ shutter: Double, _ placed: Int32, _ learn: Int32) -> UnsafeMutablePointer<UInt8> {
-    let r = Reader(Int(w), Int(h), focal: focal, centers: centers != 0, markerScale: markerScale, shutter: shutter, placement: placed != 0 ? (0..<162).map { table[$0] } : nil, learn: learn != 0)
+/// 読み始める。kind: 0 = センターだけ枠あり・1 = 全部枠なし・2 = 全部枠なしで 54 枚とも違う形（design.ts の bare）。戻り: 画像（RGBA。w × h × 4 バイト）を書く所
+@_expose(wasm, "start") public func start(_ w: Int32, _ h: Int32, _ focal: Double, _ kind: Int32, _ markerScale: Double, _ shutter: Double, _ placed: Int32, _ learn: Int32) -> UnsafeMutablePointer<UInt8> {
+    let r = Reader(Int(w), Int(h), focal: focal, centers: kind != 0, codes: kind == 2 ? ALL54_CODES : BARE54_CODES, markerScale: markerScale, shutter: shutter, placement: placed != 0 ? (0..<162).map { table[$0] } : nil, learn: learn != 0)
     reader = r
     return r.rgba
 }

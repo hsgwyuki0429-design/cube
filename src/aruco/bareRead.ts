@@ -19,7 +19,7 @@ interface Exports {
   memory: WebAssembly.Memory;
   _initialize(): void;
   placement(): number;
-  start(w: number, h: number, focal: number, centers: number, markerScale: number, shutter: number, placed: number, learn: number): number;
+  start(w: number, h: number, focal: number, kind: number, markerScale: number, shutter: number, placed: number, learn: number): number;
   step(t: number, focal: number): number;
   result(): number;
 }
@@ -78,6 +78,7 @@ function wasi(mem: () => WebAssembly.Memory): Record<string, (...a: number[]) =>
 // 露光がコマの間隔に占める割合（PatternOptions.shutter）。ブラウザのカメラでは分からないので、明るい部屋の 60fps（1/120 秒前後）とみなす
 const SHUTTER = 0.5;
 const FOCAL_EVERY = 30;
+const KIND = { "but-centers": 0, all: 1, all54: 2 }; // CubeWeb.swift の start の kind
 
 // 読めたシールを、面の組み立て（cube.ts）に渡す形に。大きさは Swift が今のシール（13.4mm）に直してある。色は確かめない（番号の色のまま渡す）
 const SAME_SIZE: StickerDesign = { ...STANDARD_DESIGN, anyLight: true };
@@ -116,7 +117,7 @@ export class BareReader {
     // 貼った位置を覚える間は焦点距離を決められない（どんな角度に貼ってあるか分からない）ので、スマホの 1 倍のふつうの値で。lens: 分かっているレンズの値（長辺 = 1。PipelineConfig.lensFocal）
     this.f = opts.focal ?? (opts.lens ?? (opts.learn ? 0.76 : 0.85)) * Math.max(width, height);
     if (opts.placement) new Float64Array(mem.buffer, this.x.placement(), 162).set(opts.placement);
-    this.at = this.x.start(width & ~1, height & ~1, this.f, d.bare === "all" ? 1 : 0, markerScale(d), opts.shutter ?? SHUTTER, opts.placement ? 1 : 0, opts.learn ? 1 : 0);
+    this.at = this.x.start(width & ~1, height & ~1, this.f, KIND[d.bare ?? "all"], markerScale(d), opts.shutter ?? SHUTTER, opts.placement ? 1 : 0, opts.learn ? 1 : 0);
   }
 
   step(img: PixelSource, t: number): LatFrame | null {

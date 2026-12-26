@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { BareReader, setBareModule } from "../src/aruco/bareRead";
 import { type Pose, expRot, mulRR, orthonormal } from "../src/track/shape/fit";
+import { ALL54_CODES, BARE54_CODES } from "../src/aruco/codes";
 import { drawBare } from "./bareCube";
 
 const WASM = "public/cube-read.wasm";
@@ -25,14 +26,14 @@ describe.skipIf(!existsSync(WASM) && !process.env.CI)("枠なしのシール（W
     expect(last!.out.pose).toBeTruthy();
     expect(r.step(drawBare(W, H, F, pose(5)), 0)).toBeNull(); // 時刻が戻ったコマ
   });
-  it("ばらばらの角度に貼ったシールは、覚える間の読みで読め、位置を渡せばふだんの読みでも読める", () => {
+  it.each([["mm67n", BARE54_CODES], ["mm67a", ALL54_CODES]] as const)("%s: ばらばらの角度に貼ったシールは、覚える間の読みで読め、位置を渡せばふだんの読みでも読める", (design, codes) => {
     const at = Array.from({ length: 54 }, (_, id) => [0.03 * Math.sin(id * 7), 0.03 * Math.cos(id * 5), ((((id * 47) % 360) - 180) * Math.PI) / 180]).flat();
-    const learn = new BareReader(W, H, { design: "mm67n", learn: true });
-    const read = new BareReader(W, H, { design: "mm67n", placement: at });
+    const learn = new BareReader(W, H, { design, learn: true });
+    const read = new BareReader(W, H, { design, placement: at });
     let got = 0;
     let used = 0;
     for (let k = 0; k < 8; k++) {
-      const img = drawBare(W, H, F, pose(k), at);
+      const img = drawBare(W, H, F, pose(k), at, codes);
       got = learn.step(img, k * 40)!.markers.length || got; // 間を空けて読む
       used = read.step(img, k * 40)!.markers.length;
     }

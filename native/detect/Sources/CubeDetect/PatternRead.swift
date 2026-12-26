@@ -20,7 +20,7 @@ public struct PatternOptions {
     /// 予測から離れた答えの減点（点の数の 2 乗に掛ける）
     public var far = 0.003
     /// 明るい所と暗い所の差の下限
-    public var contrast = 18.0
+    public var contrast = 10.0
     /// 露光がコマの間隔に占める割合（ぶれの長さ）
     public var shutter = 0.7
     /// 青い面は、模様の暗いマスを白で刷ってある
@@ -78,8 +78,8 @@ public final class PatternReader {
     }
 
     /// センターだけ枠あり（centers: false）か、全部枠なし（true）
-    public convenience init(centers: Bool, options: PatternOptions, placement: [Double]? = nil) {
-        self.init(ids: (0..<54).filter { centers || markerKind($0) != 2 }, codes: BARE54_CODES, options: options, placement: placement)
+    public convenience init(centers: Bool, codes: [Int] = BARE54_CODES, options: PatternOptions, placement: [Double]? = nil) {
+        self.init(ids: (0..<54).filter { centers || markerKind($0) != 2 }, codes: codes, options: options, placement: placement)
     }
 
     /// マス s に ID のシールがあるときの印刷の向き（マスの四隅の番号で何回ずれるか）。センターは決まらないので 0
@@ -447,14 +447,24 @@ public final class PatternReader {
         return v.sum()
     }
 
-    /// ずれ (ox, oy) のときの 25 マスの明るさ（横の並びは見本と同じ）と、一様な明るさと傾きの分を除いた大きさ + ざらつき（点の明るさ 1 の分）
-    @inline(__always) private static func cells(_ b: UnsafePointer<Float>, _ ox: Int, _ oy: Int) -> Cells {
+    // 25 マスのうち、模様のまわりの 16 マス
+    private static let rimA = SIMD8<Float>(1, 1, 1, 1, 1, 1, 0, 0) .> 0, rimC = SIMD8<Float>(0, 1, 1, 0, 0, 0, 1, 1) .> 0, rimD = SIMD8<Float>(0, 0, 0, 1, 1, 1, 1, 1) .> 0
+
+    /// ずれ (ox, oy) のときの 25 マスの明るさ（横の並びは見本と同じ）と、一様な明るさと傾きの分を除いた大きさ + ざらつき（点の明るさ 1 の分）。
+    /// 模様のまわりにはシールの外の本体も写り、刷った色が本体の色と違うと、そこだけ明るさが変わって見本と合わない。まわりの明るさは、模様の中でいちばん明るいマスまでにする（white: いちばん暗いマスから）
+    @inline(__always) private static func cells(_ b: UnsafePointer<Float>, _ ox: Int, _ oy: Int, white: Bool) -> Cells {
         let q = b + oy * 48 + ox, R = 3 * 48
         let q1 = q + R, q2 = q1 + R, q3 = q2 + R, q4 = q3 + R
-        let a = SIMD8<Float>(q[0], q[3], q[6], q[9], q[12], q1[0], q1[3], q1[6])
-        let c = SIMD8<Float>(q1[9], q1[12], q2[0], q2[3], q2[6], q2[9], q2[12], q3[0])
-        let d = SIMD8<Float>(q3[3], q3[6], q3[9], q3[12], q4[0], q4[3], q4[6], q4[9])
-        let l: Float = q4[12]
+        var a = SIMD8<Float>(q[0], q[3], q[6], q[9], q[12], q1[0], q1[3], q1[6])
+        var c = SIMD8<Float>(q1[9], q1[12], q2[0], q2[3], q2[6], q2[9], q2[12], q3[0])
+        var d = SIMD8<Float>(q3[3], q3[6], q3[9], q3[12], q4[0], q4[3], q4[6], q4[9])
+        var l: Float = q4[12]
+        let inner = SIMD8<Float>(a[6], a[7], c[0], c[3], c[4], c[5], d[0], d[1])
+        let ground: Float = white ? min(inner.min(), d[2]) : max(inner.max(), d[2]), g = SIMD8<Float>(repeating: ground)
+        a.replace(with: g, where: (white ? a .< g : a .> g) .& rimA)
+        c.replace(with: g, where: (white ? c .< g : c .> g) .& rimC)
+        d.replace(with: g, where: (white ? d .< g : d .> g) .& rimD)
+        l = white ? max(l, ground) : min(l, ground)
         let all: SIMD8<Float> = a + c + d
         let m: Float = all.sum() + l
         var x: SIMD8<Float> = a * PatternReader.acrossA
@@ -490,15 +500,16 @@ public final class PatternReader {
             most[ci] = 0
             sign[ci] = options.whiteOnBlue && cand[ci].id >= 45 ? 1 : -1
         }
+        let both = options.whiteOnBlue && which.contains { cand[$0].id >= 45 }
         box.withUnsafeBufferPointer { b in T.withUnsafeBufferPointer { tb in norm.withUnsafeBufferPointer { nb in most.withUnsafeMutableBufferPointer { mo in sign.withUnsafeBufferPointer { sg in
             for oy in stride(from: at.1 - r, through: at.1 + r, by: by) where oy >= 0 && oy <= 2 * reach { for ox in stride(from: at.0 - r, through: at.0 + r, by: by) where ox >= 0 && ox <= 2 * reach {
-                let S = PatternReader.cells(b.baseAddress!, ox, oy)
+                let S = PatternReader.cells(b.baseAddress!, ox, oy, white: false), W = both ? PatternReader.cells(b.baseAddress!, ox, oy, white: true) : S
                 let away = (ox - reach) * (ox - reach) + (oy - reach) * (oy - reach)
                 let less: Float = far * Float(away)
                 for ci in which {
-                    let d: Float = PatternReader.dot(tb.baseAddress! + ci * 4, S) * sg[ci]
+                    let d: Float = sg[ci] > 0 ? PatternReader.dot(tb.baseAddress! + ci * 4, W) : -PatternReader.dot(tb.baseAddress! + ci * 4, S)
                     if d <= 0 { continue }
-                    let r: Float = d * d / (S.n * nb[ci]) - less
+                    let r: Float = d * d / ((sg[ci] > 0 ? W.n : S.n) * nb[ci]) - less
                     if r <= mo[ci] { continue }
                     mo[ci] = r
                     spotOf[ci] = (ox - reach, oy - reach, d / nb[ci])

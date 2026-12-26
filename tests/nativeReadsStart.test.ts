@@ -67,6 +67,7 @@ describe("startNativeReads", () => {
     expect(small.markerScale).toBeCloseTo(13.44 / 6.7, 5);
     // 枠なし（模様だけ）
     expect((await ask("mm67n")).bare).toBe("all");
+    expect((await ask("mm67a")).bare).toBe("all54");
     const bare = await ask("mm67c");
     expect(bare.bare).toBe("but-centers");
     expect(bare.markerScale).toBeCloseTo(13.44 / 6.7, 5);

@@ -261,15 +261,20 @@ final class PatternTests: XCTestCase {
             (x, y) = (cs * dx + sn * dy, cs * dy - sn * dx)
         }
         let u = Int(((x / side + 0.5) * 3).rounded(.down)), v = Int(((y / side + 0.5) * 3).rounded(.down))
-        let face: UInt8 = s / 9 == 5 ? 110 : 200
+        let body: UInt8 = s / 9 == 5 ? 110 : 200, face = printed && max(abs(x), abs(y)) < 0.59 * side ? ground[s / 9] : body
         guard u >= 0, u < 3, v >= 0, v < 3 else { return face }
-        return (BARE54_CODES[s] >> (v * 3 + u)) & 1 == 1 ? face : s / 9 == 5 ? 235 : 40
+        return (codes[s] >> (v * 3 + u)) & 1 == 1 ? face : s / 9 == 5 ? 235 : 40
     }
 
+    /// 塗る模様
+    private var codes = BARE54_CODES
     /// 貼った位置と角度（ID ごとに 右・下・時計回り）。nil なら真ん中にまっすぐ
     private var table: [Double]?
     /// 面の色（U R F D L B の CbCr）
     private let tint: [(UInt8, UInt8)] = [(128, 128), (110, 200), (100, 70), (30, 140), (50, 175), (190, 100)]
+    /// 刷ったシールの地の色が、本体の色と違う（実物の写真の比。緑と赤は暗く、青は明るい）。シールは模様より少し大きい
+    private var printed = false
+    private let ground: [UInt8] = [200, 155, 104, 182, 163, 134]
 
     /// 画像（rotated: ネイティブ版と同じ横のバッファ）と、枠ありのマーカー
     private func shoot(_ pose: LatticePose, _ turn: LatticeTurn?, rotated: Bool) -> (y: [UInt8], uv: [UInt8], markers: [LatticeMarker], truth: [Int: [Double]]) {
@@ -352,6 +357,11 @@ final class PatternTests: XCTestCase {
     func testRotatedBuffer() { run(rotated: true, turning: 0) }
     func testTurning() { run(rotated: false, turning: 0.12) }
     func testNoFrames() { run(rotated: true, turning: 0.12, centers: true) }
+    func testPrintedColors() {
+        printed = true
+        run(rotated: true, turning: 0.12, centers: true)
+        testAnyAngle()
+    }
 
     /// 1 コマずつ通して、読めた割合（斜めすぎないマスのうち）。pose が nil のコマは何も写っていない
     private func follow(_ frames: [(pose: LatticePose?, turn: LatticeTurn?)]) -> [Double] {
@@ -439,7 +449,16 @@ final class PatternTests: XCTestCase {
     }
 
     /// ばらばらの角度に貼ったシール: 揃えたキューブを見せると写ったままの四隅が読め、その位置と角度を渡せば、ふだんの読みでも読める
-    func testAnyAngle() {
+    func testAnyAngle() { anyAngle() }
+
+    /// 54 枚とも違う形の模様でも同じ
+    func testAnyAngleAll54() {
+        codes = ALL54_CODES
+        defer { codes = BARE54_CODES }
+        anyAngle()
+    }
+
+    private func anyAngle() {
         var t: [Double] = []
         for id in 0..<54 {
             let x = Double(id), deg = Double((id * 47) % 360 - 180)
@@ -447,10 +466,10 @@ final class PatternTests: XCTestCase {
         }
         table = t
         defer { table = nil }
-        let learner = PatternLearner(centers: true, cell: side / 3)
+        let learner = PatternLearner(centers: true, codes: codes, cell: side / 3)
         var o = PatternOptions()
         o.cell = side / 3
-        let follower = PatternFollower(cam: cam, reader: PatternReader(centers: true, options: o, placement: t))
+        let follower = PatternFollower(cam: cam, reader: PatternReader(centers: true, codes: codes, options: o, placement: t))
         let R0 = mulRR(expRot([0.6, 0, 0]), expRot([0, 0.75, 0])), h = MARKER_SIDE / 2 // 3 つの面が見える向き
         var learned = 0, read = 0, all = 0
         for k in 0..<8 {
@@ -468,9 +487,9 @@ final class PatternTests: XCTestCase {
                 let pl = PatternReader.plane(m.id, cam, pose, nil), a = t[m.id * 3 + 2]
                 // 何回か回しても同じ模様は、どれか 1 つと合えばよい
                 var far = Double.infinity
-                var turned = BARE54_CODES[m.id]
+                var turned = codes[m.id]
                 for q in 0..<4 {
-                    if turned == BARE54_CODES[m.id] {
+                    if turned == codes[m.id] {
                         let b = a + Double(q) * Double.pi / 2, cs = cos(b), sn = sin(b)
                         var most = 0.0
                         for (i, p) in [(-h, -h), (h, -h), (h, h), (-h, h)].enumerated() {
