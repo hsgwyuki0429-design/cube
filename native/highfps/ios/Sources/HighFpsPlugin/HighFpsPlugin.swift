@@ -166,7 +166,7 @@ public class HighFpsPlugin: CAPPlugin, CAPBridgedPlugin {
         let focal = call.getDouble("focal") ?? given ?? byFov
         // JS の数は整数のことも小数のこともある
         let placement = (call.getArray("placement") as [Any]?)?.compactMap { ($0 as? NSNumber)?.doubleValue }
-        let r = NativeReader(focal: focal, threads: call.getInt("threads") ?? 2, maxInflight: call.getInt("maxInflight") ?? 6, quads: call.getBool("quads") ?? false, markerScale: call.getDouble("markerScale") ?? 1, blueBody: call.getBool("blueBody") ?? false, bare: call.getString("bare"), placement: placement)
+        let r = NativeReader(focal: focal, threads: call.getInt("threads") ?? 2, maxInflight: call.getInt("maxInflight") ?? 6, quads: call.getBool("quads") ?? false, markerScale: call.getDouble("markerScale") ?? 1, blueBody: call.getBool("blueBody") ?? false, bare: call.getString("bare"), placement: placement, learn: call.getBool("learn") ?? false)
         FrameServer.shared.reader = r
         c.frameHook = { buf, t in r.offer(buf, t) }
         var out: [String: Any] = ["focal": focal, "fov": fov, "focalByFov": byFov, "width": c.chosen.height, "height": c.chosen.width, "fps": c.chosen.fps]

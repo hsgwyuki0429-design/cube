@@ -1,7 +1,7 @@
 // 設定の「開発・試し用」: 書き出し・スマートキューブ・ネイティブ版の試し（ふだんは触らない）
 import { useState } from "preact/hooks";
 import { LIGHTS, type Light, SHOTS, type Shot, TRIAL_LOOKS, TRIAL_SOLVES, type TrialRow, camTrial, chosenLook, lookLabel, lookName, lookParts, setChosenLook, setTrialOn, trialTable } from "../app/camLook";
-import { SMALL_DESIGNS, chosenSticker, designOf, setChosenSticker } from "../aruco/design";
+import { SMALL_DESIGNS, chosenSticker, setChosenSticker } from "../aruco/design";
 import { controller } from "../app/controller";
 import { isNative } from "../native/highFps";
 import { nativeCamOn, nativeViewOn, setNativeCamOn, setNativeViewOn } from "../native/nativeCamera";
@@ -55,15 +55,7 @@ function StickerCard() {
           ))}
         </select>
       </Field>
-      {isNative() &&
-        (designOf(size).bare ? (
-          // 枠のない模様は決まった向きの見本とだけ比べるので（PatternRead.swift）、貼った角度を覚えられない
-          <Field group label="貼った位置を覚える" desc="枠なしのシールでは、まだ使えません。決まりの向きで、マスの真ん中にまっすぐ貼ってください（傾き 10°・ずれ 1mm くらいまでは、そのままで読める見込みです）">
-            {null}
-          </Field>
-        ) : (
-          <PlaceLearn key={size} />
-        ))}
+      {isNative() && <PlaceLearn key={size} />}
     </Card>
   );
 }

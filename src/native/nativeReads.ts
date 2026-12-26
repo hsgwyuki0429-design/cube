@@ -4,7 +4,7 @@
 // 時刻は撮影時刻（ホストの時計の ms）。アプリの時間軸には offsetMs を足す: 描いた時刻 − 撮影時刻 のいちばん小さい値（描くまでの遅れが
 // いちばん短いフレーム。書き出しのネイティブの録画と同じ合わせ方: src/ui/bundleExport.ts の nativeOf）
 import { STICKERS, designOf, markerScale } from "../aruco/design";
-import { placementNow } from "../aruco/placed";
+import { placementNow, placementPaused } from "../aruco/placed";
 import { HighFps, type NativeReadStats, isNative } from "./highFps";
 import { decodeLat, turnLat } from "../track/shape/latticeWire";
 import type { NativeStream } from "./nativeCamera";
@@ -142,7 +142,7 @@ export async function startNativeReads(ns: NativeStream): Promise<NativeReads | 
     const design = designOf(STICKERS.arucoDesign);
     const scale = markerScale(design);
     const placement = placementNow();
-    info = await HighFps.readStart({ ...(latticeQuadsOn(true) ? { quads: true } : {}), ...(scale !== 1 ? { markerScale: scale, blueBody: true } : {}), ...(design.bare ? { bare: design.bare } : {}), ...(placement ? { placement } : {}) });
+    info = await HighFps.readStart({ ...(latticeQuadsOn(true) ? { quads: true } : {}), ...(scale !== 1 ? { markerScale: scale, blueBody: true } : {}), ...(design.bare ? { bare: design.bare, ...(placementPaused() ? { learn: true } : {}) } : {}), ...(placement ? { placement } : {}) });
   } catch (e) {
     console.warn("Swift の読みを始められませんでした", e);
     return null;

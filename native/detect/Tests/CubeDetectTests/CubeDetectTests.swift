@@ -254,17 +254,27 @@ final class PatternTests: XCTestCase {
     lazy var cam = LatticeCamera(f: 900, cx: 320, cy: 240)
     let side = MARKER_SIDE / 2 // 6.7mm
     // マス s（シールの ID も s）の暗さを、点 (x, y)（真ん中から・マスの間隔 = 1）で
-    private func ink(_ s: Int, _ x: Double, _ y: Double) -> UInt8 {
+    private func ink(_ s: Int, _ x0: Double, _ y0: Double) -> UInt8 {
+        var (x, y) = (x0, y0)
+        if let t = table {
+            let dx = x0 - t[s * 3], dy = y0 - t[s * 3 + 1], cs = cos(t[s * 3 + 2]), sn = sin(t[s * 3 + 2])
+            (x, y) = (cs * dx + sn * dy, cs * dy - sn * dx)
+        }
         let u = Int(((x / side + 0.5) * 3).rounded(.down)), v = Int(((y / side + 0.5) * 3).rounded(.down))
         let face: UInt8 = s / 9 == 5 ? 110 : 200
         guard u >= 0, u < 3, v >= 0, v < 3 else { return face }
         return (BARE54_CODES[s] >> (v * 3 + u)) & 1 == 1 ? face : s / 9 == 5 ? 235 : 40
     }
 
+    /// 貼った位置と角度（ID ごとに 右・下・時計回り）。nil なら真ん中にまっすぐ
+    private var table: [Double]?
+    /// 面の色（table があるとき。U R F D L B の CbCr）
+    private let tint: [(UInt8, UInt8)] = [(128, 128), (110, 200), (100, 70), (30, 140), (50, 175), (190, 100)]
+
     /// 画像（rotated: ネイティブ版と同じ横のバッファ）と、枠ありのマーカー
-    private func shoot(_ pose: LatticePose, _ turn: LatticeTurn?, rotated: Bool) -> (y: [UInt8], markers: [LatticeMarker], truth: [Int: [Double]]) {
+    private func shoot(_ pose: LatticePose, _ turn: LatticeTurn?, rotated: Bool) -> (y: [UInt8], uv: [UInt8], markers: [LatticeMarker], truth: [Int: [Double]]) {
         let w = rotated ? H : W, h = rotated ? W : H
-        var Y = [UInt8](repeating: 30, count: w * h)
+        var Y = [UInt8](repeating: 30, count: w * h), uv = [UInt8](repeating: 128, count: w * h / 2)
         let P = SlotProj()
         P.project(cam, Rigid(pose), turn)
         var ms: [LatticeMarker] = []
@@ -290,10 +300,12 @@ final class PatternTests: XCTestCase {
                 let u = Int((cam.cx + cam.f * (r[0] + pose.t[0]) / z).rounded()), v = Int((cam.cy + cam.f * (r[1] + pose.t[1]) / z).rounded())
                 if u < 0 || v < 0 || u >= W || v >= H { continue }
                 // 当てはめの (u, v) = バッファの (v, 高さ − 1 − u)
-                Y[rotated ? (h - 1 - u) * w + v : v * w + u] = ink(s, x, y)
+                let (px, py) = rotated ? (v, h - 1 - u) : (u, v)
+                Y[py * w + px] = ink(s, x, y)
+                if table != nil { (uv[py / 2 * w + px / 2 * 2], uv[py / 2 * w + px / 2 * 2 + 1]) = Y[py * w + px] == 40 ? (128, 128) : tint[s / 9] }
             } }
         }
-        return (Y, ms, truth)
+        return (Y, uv, ms, truth)
     }
 
     /// centers: センターも枠なし（枠ありのマーカーは 1 枚もないので、最初の姿勢はかたまりの並びから）
@@ -339,6 +351,64 @@ final class PatternTests: XCTestCase {
     func testRotatedBuffer() { run(rotated: true, turning: 0) }
     func testTurning() { run(rotated: false, turning: 0.12) }
     func testNoFrames() { run(rotated: true, turning: 0.12, centers: true) }
+
+    /// ばらばらの角度に貼ったシール: 揃えたキューブを見せると写ったままの四隅が読め、その位置と角度を渡せば、ふだんの読みでも読める
+    func testAnyAngle() {
+        var t: [Double] = []
+        for id in 0..<54 {
+            let x = Double(id), deg = Double((id * 47) % 360 - 180)
+            t += [0.03 * sin(x * 7), 0.03 * cos(x * 5), deg * Double.pi / 180]
+        }
+        table = t
+        defer { table = nil }
+        let learner = PatternLearner(centers: true, cell: side / 3)
+        var o = PatternOptions()
+        o.cell = side / 3
+        let follower = PatternFollower(cam: cam, reader: PatternReader(centers: true, options: o, placement: t))
+        let R0 = mulRR(expRot([0.6, 0, 0]), expRot([0, 0.75, 0])), h = MARKER_SIDE / 2 // 3 つの面が見える向き
+        var learned = 0, read = 0, all = 0
+        for k in 0..<8 {
+            let pose = LatticePose(R: orthonormal(mulRR(expRot([0.01 * Double(k), 0.015 * Double(k), 0]), R0)), t: [0.1 + 0.01 * Double(k), 0, 11])
+            let s = shoot(pose, nil, rotated: true)
+            let (raw, ms) = s.y.withUnsafeBufferPointer { y in s.uv.withUnsafeBufferPointer { c in
+                let img = YUVImage(y: y.baseAddress!, yRow: H, uv: c.baseAddress!, uvRow: H, width: H, height: W)
+                return (learner.step(Double(k) * 40, img, cam, [], rotated: true), follower.step(Double(k) * 40, img, [], rotated: true))
+            } }
+            if k < 4 { continue }
+            all += s.truth.count
+            for m in raw {
+                guard s.truth[m.id] != nil else { XCTFail("見えない \(m.id) を読んだ"); continue }
+                learned += 1
+                let pl = PatternReader.plane(m.id, cam, pose, nil), a = t[m.id * 3 + 2]
+                // 何回か回しても同じ模様は、どれか 1 つと合えばよい
+                var far = Double.infinity
+                var turned = BARE54_CODES[m.id]
+                for q in 0..<4 {
+                    if turned == BARE54_CODES[m.id] {
+                        let b = a + Double(q) * Double.pi / 2, cs = cos(b), sn = sin(b)
+                        var most = 0.0
+                        for (i, p) in [(-h, -h), (h, -h), (h, h), (-h, h)].enumerated() {
+                            let x = t[m.id * 3] + cs * p.0 - sn * p.1, y = t[m.id * 3 + 1] + sn * p.0 + cs * p.1
+                            let e = pl.at(x, y)
+                            most = max(most, hypot(e.0 - m.corners[2 * i], e.1 - m.corners[2 * i + 1]))
+                        }
+                        far = min(far, most)
+                    }
+                    var next = 0
+                    for i in 0..<9 where (turned >> i) & 1 == 1 { next |= 1 << (i % 3 * 3 + 2 - i / 3) }
+                    turned = next
+                }
+                XCTAssertLessThan(far, 7, "\(k) \(m.id)")
+            }
+            for m in ms {
+                guard let c = s.truth[m.id] else { XCTFail("見えない \(m.id) を読んだ"); continue }
+                read += 1
+                for i in 0..<8 { XCTAssertEqual(m.corners[i], c[i], accuracy: 2, "\(k) \(m.id)") }
+            }
+        }
+        XCTAssertGreaterThan(Double(learned), 0.7 * Double(all))
+        XCTAssertGreaterThan(Double(read), 0.7 * Double(all))
+    }
 
     func testPieceTurnHome() {
         for s in 0..<54 where markerKind(s) != 2 { XCTAssertEqual(PatternReader.pieceTurn(s, s), 0) }

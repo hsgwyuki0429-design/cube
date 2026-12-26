@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { controller } from "../app/controller";
 import { PRINT_COLORS } from "../aruco/palette";
-import { chosenSticker } from "../aruco/design";
+import { chosenSticker, designOf } from "../aruco/design";
 import { type Placed, savePlacement, savedPlacement } from "../aruco/placed";
 import { decodeLat } from "../track/shape/latticeWire";
 import { LEARN_NEED, type LearnFrame, PlacementCollector, learnPlacement } from "../track/shape/placement";
@@ -53,6 +53,9 @@ function draw(c: HTMLCanvasElement, f: LearnFrame | null, counts: Int32Array): v
   ctx.globalAlpha = 1;
 }
 
+// 枠なしのシールは、どこに何があるかを揃った形から知る（native/detect の PatternLearn.swift）ので、揃えて見せてもらう
+const bareNow = (): boolean => !!designOf(chosenSticker()).bare;
+
 type Step = { at: "idle"; note?: string } | { at: "starting" } | { at: "show"; ready: number } | { at: "fit"; pct: number };
 
 export function PlaceLearn() {
@@ -88,9 +91,10 @@ export function PlaceLearn() {
       const fs = decodeLat(d, raw.reads.offsetMs());
       for (const f of fs) r.got.add({ t: f.t, cam: { ...f.cam }, markers: f.markers });
       const now = performance.now();
-      if (now - shown < 60 || !fs.length || !canvas.current) return;
+      const seen = fs.findLast((f) => f.markers.length); // 枠なしの読みは間を空けるので、読んでいないフレームが混じる
+      if (now - shown < 60 || !seen || !canvas.current) return;
       shown = now;
-      draw(canvas.current, fs[fs.length - 1], r.got.counts);
+      draw(canvas.current, seen, r.got.counts);
       const ready = r.got.ready;
       setStep((s) => (s.at === "show" && s.ready === ready ? s : { at: "show", ready }));
       if (ready === 54) void finish();
@@ -120,7 +124,7 @@ export function PlaceLearn() {
     const { placement, seen, used } = s.value;
     const learned = seen.reduce((n, c) => n + (c >= 3 ? 1 : 0), 0);
     if (used < MIN_USED || learned < MIN_READY) {
-      setStep({ at: "idle", note: "うまく覚えられませんでした（前のままです）。シールの大きさの選び方を確かめて、明るい所でゆっくり見せてください" });
+      setStep({ at: "idle", note: `うまく覚えられませんでした（前のままです）。シールの大きさの選び方を確かめて、${bareNow() ? "揃えたキューブを、" : ""}明るい所でゆっくり見せてください` });
     } else {
       const p: Placed = { sticker: chosenSticker(), table: Array.from(placement), learned, date: new Date().toISOString() };
       savePlacement(p);
@@ -144,7 +148,7 @@ export function PlaceLearn() {
 
   if (step.at === "idle")
     return (
-      <Field group label="貼った位置を覚える" desc={step.note ?? (saved ? placedText(saved) : "シールが真ん中からずれていても、どんな角度に貼ってあっても読めるように、1 枚ずつの位置と角度を覚えます（貼るマスは決まりどおりに）。押したら、キューブをゆっくり回して全部の面をカメラに見せてください（層は回さない）")}>
+      <Field group label="貼った位置を覚える" desc={step.note ?? (saved ? placedText(saved) : "シールが真ん中からずれていても、どんな角度に貼ってあっても読めるように、1 枚ずつの位置と角度を覚えます（貼るマスは決まりどおりに）。" + (bareNow() ? "先にキューブを揃えてください。" : "") + "押したら、キューブをゆっくり回して全部の面をカメラに見せてください（層は回さない）")}>
         <span class="btn-row">
           {saved && (
             <button class="btn" onClick={forget}>
@@ -162,7 +166,7 @@ export function PlaceLearn() {
     <Field
       group
       label="貼った位置を覚える"
-      desc={step.at === "starting" ? "カメラを始めています…" : step.at === "fit" ? `位置を決めています… ${step.pct}%` : `${step.ready} / 54 枚。右の図が全部濃くなるまで、ゆっくり向きを変えて見せてください（層は回さない）`}
+      desc={step.at === "starting" ? "カメラを始めています…" : step.at === "fit" ? `位置を決めています… ${step.pct}%` : `${step.ready} / 54 枚。${bareNow() ? "揃えたキューブで、" : ""}右の図が全部濃くなるまで、ゆっくり向きを変えて見せてください（層は回さない）`}
     >
       <span class="btn-row">
         {step.at === "show" && step.ready >= MIN_READY && (

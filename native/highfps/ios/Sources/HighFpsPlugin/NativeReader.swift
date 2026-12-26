@@ -31,6 +31,7 @@ final class NativeReader {
     private var tracker: LatticeTracker?
     // 枠なしの模様を読む（自分の当てはめを持ち、それをそのまま読みの当てはめに使う）
     private let bare: PatternReader?
+    private let learner: PatternLearner? // 枠なしのシールの「貼った位置を覚える」間だけ
     private let noFrames: Bool // 枠ありのシールが 1 枚もない（検出をしない）
     private var follower: PatternFollower?
     // ID の読めない四角も渡す 2 つ目の当てはめ（quads のとき）。答えは見えた通りの 3D だけに使う（JS の RefineInput.latticeQuads）
@@ -51,7 +52,8 @@ final class NativeReader {
     /// blueBody: 青い面に外のふちがないシールも読む（LiveDetector.blueBody）
     /// bare: 枠なしの模様だけのシール（"but-centers" = センターだけ枠あり、"all" = 全部。PatternRead.swift。模様の一辺は枠ありの枠の外側と同じ）
     /// placement: シールの貼った位置（LiveDetector.placement）
-    init(focal: Double, threads: Int, maxInflight: Int, quads: Bool = false, markerScale: Double = 1, blueBody: Bool = false, bare: String? = nil, placement: [Double]? = nil) {
+    /// learn: 枠なしのシールの貼った位置を覚える間（揃えたキューブを、角度を限らずに読む。PatternLearn.swift）。当てはめはしない
+    init(focal: Double, threads: Int, maxInflight: Int, quads: Bool = false, markerScale: Double = 1, blueBody: Bool = false, bare: String? = nil, placement: [Double]? = nil, learn: Bool = false) {
         self.focal = focal
         self.maxInflight = max(1, maxInflight)
         self.quads = quads
@@ -60,7 +62,11 @@ final class NativeReader {
             var o = PatternOptions()
             o.cell = MARKER_SIDE / markerScale / 3
             self.bare = PatternReader(centers: bare == "all", options: o, placement: placement)
-        } else { self.bare = nil }
+            learner = learn ? PatternLearner(centers: bare == "all", cell: o.cell) : nil
+        } else {
+            self.bare = nil
+            learner = nil
+        }
         var opt = QuadOptions()
         opt.unread = quads
         workers = (0..<max(1, threads)).map { k -> (queue: DispatchQueue, det: LiveDetector) in
@@ -176,7 +182,12 @@ final class NativeReader {
             var tr = tracker!
             // 読みの当てはめには四角を渡さない（手順が少し悪くなる）。四角ありの当てはめは 2 つ目で回し、f = −1 のフレームとして続ける（latticeWire.ts）
             let out: LatticeOut
-            if let bare, let buf = p.buf {
+            if let learner, let buf = p.buf {
+                NativeReader.withImage(buf) { p.markers = learner.step(p.t, $0, tr.cam, p.markers, rotated: true) }
+                p.buf = nil
+                done()
+                out = LatticeOut(t: p.t)
+            } else if let bare, let buf = p.buf {
                 if follower == nil { follower = PatternFollower(cam: tr.cam, reader: bare) }
                 let f = follower!
                 NativeReader.withImage(buf) { p.markers = f.step(p.t, $0, p.markers, rotated: true) }

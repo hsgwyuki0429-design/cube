@@ -42,6 +42,9 @@ public final class PatternReader {
     private var T: [SIMD8<Float>] = []
     private var norm: [Float] = []
     private var bestOf: [Float] = []
+    private var bestAt: [(dx: Int, dy: Int, contrast: Float)] = []
+    /// 貼った角度がばらばらのとき（placement）: マス s に looks[s][ci] があるとき、同じピースのほかのマスに来る ID の、そのマスの looks での番号
+    private var mates: [[(s: Int, ci: [Int])]] = []
     private var region = Region(x: 0, y: 0, w: 0, h: 0)
     private let proj = SlotProj()
     private let before = SlotProj()
@@ -59,6 +62,7 @@ public final class PatternReader {
             // センターの向きはピースから決まらないので、4 つとも比べる
             looks.append(idsOf[k].flatMap { id in k == 2 ? (0..<4).map { (id, $0) } : [(id, PatternReader.pieceTurn(id, s))] })
         }
+        if self.placement != nil { mates = (0..<54).map(matesOf) }
     }
 
     /// センターだけ枠あり（centers: false）か、全部枠なし（true）
@@ -76,6 +80,23 @@ public final class PatternReader {
             for r in 0..<4 where zip(b.corners[r][0], c).allSatisfy({ abs($0 - $1) < 1e-6 }) { return r }
         }
         return 0
+    }
+
+    @inline(__always) private func note(_ ci: Int, _ dx: Int, _ dy: Int, _ contrast: Float) { bestAt[ci] = (dx, dy, contrast) }
+
+    private func matesOf(_ s: Int) -> [(s: Int, ci: [Int])] {
+        if SLOTS[s].kind == 2 { return [] }
+        return (0..<54).filter { $0 != s && SLOTS[$0].pos == SLOTS[s].pos }.map { m in
+            (m, looks[s].map { c in
+                // ID c を s に運ぶ回し方で、m に来るのはどのシールか
+                let q = LATTICE_ORIENTATIONS.first { q in
+                    let q = q.map(Double.init)
+                    return mulRV(q, SLOTS[c.id].n) == SLOTS[s].n && mulRV(q, SLOTS[c.id].pos.map(Double.init)) == SLOTS[s].pos.map(Double.init)
+                }!.map(Double.init)
+                let id = (0..<54).first { SLOTS[$0].pos == SLOTS[c.id].pos && mulRV(q, SLOTS[$0].n) == SLOTS[m].n }!
+                return looks[m].firstIndex { $0.id == id } ?? -1
+            })
+        }
     }
 
     /// 印刷の点 → マスの点（どちらも真ん中が 0・マスの間隔 = 1。貼った位置と、マスの中の向きを入れる）
@@ -156,7 +177,7 @@ public final class PatternReader {
     }
 
     // マス s の平面（写したマーカーの四隅から）: 点 (x, y)（マスの間隔 = 1）→ 画像
-    private struct Plane {
+    struct Plane {
         var o = SIMD3<Double>(0, 0, 0), a = SIMD3<Double>(0, 0, 0), b = SIMD3<Double>(0, 0, 0)
         var f = 0.0, cx = 0.0, cy = 0.0
         @inline(__always) func at(_ x: Double, _ y: Double) -> (Double, Double) {
@@ -165,7 +186,7 @@ public final class PatternReader {
         }
     }
 
-    private static func plane(_ s: Int, _ cam: LatticeCamera, _ pose: LatticePose, _ turn: LatticeTurn?) -> Plane {
+    static func plane(_ s: Int, _ cam: LatticeCamera, _ pose: LatticePose, _ turn: LatticeTurn?) -> Plane {
         let sl = SLOTS[s], b = sl.corners[0], k = 1 / MARKER_SIDE
         var o = sl.c, x = (0..<3).map { (b[1][$0] - b[0][$0]) * k }, y = (0..<3).map { (b[3][$0] - b[0][$0]) * k }
         if let t = turn, sl.pos[t.axis] == t.layer {
@@ -247,6 +268,9 @@ public final class PatternReader {
         let half = Double(P) / 2, step = o.cell / Double(SUB)
         if sums.count != (P + 1) * (P + 1) { sums = [Float](repeating: 0, count: (P + 1) * (P + 1)) }
         var found: [(m: LatticeMarker, score: Double)] = []
+        // 貼った角度がばらばらだと、別の ID が同じ見え方になりうる。マスごとには決めず、色とピースで見分ける（resolve）
+        let keep = placement != nil
+        var seen: [Seen] = []
         gray.withUnsafeBufferPointer { gb in
             let g = gb.baseAddress!
             let far = Float(o.far)
@@ -291,6 +315,8 @@ public final class PatternReader {
                 var top = (fit: Float(0), ci: -1, dx: 0, dy: 0, contrast: Float(0))
                 bestOf.removeAll(keepingCapacity: true)
                 bestOf.append(contentsOf: repeatElement(0, count: cand.count))
+                bestAt.removeAll(keepingCapacity: true)
+                for _ in cand { bestAt.append((0, 0, 0)) }
                 sums.withUnsafeMutableBufferPointer { sb in
                     let q = sb.baseAddress!
                     for j in 0..<P {
@@ -331,11 +357,19 @@ public final class PatternReader {
                                 // 暗い模様は負・青の白い模様は正
                                 if (d > 0) != (o.whiteOnBlue && cand[ci].id >= 45) { continue }
                                 let r = d * d / (n * nb[ci]) - less
-                                if r > bo[ci] { bo[ci] = r }
+                                if r > bo[ci] {
+                                    bo[ci] = r
+                                    if keep { note(ci, ox - reach, oy - reach, abs(d) / nb[ci]) }
+                                }
                                 if r > top.fit { top = (r, ci, ox - reach, oy - reach, abs(d) / nb[ci]) }
                             }
                         } }
                     } } }
+                }
+                if keep {
+                    let may = colorsMay(img, pl, rotated: rotated)
+                    seen.append(Seen(s: s, plane: pl, paths: paths, fit: bestOf, at: bestAt, may: may))
+                    continue
                 }
                 guard top.ci >= 0 else { continue }
                 var second: Float = 0
@@ -344,27 +378,91 @@ public final class PatternReader {
                 let (id, rot) = cand[top.ci]
                 trace.append((s, id, fit, gap, contrast, hypot(Double(top.dx), Double(top.dy))))
                 if fit < o.fit || gap < o.margin || contrast < o.contrast { continue }
-                guard let (dx, dy) = settle(print(id, rot), paths, Double(top.dx) * step, Double(top.dy) * step, { look(pl, $0, $1) }) else { continue }
-                // 印刷した左上から（向き rot のときの今のシールの四隅）
-                let h = MARKER_SIDE / 2
-                let base = [(-h, -h), (h, -h), (h, h), (-h, h)]
-                var c: [Double] = []
-                c.reserveCapacity(8)
-                for k in 0..<4 {
-                    let q = base[(k + rot) % 4]
-                    let (u, v) = pl.at(q.0 + dx, q.1 + dy)
-                    c.append(u)
-                    c.append(v)
-                }
-                var side = 0.0
-                for k in 0..<4 { side += hypot(c[(2 * k + 2) % 8] - c[2 * k], c[(2 * k + 3) % 8] - c[2 * k + 1]) / 4 }
-                found.append((LatticeMarker(id: id, corners: c, side: side), fit))
+                if let m = marker(id, rot, pl, paths, top.dx, top.dy, look) { found.append((m, fit)) }
+            }
+            for r in resolve(seen) {
+                let q = seen[r.at]
+                let c = looks[q.s][r.ci]
+                let o = q.at[r.ci]
+                if let m = marker(c.id, c.rot, q.plane, q.paths, o.dx, o.dy, look) { found.append((m, r.fit)) }
             }
         }
         // 同じ ID が 2 か所なら、よく合う方
         var out: [LatticeMarker] = []
         for (i, f) in found.enumerated() where !found.enumerated().contains(where: { j, e in e.m.id == f.m.id && (e.score > f.score || (e.score == f.score && j < i)) }) { out.append(f.m) }
         return out
+    }
+
+    /// 見本と比べたマス 1 つ（貼った位置の表があるとき）
+    private struct Seen {
+        var s: Int
+        var plane: Plane
+        var paths: [(Double, Double)]
+        var fit: [Float] // looks[s] ごとの合い方
+        var at: [(dx: Int, dy: Int, contrast: Float)]
+        var may: [Bool] // 面の色ごとに、このマスの色でありうるか
+    }
+
+    /// マスの本体の色から、明らかに違う面の色を外す（赤と橙・橙と黄のように近い色どうしは外さない）
+    private func colorsMay(_ img: PixelImage, _ pl: Plane, rotated: Bool) -> [Bool] {
+        let k = 6.8 / 19.05, bh = Double(img.height - 1)
+        var c: [[Int]] = [[], [], []]
+        for (x, y) in [(-k, -k), (0, -k), (k, -k), (k, 0), (k, k), (0, k), (-k, k), (-k, 0)] {
+            let p = pl.at(x, y), (u, v) = rotated ? (p.1, bh - p.0) : p
+            let q = img.rgb(min(max(Int(u.rounded()), 0), img.width - 1), min(max(Int(v.rounded()), 0), img.height - 1))
+            c[0].append(q.r); c[1].append(q.g); c[2].append(q.b)
+        }
+        let m = c.map { let a = $0.sorted(); return Double(a[3] + a[4]) / 2 }, hi = m.max()!, d = hi - m.min()!
+        if hi < 40 { return [Bool](repeating: true, count: 6) }
+        let sat = d / hi
+        var hue = 0.0
+        if d > 0 { hue = 60 * (hi == m[0] ? (m[1] - m[2]) / d : hi == m[1] ? 2 + (m[2] - m[0]) / d : 4 + (m[0] - m[1]) / d) }
+        if hue > 300 { hue -= 360 }
+        // 面 U R F D L B の本体として写りうる色相と、色みの下限（電球の下の机と、昼の部屋の動画で見た範囲より広め）。
+        // 白は色みが少ない。青は模様の白黒が逆なので、ここでは外さない
+        let can = { (a: Double, b: Double, s: Double) in hue > a && hue < b && sat > s }
+        return [sat < 0.5, can(-30, 25, 0.25), can(40, 170, 0.2), can(35, 80, 0.3), can(5, 45, 0.35), true]
+    }
+
+    /// マスごとの合い方から、どの ID かを決める: 色の合わない ID を外し、同じピースのほかのマスの合い方も足して、2 番目との差を見る
+    private func resolve(_ seen: [Seen]) -> [(at: Int, ci: Int, fit: Double)] {
+        var at = [Int](repeating: -1, count: 54)
+        for (i, q) in seen.enumerated() { at[q.s] = i }
+        let own = { (q: Seen, ci: Int) -> Float in q.may[self.looks[q.s][ci].id / 9] ? q.fit[ci] : 0 }
+        var out: [(at: Int, ci: Int, fit: Double)] = []
+        for (n, q) in seen.enumerated() {
+            let sums = looks[q.s].indices.map { ci in
+                mates[q.s].reduce(own(q, ci)) { sum, m in at[m.s] < 0 || m.ci[ci] < 0 ? sum : sum + own(seen[at[m.s]], m.ci[ci]) }
+            }
+            let ci = sums.indices.max { sums[$0] < sums[$1] }!
+            var second: Float = 0
+            for i in sums.indices where i != ci { second = max(second, sums[i]) }
+            let fit = Double(own(q, ci)), gap = Double(sums[ci] - second), contrast = Double(q.at[ci].contrast)
+            trace.append((q.s, looks[q.s][ci].id, fit, gap, contrast, hypot(Double(q.at[ci].dx), Double(q.at[ci].dy))))
+            if fit < options.fit || gap < options.margin || contrast < options.contrast { continue }
+            out.append((n, ci, fit))
+        }
+        return out
+    }
+
+    /// 読めた模様 → マーカー（場所を細かく決めてから、今のシールの四隅で）
+    private func marker(_ id: Int, _ rot: Int, _ pl: Plane, _ paths: [(Double, Double)], _ ox: Int, _ oy: Int, _ look: (Plane, Double, Double) -> Float) -> LatticeMarker? {
+        let step = options.cell / Double(PatternReader.SUB)
+        guard let (dx, dy) = settle(print(id, rot), paths, Double(ox) * step, Double(oy) * step, { look(pl, $0, $1) }) else { return nil }
+        // 印刷した左上から（向き rot のときの今のシールの四隅）
+        let h = MARKER_SIDE / 2
+        let base = [(-h, -h), (h, -h), (h, h), (-h, h)]
+        var c: [Double] = []
+        c.reserveCapacity(8)
+        for k in 0..<4 {
+            let q = base[(k + rot) % 4]
+            let (u, v) = pl.at(q.0 + dx, q.1 + dy)
+            c.append(u)
+            c.append(v)
+        }
+        var side = 0.0
+        for k in 0..<4 { side += hypot(c[(2 * k + 2) % 8] - c[2 * k], c[(2 * k + 3) % 8] - c[2 * k + 1]) / 4 }
+        return LatticeMarker(id: id, corners: c, side: side)
     }
 
     /// 模様の場所を細かく決める: 写り = 明るさ + 傾き + 暗さ × 見本 をずれについて直線で近似して解く（3 回まで）
