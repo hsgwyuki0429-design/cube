@@ -33,7 +33,7 @@ JS の読み取り。答えが変わる改善は Swift（`native/detect`）に�
 四隅を広げて今の大きさに直す（JS は `standardSize`、Swift は `LiveDetector.markerScale`。Swift から届くマーカーは直した後）。明るいマスが白や明るめの青でも刷れるので、写った色での確かめと色で補うのはしない（`anyLight`）。
 小さいシールを選んでいるときだけ、Swift の検出の明るさに青みを足す（`LiveDetector.blueBody`）。本体の青は黒い枠と同じ暗さに写るので、足さないとふちのない青が読めない。13.4mm では青が減るので入れない →「ふちのない青を読む」
 印刷は `node scripts/aruco-stickers.mjs small`（6.7mm を 6 色ともふちごと切る 1 ページは `small-rim`）→「小さいシールを試せるように」
-枠なし（3×3 の模様だけ・6.7mm。`design.bare`）: `mm67c` はセンターだけ枠あり、`mm67n` は全部枠なし。符号は `BARE54_CODES`（ID は同じ facelet 番号）。読むのは Swift の `PatternFollower` だけで、JS では読めない。前のコマの姿勢から
+枠なし（3×3 の模様だけ・6.7mm。`design.bare`）: `mm67c` はセンターだけ枠あり、`mm67n` は全部枠なし、`mm67a` は全部枠なしで 54 枚とも回しても違う形（向きは自由。貼った位置を覚えてから使う。`ALL54_CODES`・印刷は `small-all54` →「54 枚ともちがう模様」）。ほかの符号は `BARE54_CODES`（ID は同じ facelet 番号）。読むのは Swift の `PatternFollower` だけで、JS では読めない。前のコマの姿勢から
 予測した所（`PatternGuess`）だけを見て、読めないマスが 1 つの層に集まったら層の角度を読み直し、見える模様が少ないときは「体が動いた」と「層が回り始めた」の 2 つの予測を並べ、見失うか半分も読めない状態が続いたら `PatternFinder` が 1 コマから探す →「枠なしの読みを、見失いと思い込みに強くする」。
 層が 90° 回り終わったマスは、比べる前に今の場所の番号に直す（`QuarterTurns.place`）。印刷は `node scripts/aruco-stickers.mjs small-bare` →「枠なしのシール」。貼った位置は、覚える間だけ `PatternLearner` が揃えたキューブを
 角度を限らずに読む（`readStart` の `learn`）。ID は、もっともらしさ（−log(1 − 合い方)）を同じピースの写っているマスで足して決める。前のコマの番号と本体の色は、その点の足し引きにだけ使う（色で外さない。`PatternReader.resolve`）。

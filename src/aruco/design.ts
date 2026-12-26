@@ -14,7 +14,7 @@ export interface StickerDesign {
   side: number; // マーカーの辺（ステッカーの辺 = 1）
   at: [number, number][]; // マーカーの中心
   ink: Ink; // 暗いマス（黒い枠を含む）: 黒 / ステッカーと同じ色の濃い色
-  bare?: "but-centers" | "all"; // 枠なしの模様だけ（センターだけ枠あり / 全部。codes.ts の BARE54_CODES。読めるのは iPhone アプリの Swift だけ）
+  bare?: "but-centers" | "all" | "all54"; // 枠なしの模様だけ（センターだけ枠あり / 全部 / 全部で 54 枚とも違う形。codes.ts の BARE54_CODES・ALL54_CODES。読めるのは iPhone アプリの Swift だけ）
   anyLight?: true; // 明るいマスが面の色とは限らない（小さいシールは白や明るめの青でも刷る）: 写った色で読みを確かめない・色で補わない
 }
 
@@ -46,6 +46,7 @@ export const SMALL_DESIGNS: StickerDesign[] = [
   ...SMALL_MM.map((mm) => small(mm, mm < 9 ? "・速い所は読めないかも" : "")),
   { ...small(BARE_MM, ""), key: "mm67c", label: `${BARE_MM}mm・枠はセンターだけ（iPhone アプリだけ）`, bare: "but-centers" },
   { ...small(BARE_MM, ""), key: "mm67n", label: `${BARE_MM}mm・枠なし（iPhone アプリだけ）`, bare: "all" },
+  { ...small(BARE_MM, ""), key: "mm67a", label: `${BARE_MM}mm・枠なし・54 枚ぜんぶ違う模様（iPhone アプリだけ）`, bare: "all54" },
 ];
 
 // キューブ当てはめ（src/track/shape・native/detect）はマーカーを今のシール（standard・一辺 13.4mm）の寸法で考える。小さいシールは、

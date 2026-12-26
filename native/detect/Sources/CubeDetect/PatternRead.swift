@@ -75,8 +75,8 @@ public final class PatternReader {
     }
 
     /// センターだけ枠あり（centers: false）か、全部枠なし（true）
-    public convenience init(centers: Bool, options: PatternOptions, placement: [Double]? = nil) {
-        self.init(ids: (0..<54).filter { centers || markerKind($0) != 2 }, codes: BARE54_CODES, options: options, placement: placement)
+    public convenience init(centers: Bool, codes: [Int] = BARE54_CODES, options: PatternOptions, placement: [Double]? = nil) {
+        self.init(ids: (0..<54).filter { centers || markerKind($0) != 2 }, codes: codes, options: options, placement: placement)
     }
 
     /// マス s に ID のシールがあるときの印刷の向き（マスの四隅の番号で何回ずれるか）。センターは決まらないので 0

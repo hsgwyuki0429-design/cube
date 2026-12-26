@@ -58,7 +58,7 @@ public final class PatternLearner {
     }
 
     /// センターだけ枠あり（centers: false）か、全部枠なし（true）
-    public convenience init(centers: Bool, cell: Double) { self.init(ids: (0..<54).filter { centers || markerKind($0) != 2 }, cell: cell) }
+    public convenience init(centers: Bool, codes: [Int] = BARE54_CODES, cell: Double) { self.init(ids: (0..<54).filter { centers || markerKind($0) != 2 }, codes: codes, cell: cell) }
 
     /// 3×3 の符号を時計回りに 90° 回す
     private static func quarter(_ c: Int) -> Int {

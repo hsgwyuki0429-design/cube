@@ -50,19 +50,20 @@ final class NativeReader {
     /// focal: 縦にした映像の焦点距離（画素）。threads: 検出を並べる数。quads: ID の読めない四角も当てはめに渡す（ID なしの追従の案1）。
     /// markerScale: 小さいシールのマーカーを今のシールの大きさに直す倍率（LiveDetector.markerScale）
     /// blueBody: 青い面に外のふちがないシールも読む（LiveDetector.blueBody）
-    /// bare: 枠なしの模様だけのシール（"but-centers" = センターだけ枠あり、"all" = 全部。PatternRead.swift。模様の一辺は枠ありの枠の外側と同じ）
+    /// bare: 枠なしの模様だけのシール（"but-centers" = センターだけ枠あり、"all" = 全部、"all54" = 全部で 54 枚とも違う形。PatternRead.swift。模様の一辺は枠ありの枠の外側と同じ）
     /// placement: シールの貼った位置（LiveDetector.placement）
     /// learn: 枠なしのシールの貼った位置を覚える間（揃えたキューブを、角度を限らずに読む。PatternLearn.swift）。当てはめはしない
     init(focal: Double, threads: Int, maxInflight: Int, quads: Bool = false, markerScale: Double = 1, blueBody: Bool = false, bare: String? = nil, placement: [Double]? = nil, learn: Bool = false) {
         self.focal = focal
         self.maxInflight = max(1, maxInflight)
         self.quads = quads
-        noFrames = bare == "all"
+        noFrames = bare == "all" || bare == "all54"
         if let bare {
             var o = PatternOptions()
             o.cell = MARKER_SIDE / markerScale / 3
-            self.bare = PatternReader(centers: bare == "all", options: o, placement: placement)
-            learner = learn ? PatternLearner(centers: bare == "all", cell: o.cell) : nil
+            let codes = bare == "all54" ? ALL54_CODES : BARE54_CODES
+            self.bare = PatternReader(centers: noFrames, codes: codes, options: o, placement: placement)
+            learner = learn ? PatternLearner(centers: noFrames, codes: codes, cell: o.cell) : nil
         } else {
             self.bare = nil
             learner = nil
