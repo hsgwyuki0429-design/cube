@@ -12,10 +12,8 @@ public final class PatternFollower {
     private let finder: PatternFinder
     private var guess: PatternGuess? // 次のコマの予測（答えの当てはめとは別に、早く動き出しを見つける）
     private var near: (x: Double, y: Double, pitch: Double)? // 最後に追えていたときの、キューブの真ん中とマスの間隔（画素）
-    private var misses = 0
-    public static var clock: [Double] { PatternFinder.clock }
-    /// 調べる用
-    public var note = ""
+    private var misses = 0 // 続けて見失っているコマ
+    private var poor = 0 // 続けて、見えるはずの模様が半分も読めないコマ
     /// かたまりから探した回数
     public private(set) var finds = 0
     /// 探すのにかかった時間の合計（ms）
@@ -59,20 +57,11 @@ public final class PatternFollower {
     /// 1 つの姿勢で読んだもの
     private struct Got {
         var marks: [LatticeMarker] = []
-        var spots: [PatternSpot] = []
-        var read: UInt64 = 0 // 読めたマス
-        var looked: UInt64 = 0 // 見たマス
+        var spots: [PatternSpot] = [] // 読めたマス。枠ありのマーカー（marks には入れない）も
+        var read: UInt64 = 0 // 読めたマス（枠ありも）
+        var looked: UInt64 = 0 // 見たマス（枠ありも）
+        var framed = 0 // そのうち枠ありの数
         var count: Int { marks.count }
-
-        /// b のマス（重ならないもの）を足す
-        mutating func add(_ b: Got) {
-            for (m, p) in zip(b.marks, b.spots) where !marks.contains(where: { $0.id == m.id }) {
-                marks.append(m)
-                spots.append(p)
-            }
-            read |= b.read
-            looked |= b.looked
-        }
     }
 
     private struct Frame {
@@ -86,8 +75,25 @@ public final class PatternFollower {
         let known = (0..<54).map { seen[QuarterTurns.place($0, turn)].id }
         var g = Got(marks: reader.read(f.img, tracker.cam, pose, turn, last: last, taken: f.sure, rotated: f.rotated, only: only, known: known))
         g.spots = reader.spots
-        for s in g.spots { g.read |= 1 << UInt64(s.s) }
         for s in reader.looked { g.looked |= 1 << UInt64(s) }
+        // 枠ありのマーカーは、いちばん近いマスに
+        for m in f.sure {
+            let u = (m.corners[0] + m.corners[2] + m.corners[4] + m.corners[6]) / 4, v = (m.corners[1] + m.corners[3] + m.corners[5] + m.corners[7]) / 4
+            var at = -1, most = 0.35 * m.side / MARKER_SIDE
+            for s in 0..<54 where markerKind(s) == markerKind(m.id) {
+                let sl = SLOTS[s], spun = turn.map { sl.pos[$0.axis] == $0.layer ? PatternReader.axisRot($0.axis, $0.angle) : nil } ?? nil
+                let c = mulRV(pose.R, spun.map { mulRV($0, sl.c) } ?? sl.c), n = mulRV(pose.R, spun.map { mulRV($0, sl.n) } ?? sl.n)
+                let q = (c[0] + pose.t[0], c[1] + pose.t[1], c[2] + pose.t[2]), cam = tracker.cam
+                if q.2 < 1 || n[0] * q.0 + n[1] * q.1 + n[2] * q.2 > 0 { continue }
+                let d = hypot(cam.cx + cam.f * q.0 / q.2 - u, cam.cy + cam.f * q.1 / q.2 - v)
+                if d < most { (at, most) = (s, d) }
+            }
+            if at < 0 || g.looked >> UInt64(at) & 1 != 0 { continue }
+            g.spots.append(PatternSpot(s: at, id: m.id, u: u, v: v))
+            g.looked |= 1 << UInt64(at)
+            g.framed += 1
+        }
+        for s in g.spots { g.read |= 1 << UInt64(s.s) }
         return g
     }
 
@@ -109,7 +115,7 @@ public final class PatternFollower {
         let q = Double.pi / 2, now = turn?.angle ?? 0
         let own = turn.map { (g.read & PatternFollower.layers[$0.axis * 3 + $0.layer + 1]).nonzeroBitCount } ?? 0
         // 読めたのが回っている層だけなら、層のほうを止まっていることにする（体の向きは決まらない）
-        let loose = turn != nil && own == g.count
+        let loose = turn != nil && own == g.spots.count
         let pose = loose ? PatternGuess.still(pose, turn) : pose, flat = loose ? 0 : now - q * (now / q).rounded()
         // ここからは、マスを「いちばん近い 90° の位置」の番号で呼ぶ（層がちょうど 90° 回り終わったら、止まっているのと同じ）
         let bits = { (b: UInt64) in (0..<54).reduce(UInt64(0)) { b >> UInt64($1) & 1 == 0 ? $0 : $0 | 1 << UInt64(QuarterTurns.place($1, turn)) } }
@@ -149,7 +155,6 @@ public final class PatternFollower {
                 }
                 if 3 * fits > 2 * (miss & bad).nonzeroBitCount { break }
             }
-            note += "h\(k)\(rest ? "r" : ""):\(fits)/\((miss & bad).nonzeroBitCount)"
             if fits < 2 || 3 * fits < (miss & bad).nonzeroBitCount { continue }
             // 見つけた形で全部を読み直す
             if turns != 0 { spin(axis, layer, turns) }
@@ -157,7 +162,6 @@ public final class PatternFollower {
             let p = rest ? LatticePose(R: orthonormal(mulRR(pose.R, PatternReader.axisRot(axis, (own ? flat : 0) - at))), t: pose.t) : pose
             let tr: LatticeTurn? = at == 0 ? nil : LatticeTurn(axis: axis, layer: layer, angle: at)
             let all = look(f, p, tr, last: nil)
-            note += "a\(all.count)/\(g.count)"
             if all.count <= g.count {
                 if turns != 0 { spin(axis, layer, -turns) }
                 quarter = turn.map { ($0.axis, $0.layer, QuarterTurns.count($0.angle)) }
@@ -193,7 +197,6 @@ public final class PatternFollower {
         let f = Frame(t: t, img: img, sure: sure, rotated: rotated)
         var got = Got(), from: (pose: LatticePose, turn: LatticeTurn?)?
         var fresh: PatternGuess?
-        note = ""
         if let g = guess, t - g.t < 120 {
             let p = g.ahead(t)
             follow(p.turn)
@@ -201,19 +204,18 @@ public final class PatternFollower {
             from = p
             // 急に読めなくなった: 動きの伸ばし方が違う。動かないとした場所と、答えの当てはめを伸ばした場所でも読む
             if 2 * (sure.count + got.count) < before {
-                for (q, l) in [((g.pose, g.turn), nil), ahead(t).map { ($0, hist.last.map { ($0.pose, $0.turn) }) }].compactMap({ $0 }) as [((LatticePose, LatticeTurn?), (LatticePose, LatticeTurn?)?)] {
-                    let c = look(f, q.0, q.1, last: l.map { (pose: $0.0, turn: $0.1) })
+                for (q, l) in [((g.pose, g.turn), nil), (ahead(t), hist.last)] {
+                    guard let q else { continue }
+                    let c = look(f, q.pose, q.turn, last: l.map { ($0.pose, $0.turn) })
                     if c.count > got.count {
-                        follow(q.1)
+                        follow(q.turn)
                         got = c
-                        from = (q.0, q.1)
-                        guess = PatternGuess(g.t, q.0, q.1)
-                        note += "S"
+                        from = q
+                        guess = PatternGuess(g.t, q.pose, q.turn)
                     }
                 }
             }
             if let g = turnAgain(f, got, from!.pose, from!.turn) {
-                note += "T\(got.count)>\(g.got.count)"
                 got = g.got
                 from = (g.pose, g.turn)
                 fresh = PatternGuess(t, g.pose, g.turn, spin: g.spin, got.spots, tracker.cam)
@@ -222,16 +224,18 @@ public final class PatternFollower {
         if let b = from, t - tippedAt > 12, let p = tipped(got, b.pose, b.turn) {
             tippedAt = t
             let c = look(f, p, b.turn, last: nil)
-            note += "k\(c.count)/\(got.count)"
             if c.count > got.count + 1 {
-                note += "K\(got.count)>\(c.count)"
                 got = c
                 from = (p, b.turn)
                 fresh = PatternGuess(t, p, b.turn, spin: 0, c.spots, tracker.cam)
             }
         }
         // 見失っている、または見えるはずの模様がほとんど読めない（姿勢が違う）: 姿勢を作り直して、模様が 2 枚以上多く読めたものに替える
-        if tracker.lost(t) || sure.count + got.count < 4 || Double(got.count) < 0.25 * Double(got.looked.nonzeroBitCount) {
+        let seeable = got.looked.nonzeroBitCount - got.framed
+        let bad = tracker.lost(t) || sure.count + got.count < 4 || 4 * got.count < seeable
+        // 半分も読めないまま続く: 1 マスずれた・傾きの違う姿勢のまま、たまたま合う所だけを読んでいるかもしれない。ときどき探して比べる
+        poor = 2 * got.count < seeable ? poor + 1 : 0
+        if bad || poor % 12 == 8 {
             var best = Got()
             var bestAt: LatticePose?
             let look = { (p: LatticePose) in
@@ -241,38 +245,35 @@ public final class PatternFollower {
             // 枠あり 1 枚ずつの姿勢から
             for m in sure { for p in posesFromMarker(tracker.cam, m).prefix(m.id % 9 == 4 ? 1 : 4) { look(p) } }
             // だめなら、1 コマから探す（重いので間をあける。はじめは前に見えていた所の近くを、ときどきと、しばらく見つからなければ画面の全体を）
-            misses += 1
-            let wide = near == nil || misses > 60 || misses % 12 == 10
-            if best.count < 4 && misses % (misses > 300 ? 24 : misses > 60 ? 12 : near == nil ? 6 : 3) == 1 {
+            if bad { misses += 1 }
+            let wide = near == nil || bad && (misses > 60 || misses % 12 == 10)
+            if !bad || best.count < 4 && misses % (misses > 300 ? 24 : misses > 60 ? 12 : near == nil ? 6 : 3) == 1 {
                 finds += 1
                 let t1 = DispatchTime.now().uptimeNanoseconds
                 defer { findMs += Double(DispatchTime.now().uptimeNanoseconds - t1) / 1e6 }
                 let at = wide ? nil : near
-                for p in finder.poses(img, tracker.cam, pitch: at?.pitch, near: at.map { ($0.x, $0.y) }, rotated: rotated) where best.count < 6 { look(p) }
+                for p in finder.poses(img, tracker.cam, pitch: at?.pitch, near: at.map { ($0.x, $0.y) }, like: wide ? nil : hist.last?.pose, rotated: rotated) where best.count < 6 || !bad { look(p) }
             }
-            if best.count >= got.count + 2 && sure.count + best.count >= 4 {
+            if best.count >= got.count + (bad ? 2 : 3) && sure.count + best.count >= 4 {
                 got = best
                 tracker.forget()
                 guess = nil
                 fresh = nil
-                note += "F"
                 seen = [(t: Double, id: Int)](repeating: (-.infinity, -1), count: 54)
                 quarter = nil
                 from = bestAt.map { ($0, nil) }
             }
-        } else { misses = 0 }
+        }
+        if !bad { misses = 0 }
         readMs += Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
         let ms = sure + got.marks
         let r = tracker.step(t, ms, [])
         out = r
         before = ms.count
-        let was = guess?.ahead(t)
         for s in got.spots { seen[QuarterTurns.place(s.s, from?.turn)] = (t, s.id) }
         if fresh != nil { guess = fresh } else if guess != nil { guess!.update(t, got.spots, tracker.cam) }
         if let g = guess, t - g.t > 120 { guess = nil }
-        if guess == nil, r.status == .track, let p = r.pose { guess = PatternGuess(t, p, r.turn); note += "N" }
-        let show = { (t: LatticeTurn?) in t.map { "\($0.axis),\($0.layer),\(Int($0.angle * 57.3))" } ?? "-" }
-        note += " p" + show(was?.turn) + " g" + show(guess?.turn) + (guess?.turn.map { tr in "=" + got.spots.filter { SLOTS[$0.s].pos[tr.axis] == tr.layer }.map { "\($0.s):\($0.id)" }.joined(separator: "/") } ?? "") + " L\(got.looked.nonzeroBitCount)"
+        if guess == nil, r.status == .track, let p = r.pose { guess = PatternGuess(t, p, r.turn) }
         if r.status == .track, let p = r.pose {
             let z = p.t[2], c = tracker.cam
             near = (c.cx + c.f * p.t[0] / z, c.cy + c.f * p.t[1] / z, c.f / z)

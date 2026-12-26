@@ -6,7 +6,6 @@
 // 4. 良いものを、かたまりの真ん中（読めた模様の片寄りを直す）に合わせ直し、点の高い順に返す
 // 向きは格子の 24 通りのどれか（格子はどれも同じ形なので、当てはめ（Lattice.swift）はどれから始めてもよい）。答えが正しいかは、その姿勢で模様が
 // 読めるかで確かめる。経緯と数字は docs/history.md の「枠なし 3×3・1/4 のキューブを 1 コマだけで探す」
-import Dispatch
 import Foundation
 
 final class PatternFinder {
@@ -33,10 +32,9 @@ final class PatternFinder {
     private var tmp: [UInt8] = []
     private var w = 0, h = 0
     private var stride: Int { (w / 2 + 15) & ~15 } // 半分の画像の行の幅
-    nonisolated(unsafe) static var clock = [Double](repeating: 0, count: 8)
-    static func tick(_ k: Int, _ t: inout UInt64) { let n = DispatchTime.now().uptimeNanoseconds; clock[k] += Double(n - t) / 1e6; t = n }
     private var f = 1.0, cx = 0.0, cy = 0.0
     private var map: [Bool] = [], mapW = 0
+    private var least = 5 // 合わせ直しに要るマスの数
     private var ring: [(Double, Double)] = []
 
     /// ids: 枠のない ID（ほかの種類のマスは見ない）。codes: ID ごとの符号（ビット r*3+c、1 = 面の色のまま）。any: 貼った向きが分からない
@@ -87,8 +85,9 @@ final class PatternFinder {
     @inline(__always) private static func cross(_ a: V, _ b: V) -> V { V(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
 
     /// 姿勢の候補（良い順）。cam は当てはめの座標のカメラ。pitch: 分かっていれば、前に見えていたマスの間隔（画素）。near: 前に見えていた所（この近くだけを探す）。
+    /// like: 少し前の姿勢（あれば、そこから少し動いた・傾いた形も候補に入れる。見えるマスが少ないと、2×2 の並びが見つからない）。
     /// rotated: 当てはめの (x, y) = 画像の (高さ − 1 − y', x')（PatternReader.read と同じ。横のバッファを縦に直す）
-    func poses(_ image: PixelImage, _ cam: LatticeCamera, pitch: Double?, near: (x: Double, y: Double)?, rotated: Bool, keep: Int = 6) -> [LatticePose] {
+    func poses(_ image: PixelImage, _ cam: LatticeCamera, pitch: Double?, near: (x: Double, y: Double)?, like: LatticePose? = nil, rotated: Bool, keep: Int = 6) -> [LatticePose] {
         let pitch = pitch.flatMap { $0 > 15 && $0 < 300 ? $0 : nil }
         var img = image
         img.blue = false
@@ -109,15 +108,19 @@ final class PatternFinder {
         cx -= Double(x0)
         cy -= Double(y0)
         if gray.count < w * h { gray = [UInt8](repeating: 0, count: w * h) }
-        var tk = DispatchTime.now().uptimeNanoseconds; PatternFinder.clock[7] += 1
         gray.withUnsafeMutableBufferPointer { img.fillMax($0.baseAddress!, vs: w, region: Region(x: x0, y: y0, w: w, h: h)) }
-        PatternFinder.tick(0, &tk)
         shrink()
         let blobs = self.blobs(pitch)
-        PatternFinder.tick(1, &tk)
         if blobs.count < 4 { return [] }
-        var best = search(blobs, corners: 4, keep)
-        if (best.first?.1.score ?? 0) < enough { best = (best + search(blobs, corners: 3, keep)).sorted { $0.1.score > $1.1.score } }
+        least = like == nil ? 5 : 4
+        var from: Pose?
+        if let l = like {
+            var R = l.R, t = l.t
+            if rotated { (R, t) = ([R[3], R[4], R[5], -R[0], -R[1], -R[2], R[6], R[7], R[8]], [t[1], -t[0], t[2]]) }
+            from = Pose(x: V(R[0], R[3], R[6]), y: V(R[1], R[4], R[7]), z: V(R[2], R[5], R[8]), t: V(t[0], t[1], t[2]))
+        }
+        var best = search(blobs, corners: 4, from, keep)
+        if (best.first?.1.score ?? 0) < enough { best = (best + search(blobs, corners: 3, nil, keep)).sorted { $0.1.score > $1.1.score } }
         return best.prefix(keep).map { p, _ in
             var R = [p.x.x, p.y.x, p.z.x, p.x.y, p.y.y, p.z.y, p.x.z, p.y.z, p.z.z], t = [p.t.x, p.t.y, p.t.z]
             if rotated { // 画像の (u, v) → 当てはめの (−v, u)
@@ -278,8 +281,8 @@ final class PatternFinder {
 
     // ---- 2. 姿勢の候補 ----
 
-    private func search(_ B: [Blob], corners: Int, _ keep: Int) -> [(Pose, Seen)] {
-        var hyp: [Pose] = []
+    private func search(_ B: [Blob], corners: Int, _ like: Pose?, _ keep: Int) -> [(Pose, Seen)] {
+        var hyp = like.map { moved($0, B) } ?? []
         var used = Set<Int>()
         for i in 0..<B.count {
             let near = (0..<B.count).filter { $0 != i }.map { j in (j, hypot(B[j].x - B[i].x, B[j].y - B[i].y)) }
@@ -303,6 +306,38 @@ final class PatternFinder {
             } }
         }
         return hyp.isEmpty ? [] : pick(B, hyp, keep)
+    }
+
+    /// 前の姿勢を少し傾けて、いちばん多くのマスがかたまりに重なるように平行に動かしたもの
+    private func moved(_ p: Pose, _ B: [Blob]) -> [Pose] {
+        var out: [Pose] = []
+        if p.t.z < 1 { return out }
+        let N = 21, pitch = f / p.t.z, bin = 0.3 * pitch // ずれ ±3 マスまでを 0.3 マスの目で
+        var votes = [(n: Double, x: Double, y: Double)](repeating: (0, 0, 0), count: N * N)
+        for w in [V(0, 0, 0), V(0.25, 0, 0), V(-0.25, 0, 0), V(0, 0.25, 0), V(0, -0.25, 0), V(0, 0, 0.25), V(0, 0, -0.25)] {
+            let a = expRot([w.x, w.y, w.z]), turn = { (e: V) in V(a[0] * e.x + a[1] * e.y + a[2] * e.z, a[3] * e.x + a[4] * e.y + a[5] * e.z, a[6] * e.x + a[7] * e.y + a[8] * e.z) }
+            var q = Pose(x: turn(p.x), y: turn(p.y), z: turn(p.z), t: p.t)
+            for i in votes.indices { votes[i] = (0, 0, 0) }
+            for s in 0..<54 where bare[s] {
+                let c = q.rot(slots[s].c) + q.t, cos = -Self.dot(q.rot(slots[s].n), c) / Self.len(c)
+                if cos < 0.3 || c.z < 1 { continue }
+                let x = cx + f * c.x / c.z, y = cy + f * c.y / c.z, wt = min(cos, 0.7)
+                for b in B {
+                    let dx = b.x - x, dy = b.y - y, i = Int((dx / bin).rounded()) + N / 2, j = Int((dy / bin).rounded()) + N / 2
+                    if i < 0 || j < 0 || i >= N || j >= N { continue }
+                    let k = j * N + i
+                    votes[k] = (votes[k].n + wt, votes[k].x + wt * dx, votes[k].y + wt * dy)
+                }
+            }
+            for _ in 0..<4 {
+                let k = votes.indices.max { votes[$0].n < votes[$1].n }!, v = votes[k]
+                if v.n < 1.5 { break }
+                q.t = p.t + V(v.x / v.n, v.y / v.n, 0) * (p.t.z / f)
+                out.append(q)
+                votes[k].n = 0
+            }
+        }
+        return out
     }
 
     /// 1 辺 1 の正方形の 4 点 → 姿勢（傾きの裏返しも）× その 2×2 が面のどこか
@@ -444,12 +479,10 @@ final class PatternFinder {
     // ---- 4. 選んで合わせ直す ----
 
     private func pick(_ B: [Blob], _ hyp: [Pose], _ keep: Int) -> [(Pose, Seen)] {
-        var tk = DispatchTime.now().uptimeNanoseconds; PatternFinder.clock[6] += Double(hyp.count)
         // まず、見えるはずのマスの真ん中にかたまりがあるかだけで選び、残ったものを画像で比べる
         mark(B)
         let first = hyp.map(hits).enumerated().sorted { $0.element > $1.element }.prefix(300)
         let order = first.map { ($0.offset, look(hyp[$0.offset], rough: true).score) }.sorted { $0.1 > $1.1 }
-        PatternFinder.tick(2, &tk)
         // もう見た姿勢（24 通りの向きの違いは同じとみる: マスの真ん中が全部近い）か
         func fresh(_ p: Pose, _ seen: inout [[V]]) -> Bool {
             let c = [0, 1, 2, 3, 4, 5].map { p.rot(slots[$0 * 9 + 4].c) + p.t }
@@ -466,7 +499,6 @@ final class PatternFinder {
         }
         if cand.isEmpty { return [] }
         cand.sort { $0.1 > $1.1 }
-        PatternFinder.tick(3, &tk)
         var pool: [(Pose, Seen, Double)] = [] // 最後は、合わせたかたまりとのずれ（マスの間隔 = 1。合わせ直していないものは大きめ）
         for (n, c) in cand.enumerated() {
             pool.append((c.0, look(c.0, rough: false), 0.08))
@@ -501,7 +533,6 @@ final class PatternFinder {
                 }
             }
         }
-        PatternFinder.tick(4, &tk)
         pool.sort { rank($0) > rank($1) }
         var out: [(Pose, Seen)] = [], had: [[V]] = []
         for (p, s, _) in pool where out.count < keep && fresh(p, &had) { out.append((p, s)) }
@@ -519,7 +550,7 @@ final class PatternFinder {
                 let x = cx + f * c.x / c.z, y = cy + f * c.y / c.z
                 if let b = nearest(B, x, y, k * f / p.t.z) { X.append(s.c); uv.append((b.x, b.y)) }
             }
-            if X.count < 5 { return nil }
+            if X.count < least { return nil }
             guard let q = solve(p, X, uv) else { return nil }
             p = q
         }

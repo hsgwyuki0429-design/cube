@@ -29,10 +29,10 @@ enum QuarterTurns {
 struct PatternGuess {
     /// 体の動きと層の回りの、1 コマ（240fps）での変わり方の幅（ラジアン・マスの間隔）
     static let bodyTurn = 0.02, bodyMove = 0.03, bodyDepth = 0.1, spinChange = 0.06, spinStart = 0.1
-    /// 層が回っているとする答えの減点（いまの層・新しい層）
-    /// 回っている層の模様が読めなくても、回っているとしておく長さ（ms）
-    static let hold = 40.0
-    static let keepCost = V("KC", 2), startCost = V("SC", 8), loneKeep = V("LK", 6), loneStart = V("LS", 14)
+    /// 層が回っているとする答えの減点（いまの層・新しい層）。lone: その層の模様が 1 つしか読めていないとき（読み違い 1 つで層を回さない）
+    static let keepCost = 2.0, startCost = 8.0, loneKeep = 6.0, loneStart = 14.0
+    /// 回っている層か体のどちらかの模様が読めなくても、そのまま回っているとしておく長さ（ms）
+    static let hold = 25.0
 
     private(set) var t: Double
     private(set) var pose: LatticePose
@@ -233,4 +233,3 @@ struct PatternGuess {
     }
 }
 
-func V(_ k: String, _ d: Double) -> Double { ProcessInfo.processInfo.environment[k].flatMap(Double.init) ?? d }
