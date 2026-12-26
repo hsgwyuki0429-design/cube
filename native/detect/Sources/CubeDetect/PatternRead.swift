@@ -11,9 +11,9 @@ public struct PatternOptions {
     public var cell = 6.7 / 3 / 19.05
     /// 予測した場所からどこまで探すか（模様の 1 マスの 1/3 が 1）
     public var reach = 5
-    /// 見本と写りの合い方（相関の 2 乗）の下限と、2 番目の ID との差の下限
+    /// 見本と写りの合い方（相関の 2 乗）の下限と、2 番目の ID とのもっともらしさ（resolve）の差の下限
     public var fit = 0.8
-    public var margin = 0.12
+    public var margin = 0.7
     /// 予測から離れた答えの減点（点の数の 2 乗に掛ける）
     public var far = 0.003
     /// 明るい所と暗い所の差の下限
@@ -40,6 +40,8 @@ public final class PatternReader {
     private var idsOf: [[Int]] = [[], [], []]
     private var looks: [[(id: Int, rot: Int)]] = [] // マスごとの、比べる ID と、そのマスにあるときの印刷の向き（0〜3）
     static let SUB = 3
+    /// 1 点おきに探したときの合い方がこれより低ければ、ない（指・別のもの）
+    static let rough: Float = 0.5
     private var gray: [UInt8] = []
     // 1 マスの作業場（作り直さない）
     private var pts = [Float](repeating: 0, count: 48 * 48) // 写した点（行の幅 48）
@@ -48,16 +50,9 @@ public final class PatternReader {
     private var norm = [Float](repeating: 0, count: 24)
     private var most = [Float](repeating: 0, count: 24)
     private var sign = [Float](repeating: 0, count: 24)
-    /// 前に読めたときの、マスごとの答え（looks の番号。−1 = まだない）。次もまずこれと比べる
-    private var expect = [Int](repeating: -1, count: 54)
-    private var bestOf: [Float] = []
-    private var bestAt: [(dx: Int, dy: Int, contrast: Float)] = []
-    /// 貼った角度がばらばらのとき（placement）: マス s に looks[s][ci] があるとき、同じピースのほかのマスに来る ID の、そのマスの looks での番号
+    private var spotOf = [(dx: Int, dy: Int, contrast: Float)](repeating: (0, 0, 0), count: 24)
+    /// マス s に looks[s][ci] があるとき、同じピースのほかのマスに来る ID の、そのマスの looks での番号
     private var mates: [[(s: Int, ci: [Int])]] = []
-    /// 前のコマまでに、どこに（当てはめの座標）どの ID があったか（placement があるとき。age: 続けて読めていないコマの数）と、最後の read で引き継いだもの
-    private var was: [(x: Double, y: Double, id: Int, age: Int)] = []
-    private var kept: [(x: Double, y: Double, id: Int, age: Int)] = []
-    private static let KEEP = 24
     private var region = Region(x: 0, y: 0, w: 0, h: 0)
     private let proj = SlotProj()
     private let before = SlotProj()
@@ -78,7 +73,7 @@ public final class PatternReader {
             // センターの向きはピースから決まらないので、4 つとも比べる
             looks.append(idsOf[k].flatMap { id in k == 2 ? (0..<4).map { (id, $0) } : [(id, PatternReader.pieceTurn(id, s))] })
         }
-        if self.placement != nil { mates = (0..<54).map(matesOf) }
+        mates = (0..<54).map(matesOf)
     }
 
     /// センターだけ枠あり（centers: false）か、全部枠なし（true）
@@ -97,8 +92,6 @@ public final class PatternReader {
         }
         return 0
     }
-
-    @inline(__always) private func note(_ ci: Int, _ dx: Int, _ dy: Int, _ contrast: Float) { bestAt[ci] = (dx, dy, contrast) }
 
     private func matesOf(_ s: Int) -> [(s: Int, ci: [Int])] {
         if SLOTS[s].kind == 2 { return [] }
@@ -284,7 +277,7 @@ public final class PatternReader {
     }
 
     /// 予測した姿勢 (pose, turn) のマスのうち、taken（読めた枠ありのマーカー）が占めていない所の模様を読む。
-    /// last: 1 つ前のコマの姿勢と層（ぶれの向きと長さに使う）。only: 見るマス（ビット）。toImage: 当てはめの座標 → 画像の画素（ネイティブ版は横のバッファを縦に直して当てはめる）
+    /// last: 1 つ前のコマの姿勢と層（ぶれの向きと長さに使う）。only: 見るマス（ビット）。known: マスごとの、少し前にそこで読めた ID（−1 = ない）。toImage: 当てはめの座標 → 画像の画素（ネイティブ版は横のバッファを縦に直して当てはめる）
     public func read(_ image: PixelImage, _ cam: LatticeCamera, _ pose: LatticePose, _ turn: LatticeTurn?, last: (pose: LatticePose, turn: LatticeTurn?)?,
                      taken: [LatticeMarker], rotated: Bool = false, only: UInt64 = .max, known: [Int]? = nil) -> [LatticeMarker] {
         trace.removeAll(keepingCapacity: true)
@@ -295,7 +288,6 @@ public final class PatternReader {
         let o = options, SUB = PatternReader.SUB, reach = o.reach
         proj.project(cam, Rigid(pose), turn)
         if let l = last { before.project(cam, Rigid(l.pose), l.turn) }
-        if let ids = known { for s in 0..<54 { expect[s] = ids[s] < 0 ? -1 : looks[s].firstIndex { $0.id == ids[s] } ?? -1 } }
         // 見るマス
         var slots: [Int] = []
         var x0 = Double.infinity, y0 = Double.infinity, x1 = -Double.infinity, y1 = -Double.infinity
@@ -342,8 +334,7 @@ public final class PatternReader {
         let half = Double(P) / 2, step = o.cell / Double(SUB)
         precondition(P <= 40)
         var found: [(m: LatticeMarker, score: Double, slot: Int, at: (Double, Double))] = []
-        // 貼った角度がばらばらだと、別の ID が同じ見え方になりうる。マスごとには決めず、色とピースで見分ける（resolve）
-        let keep = placement != nil
+        // 別の ID が似た見え方になることがあるので、マスごとには決めず、色とピースと前のコマで見分ける（resolve）
         var seen: [Seen] = []
         gray.withUnsafeBufferPointer { gb in
             let g = gb.baseAddress!
@@ -366,29 +357,14 @@ public final class PatternReader {
                 blur(cand, paths)
                 pts.withUnsafeMutableBufferPointer { sample(g, pl, (0.5 - half) * step, (0.5 - half) * step, step, P, P, rotated: rotated, bh, $0.baseAddress!, 48) }
                 sumCells(P)
-                if keep {
-                    bestOf.removeAll(keepingCapacity: true)
-                    bestOf.append(contentsOf: repeatElement(0, count: cand.count))
-                    bestAt.removeAll(keepingCapacity: true)
-                    for _ in cand { bestAt.append((0, 0, 0)) }
-                    _ = scan(cand, 0...(2 * reach), 0...(2 * reach), keep: true)
-                    let may = colorsMay(img, pl, rotated: rotated)
-                    seen.append(Seen(s: s, plane: pl, paths: paths, fit: bestOf, at: bestAt, may: may))
-                    continue
-                }
-                // 前に読めた答えがあれば、まずそれだけで場所を探し、その近くでほかの答えとも比べる。だめなら全部を全部の場所で
-                var r = expect[s] < 0 ? nil : quick(cand, expect[s])
-                if r == nil || !good(r!) { r = scan(cand, 0...(2 * reach), 0...(2 * reach), keep: false) }
-                guard let top = r, top.ci >= 0 else { continue }
-                let (id, rot) = cand[top.ci]
-                trace.append((s, id, Double(top.fit), Double(top.fit - top.second), Double(top.contrast), hypot(Double(top.dx), Double(top.dy))))
-                if !good(top) { continue }
-                if let (m, at) = marker(id, rot, pl, paths, top.dx, top.dy, g, rotated, bh) {
-                    found.append((m, Double(top.fit), s, at))
-                    expect[s] = top.ci
-                }
+                // 少し前に読めた ID があれば、まずそれだけで場所を探す。だめなら全部で
+                let ci = known.flatMap { k in k[s] < 0 ? nil : cand.firstIndex { $0.id == k[s] } }
+                var top = ci.map { find(cand, $0..<($0 + 1)) } ?? Top()
+                if !good(top) { top = find(cand, cand.indices) }
+                if top.ci < 0 { continue }
+                seen.append(Seen(s: s, plane: pl, paths: paths, fit: Array(most[0..<cand.count]), at: Array(spotOf[0..<cand.count]), may: colorsMay(img, pl, rotated: rotated)))
             }
-            for r in resolve(seen, moving: last != nil) {
+            for r in resolve(seen, known) {
                 let q = seen[r.at]
                 let c = looks[q.s][r.ci]
                 let o = q.at[r.ci]
@@ -412,8 +388,11 @@ public final class PatternReader {
     }
 
     private func good(_ t: Top) -> Bool {
-        t.ci >= 0 && Double(t.fit) >= options.fit && Double(t.fit - t.second) >= options.margin && Double(t.contrast) >= options.contrast
+        t.ci >= 0 && Double(t.fit) >= options.fit && Double(PatternReader.worth(t.fit) - PatternReader.worth(t.second)) >= options.margin && Double(t.contrast) >= options.contrast
     }
+
+    /// 合い方 → もっともらしさ（対数）: 見本で説明できない残り 1 − 合い方 が少ないほど高い
+    private static func worth(_ fit: Float) -> Float { -log(1 - min(fit, 0.97)) }
 
     /// 比べる見本を、動きの分だけぼかして T・norm に
     private func blur(_ cand: [(id: Int, rot: Int)], _ paths: [(Double, Double)]) {
@@ -506,61 +485,42 @@ public final class PatternReader {
         return (a, c, d, SIMD8(l, 0, 0, 0, 0, 0, 0, 0), n)
     }
 
-    /// 全部の答えを、ずれ xs × ys で比べる。keep: 答えごとの一番も覚える（bestOf・bestAt）
-    private func scan(_ cand: [(id: Int, rot: Int)], _ xs: ClosedRange<Int>, _ ys: ClosedRange<Int>, keep: Bool) -> Top {
-        let reach = options.reach, far = Float(options.far), n = cand.count
+    /// 答え which だけを 1 点おきの場所で探し、合いそうなら、そのまわりで全部の答えと比べる
+    private func find(_ cand: [(id: Int, rot: Int)], _ which: Range<Int>) -> Top {
+        let reach = options.reach, t = scan(cand, which, (reach, reach), reach - 1, by: 2)
+        return t.fit < PatternReader.rough ? Top() : scan(cand, cand.indices, (t.dx + reach, t.dy + reach), 1, by: 1)
+    }
+
+    /// 答え which を、ずれ at のまわり ±r（by おき）で比べる。答えごとの一番は most・spotOf に
+    private func scan(_ cand: [(id: Int, rot: Int)], _ which: Range<Int>, _ at: (Int, Int), _ r: Int, by: Int) -> Top {
+        let reach = options.reach, far = Float(options.far)
         var top = Top()
         // 符号: 暗い模様は負・青の白い模様は正
-        for ci in 0..<n {
+        for ci in which {
             most[ci] = 0
             sign[ci] = options.whiteOnBlue && cand[ci].id >= 45 ? 1 : -1
         }
         box.withUnsafeBufferPointer { b in T.withUnsafeBufferPointer { tb in norm.withUnsafeBufferPointer { nb in most.withUnsafeMutableBufferPointer { mo in sign.withUnsafeBufferPointer { sg in
-            for oy in ys { for ox in xs {
+            for oy in stride(from: at.1 - r, through: at.1 + r, by: by) where oy >= 0 && oy <= 2 * reach { for ox in stride(from: at.0 - r, through: at.0 + r, by: by) where ox >= 0 && ox <= 2 * reach {
                 let S = PatternReader.cells(b.baseAddress!, ox, oy)
                 let away = (ox - reach) * (ox - reach) + (oy - reach) * (oy - reach)
                 let less: Float = far * Float(away)
-                for ci in 0..<n {
+                for ci in which {
                     let d: Float = PatternReader.dot(tb.baseAddress! + ci * 4, S) * sg[ci]
                     if d <= 0 { continue }
                     let r: Float = d * d / (S.n * nb[ci]) - less
                     if r <= mo[ci] { continue }
                     mo[ci] = r
-                    if keep { note(ci, ox - reach, oy - reach, d / nb[ci]) }
+                    spotOf[ci] = (ox - reach, oy - reach, d / nb[ci])
                     if r > top.fit { top = Top(fit: r, second: 0, ci: ci, dx: ox - reach, dy: oy - reach, contrast: d / nb[ci]) }
                 }
             } }
         } } } } }
-        for ci in 0..<n {
-            if keep { bestOf[ci] = most[ci] }
-            if ci != top.ci { top.second = max(top.second, most[ci]) }
-        }
+        for ci in which where ci != top.ci { top.second = max(top.second, most[ci]) }
         return top
     }
 
-    /// 前に読めた答え ci の場所だけを 1 つおきに探して詰め、そのまわり（±2 点）で全部の答えと比べる
-    private func quick(_ cand: [(id: Int, rot: Int)], _ ci: Int) -> Top? {
-        let reach = options.reach, far = Float(options.far), sign: Float = options.whiteOnBlue && cand[ci].id >= 45 ? 1 : -1
-        var bx = -1, by = -1
-        var best: Float = 0
-        box.withUnsafeBufferPointer { b in T.withUnsafeBufferPointer { tb in
-            let t = tb.baseAddress! + ci * 4, k = norm[ci]
-            @inline(__always) func at(_ ox: Int, _ oy: Int) {
-                let S = PatternReader.cells(b.baseAddress!, ox, oy)
-                let d = PatternReader.dot(t, S) * sign
-                if d <= 0 { return }
-                let away = (ox - reach) * (ox - reach) + (oy - reach) * (oy - reach)
-                let r: Float = d * d / (S.n * k) - far * Float(away)
-                if r > best { (best, bx, by) = (r, ox, oy) }
-            }
-            for oy in stride(from: reach & 1, through: 2 * reach, by: 2) { for ox in stride(from: reach & 1, through: 2 * reach, by: 2) { at(ox, oy) } }
-        } }
-        if Double(best) < 0.5 { return nil }
-        let r = scan(cand, max(0, bx - 2)...min(2 * reach, bx + 2), max(0, by - 2)...min(2 * reach, by + 2), keep: false)
-        return r.ci == ci ? r : nil
-    }
-
-    /// 見本と比べたマス 1 つ（貼った位置の表があるとき）
+    /// 見本と比べたマス 1 つ
     private struct Seen {
         var s: Int
         var plane: Plane
@@ -570,7 +530,7 @@ public final class PatternReader {
         var may: [Bool] // 面の色ごとに、このマスの色でありうるか
     }
 
-    /// マスの本体の色から、明らかに違う面の色を外す（赤と橙・橙と黄のように近い色どうしは外さない）
+    /// 面の色ごとに、マスの本体の色として明らかに違わないか（赤と橙・橙と黄のように近い色どうしは外さない）
     private func colorsMay(_ img: PixelImage, _ pl: Plane, rotated: Bool) -> [Bool] {
         let k = 6.8 / 19.05, bh = Double(img.height - 1)
         var c: [[Int]] = [[], [], []]
@@ -591,64 +551,31 @@ public final class PatternReader {
         return [sat < 0.5, can(-30, 25, 0.25), can(40, 170, 0.2), can(35, 80, 0.3), can(5, 45, 0.35), true]
     }
 
-    /// マスごとの合い方から、どの ID かを決める: 色の合わない ID を外し、同じピースのほかのマスの合い方も足して、2 番目との差を見る。
-    /// 貼った角度によっては、同じ色の別の ID とそっくりになる。差が足りないときは、前のコマでそこにあった ID がまだ合うなら、それにする
-    private func resolve(_ seen: [Seen], moving: Bool) -> [(at: Int, ci: Int, fit: Double)] {
+    /// どの ID かを決める: もっともらしさを、同じピースの写っているマスで足し合わせて、2 番目との差を見る。
+    /// 少し前にそこで読めた ID には 1 を足し、本体の色の合わない ID からは 1.5 を引く（外しはしない。明かりで色を見誤っても、よく合えば読める）
+    private func resolve(_ seen: [Seen], _ known: [Int]?) -> [(at: Int, ci: Int, fit: Double)] {
         var at = [Int](repeating: -1, count: 54)
         for (i, q) in seen.enumerated() { at[q.s] = i }
-        let own = { (q: Seen, ci: Int) -> Float in q.may[self.looks[q.s][ci].id / 9] ? q.fit[ci] : 0 }
-        var sums = seen.map { q in
-            looks[q.s].indices.map { ci in
-                mates[q.s].reduce(own(q, ci)) { sum, m in at[m.s] < 0 || m.ci[ci] < 0 ? sum : sum + own(seen[at[m.s]], m.ci[ci]) }
-            }
-        }
-        let top = { (a: [Float]) -> (ci: Int, gap: Double) in
-            let ci = a.indices.max { a[$0] < a[$1] }!
-            var second: Float = 0
-            for i in a.indices where i != ci { second = max(second, a[i]) }
-            return (ci, Double(a[ci] - second))
-        }
-        // はっきり読めた ID は、ほかのマスにはない
-        let clear = 0.2, tops = sums.map(top)
-        let sure = Set(seen.indices.compactMap { n -> Int? in
-            let q = seen[n], ci = tops[n].ci
-            return tops[n].gap >= clear && Double(own(q, ci)) >= options.fit && Double(q.at[ci].contrast) >= options.contrast ? looks[q.s][ci].id : nil
-        })
-        for n in seen.indices where tops[n].gap < clear {
-            for (i, l) in looks[seen[n].s].enumerated() where sure.contains(l.id) { sums[n][i] = 0 }
-        }
+        let own = seen.map { q in looks[q.s].indices.map { ci -> Float in
+            let id = looks[q.s][ci].id
+            return PatternReader.worth(q.fit[ci]) + (known?[q.s] == id ? 1 : 0) - (q.may[id / 9] ? 0 : 1.5)
+        } }
         var out: [(at: Int, ci: Int, fit: Double)] = []
-        if moving { kept.removeAll(keepingCapacity: true) }
         for (n, q) in seen.enumerated() {
-            var (ci, gap) = top(sums[n])
-            if moving, let w = here(q.s) {
-                kept.append((proj.p[q.s * 10], proj.p[q.s * 10 + 1], w.id, w.age + 1))
-                if gap < options.margin {
-                    let same = looks[q.s].indices.filter { looks[q.s][$0].id == w.id }.max { sums[n][$0] < sums[n][$1] }
-                    if let i = same, Double(sums[n][ci] - sums[n][i]) < options.margin, Double(own(q, i)) >= options.fit { (ci, gap) = (i, options.margin) }
-                }
+            var ci = -1
+            var best: Float = 0, second: Float = 0
+            for i in own[n].indices {
+                var v = own[n][i]
+                for m in mates[q.s] where at[m.s] >= 0 && m.ci[i] >= 0 { v += max(0, own[at[m.s]][m.ci[i]]) }
+                if v > best { (second, best, ci) = (best, v, i) } else if v > second { second = v }
             }
-            let fit = Double(own(q, ci)), contrast = Double(q.at[ci].contrast)
+            if ci < 0 { continue }
+            let fit = Double(q.fit[ci]), contrast = Double(q.at[ci].contrast), gap = Double(best - second)
             trace.append((q.s, looks[q.s][ci].id, fit, gap, contrast, hypot(Double(q.at[ci].dx), Double(q.at[ci].dy))))
             if fit < options.fit || gap < options.margin || contrast < options.contrast { continue }
             out.append((n, ci, fit))
         }
         return out
-    }
-
-    /// 1 つ前のコマで、マス s が写っていた所にあった ID
-    private func here(_ s: Int) -> (x: Double, y: Double, id: Int, age: Int)? {
-        if before.ok[s] == 0 { return nil }
-        let p = proj.p + s * 10, x = before.p[s * 10], y = before.p[s * 10 + 1]
-        let near = 0.3 * max(hypot(p[4] - p[2], p[5] - p[3]), hypot(p[6] - p[4], p[7] - p[5])) / MARKER_SIDE
-        return was.first { hypot($0.x - x, $0.y - y) < near }
-    }
-
-    /// このコマで使うことにした読み（次のコマの「前にそこにあった ID」になる）。読めなかったマスの分は、しばらく引き継ぐ
-    func saw(_ ms: [LatticeMarker]) {
-        if placement == nil { return }
-        was = ms.map { ((($0.corners[0] + $0.corners[4]) / 2, ($0.corners[1] + $0.corners[5]) / 2, $0.id, 0)) }
-            + kept.filter { k in k.age < PatternReader.KEEP && !ms.contains { $0.id == k.id } }
     }
 
     /// 読めた模様 → マーカー（場所を細かく決めてから、今のシールの四隅で）

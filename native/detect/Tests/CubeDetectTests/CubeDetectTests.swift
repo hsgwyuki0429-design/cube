@@ -268,7 +268,7 @@ final class PatternTests: XCTestCase {
 
     /// 貼った位置と角度（ID ごとに 右・下・時計回り）。nil なら真ん中にまっすぐ
     private var table: [Double]?
-    /// 面の色（table があるとき。U R F D L B の CbCr）
+    /// 面の色（U R F D L B の CbCr）
     private let tint: [(UInt8, UInt8)] = [(128, 128), (110, 200), (100, 70), (30, 140), (50, 175), (190, 100)]
 
     /// 画像（rotated: ネイティブ版と同じ横のバッファ）と、枠ありのマーカー
@@ -287,6 +287,7 @@ final class PatternTests: XCTestCase {
             ms.append(LatticeMarker(id: s, corners: c, side: hypot(c[2] - c[0], c[3] - c[1])))
             // マスの面を細かく分けて塗る（四隅から。遠近は射影のまま 3 次元で）
             let sl = SLOTS[s], b = sl.corners[0], n = 170
+            let add = YUVImage.offsets(Int(tint[s / 9].0), Int(tint[s / 9].1)), lift = max(add.r, add.g)
             for j in 0..<n { for i in 0..<n {
                 let x = (Double(i) + 0.5) / Double(n) - 0.5, y = (Double(j) + 0.5) / Double(n) - 0.5
                 if max(abs(x), abs(y)) > 0.47 { continue }
@@ -301,8 +302,9 @@ final class PatternTests: XCTestCase {
                 if u < 0 || v < 0 || u >= W || v >= H { continue }
                 // 当てはめの (u, v) = バッファの (v, 高さ − 1 − u)
                 let (px, py) = rotated ? (v, h - 1 - u) : (u, v)
-                Y[py * w + px] = ink(s, x, y)
-                if table != nil { (uv[py / 2 * w + px / 2 * 2], uv[py / 2 * w + px / 2 * 2 + 1]) = Y[py * w + px] == 40 ? (128, 128) : tint[s / 9] }
+                // 読むときの明るさ max(R, G) が ink になるように
+                Y[py * w + px] = UInt8(max(0, Int(ink(s, x, y)) - lift))
+                (uv[py / 2 * w + px / 2 * 2], uv[py / 2 * w + px / 2 * 2 + 1]) = tint[s / 9]
             } }
         }
         return (Y, uv, ms, truth)
@@ -320,8 +322,7 @@ final class PatternTests: XCTestCase {
             let turn = turning == 0 || k < 3 ? nil : LatticeTurn(axis: 1, layer: 1, angle: turning * Double((k - 2) * (k - 2)) / 5)
             let s = shoot(pose, turn, rotated: rotated)
             let w = rotated ? H : W, h = rotated ? W : H
-            let uv = [UInt8](repeating: 128, count: w * h / 2)
-            let ms = s.y.withUnsafeBufferPointer { y in uv.withUnsafeBufferPointer { c in
+            let ms = s.y.withUnsafeBufferPointer { y in s.uv.withUnsafeBufferPointer { c in
                 follower.step(Double(k) * 1000 / 240, YUVImage(y: y.baseAddress!, yRow: w, uv: c.baseAddress!, uvRow: w, width: w, height: h), s.markers.filter { !centers && markerKind($0.id) == 2 }, rotated: rotated)
             } }
             if k == 0 { continue }
@@ -357,10 +358,9 @@ final class PatternTests: XCTestCase {
         var o = PatternOptions()
         o.cell = side / 3
         let follower = PatternFollower(cam: cam, reader: PatternReader(centers: true, options: o))
-        let uv = [UInt8](repeating: 128, count: W * H / 2)
         return frames.enumerated().map { k, f in
             let s = f.pose.map { shoot($0, f.turn, rotated: false) }
-            let y = s?.y ?? [UInt8](repeating: 30, count: W * H)
+            let y = s?.y ?? [UInt8](repeating: 30, count: W * H), uv = s?.uv ?? [UInt8](repeating: 128, count: W * H / 2)
             let ms = y.withUnsafeBufferPointer { y in uv.withUnsafeBufferPointer { c in
                 follower.step(Double(k) * 1000 / 240, YUVImage(y: y.baseAddress!, yRow: W, uv: c.baseAddress!, uvRow: W, width: W, height: H), [])
             } }

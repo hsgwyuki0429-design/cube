@@ -34,7 +34,7 @@ final class PatternFinder {
     private var stride: Int { (w / 2 + 15) & ~15 } // 半分の画像の行の幅
     private var f = 1.0, cx = 0.0, cy = 0.0
     private var map: [Bool] = [], mapW = 0
-    private var least = 5 // 合わせ直しに要るマスの数
+    private static let least = 5 // 合わせ直しに要るマスの数
     private var ring: [(Double, Double)] = []
 
     /// ids: 枠のない ID（ほかの種類のマスは見ない）。codes: ID ごとの符号（ビット r*3+c、1 = 面の色のまま）。any: 貼った向きが分からない
@@ -85,9 +85,8 @@ final class PatternFinder {
     @inline(__always) private static func cross(_ a: V, _ b: V) -> V { V(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
 
     /// 姿勢の候補（良い順）。cam は当てはめの座標のカメラ。pitch: 分かっていれば、前に見えていたマスの間隔（画素）。near: 前に見えていた所（この近くだけを探す）。
-    /// like: 少し前の姿勢（あれば、そこから少し動いた・傾いた形も候補に入れる。見えるマスが少ないと、2×2 の並びが見つからない）。
     /// rotated: 当てはめの (x, y) = 画像の (高さ − 1 − y', x')（PatternReader.read と同じ。横のバッファを縦に直す）
-    func poses(_ image: PixelImage, _ cam: LatticeCamera, pitch: Double?, near: (x: Double, y: Double)?, like: LatticePose? = nil, rotated: Bool, keep: Int = 6) -> [LatticePose] {
+    func poses(_ image: PixelImage, _ cam: LatticeCamera, pitch: Double?, near: (x: Double, y: Double)?, rotated: Bool, keep: Int = 6) -> [LatticePose] {
         let pitch = pitch.flatMap { $0 > 15 && $0 < 300 ? $0 : nil }
         var img = image
         img.blue = false
@@ -112,15 +111,8 @@ final class PatternFinder {
         shrink()
         let blobs = self.blobs(pitch)
         if blobs.count < 4 { return [] }
-        least = like == nil ? 5 : 4
-        var from: Pose?
-        if let l = like {
-            var R = l.R, t = l.t
-            if rotated { (R, t) = ([R[3], R[4], R[5], -R[0], -R[1], -R[2], R[6], R[7], R[8]], [t[1], -t[0], t[2]]) }
-            from = Pose(x: V(R[0], R[3], R[6]), y: V(R[1], R[4], R[7]), z: V(R[2], R[5], R[8]), t: V(t[0], t[1], t[2]))
-        }
-        var best = search(blobs, corners: 4, from, keep)
-        if (best.first?.1.score ?? 0) < enough { best = (best + search(blobs, corners: 3, nil, keep)).sorted { $0.1.score > $1.1.score } }
+        var best = search(blobs, corners: 4, keep)
+        if (best.first?.1.score ?? 0) < enough { best = (best + search(blobs, corners: 3, keep)).sorted { $0.1.score > $1.1.score } }
         return best.prefix(keep).map { p, _ in
             var R = [p.x.x, p.y.x, p.z.x, p.x.y, p.y.y, p.z.y, p.x.z, p.y.z, p.z.z], t = [p.t.x, p.t.y, p.t.z]
             if rotated { // 画像の (u, v) → 当てはめの (−v, u)
@@ -281,8 +273,8 @@ final class PatternFinder {
 
     // ---- 2. 姿勢の候補 ----
 
-    private func search(_ B: [Blob], corners: Int, _ like: Pose?, _ keep: Int) -> [(Pose, Seen)] {
-        var hyp = like.map { moved($0, B) } ?? []
+    private func search(_ B: [Blob], corners: Int, _ keep: Int) -> [(Pose, Seen)] {
+        var hyp: [Pose] = []
         var used = Set<Int>()
         for i in 0..<B.count {
             let least = range.lowerBound * 0.4, most = range.upperBound
@@ -312,38 +304,6 @@ final class PatternFinder {
             } }
         }
         return hyp.isEmpty ? [] : pick(B, hyp, keep)
-    }
-
-    /// 前の姿勢を、キューブの 3 つの軸のまわりに ±45° まで回して（読めるのが回っている途中の層だけのこともある）、いちばん多くのマスがかたまりに重なるように平行に動かしたもの
-    private func moved(_ p: Pose, _ B: [Blob]) -> [Pose] {
-        var out: [Pose] = []
-        if p.t.z < 1 { return out }
-        let N = 21, pitch = f / p.t.z, bin = 0.3 * pitch // ずれ ±3 マスまでを 0.3 マスの目で
-        var votes = [(n: Double, x: Double, y: Double)](repeating: (0, 0, 0), count: N * N)
-        for w in 0..<19 {
-            let a = PatternReader.axisRot(w / 6 % 3, w == 18 ? 0 : 0.25 * Double(w % 6 < 3 ? w % 6 - 3 : w % 6 - 2))
-            var q = Pose(x: p.rot(V(a[0], a[3], a[6])), y: p.rot(V(a[1], a[4], a[7])), z: p.rot(V(a[2], a[5], a[8])), t: p.t)
-            for i in votes.indices { votes[i] = (0, 0, 0) }
-            for s in 0..<54 where bare[s] {
-                let c = q.rot(slots[s].c) + q.t, cos = -Self.dot(q.rot(slots[s].n), c) / Self.len(c)
-                if cos < 0.3 || c.z < 1 { continue }
-                let x = cx + f * c.x / c.z, y = cy + f * c.y / c.z, wt = min(cos, 0.7)
-                for b in B {
-                    let dx = b.x - x, dy = b.y - y, i = Int((dx / bin).rounded()) + N / 2, j = Int((dy / bin).rounded()) + N / 2
-                    if i < 0 || j < 0 || i >= N || j >= N { continue }
-                    let k = j * N + i
-                    votes[k] = (votes[k].n + wt, votes[k].x + wt * dx, votes[k].y + wt * dy)
-                }
-            }
-            for _ in 0..<4 {
-                let k = votes.indices.max { votes[$0].n < votes[$1].n }!, v = votes[k]
-                if v.n < 1.5 { break }
-                q.t = p.t + V(v.x / v.n, v.y / v.n, 0) * (p.t.z / f)
-                out.append(q)
-                votes[k].n = 0
-            }
-        }
-        return out
     }
 
     /// 1 辺 1 の正方形の 4 点 → 姿勢（傾きの裏返しも）× その 2×2 が面のどこか
@@ -560,7 +520,7 @@ final class PatternFinder {
                 let x = cx + f * c.x / c.z, y = cy + f * c.y / c.z
                 if let b = nearest(B, x, y, k * f / p.t.z) { X.append(s.c); uv.append((b.x, b.y)) }
             }
-            if X.count < least { return nil }
+            if X.count < Self.least { return nil }
             guard let q = solve(p, X, uv) else { return nil }
             p = q
         }
