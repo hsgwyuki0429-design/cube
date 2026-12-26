@@ -166,7 +166,8 @@ GitHub のリリースにそのまま上げる（`src/native/upload.ts`・`nativ
 - JS と同じか: `NDET_OUT=フォルダ npx vitest run -c vitest.debug.config.ts tests/debug/nativeDetect.debug.test.ts`（合成の場面・`NDET_REAL=` で実機の書き出しの
   フレーム）→ `cd native/detect && CUBEDETECT_FIXTURES=フォルダ swift test`・`swift run -c release cubedetect-bench フォルダ`（1 枚の時間と段ごと）。速さを変えるときは
   実物の動画で前の版と時間・答えを比べる（`cubedetect-bench nv12`。使い方は `main.swift` の先頭）。CI は
-  `.github/workflows/detect.yml`（Linux）。手元に Swift がなければ `docker run -v $PWD/native/detect:/src -w /src swift:6.0-noble swift test`
+  `.github/workflows/detect.yml`（Linux）。手元に Swift がなければ `docker run -v $PWD/native/detect:/src -w /src swift:6.0-noble swift test`。
+  Linux で通っても、長い式は Mac で「型を決めるのが時間切れ」になる（PR の `simulator`・`ipa` が落ちる）。先に `swiftc -typecheck -Xfrontend -warn-long-expression-type-checking=300 Sources/CubeDetect/*.swift` で 1 秒を超える式を分ける
 - 実機で測る: 開発用の書き出しの要約に、読めた枚数/秒・1 枚の時間・抜けた枚数・熱が出る。書き出しの `native.load` に、録画の間の検出と当てはめの平均（`readMs`）・アプリが使ったコアの数（`cores`。WebView は別のプロセスなので入らない）・充電中か（`battery`）が入る。設定の「Swift の検出を測る」は 2026-12-23 に消した（Swift の受け口 `DetectBench.swift` は残っている）
 - **精密解析を Swift の読みだけで**（ネイティブのカメラのタイマーの既定で、外すのは `?nativeread=0`）: インスペクションの始まりから、Swift がカメラの全フレームを
   検出（`LiveDetector`。縮めない）→ 撮った順にキューブ当てはめ（`LatticeTracker`。JS と 1 ビットまで同じ）に通し（`NativeReader.swift`。検出は queue 2 本で並べ、

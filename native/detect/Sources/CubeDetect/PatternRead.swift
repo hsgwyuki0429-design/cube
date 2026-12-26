@@ -434,7 +434,11 @@ public final class PatternReader {
             T[ci * 4 + 1] = t.1
             T[ci * 4 + 2] = t.2
             T[ci * 4 + 3] = t.3
-            norm[ci] = (t.0 * t.0 + t.1 * t.1 + t.2 * t.2 + t.3 * t.3).sum()
+            var n = t.0 * t.0
+            n += t.1 * t.1
+            n += t.2 * t.2
+            n += t.3 * t.3
+            norm[ci] = n.sum()
         }
     }
 
@@ -448,7 +452,10 @@ public final class PatternReader {
                     var v = SIMD8<Float>()
                     for r in 0..<3 {
                         let q = p + (j + r) * row + i * 4
-                        v += q.loadUnaligned(as: SIMD8<Float>.self) + (q + 4).loadUnaligned(as: SIMD8<Float>.self) + (q + 8).loadUnaligned(as: SIMD8<Float>.self)
+                        var w = q.loadUnaligned(as: SIMD8<Float>.self)
+                        w += (q + 4).loadUnaligned(as: SIMD8<Float>.self)
+                        w += (q + 8).loadUnaligned(as: SIMD8<Float>.self)
+                        v += w
                     }
                     (o + j * row + i * 4).storeBytes(of: v, as: SIMD8<Float>.self)
                     i += 8

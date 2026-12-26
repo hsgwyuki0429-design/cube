@@ -285,8 +285,14 @@ final class PatternFinder {
         var hyp = like.map { moved($0, B) } ?? []
         var used = Set<Int>()
         for i in 0..<B.count {
-            let near = (0..<B.count).filter { $0 != i }.map { j in (j, hypot(B[j].x - B[i].x, B[j].y - B[i].y)) }
-                .filter { $0.1 > range.lowerBound * 0.4 && $0.1 < range.upperBound }.sorted { $0.1 < $1.1 }.prefix(corners == 4 ? 8 : 6)
+            let least = range.lowerBound * 0.4, most = range.upperBound
+            var around: [(Int, Double)] = []
+            for j in 0..<B.count where j != i {
+                let d = hypot(B[j].x - B[i].x, B[j].y - B[i].y)
+                if d > least && d < most { around.append((j, d)) }
+            }
+            around.sort { $0.1 < $1.1 }
+            let near = around.prefix(corners == 4 ? 8 : 6)
             for (a, p) in near.enumerated() { for q in near.dropFirst(a + 1) {
                 var (j, k) = (p.0, q.0)
                 let ux = B[j].x - B[i].x, uy = B[j].y - B[i].y, vx = B[k].x - B[i].x, vy = B[k].y - B[i].y
@@ -398,9 +404,13 @@ final class PatternFinder {
                     let ux = c.x / c.z, uy = c.y / c.z
                     let x0 = (cx + f * ux) * k + o, y0 = (cy + f * uy) * k + o
                     let ax = (a.x - ux * a.z) * z, ay = (a.y - uy * a.z) * z, bx = (b.x - ux * b.z) * z, by = (b.y - uy * b.z) * z
-                    let e = 0.42 * (abs(ax) + abs(bx) + abs(ay) + abs(by)) + 2
-                    if !(x0 > e && y0 > e && x0 < Double(W) - e && y0 < Double(H) - e) { continue }
-                    @inline(__always) func at(_ u: Double, _ w: Double) -> UInt8 { g[Int(y0 + u * ay + w * by) * row + Int(x0 + u * ax + w * bx)] }
+                    let wide: Double = abs(ax) + abs(bx), tall: Double = abs(ay) + abs(by), e = 0.42 * (wide + tall) + 2
+                    let right = Double(W) - e, low = Double(H) - e
+                    if !(x0 > e && y0 > e && x0 < right && y0 < low) { continue }
+                    @inline(__always) func at(_ u: Double, _ w: Double) -> UInt8 {
+                        let px: Double = x0 + u * ax + w * bx, py: Double = y0 + u * ay + w * by
+                        return g[Int(py) * row + Int(px)]
+                    }
                     // まわりの 16 点（小さい順に並べる）
                     for i in 0..<16 {
                         let q = at(ring[i].0, ring[i].1)

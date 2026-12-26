@@ -25,7 +25,11 @@ public final class PatternFollower {
     private var tippedAt = -Double.infinity // tipped を最後に試した時刻
     private var tried = (t: -Double.infinity, miss: UInt64(0)) // turnAgain で見つからなかったときの、読めないマス
     /// 層ごとのマス（軸 * 3 + 層 + 1）
-    private static let layers: [UInt64] = (0..<9).map { k in (0..<54).reduce(0) { SLOTS[$1].pos[k / 3] == k % 3 - 1 ? $0 | 1 << UInt64($1) : $0 } }
+    private static let layers: [UInt64] = (0..<9).map { k in
+        var bits: UInt64 = 0
+        for s in 0..<54 where SLOTS[s].pos[k / 3] == k % 3 - 1 { bits |= 1 << UInt64(s) }
+        return bits
+    }
     /// 最後の step の当てはめ
     public private(set) var out = LatticeOut(t: 0)
     /// 模様を読むのにかかった時間の合計（ms。当てはめは入らない）
@@ -43,7 +47,8 @@ public final class PatternFollower {
         guard let b = hist.last, t - b.t < 120 else { return nil }
         guard hist.count > 1, case let a = hist[hist.count - 2], b.t - a.t < 60 else { return (b.pose, b.turn) }
         let k = (t - b.t) / (b.t - a.t)
-        let w = PatternGuess.log(mulRR(b.pose.R, [a.pose.R[0], a.pose.R[3], a.pose.R[6], a.pose.R[1], a.pose.R[4], a.pose.R[7], a.pose.R[2], a.pose.R[5], a.pose.R[8]])).map { $0 * k }
+        let A = a.pose.R, back = [A[0], A[3], A[6], A[1], A[4], A[7], A[2], A[5], A[8]]
+        let w = PatternGuess.log(mulRR(b.pose.R, back)).map { $0 * k }
         let pose = LatticePose(R: orthonormal(mulRR(expRot(w), b.pose.R)), t: (0..<3).map { b.pose.t[$0] + (b.pose.t[$0] - a.pose.t[$0]) * k })
         var turn = b.turn
         if var tr = turn {
