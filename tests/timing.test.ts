@@ -64,6 +64,14 @@ describe("手の時刻（マーカーの位置）", () => {
     expect(tm.start).toBeCloseTo((6 * DT + 7 * DT) / 2, 0);
   });
 
+  it("止まって見えた後、1 手より長く層が読めなければ、隠れただけなので回し始めを決めない", () => {
+    const hidden = frames(
+      (t) => t > 110 && t < 390,
+      (t) => t > 390,
+    );
+    expect(moveTiming(hidden, { move: R, t0: 367, t: 400, orient: 0 }, { ...DEFAULT_TIMING, refs: ARUCO_REFS })).toMatchObject({ start: 367, exact: false, moved: false });
+  });
+
   it("層がずっと見えなければ、時刻をフレームから決められない（exact でない）", () => {
     const hidden = fr.map((f) => ({ ...f, faces: f.faces.map((x) => ({ ...x, masked: (x.masked ?? []).map((_, cell) => cellInLayer(0, x.slot, cell, 1)) })) }));
     const tm = moveTiming(hidden, { move: R, t0: 200, t: 367, orient: 0 }, { ...DEFAULT_TIMING, refs: ARUCO_REFS });

@@ -1201,7 +1201,8 @@ public final class LatticeTracker {
         for m in cost.matches {
             if m.obs >= markers.count { continue }
             if m.free && !near { continue }
-            sight[cam[m.slot]] = Int16(markers[m.obs].id)
+            // 90° 近くまで回った層の札は、回した先のマスに（JS の turnedSight）
+            sight[cam[QuarterTurns.place(m.slot, fitTurn)]] = Int16(markers[m.obs].id)
         }
         out.sight = sight
         return out

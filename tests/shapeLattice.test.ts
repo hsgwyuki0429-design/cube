@@ -73,6 +73,22 @@ describe("格子の追跡", () => {
     expect(last.outliers).toBe(0);
     expect(rotDiff(last.pose!.R, pose0.R) % (Math.PI / 2)).toBeLessThan(0.02);
   });
+  it("90° 近くまで回った層の読みは、turnedSight では回した先のマスに入る（既定では回す前のマス）", () => {
+    const after = turnSlice(solvedShape(), 1, 1, 1);
+    const sightAt = (o: Partial<ConstructorParameters<typeof LatticeTracker>[1]>) => {
+      const tr = new LatticeTracker(cam, o);
+      let t = 0;
+      let out = tr.step(t, render(solvedShape(), pose0, null), []);
+      for (let a = 0; a <= 82; a += 4) out = tr.step((t += 4), render(solvedShape(), pose0, { axis: 1, angle: [0, 0, (-a * Math.PI) / 180] }), []);
+      expect(out.turn).not.toBeNull();
+      return out.sight!;
+    };
+    const same = (a: Int16Array, b: Int16Array) => a.every((id, s) => id < 0 || b[s] < 0 || id === b[s]);
+    const at = (s: ShapeState) => new LatticeTracker(cam).step(0, render(s, pose0, null), []).sight!;
+    expect(same(sightAt({ turnedSight: true }), at(after))).toBe(true);
+    expect(same(sightAt({ turnedSight: true }), at(solvedShape()))).toBe(false);
+    expect(same(sightAt({}), at(solvedShape()))).toBe(true);
+  });
   it("カメラを向いた面だけが写っていて速く回ったら、holdBody では体はそのまま・その層を回したと見る（既定では体が回る）", () => {
     // ほぼ正面から 1 つの面（格子の z の負の側）だけを写す
     const pose: Pose = { R: expRot([0.04, 0.03, 0]), t: [0, 0, 14] };

@@ -586,6 +586,15 @@ function scanTurn(cam: Camera, pose: Pose, axis: number, layer: number, around: 
   return best;
 }
 
+const QUARTER = Math.PI / 2;
+// 軸のまわりに 90° を n 回まわしたときに、マスが行く先
+const TURNED: Uint8Array[][] = [0, 1, 2].map((a) =>
+  [0, 1, 2, 3].map((n) => {
+    const R = expRot([0, 1, 2].map((i) => (i === a ? n * QUARTER : 0)) as Vec3).map(Math.round);
+    return Uint8Array.from(SLOTS, (sl) => faceletAt(apply(R, sl.pos), apply(R, sl.n)));
+  }),
+);
+
 // 姿勢 → カメラから見たマス（デコーダのカメラフレームの facelet 番号: +x 右・+y 上・+z カメラ側）。格子をいちばん近い 24 通りの向きにそろえる
 // 返す表は向きごとに使い回す（書き換えない）
 const SLOTS_AT = ORIENTATIONS.map((Q) => Uint8Array.from(SLOTS, (sl) => faceletAt(apply(Q, sl.pos), apply(Q, sl.n))));
@@ -620,6 +629,8 @@ export interface LatticeOptions {
   holdBody: number;
   holdPenalty: number; // そのとき、体が速く回ったとする候補に足す
   holdMin: number; // 合ったマーカーがこれより少なければ比べない（2〜3 枚だと層の向きが決まらず、ありえない回転を作る）
+  // 回っている層の角度が 90° の倍数に近いとき、読めた ID を回した先のマスに入れる（false: 90° 近くまで回っても、回す前のマスに入れる）
+  turnedSight: boolean;
 }
 export const DEFAULT_LATTICE: LatticeOptions = {
   fit: DEFAULT_FIT,
@@ -633,12 +644,13 @@ export const DEFAULT_LATTICE: LatticeOptions = {
   holdBody: 0,
   holdPenalty: 1,
   holdMin: 4,
+  turnedSight: false,
 };
 
 // Swift の当てはめ（native/detect の Lattice.swift の LatticeOptions の既定）が JS の既定と違う所。読み取りの改善は Swift だけに入れるので
 // （CLAUDE.md）、Swift の代わりを JS で作るとき（Refiner.simNative・NativeLive の当てはめ直し）と、Swift と同じ答えかを照らす材料
 // （tests/debug/nativeLattice.debug.test.ts）はこれを渡す。3D 用の 2 つ目の当てはめ（四角あり）には入れない
-export const SWIFT_LATTICE: Partial<LatticeOptions> = { holdBody: 0.6 };
+export const SWIFT_LATTICE: Partial<LatticeOptions> = { holdBody: 0.6, turnedSight: true };
 
 // 1 フレームの結果
 export interface LatticeOut {
@@ -658,7 +670,6 @@ export interface LatticeOut {
 }
 
 const HYPS: { axis: number; layer: number }[] = [0, 1, 2].flatMap((axis) => [-1, 0, 1].map((layer) => ({ axis, layer })));
-const QUARTER = Math.PI / 2;
 // 格子は 1/4 回転で同じ形: 角度を −45°〜45° に
 const wrapQ = (a: number) => a - QUARTER * Math.round(a / QUARTER);
 
@@ -820,12 +831,11 @@ export class LatticeTracker {
     const cam = cameraSlots(pose);
     const sight = new Int16Array(54).fill(-1);
     const near = !fitTurn || Math.abs(wrapQ(fitTurn.angle)) < this.options.endAngle;
+    const to = fitTurn && this.options.turnedSight ? TURNED[fitTurn.axis][Math.round(fitTurn.angle / QUARTER) & 3] : null;
     for (const m of cost.matches) {
       if (m.obs >= markers.length) continue;
       if (m.free && !near) continue;
-      // 回っている層の角度が 1/4 回転の倍数に近いときは、いちばん近いマス（当てたマスは回した後の位置なので、角度 0 のマスに当たっていれば
-      // それが今の位置）
-      sight[cam[m.slot]] = markers[m.obs].id;
+      sight[cam[m.free && to ? to[m.slot] : m.slot]] = markers[m.obs].id;
     }
     out.sight = sight;
     return out;
