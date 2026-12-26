@@ -31,6 +31,8 @@ struct PatternGuess {
     static let bodyTurn = 0.02, bodyMove = 0.03, bodyDepth = 0.1, spinChange = 0.06, spinStart = 0.1
     /// 層が回っているとする答えの減点（いまの層・新しい層）。lone: その層の模様が 1 つしか読めていないとき（読み違い 1 つで層を回さない）
     static let keepCost = 2.0, startCost = 8.0, loneKeep = 6.0, loneStart = 14.0
+    /// 読めた模様がこれより少ないコマでは、層が回り始めたとするもう 1 つの予測も（減点なしで rival より合うとき）
+    static let few = 6, rival = 1.0
     /// 回っている層か体のどちらかの模様が読めなくても、そのまま回っているとしておく長さ（ms）
     static let hold = 25.0
 
@@ -81,10 +83,12 @@ struct PatternGuess {
         var score: Double
     }
 
-    /// 読めた模様（予測した姿勢で読んだもの）で、姿勢と層を直す
-    mutating func update(_ at: Double, _ spots: [PatternSpot], _ cam: LatticeCamera) {
+    /// 読めた模様（予測した姿勢で読んだもの）で、姿勢と層を直す。戻り: 読めた模様が少なくて、止まっている体の動きでも層の回し始めでも説明できるときの、
+    /// 層が回り始めたとするもう 1 つの予測。free: いまの層が回っているとする減点をなしにする
+    @discardableResult
+    mutating func update(_ at: Double, _ spots: [PatternSpot], _ cam: LatticeCamera, free: Bool = false) -> PatternGuess? {
         let d = at - t
-        if d <= 0 { return }
+        if d <= 0 { return nil }
         let p = ahead(at), k = min(4, max(1, d / 4.17)), n = Double(spots.count)
         if spots.isEmpty {
             // 何も読めない: 動きを少しずつ止める
@@ -93,7 +97,7 @@ struct PatternGuess {
             w = w.map { $0 * slow }
             v = v.map { $0 * slow }
             spin *= slow
-            return
+            return nil
         }
         let q = Double.pi / 2
         var best: Fit?
@@ -106,7 +110,7 @@ struct PatternGuess {
         if let tr = p.turn, own == 0, at - held < PatternGuess.hold, let b = PatternGuess.fit(spots, cam, p.pose, nil, 0, k, -1) {
             add(Fit(pose: b.pose, turn: tr, score: b.score))
         }
-        if let tr = p.turn { add(PatternGuess.fit(spots, cam, p.pose, tr, PatternGuess.spinChange * k, k, own == 1 ? PatternGuess.loneKeep : PatternGuess.keepCost)) }
+        if let tr = p.turn { add(PatternGuess.fit(spots, cam, p.pose, tr, PatternGuess.spinChange * k, k, free ? 0 : own == 1 ? PatternGuess.loneKeep : PatternGuess.keepCost)) }
         // 90° の近くでは、そこで止まったか、ほかの層が回り始めたことも（マスは、いまの場所の番号で呼び直す）
         let weak = p.turn != nil && own < 2
         let here = weak || abs(flat) < 0.35 ? spots.map { PatternSpot(s: QuarterTurns.place($0.s, p.turn), id: $0.id, u: $0.u, v: $0.v) } : []
@@ -122,11 +126,27 @@ struct PatternGuess {
             let all = spots.map { PatternSpot(s: QuarterTurns.place($0.s, p.turn), id: $0.id, u: $0.u, v: $0.v) }
             if let b = PatternGuess.fit(all, cam, PatternGuess.still(p.pose, p.turn), nil, 0, k, 0) {
                 self = PatternGuess(at, b.pose, nil)
-                return
+                return nil
             }
         }
-        guard let b = best else { return }
-        let R0 = pose.R, inv = [R0[0], R0[3], R0[6], R0[1], R0[4], R0[7], R0[2], R0[5], R0[8]]
+        guard let b = best else { return nil }
+        var other: Fit?
+        if turn == nil, b.turn == nil, spots.count < PatternGuess.few {
+            for a in 0..<3 { for l in -1...1 where spots.contains(where: { SLOTS[$0.s].pos[a] != l }) {
+                if let f = PatternGuess.fit(spots, cam, p.pose, LatticeTurn(axis: a, layer: l, angle: 0), PatternGuess.spinStart * k, k, 0), f.score < (other?.score ?? b.score - PatternGuess.rival) { other = f }
+            } }
+        }
+        let rival = other.map { f in
+            var r = self
+            r.move(at, f)
+            return r
+        }
+        move(at, b)
+        return rival
+    }
+
+    private mutating func move(_ at: Double, _ b: Fit) {
+        let d = at - t, R0 = pose.R, inv = [R0[0], R0[3], R0[6], R0[1], R0[4], R0[7], R0[2], R0[5], R0[8]]
         let dw = PatternGuess.log(mulRR(b.pose.R, inv)), dv = (0..<3).map { b.pose.t[$0] - pose.t[$0] }
         w = dw.map { $0 / d }
         v = dv.map { $0 / d }

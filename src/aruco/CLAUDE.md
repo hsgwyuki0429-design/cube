@@ -34,7 +34,8 @@ JS の読み取り。答えが変わる改善は Swift（`native/detect`）に�
 小さいシールを選んでいるときだけ、Swift の検出の明るさに青みを足す（`LiveDetector.blueBody`）。本体の青は黒い枠と同じ暗さに写るので、足さないとふちのない青が読めない。13.4mm では青が減るので入れない →「ふちのない青を読む」
 印刷は `node scripts/aruco-stickers.mjs small`（6.7mm を 6 色ともふちごと切る 1 ページは `small-rim`）→「小さいシールを試せるように」
 枠なし（3×3 の模様だけ・6.7mm。`design.bare`）: `mm67c` はセンターだけ枠あり、`mm67n` は全部枠なし。符号は `BARE54_CODES`（ID は同じ facelet 番号）。読むのは Swift の `PatternFollower` だけで、JS では読めない。前のコマの姿勢から
-予測した所だけを見て、見失ったら `PatternFinder` が 1 コマから探す。印刷は `node scripts/aruco-stickers.mjs small-bare` →「枠なしのシール」。貼った位置は、覚える間だけ `PatternLearner` が揃えたキューブを
+予測した所（`PatternGuess`）だけを見て、読めないマスが 1 つの層に集まったら層の角度を読み直し、見える模様が少ないときは「体が動いた」と「層が回り始めた」の 2 つの予測を並べ、見失うか半分も読めない状態が続いたら `PatternFinder` が 1 コマから探す →「枠なしの読みを、見失いと思い込みに強くする」。
+層が 90° 回り終わったマスは、比べる前に今の場所の番号に直す（`QuarterTurns.place`）。印刷は `node scripts/aruco-stickers.mjs small-bare` →「枠なしのシール」。貼った位置は、覚える間だけ `PatternLearner` が揃えたキューブを
 角度を限らずに読む（`readStart` の `learn`）。表があるときの `PatternReader` は、色・同じピースのほかのマス・前のコマの番号でも ID を見分ける。
 位置の基準は、覚える間だけ読む本体の外側の四角（`BodyEdge.swift` → `anchorToBody`） →「枠なしのシールの貼った位置を覚える」
 貼った位置（設定の「貼った位置を覚える」・`src/ui/PlaceLearn.tsx`・`placed.ts`）: ID ごとの、マスの真ん中からのずれと、正しい向きからの角度（−180〜180°。センターは正しい向きが決まらないので 90° ごとの違いは見ない）。大きさの直しのすぐ後で、四隅を「真ん中にまっすぐ貼ってあったら写る所」に直す（決め方・覚え方は

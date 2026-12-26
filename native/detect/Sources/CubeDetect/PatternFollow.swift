@@ -11,6 +11,7 @@ public final class PatternFollower {
     private var hist: [(t: Double, pose: LatticePose, turn: LatticeTurn?, start: Double)] = []
     private let finder: PatternFinder
     private var guess: PatternGuess? // 次のコマの予測（答えの当てはめとは別に、早く動き出しを見つける）
+    private var rival: (guess: PatternGuess, gain: Int, since: Double)? // 読める模様が少ないときの、もう 1 つの予測（gain: guess より多く読めた枚数の合計）
     private var near: (x: Double, y: Double, pitch: Double)? // 最後に追えていたときの、キューブの真ん中とマスの間隔（画素）
     private var misses = 0 // 続けて見失っているコマ
     private var poor = 0 // 続けて、見えるはずの模様が半分も読めないコマ
@@ -202,6 +203,16 @@ public final class PatternFollower {
             follow(p.turn)
             got = look(f, p.pose, p.turn, last: (g.pose, g.turn))
             from = p
+            // もう 1 つの予測の方がよく読めるようになったら、そちらに替える
+            if var r = rival {
+                let q = r.guess.ahead(t), c = look(f, q.pose, q.turn, last: (r.guess.pose, r.guess.turn))
+                r.gain += c.count - got.count
+                rival = r.gain < -1 || t - r.since > 200 ? nil : r
+                if r.gain > 1 {
+                    follow(q.turn)
+                    (got, from, guess, rival) = (c, q, r.guess, nil)
+                } else if rival != nil { rival!.guess.update(t, c.spots, tracker.cam, free: true) }
+            }
             // 急に読めなくなった: 動きの伸ばし方が違う。動かないとした場所と、答えの当てはめを伸ばした場所でも読む
             if 2 * (sure.count + got.count) < before {
                 for (q, l) in [((g.pose, g.turn), nil), (ahead(t), hist.last)] {
@@ -272,8 +283,9 @@ public final class PatternFollower {
         out = r
         before = ms.count
         for s in got.spots { seen[QuarterTurns.place(s.s, from?.turn)] = (t, s.id) }
-        if fresh != nil { guess = fresh } else if guess != nil { guess!.update(t, got.spots, tracker.cam) }
+        if fresh != nil { guess = fresh } else if guess != nil, let r = guess!.update(t, got.spots, tracker.cam), rival == nil { rival = (r, 0, t) }
         if let g = guess, t - g.t > 120 { guess = nil }
+        if guess == nil || fresh != nil { rival = nil }
         if guess == nil, r.status == .track, let p = r.pose { guess = PatternGuess(t, p, r.turn) }
         if r.status == .track, let p = r.pose {
             let z = p.t[2], c = tracker.cam
