@@ -50,7 +50,7 @@ export default defineConfig(({ mode }) => ({
         globPatterns: ["**/*.{js,css,html,svg,png,woff2,wav}"],
         // いちばん大きいのは OpenCV.js の SIMD 版（約 4MB）。ArUco の画面の解析 Worker も同じファイルを読む
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
-        // 枠なしのシールの読み（約 3.5MB）: 選んだ人だけが読み込み、次からは端末に残した分を使う（URL に版が付いている）
+        // 枠なしのシールの読み（約 3.8MB）: 選んだ人だけが読み込み、次からは端末に残した分を使う（URL に版が付いている）
         runtimeCaching: [{ urlPattern: /\/cube-read\.wasm/, handler: "CacheFirst", options: { cacheName: "cube-read", expiration: { maxEntries: 2 } } }],
       },
     }),
