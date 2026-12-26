@@ -32,9 +32,10 @@ public final class PatternReader {
     public var options: PatternOptions
     /// 枠のない ID
     public let ids: [Int]
-    private let codes: [Int]
+    let codes: [Int]
     /// シールの貼った位置（LiveDetector.placement と同じ形）
     private let placement: [Double]?
+    var placed: Bool { placement != nil }
     // マスの種類ごとの ID・マスごとの見本（SUB 倍に細かい 5×5 マスの暗さ）
     private var idsOf: [[Int]] = [[], [], []]
     private var looks: [[(id: Int, rot: Int)]] = [] // マスごとの、比べる ID と、そのマスにあるときの印刷の向き（0〜3）

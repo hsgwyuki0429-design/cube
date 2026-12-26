@@ -206,7 +206,7 @@ struct PatternGuess {
     }
 
     /// 対称な表（右上だけ）を解く
-    private static func solve(_ A: inout [Double], _ b: [Double], _ n: Int) -> [Double]? {
+    static func solve(_ A: inout [Double], _ b: [Double], _ n: Int) -> [Double]? {
         var x = b
         // A = Uᵀ U
         for i in 0..<n {

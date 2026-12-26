@@ -35,7 +35,7 @@ public final class PatternLearner {
         self.codes = codes
         self.cell = cell
         bare = (0..<54).map { bareIds.contains($0) }
-        finder = PatternFinder(side: 3 * cell)
+        finder = PatternFinder(ids: bareIds, codes: codes, cell: cell, any: true)
         prints = [[Float]?](repeating: nil, count: 54 * PatternLearner.TURNS)
         folds = codes.map { c in
             let r = PatternLearner.quarter(c), h = PatternLearner.quarter(r)

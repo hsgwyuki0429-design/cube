@@ -13,6 +13,7 @@ public final class PatternFollower {
     private var guess: PatternGuess? // 次のコマの予測（答えの当てはめとは別に、早く動き出しを見つける）
     private var near: (x: Double, y: Double, pitch: Double)? // 最後に追えていたときの、キューブの真ん中とマスの間隔（画素）
     private var misses = 0
+    public static var clock: [Double] { PatternFinder.clock }
     /// 調べる用
     public var note = ""
     /// かたまりから探した回数
@@ -35,7 +36,7 @@ public final class PatternFollower {
         self.reader = reader
         framed = Set(0..<54).subtracting(reader.ids)
         tracker = LatticeTracker(cam: cam)
-        finder = PatternFinder(side: 3 * reader.options.cell)
+        finder = PatternFinder(ids: reader.ids, codes: reader.codes, cell: reader.options.cell, whiteOnBlue: reader.options.whiteOnBlue, any: reader.placed)
     }
 
     /// このコマの姿勢と層の予測（2 コマの動きを伸ばす）
@@ -232,28 +233,32 @@ public final class PatternFollower {
         // 見失っている、または見えるはずの模様がほとんど読めない（姿勢が違う）: 姿勢を作り直して、模様が 2 枚以上多く読めたものに替える
         if tracker.lost(t) || sure.count + got.count < 4 || Double(got.count) < 0.25 * Double(got.looked.nonzeroBitCount) {
             var best = Got()
+            var bestAt: LatticePose?
             let look = { (p: LatticePose) in
                 let q = self.look(f, p, nil, last: nil)
-                if q.count > best.count { best = q }
+                if q.count > best.count { (best, bestAt) = (q, p) }
             }
             // 枠あり 1 枚ずつの姿勢から
             for m in sure { for p in posesFromMarker(tracker.cam, m).prefix(m.id % 9 == 4 ? 1 : 4) { look(p) } }
-            // だめなら、かたまりの並びから（重いので 3 コマに 1 回。しばらく見つからなければ 48 コマに 1 回、大きさも決めずに）
+            // だめなら、1 コマから探す（重いので間をあける。はじめは前に見えていた所の近くを、ときどきと、しばらく見つからなければ画面の全体を）
             misses += 1
-            if misses == 60 { near = nil }
-            if best.count < 4 && misses % (misses < 60 ? 3 : 48) == 1 {
+            let wide = near == nil || misses > 60 || misses % 12 == 10
+            if best.count < 4 && misses % (misses > 300 ? 24 : misses > 60 ? 12 : near == nil ? 6 : 3) == 1 {
                 finds += 1
                 let t1 = DispatchTime.now().uptimeNanoseconds
                 defer { findMs += Double(DispatchTime.now().uptimeNanoseconds - t1) / 1e6 }
-                for p in finder.poses(img, tracker.cam, pitch: near?.pitch, near: near.map { ($0.x, $0.y) }, rotated: rotated) where best.count < 6 { look(p) }
+                let at = wide ? nil : near
+                for p in finder.poses(img, tracker.cam, pitch: at?.pitch, near: at.map { ($0.x, $0.y) }, rotated: rotated) where best.count < 6 { look(p) }
             }
             if best.count >= got.count + 2 && sure.count + best.count >= 4 {
                 got = best
                 tracker.forget()
                 guess = nil
                 fresh = nil
-                from = nil
                 note += "F"
+                seen = [(t: Double, id: Int)](repeating: (-.infinity, -1), count: 54)
+                quarter = nil
+                from = bestAt.map { ($0, nil) }
             }
         } else { misses = 0 }
         readMs += Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
