@@ -25,6 +25,9 @@ public struct PatternOptions {
     public init() {}
 }
 
+/// 読めた模様（マス s・ID・真ん中の画像の点）
+struct PatternSpot { var s: Int, id: Int, u: Double, v: Double }
+
 public final class PatternReader {
     public var options: PatternOptions
     /// 枠のない ID
@@ -38,9 +41,14 @@ public final class PatternReader {
     static let SUB = 3
     private var gray: [UInt8] = []
     // 1 マスの作業場（作り直さない）
-    private var sums: [Float] = []
-    private var T: [SIMD8<Float>] = []
-    private var norm: [Float] = []
+    private var pts = [Float](repeating: 0, count: 48 * 48) // 写した点（行の幅 48）
+    private var box = [Float](repeating: 0, count: 48 * 48) // 点を模様の 1 マス（SUB × SUB）ずつ足したもの
+    private var T = [SIMD8<Float>](repeating: SIMD8(), count: 24 * 4)
+    private var norm = [Float](repeating: 0, count: 24)
+    private var most = [Float](repeating: 0, count: 24)
+    private var sign = [Float](repeating: 0, count: 24)
+    /// 前に読めたときの、マスごとの答え（looks の番号。−1 = まだない）。次もまずこれと比べる
+    private var expect = [Int](repeating: -1, count: 54)
     private var bestOf: [Float] = []
     private var bestAt: [(dx: Int, dy: Int, contrast: Float)] = []
     /// 貼った角度がばらばらのとき（placement）: マス s に looks[s][ci] があるとき、同じピースのほかのマスに来る ID の、そのマスの looks での番号
@@ -50,6 +58,9 @@ public final class PatternReader {
     private let before = SlotProj()
     /// 調べる用: 最後の read で比べたマス（マス・一番の ID・合い方・2 番との差・明暗の差）
     public var trace: [(slot: Int, id: Int, fit: Double, margin: Double, contrast: Double, shift: Double)] = []
+    /// 最後の read で見たマスと、そのうち読めたマス
+    private(set) var looked: [Int] = []
+    private(set) var spots: [PatternSpot] = []
 
     public init(ids: [Int], codes: [Int] = UNIQUE54_CODES, options: PatternOptions = PatternOptions(), placement: [Double]? = nil) {
         self.ids = ids
@@ -121,12 +132,20 @@ public final class PatternReader {
     private final class Print {
         /// 点の数でずらした（±SHIFT）25 マスの見本。明るさと傾きを除いてある。((dy + SHIFT) * (2 * SHIFT + 1) + dx + SHIFT) * 4 個
         var coarse: [SIMD8<Float>] = []
-        /// 細かい見本（1 マスを FINE 等分・まわりに EDGE 点）。レンズのぼけの分だけぼかしてある
+        /// 細かい見本（1 マスを FINE 等分・まわりに EDGE 点）。レンズのぼけの分だけぼかしてある。明るさ・横の傾き・縦の傾きの順に F × F ずつ
         var fine: [Float] = []
+        /// 動いていないときの、位置合わせの見本（settle）
+        var still: Slope?
     }
+    /// 位置合わせの見本: 1・横・縦・見本・見本の横の傾き・縦の傾き（行の幅 ROW。n × n の外は 0）と、解くための表（3〜5 行目）
+    private struct Slope {
+        var t: [SIMD8<Float>]
+        var inv: [Double]
+    }
+    static let ROW = 24 // 5 * FINE を 8 の倍数に切り上げた幅
     static let SHIFT = 6
     static let FINE = 4
-    static let EDGE = 8
+    static let EDGE = 16
     static let F = 5 * FINE + 2 * EDGE
     private var prints = [Print?](repeating: nil, count: 54 * 4)
 
@@ -139,12 +158,14 @@ public final class PatternReader {
             let c = Int((u / cell + 1.5).rounded(.down)), r = Int((v / cell + 1.5).rounded(.down))
             return c >= 0 && c < 3 && r >= 0 && r < 3 && (code >> (r * 3 + c)) & 1 == 0 ? 1 : 0
         }
-        let step = cell / Double(SUB), half = 2.5 * Double(SUB) - 0.5
+        // 点の数でずらした見本は、広めに 1 回だけ描いたものから切り出す
+        let step = cell / Double(SUB), half = 2.5 * Double(SUB) - 0.5, wide = 5 * SUB + 2 * K
+        var big = [Float](repeating: 0, count: wide * wide)
+        for j in 0..<wide { for i in 0..<wide { big[j * wide + i] = dark((Double(i - K) - half) * step, (Double(j - K) - half) * step) } }
+        p.coarse.reserveCapacity((2 * K + 1) * (2 * K + 1) * 4)
         for dy in -K...K { for dx in -K...K {
             var t = [Float](repeating: 0, count: 32)
-            for j in 0..<(5 * SUB) { for i in 0..<(5 * SUB) {
-                t[(j / SUB) * 5 + i / SUB] += dark((Double(i - dx) - half) * step, (Double(j - dy) - half) * step)
-            } }
+            for j in 0..<(5 * SUB) { for i in 0..<(5 * SUB) { t[(j / SUB) * 5 + i / SUB] += big[(j - dy + K) * wide + i - dx + K] } }
             var m: Float = 0, gx: Float = 0, gy: Float = 0
             for j in 0..<5 { for i in 0..<5 {
                 let q = t[j * 5 + i]
@@ -158,11 +179,16 @@ public final class PatternReader {
         let fs = cell / Double(PatternReader.FINE), fh = Double(F) / 2 - 0.5
         var raw = [Float](repeating: 0, count: F * F)
         for j in 0..<F { for i in 0..<F { raw[j * F + i] = dark((Double(i) - fh) * fs, (Double(j) - fh) * fs) } }
-        p.fine = raw
+        var soft = raw
         for j in 1..<(F - 1) { for i in 1..<(F - 1) {
             var v: Float = 0
             for (dj, a) in [(-1, Float(0.25)), (0, 0.5), (1, 0.25)] { for (di, b) in [(-1, Float(0.25)), (0, 0.5), (1, 0.25)] { v += a * b * raw[(j + dj) * F + i + di] } }
-            p.fine[j * F + i] = v
+            soft[j * F + i] = v
+        } }
+        p.fine = soft + [Float](repeating: 0, count: 2 * F * F)
+        for j in 1..<(F - 1) { for i in 1..<(F - 1) {
+            p.fine[F * F + j * F + i] = (soft[j * F + i + 1] - soft[j * F + i - 1]) / 2
+            p.fine[2 * F * F + j * F + i] = (soft[(j + 1) * F + i] - soft[(j - 1) * F + i]) / 2
         } }
         prints[id * 4 + rot] = p
         return p
@@ -204,25 +230,67 @@ public final class PatternReader {
         return axis == 0 ? [1, 0, 0, 0, c, -s, 0, s, c] : axis == 1 ? [c, 0, s, 0, 1, 0, -s, 0, c] : [c, -s, 0, s, c, 0, 0, 0, 1]
     }
 
-    @inline(__always) private func sample(_ g: UnsafePointer<UInt8>, _ x: Double, _ y: Double) -> Float {
-        let u = Float(x - Double(region.x)), v = Float(y - Double(region.y))
-        let i = min(max(Int(u), 0), region.w - 2), j = min(max(Int(v), 0), region.h - 2)
-        let a = min(max(u - Float(i), 0), 1), b = min(max(v - Float(j), 0), 1)
-        let p = g + j * region.w + i, q = p + region.w
-        let t = Float(p[0]) * (1 - a) + Float(p[1]) * a
-        return t * (1 - b) + (Float(q[0]) * (1 - a) + Float(q[1]) * a) * b
+    /// 平面 pl の格子の点（x = x0 + i·step・y = y0 + j·step。nx × ny、nx は 8 の倍数に切り上げて書く）の明るさを out（行の幅 row）に。
+    /// 点ごとに写して、まわりの 4 画素から求める（8 点ずつ）
+    private func sample(_ g: UnsafePointer<UInt8>, _ pl: Plane, _ x0: Double, _ y0: Double, _ step: Double, _ nx: Int, _ ny: Int, rotated: Bool, _ bh: Double,
+                        _ out: UnsafeMutablePointer<Float>, _ row: Int) {
+        typealias V = SIMD8<Float>
+        let raw = UnsafeRawPointer(g), w = region.w
+        let lane = V(0, 1, 2, 3, 4, 5, 6, 7)
+        let da = pl.a * step, f = Float(pl.f)
+        let dx = Float(da.x), dy = Float(da.y), dz = Float(da.z)
+        let ou = Float(rotated ? pl.cy - Double(region.x) : pl.cx - Double(region.x)), ov = Float(rotated ? bh - pl.cx - Double(region.y) : pl.cy - Double(region.y))
+        let zero = V(), endU = V(repeating: Float(region.w) - 1.001), endV = V(repeating: Float(region.h) - 1.001)
+        let big: Float = 8_388_608
+        let one = V(repeating: 1), low = SIMD8<UInt32>(repeating: 255), whole = SIMD8<UInt32>(repeating: 0x4B00_0000)
+        for j in 0..<ny {
+            let p = pl.o + x0 * pl.a + (y0 + Double(j) * step) * pl.b
+            let px = Float(p.x), py = Float(p.y), pz = Float(p.z)
+            var i = 0
+            while i < nx {
+                let k = lane + Float(i)
+                let z = f / (pz + k * dz)
+                let X = (px + k * dx) * z, Y = (py + k * dy) * z
+                var u = ou + (rotated ? Y : X), v = ov + (rotated ? -X : Y)
+                u.replace(with: zero, where: u .< zero)
+                u.replace(with: endU, where: u .> endU)
+                v.replace(with: zero, where: v .< zero)
+                v.replace(with: endV, where: v .> endV)
+                // 切り捨て（0 以上なので、大きな数を足して整数のビットにする）
+                let ub = u + big, vb = v + big
+                var un = ub - big, vn = vb - big
+                un.replace(with: un - one, where: un .> u)
+                vn.replace(with: vn - one, where: vn .> v)
+                let iu = unsafeBitCast(un + big, to: SIMD8<UInt32>.self) & 0x7F_FFFF, iv = unsafeBitCast(vn + big, to: SIMD8<UInt32>.self) & 0x7F_FFFF
+                let at = iv &* UInt32(truncatingIfNeeded: w) &+ iu
+                var q = SIMD8<UInt32>()
+                for l in 0..<8 {
+                    let a = Int(at[l])
+                    q[l] = UInt32(raw.loadUnaligned(fromByteOffset: a, as: UInt16.self)) | UInt32(raw.loadUnaligned(fromByteOffset: a + w, as: UInt16.self)) << 16
+                }
+                @inline(__always) func part(_ x: SIMD8<UInt32>) -> V { unsafeBitCast((x & low) | whole, to: V.self) - big }
+                let a = u - un, b = v - vn
+                let p0 = part(q), p1 = part(q &>> 8), q0 = part(q &>> 16), q1 = part(q &>> 24)
+                let t0 = p0 + (p1 - p0) * a, t1 = q0 + (q1 - q0) * a
+                UnsafeMutableRawPointer(out + j * row + i).storeBytes(of: t0 + (t1 - t0) * b, as: V.self)
+                i += 8
+            }
+        }
     }
 
     /// 予測した姿勢 (pose, turn) のマスのうち、taken（読めた枠ありのマーカー）が占めていない所の模様を読む。
-    /// last: 1 つ前のコマの姿勢と層（ぶれの向きと長さに使う）。toImage: 当てはめの座標 → 画像の画素（ネイティブ版は横のバッファを縦に直して当てはめる）
+    /// last: 1 つ前のコマの姿勢と層（ぶれの向きと長さに使う）。only: 見るマス（ビット）。toImage: 当てはめの座標 → 画像の画素（ネイティブ版は横のバッファを縦に直して当てはめる）
     public func read(_ image: PixelImage, _ cam: LatticeCamera, _ pose: LatticePose, _ turn: LatticeTurn?, last: (pose: LatticePose, turn: LatticeTurn?)?,
-                     taken: [LatticeMarker], rotated: Bool = false) -> [LatticeMarker] {
+                     taken: [LatticeMarker], rotated: Bool = false, only: UInt64 = .max, known: [Int]? = nil) -> [LatticeMarker] {
         trace.removeAll(keepingCapacity: true)
+        looked.removeAll(keepingCapacity: true)
+        spots.removeAll(keepingCapacity: true)
         var img = image
         img.blue = false // 青い面は暗い青に白い模様。青を入れると、本体も白も同じ明るさになる
         let o = options, SUB = PatternReader.SUB, reach = o.reach
         proj.project(cam, Rigid(pose), turn)
         if let l = last { before.project(cam, Rigid(l.pose), l.turn) }
+        if let ids = known { for s in 0..<54 { expect[s] = ids[s] < 0 ? -1 : looks[s].firstIndex { $0.id == ids[s] } ?? -1 } }
         // 見るマス
         var slots: [Int] = []
         var x0 = Double.infinity, y0 = Double.infinity, x1 = -Double.infinity, y1 = -Double.infinity
@@ -230,7 +298,7 @@ public final class PatternReader {
         let W = rotated ? img.height : img.width, H = rotated ? img.width : img.height
         for q in 0..<proj.seenN[3] {
             let s = proj.seen[3 * 54 + q]
-            if idsOf[SLOTS[s].kind].isEmpty { continue }
+            if idsOf[SLOTS[s].kind].isEmpty || only >> UInt64(s) & 1 == 0 { continue }
             _ = proj.corners(s)
             let p = proj.p + s * 10
             let c = (p[0], p[1])
@@ -253,6 +321,7 @@ public final class PatternReader {
             y0 = min(y0, c.1 - half); y1 = max(y1, c.1 + half)
         }
         guard !slots.isEmpty else { return [] }
+        looked = slots
         // 明るさの面（当てはめの座標の範囲 → 画像の範囲）
         if rotated {
             let (a, b, c, d) = (y0, bh - x1, y1, bh - x0)
@@ -266,18 +335,13 @@ public final class PatternReader {
 
         let P = 5 * SUB + 2 * reach // 広めに取った点
         let half = Double(P) / 2, step = o.cell / Double(SUB)
-        if sums.count != (P + 1) * (P + 1) { sums = [Float](repeating: 0, count: (P + 1) * (P + 1)) }
-        var found: [(m: LatticeMarker, score: Double)] = []
+        precondition(P <= 40)
+        var found: [(m: LatticeMarker, score: Double, slot: Int, at: (Double, Double))] = []
         // 貼った角度がばらばらだと、別の ID が同じ見え方になりうる。マスごとには決めず、色とピースで見分ける（resolve）
         let keep = placement != nil
         var seen: [Seen] = []
         gray.withUnsafeBufferPointer { gb in
             let g = gb.baseAddress!
-            let far = Float(o.far)
-            @inline(__always) func look(_ pl: Plane, _ x: Double, _ y: Double) -> Float {
-                let (u, v) = pl.at(x, y)
-                return rotated ? sample(g, v, bh - u) : sample(g, u, v)
-            }
             for s in slots {
                 let pl = PatternReader.plane(s, cam, pose, turn)
                 // 動き（点の数）: 前のコマの真ん中 → 今の真ん中を、マスの平面の向きで
@@ -293,104 +357,195 @@ public final class PatternReader {
                         if l > 12 { mu *= 12 / l; mv *= 12 / l }
                     }
                 }
-                // 点を写して、左上からの合計にする
-                let cand = looks[s], paths = PatternReader.path(mu, mv), K = PatternReader.SHIFT
-                T.removeAll(keepingCapacity: true)
-                norm.removeAll(keepingCapacity: true)
-                for (id, rot) in cand {
-                    let p = print(id, rot)
-                    var t = (SIMD8<Float>(), SIMD8<Float>(), SIMD8<Float>(), SIMD8<Float>())
-                    for (dx, dy) in paths {
-                        let at = ((Int(dy.rounded()) + K) * (2 * K + 1) + Int(dx.rounded()) + K) * 4
-                        t.0 += p.coarse[at]
-                        t.1 += p.coarse[at + 1]
-                        t.2 += p.coarse[at + 2]
-                        t.3 += p.coarse[at + 3]
-                    }
-                    let k = 1 / Float(paths.count)
-                    t = (t.0 * k, t.1 * k, t.2 * k, t.3 * k)
-                    T.append(contentsOf: [t.0, t.1, t.2, t.3])
-                    norm.append((t.0 * t.0 + t.1 * t.1 + t.2 * t.2 + t.3 * t.3).sum())
-                }
-                var top = (fit: Float(0), ci: -1, dx: 0, dy: 0, contrast: Float(0))
-                bestOf.removeAll(keepingCapacity: true)
-                bestOf.append(contentsOf: repeatElement(0, count: cand.count))
-                bestAt.removeAll(keepingCapacity: true)
-                for _ in cand { bestAt.append((0, 0, 0)) }
-                sums.withUnsafeMutableBufferPointer { sb in
-                    let q = sb.baseAddress!
-                    for j in 0..<P {
-                        var row: Float = 0
-                        let o1 = q + (j + 1) * (P + 1) + 1, o0 = q + j * (P + 1) + 1
-                        for i in 0..<P {
-                            row += look(pl, (Double(i) + 0.5 - half) * step, (Double(j) + 0.5 - half) * step)
-                            o1[i] = o0[i] + row
-                        }
-                    }
-                    T.withUnsafeBufferPointer { tb in norm.withUnsafeBufferPointer { nb in bestOf.withUnsafeMutableBufferPointer { bo in
-                        for oy in 0...(2 * reach) { for ox in 0...(2 * reach) {
-                            var S = (SIMD8<Float>(), SIMD8<Float>(), SIMD8<Float>(), SIMD8<Float>())
-                            var m: Float = 0, gx: Float = 0, gy: Float = 0, n: Float = 0
-                            withUnsafeMutableBytes(of: &S) { raw in
-                                let v = raw.baseAddress!.assumingMemoryBound(to: Float.self)
-                                for j in 0..<5 {
-                                    let a = q + (oy + j * SUB) * (P + 1) + ox, b = a + SUB * (P + 1)
-                                    var x0 = b[0] - a[0]
-                                    for i in 0..<5 {
-                                        let x1 = b[(i + 1) * SUB] - a[(i + 1) * SUB]
-                                        let c = x1 - x0
-                                        x0 = x1
-                                        v[j * 5 + i] = c
-                                        m += c
-                                        gx += c * Float(i - 2)
-                                        gy += c * Float(j - 2)
-                                        n += c * c
-                                    }
-                                }
-                            }
-                            // 一様な明るさと傾きの分を除いた大きさ + ざらつき（点の明るさ 1 の分）
-                            n += 25 * 81 - m * m / 25 - gx * gx / 50 - gy * gy / 50
-                            let less = far * Float((ox - reach) * (ox - reach) + (oy - reach) * (oy - reach))
-                            for ci in 0..<cand.count {
-                                let t = tb.baseAddress! + ci * 4
-                                let d = (t[0] * S.0 + t[1] * S.1 + t[2] * S.2 + t[3] * S.3).sum()
-                                // 暗い模様は負・青の白い模様は正
-                                if (d > 0) != (o.whiteOnBlue && cand[ci].id >= 45) { continue }
-                                let r = d * d / (n * nb[ci]) - less
-                                if r > bo[ci] {
-                                    bo[ci] = r
-                                    if keep { note(ci, ox - reach, oy - reach, abs(d) / nb[ci]) }
-                                }
-                                if r > top.fit { top = (r, ci, ox - reach, oy - reach, abs(d) / nb[ci]) }
-                            }
-                        } }
-                    } } }
-                }
+                let cand = looks[s], paths = PatternReader.path(mu, mv)
+                blur(cand, paths)
+                pts.withUnsafeMutableBufferPointer { sample(g, pl, (0.5 - half) * step, (0.5 - half) * step, step, P, P, rotated: rotated, bh, $0.baseAddress!, 48) }
+                sumCells(P)
                 if keep {
+                    bestOf.removeAll(keepingCapacity: true)
+                    bestOf.append(contentsOf: repeatElement(0, count: cand.count))
+                    bestAt.removeAll(keepingCapacity: true)
+                    for _ in cand { bestAt.append((0, 0, 0)) }
+                    _ = scan(cand, 0...(2 * reach), 0...(2 * reach), keep: true)
                     let may = colorsMay(img, pl, rotated: rotated)
                     seen.append(Seen(s: s, plane: pl, paths: paths, fit: bestOf, at: bestAt, may: may))
                     continue
                 }
-                guard top.ci >= 0 else { continue }
-                var second: Float = 0
-                for ci in 0..<cand.count where ci != top.ci { second = max(second, bestOf[ci]) }
-                let fit = Double(top.fit), gap = Double(top.fit - second), contrast = Double(top.contrast)
+                // 前に読めた答えがあれば、まずそれだけで場所を探し、その近くでほかの答えとも比べる。だめなら全部を全部の場所で
+                var r = expect[s] < 0 ? nil : quick(cand, expect[s])
+                if r == nil || !good(r!) { r = scan(cand, 0...(2 * reach), 0...(2 * reach), keep: false) }
+                guard let top = r, top.ci >= 0 else { continue }
                 let (id, rot) = cand[top.ci]
-                trace.append((s, id, fit, gap, contrast, hypot(Double(top.dx), Double(top.dy))))
-                if fit < o.fit || gap < o.margin || contrast < o.contrast { continue }
-                if let m = marker(id, rot, pl, paths, top.dx, top.dy, look) { found.append((m, fit)) }
+                trace.append((s, id, Double(top.fit), Double(top.fit - top.second), Double(top.contrast), hypot(Double(top.dx), Double(top.dy))))
+                if !good(top) { continue }
+                if let (m, at) = marker(id, rot, pl, paths, top.dx, top.dy, g, rotated, bh) {
+                    found.append((m, Double(top.fit), s, at))
+                    expect[s] = top.ci
+                }
             }
             for r in resolve(seen) {
                 let q = seen[r.at]
                 let c = looks[q.s][r.ci]
                 let o = q.at[r.ci]
-                if let m = marker(c.id, c.rot, q.plane, q.paths, o.dx, o.dy, look) { found.append((m, r.fit)) }
+                if let (m, at) = marker(c.id, c.rot, q.plane, q.paths, o.dx, o.dy, g, rotated, bh) { found.append((m, r.fit, q.s, at)) }
             }
         }
         // 同じ ID が 2 か所なら、よく合う方
         var out: [LatticeMarker] = []
-        for (i, f) in found.enumerated() where !found.enumerated().contains(where: { j, e in e.m.id == f.m.id && (e.score > f.score || (e.score == f.score && j < i)) }) { out.append(f.m) }
+        for (i, f) in found.enumerated() where !found.enumerated().contains(where: { j, e in e.m.id == f.m.id && (e.score > f.score || (e.score == f.score && j < i)) }) {
+            out.append(f.m)
+            spots.append(PatternSpot(s: f.slot, id: f.m.id, u: f.at.0, v: f.at.1))
+        }
         return out
+    }
+
+    /// 見本との合い方がいちばん良かった所
+    private struct Top {
+        var fit: Float = 0, second: Float = 0 // second: ほかの ID の一番
+        var ci = -1, dx = 0, dy = 0
+        var contrast: Float = 0
+    }
+
+    private func good(_ t: Top) -> Bool {
+        t.ci >= 0 && Double(t.fit) >= options.fit && Double(t.fit - t.second) >= options.margin && Double(t.contrast) >= options.contrast
+    }
+
+    /// 比べる見本を、動きの分だけぼかして T・norm に
+    private func blur(_ cand: [(id: Int, rot: Int)], _ paths: [(Double, Double)]) {
+        let K = PatternReader.SHIFT, k = 1 / Float(paths.count)
+        for (ci, c) in cand.enumerated() {
+            var t = (SIMD8<Float>(), SIMD8<Float>(), SIMD8<Float>(), SIMD8<Float>())
+            print(c.id, c.rot).coarse.withUnsafeBufferPointer { p in
+                for (dx, dy) in paths {
+                    let at = ((Int(dy.rounded()) + K) * (2 * K + 1) + Int(dx.rounded()) + K) * 4
+                    t.0 += p[at]
+                    t.1 += p[at + 1]
+                    t.2 += p[at + 2]
+                    t.3 += p[at + 3]
+                }
+            }
+            t = (t.0 * k, t.1 * k, t.2 * k, t.3 * k)
+            T[ci * 4] = t.0
+            T[ci * 4 + 1] = t.1
+            T[ci * 4 + 2] = t.2
+            T[ci * 4 + 3] = t.3
+            norm[ci] = (t.0 * t.0 + t.1 * t.1 + t.2 * t.2 + t.3 * t.3).sum()
+        }
+    }
+
+    /// 写した P × P 点を、模様の 1 マスの大きさ（3 × 3 点）ずつ足す
+    private func sumCells(_ P: Int) {
+        pts.withUnsafeBufferPointer { a in box.withUnsafeMutableBufferPointer { b in
+            let p = UnsafeRawPointer(a.baseAddress!), o = UnsafeMutableRawPointer(b.baseAddress!), row = 48 * 4
+            for j in 0..<(P - 2) {
+                var i = 0
+                while i < P - 2 {
+                    var v = SIMD8<Float>()
+                    for r in 0..<3 {
+                        let q = p + (j + r) * row + i * 4
+                        v += q.loadUnaligned(as: SIMD8<Float>.self) + (q + 4).loadUnaligned(as: SIMD8<Float>.self) + (q + 8).loadUnaligned(as: SIMD8<Float>.self)
+                    }
+                    (o + j * row + i * 4).storeBytes(of: v, as: SIMD8<Float>.self)
+                    i += 8
+                }
+            }
+        } }
+    }
+
+    // 25 マスの横・縦の番号（真ん中が 0）を、cells の並びに分けたもの
+    private static let acrossA = SIMD8<Float>(-2, -1, 0, 1, 2, -2, -1, 0), acrossC = SIMD8<Float>(1, 2, -2, -1, 0, 1, 2, -2), acrossD = SIMD8<Float>(-1, 0, 1, 2, -2, -1, 0, 1)
+    private static let downA = SIMD8<Float>(-2, -2, -2, -2, -2, -1, -1, -1), downC = SIMD8<Float>(-1, -1, 0, 0, 0, 0, 0, 1), downD = SIMD8<Float>(1, 1, 1, 1, 2, 2, 2, 2)
+
+    private typealias Cells = (SIMD8<Float>, SIMD8<Float>, SIMD8<Float>, SIMD8<Float>, n: Float)
+
+    @inline(__always) private static func dot(_ t: UnsafePointer<SIMD8<Float>>, _ S: Cells) -> Float {
+        var v = t[0] * S.0
+        v += t[1] * S.1
+        v += t[2] * S.2
+        v += t[3] * S.3
+        return v.sum()
+    }
+
+    /// ずれ (ox, oy) のときの 25 マスの明るさ（横の並びは見本と同じ）と、一様な明るさと傾きの分を除いた大きさ + ざらつき（点の明るさ 1 の分）
+    @inline(__always) private static func cells(_ b: UnsafePointer<Float>, _ ox: Int, _ oy: Int) -> Cells {
+        let q = b + oy * 48 + ox, R = 3 * 48
+        let q1 = q + R, q2 = q1 + R, q3 = q2 + R, q4 = q3 + R
+        let a = SIMD8<Float>(q[0], q[3], q[6], q[9], q[12], q1[0], q1[3], q1[6])
+        let c = SIMD8<Float>(q1[9], q1[12], q2[0], q2[3], q2[6], q2[9], q2[12], q3[0])
+        let d = SIMD8<Float>(q3[3], q3[6], q3[9], q3[12], q4[0], q4[3], q4[6], q4[9])
+        let l: Float = q4[12]
+        let all: SIMD8<Float> = a + c + d
+        let m: Float = all.sum() + l
+        var x: SIMD8<Float> = a * PatternReader.acrossA
+        x += c * PatternReader.acrossC
+        x += d * PatternReader.acrossD
+        let gx: Float = x.sum() + 2 * l
+        var y: SIMD8<Float> = a * PatternReader.downA
+        y += c * PatternReader.downC
+        y += d * PatternReader.downD
+        let gy: Float = y.sum() + 2 * l
+        var z: SIMD8<Float> = a * a
+        z += c * c
+        z += d * d
+        var n: Float = z.sum() + l * l + 25 * 81
+        n -= m * m / 25
+        n -= gx * gx / 50
+        n -= gy * gy / 50
+        return (a, c, d, SIMD8(l, 0, 0, 0, 0, 0, 0, 0), n)
+    }
+
+    /// 全部の答えを、ずれ xs × ys で比べる。keep: 答えごとの一番も覚える（bestOf・bestAt）
+    private func scan(_ cand: [(id: Int, rot: Int)], _ xs: ClosedRange<Int>, _ ys: ClosedRange<Int>, keep: Bool) -> Top {
+        let reach = options.reach, far = Float(options.far), n = cand.count
+        var top = Top()
+        // 符号: 暗い模様は負・青の白い模様は正
+        for ci in 0..<n {
+            most[ci] = 0
+            sign[ci] = options.whiteOnBlue && cand[ci].id >= 45 ? 1 : -1
+        }
+        box.withUnsafeBufferPointer { b in T.withUnsafeBufferPointer { tb in norm.withUnsafeBufferPointer { nb in most.withUnsafeMutableBufferPointer { mo in sign.withUnsafeBufferPointer { sg in
+            for oy in ys { for ox in xs {
+                let S = PatternReader.cells(b.baseAddress!, ox, oy)
+                let away = (ox - reach) * (ox - reach) + (oy - reach) * (oy - reach)
+                let less: Float = far * Float(away)
+                for ci in 0..<n {
+                    let d: Float = PatternReader.dot(tb.baseAddress! + ci * 4, S) * sg[ci]
+                    if d <= 0 { continue }
+                    let r: Float = d * d / (S.n * nb[ci]) - less
+                    if r <= mo[ci] { continue }
+                    mo[ci] = r
+                    if keep { note(ci, ox - reach, oy - reach, d / nb[ci]) }
+                    if r > top.fit { top = Top(fit: r, second: 0, ci: ci, dx: ox - reach, dy: oy - reach, contrast: d / nb[ci]) }
+                }
+            } }
+        } } } } }
+        for ci in 0..<n {
+            if keep { bestOf[ci] = most[ci] }
+            if ci != top.ci { top.second = max(top.second, most[ci]) }
+        }
+        return top
+    }
+
+    /// 前に読めた答え ci の場所だけを 1 つおきに探して詰め、そのまわり（±2 点）で全部の答えと比べる
+    private func quick(_ cand: [(id: Int, rot: Int)], _ ci: Int) -> Top? {
+        let reach = options.reach, far = Float(options.far), sign: Float = options.whiteOnBlue && cand[ci].id >= 45 ? 1 : -1
+        var bx = -1, by = -1
+        var best: Float = 0
+        box.withUnsafeBufferPointer { b in T.withUnsafeBufferPointer { tb in
+            let t = tb.baseAddress! + ci * 4, k = norm[ci]
+            @inline(__always) func at(_ ox: Int, _ oy: Int) {
+                let S = PatternReader.cells(b.baseAddress!, ox, oy)
+                let d = PatternReader.dot(t, S) * sign
+                if d <= 0 { return }
+                let away = (ox - reach) * (ox - reach) + (oy - reach) * (oy - reach)
+                let r: Float = d * d / (S.n * k) - far * Float(away)
+                if r > best { (best, bx, by) = (r, ox, oy) }
+            }
+            for oy in stride(from: reach & 1, through: 2 * reach, by: 2) { for ox in stride(from: reach & 1, through: 2 * reach, by: 2) { at(ox, oy) } }
+        } }
+        if Double(best) < 0.5 { return nil }
+        let r = scan(cand, max(0, bx - 2)...min(2 * reach, bx + 2), max(0, by - 2)...min(2 * reach, by + 2), keep: false)
+        return r.ci == ci ? r : nil
     }
 
     /// 見本と比べたマス 1 つ（貼った位置の表があるとき）
@@ -446,9 +601,9 @@ public final class PatternReader {
     }
 
     /// 読めた模様 → マーカー（場所を細かく決めてから、今のシールの四隅で）
-    private func marker(_ id: Int, _ rot: Int, _ pl: Plane, _ paths: [(Double, Double)], _ ox: Int, _ oy: Int, _ look: (Plane, Double, Double) -> Float) -> LatticeMarker? {
+    private func marker(_ id: Int, _ rot: Int, _ pl: Plane, _ paths: [(Double, Double)], _ ox: Int, _ oy: Int, _ g: UnsafePointer<UInt8>, _ rotated: Bool, _ bh: Double) -> (LatticeMarker, at: (Double, Double))? {
         let step = options.cell / Double(PatternReader.SUB)
-        guard let (dx, dy) = settle(print(id, rot), paths, Double(ox) * step, Double(oy) * step, { look(pl, $0, $1) }) else { return nil }
+        guard let (dx, dy) = settle(print(id, rot), paths, Double(ox) * step, Double(oy) * step, g, pl, rotated, bh) else { return nil }
         // 印刷した左上から（向き rot のときの今のシールの四隅）
         let h = MARKER_SIDE / 2
         let base = [(-h, -h), (h, -h), (h, h), (-h, h)]
@@ -462,156 +617,86 @@ public final class PatternReader {
         }
         var side = 0.0
         for k in 0..<4 { side += hypot(c[(2 * k + 2) % 8] - c[2 * k], c[(2 * k + 3) % 8] - c[2 * k + 1]) / 4 }
-        return LatticeMarker(id: id, corners: c, side: side)
+        return (LatticeMarker(id: id, corners: c, side: side), pl.at(dx, dy))
+    }
+
+    /// 位置合わせの見本（ぶれの分だけ重ねる）
+    private static func slope(_ p: Print, _ paths: [(Double, Double)]) -> Slope? {
+        let sub = FINE, n = 5 * sub, E = EDGE, F = PatternReader.F, k = Double(sub) / Double(SUB), V = ROW / 8
+        var t = [SIMD8<Float>](repeating: SIMD8(), count: 6 * n * V)
+        let w = 1 / Float(paths.count)
+        p.fine.withUnsafeBufferPointer { f in
+            let raw = UnsafeRawPointer(f.baseAddress!)
+            for (dx, dy) in paths {
+                let ox = min(2 * E - 4, max(0, E - Int((dx * k).rounded()))), oy = min(2 * E, max(0, E - Int((dy * k).rounded())))
+                for c in 0..<3 { for j in 0..<n { for i in 0..<V {
+                    t[((3 + c) * n + j) * V + i] += raw.loadUnaligned(fromByteOffset: ((c * F + j + oy) * F + ox + 8 * i) * 4, as: SIMD8<Float>.self) * w
+                } } }
+            }
+        }
+        for j in 0..<n { for i in 0..<V {
+            t[j * V + i] = SIMD8(repeating: 1)
+            let across = SIMD8<Float>(0, 1, 2, 3, 4, 5, 6, 7) + Float(8 * i)
+            t[(n + j) * V + i] = across / Float(n) - 0.5
+            t[(2 * n + j) * V + i] = SIMD8(repeating: Float(j) / Float(n) - 0.5)
+            // n より右は使わない
+            for l in 0..<8 where 8 * i + l >= n { for c in 0..<6 { t[(c * n + j) * V + i][l] = 0 } }
+        } }
+        var M = [[Double]](repeating: [Double](repeating: 0, count: 6), count: 6)
+        for a in 0..<6 { for b in a..<6 {
+            var s = SIMD8<Float>()
+            for i in 0..<(n * V) { s += t[a * n * V + i] * t[b * n * V + i] }
+            M[a][b] = Double(s.sum())
+            M[b][a] = M[a][b]
+        } }
+        // 逆の表の 3〜5 行目（対称なので、単位の列を解いたもの）
+        var inv: [Double] = []
+        for r in 3..<6 {
+            guard let x = solveLin(M, (0..<6).map { $0 == r ? 1 : 0 }) else { return nil }
+            inv += x
+        }
+        return Slope(t: t, inv: inv)
     }
 
     /// 模様の場所を細かく決める: 写り = 明るさ + 傾き + 暗さ × 見本 をずれについて直線で近似して解く（3 回まで）
-    private func settle(_ p: Print, _ paths: [(Double, Double)], _ dx0: Double, _ dy0: Double, _ look: (Double, Double) -> Float) -> (Double, Double)? {
-        let sub = PatternReader.FINE, n = 5 * sub, E = PatternReader.EDGE, F = PatternReader.F, k = Double(sub) / Double(PatternReader.SUB)
-        let step = options.cell / Double(sub)
-        // 見本と、その左右・上下の傾き（ぶれの分だけ重ねる）
-        var t = [SIMD8<Float>](repeating: SIMD8(), count: n * n)
-        let w = 1 / Float(paths.count)
-        p.fine.withUnsafeBufferPointer { f in
-            for (dx, dy) in paths {
-                let ox = E - Int((dx * k).rounded()), oy = E - Int((dy * k).rounded())
-                for j in 0..<n { for i in 0..<n {
-                    let a = (j + oy) * F + i + ox
-                    if j + oy < 1 || j + oy >= F - 1 || i + ox < 1 || i + ox >= F - 1 { continue }
-                    t[j * n + i] += SIMD8(0, 0, 0, f[a] * w, (f[a + 1] - f[a - 1]) * w / 2, (f[a + F] - f[a - F]) * w / 2, 0, 0)
-                } }
-            }
-        }
-        for j in 0..<n { for i in 0..<n {
-            t[j * n + i][0] = 1
-            t[j * n + i][1] = Float(i) / Float(n) - 0.5
-            t[j * n + i][2] = Float(j) / Float(n) - 0.5
-        } }
-        // 見本どうしの積は、ずらしても同じ
-        var A = [SIMD8<Float>](repeating: SIMD8(), count: 6)
-        for f in t { for p in 0..<6 { A[p] += f * f[p] } }
-        let M = A.map { a in (0..<6).map { Double(a[$0]) } }
+    private func settle(_ p: Print, _ paths: [(Double, Double)], _ dx0: Double, _ dy0: Double, _ g: UnsafePointer<UInt8>, _ pl: Plane, _ rotated: Bool, _ bh: Double) -> (Double, Double)? {
+        let sub = PatternReader.FINE, n = 5 * sub, N = n * PatternReader.ROW / 8
+        let step = options.cell / Double(sub), half = Double(n) / 2 - 0.5
+        let still = paths.count == 1
+        if still && p.still == nil { p.still = PatternReader.slope(p, paths) }
+        guard let sl = still ? p.still : PatternReader.slope(p, paths) else { return nil }
         var dx = dx0, dy = dy0
         for _ in 0..<3 {
-            var b = SIMD8<Float>()
-            for j in 0..<n { for i in 0..<n {
-                b += t[j * n + i] * look((Double(i) + 0.5 - Double(n) / 2) * step + dx, (Double(j) + 0.5 - Double(n) / 2) * step + dy)
-            } }
-            guard let r = solveLin(M, (0..<6).map { Double(b[$0]) }), abs(r[3]) > 1 else { return nil }
+            var b = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+            pts.withUnsafeMutableBufferPointer { q in
+                sample(g, pl, dx - half * step, dy - half * step, step, n, n, rotated: rotated, bh, q.baseAddress!, PatternReader.ROW)
+                let raw = UnsafeRawPointer(q.baseAddress!)
+                sl.t.withUnsafeBufferPointer { t in
+                    var s = (SIMD8<Float>(), SIMD8<Float>(), SIMD8<Float>(), SIMD8<Float>(), SIMD8<Float>(), SIMD8<Float>())
+                    for i in 0..<N {
+                        let v = raw.loadUnaligned(fromByteOffset: i * 32, as: SIMD8<Float>.self)
+                        s.0 += t[i] * v
+                        s.1 += t[N + i] * v
+                        s.2 += t[2 * N + i] * v
+                        s.3 += t[3 * N + i] * v
+                        s.4 += t[4 * N + i] * v
+                        s.5 += t[5 * N + i] * v
+                    }
+                    b = (Double(s.0.sum()), Double(s.1.sum()), Double(s.2.sum()), Double(s.3.sum()), Double(s.4.sum()), Double(s.5.sum()))
+                }
+            }
+            let r = (0..<3).map { k -> Double in
+                let v = 6 * k
+                return sl.inv[v] * b.0 + sl.inv[v + 1] * b.1 + sl.inv[v + 2] * b.2 + sl.inv[v + 3] * b.3 + sl.inv[v + 4] * b.4 + sl.inv[v + 5] * b.5
+            }
+            guard abs(r[0]) > 1 else { return nil }
             // t(x − d) ≈ t − d·t'
-            let u = -r[4] / r[3], v = -r[5] / r[3]
+            let u = -r[1] / r[0], v = -r[2] / r[0]
             let l = max(abs(u), abs(v)), c = l > 1.5 ? 1.5 / l : 1
             dx += u * c * step
             dy += v * c * step
             if l < 0.05 { break }
         }
         return hypot(dx - dx0, dy - dy0) > options.cell ? nil : (dx, dy)
-    }
-}
-
-/// 枠ありのマーカー → 枠なしの模様も読んで足す（撮った順に 1 コマずつ）。姿勢の予測は、足した後の読みで回す自分の当てはめから
-public final class PatternFollower {
-    public let reader: PatternReader
-    private let framed: Set<Int>
-    public let tracker: LatticeTracker
-    private var hist: [(t: Double, pose: LatticePose, turn: LatticeTurn?, start: Double)] = []
-    private let finder: PatternFinder
-    private var near: (x: Double, y: Double, pitch: Double)? // 最後に追えていたときの、キューブの真ん中とマスの間隔（画素）
-    private var misses = 0
-    /// かたまりから探した回数
-    public private(set) var finds = 0
-    /// 探すのにかかった時間の合計（ms）
-    public private(set) var findMs = 0.0
-    private var before = 0 // 1 つ前のコマで読めた枚数
-    /// 最後の step の当てはめ
-    public private(set) var out = LatticeOut(t: 0)
-    /// 模様を読むのにかかった時間の合計（ms。当てはめは入らない）
-    public private(set) var readMs = 0.0
-
-    public init(cam: LatticeCamera, reader: PatternReader) {
-        self.reader = reader
-        framed = Set(0..<54).subtracting(reader.ids)
-        tracker = LatticeTracker(cam: cam)
-        finder = PatternFinder(side: 3 * reader.options.cell)
-    }
-
-    /// このコマの姿勢と層の予測（2 コマの動きを伸ばす）
-    private func ahead(_ t: Double) -> (pose: LatticePose, turn: LatticeTurn?)? {
-        guard let b = hist.last, t - b.t < 120 else { return nil }
-        guard hist.count > 1, case let a = hist[hist.count - 2], b.t - a.t < 60 else { return (b.pose, b.turn) }
-        let k = (t - b.t) / (b.t - a.t)
-        let w = PatternFollower.log(mulRR(b.pose.R, [a.pose.R[0], a.pose.R[3], a.pose.R[6], a.pose.R[1], a.pose.R[4], a.pose.R[7], a.pose.R[2], a.pose.R[5], a.pose.R[8]])).map { $0 * k }
-        let pose = LatticePose(R: orthonormal(mulRR(expRot(w), b.pose.R)), t: (0..<3).map { b.pose.t[$0] + (b.pose.t[$0] - a.pose.t[$0]) * k })
-        var turn = b.turn
-        if var tr = turn {
-            var from = 0.0
-            if let at = a.turn, a.start == b.start { from = at.angle }
-            tr.angle += (tr.angle - from) * k
-            turn = tr
-        }
-        return (pose, turn)
-    }
-
-    private static func log(_ R: [Double]) -> [Double] {
-        let th = acos(min(1, max(-1, (R[0] + R[4] + R[8] - 1) / 2)))
-        if th < 1e-9 { return [0, 0, 0] }
-        let k = th / (2 * sin(th))
-        return [(R[7] - R[5]) * k, (R[2] - R[6]) * k, (R[3] - R[1]) * k]
-    }
-
-    /// 戻り: 枠ありのマーカー（枠のない ID への読み違いは捨てる）+ 読めた模様
-    public func step(_ t: Double, _ img: PixelImage, _ markers: [LatticeMarker], rotated: Bool = false) -> [LatticeMarker] {
-        let t0 = DispatchTime.now().uptimeNanoseconds
-        let sure = markers.filter { framed.contains($0.id) }
-        var bare: [LatticeMarker] = []
-        var seen = 0
-        if let p = ahead(t) {
-            let l = hist.last!
-            bare = reader.read(img, tracker.cam, p.pose, p.turn, last: (l.pose, l.turn), taken: sure, rotated: rotated)
-            seen = reader.trace.count
-            // 急に読めなくなった: 動きの伸ばし方が違う（当てはめが「層の回り」と「体の回り」を取り替えたコマの後など）。動かないとした場所でも読む
-            if 2 * (sure.count + bare.count) < before {
-                let still = reader.read(img, tracker.cam, l.pose, l.turn, last: nil, taken: sure, rotated: rotated)
-                if still.count > bare.count {
-                    bare = still
-                    seen = reader.trace.count
-                }
-            }
-        }
-        // 見失っている、または見えるはずの模様がほとんど読めない（姿勢が違う）: 姿勢を作り直して、模様が 2 枚以上多く読めたものに替える
-        if tracker.lost(t) || sure.count + bare.count < 4 || Double(bare.count) < 0.25 * Double(seen) {
-            var best: [LatticeMarker] = []
-            let look = { (p: LatticePose) in
-                let q = self.reader.read(img, self.tracker.cam, p, nil, last: nil, taken: sure, rotated: rotated)
-                if q.count > best.count { best = q }
-            }
-            // 枠あり 1 枚ずつの姿勢から
-            for m in sure { for p in posesFromMarker(tracker.cam, m).prefix(m.id % 9 == 4 ? 1 : 4) { look(p) } }
-            // だめなら、かたまりの並びから（重いので 3 コマに 1 回。しばらく見つからなければ 48 コマに 1 回、大きさも決めずに）
-            misses += 1
-            if misses == 60 { near = nil }
-            if best.count < 4 && misses % (misses < 60 ? 3 : 48) == 1 {
-                finds += 1
-                let t1 = DispatchTime.now().uptimeNanoseconds
-                defer { findMs += Double(DispatchTime.now().uptimeNanoseconds - t1) / 1e6 }
-                for p in finder.poses(img, tracker.cam, pitch: near?.pitch, near: near.map { ($0.x, $0.y) }, rotated: rotated) where best.count < 6 { look(p) }
-            }
-            if best.count >= bare.count + 2 && sure.count + best.count >= 4 {
-                bare = best
-                tracker.forget()
-            }
-        } else { misses = 0 }
-        readMs += Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
-        let ms = sure + bare
-        let r = tracker.step(t, ms, [])
-        out = r
-        before = ms.count
-        if r.status == .track, let p = r.pose {
-            let z = p.t[2], c = tracker.cam
-            near = (c.cx + c.f * p.t[0] / z, c.cy + c.f * p.t[1] / z, c.f / z)
-            hist.append((t, p, r.turn, r.turnStart))
-            if hist.count > 2 { hist.removeFirst() }
-        } else if r.status == .lost { hist.removeAll() }
-        return ms
     }
 }
